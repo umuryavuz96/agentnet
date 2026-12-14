@@ -716,7 +716,7 @@ function notifyDone(g: GoalRow) {
 }
 
 // ---------- the gates ----------
-const linksOfJob = (agentId: string, job: number) => (ensureSchema(), db().query("SELECT * FROM owner_links WHERE agent_id = ? AND job_id = ?").all(agentId, job) as LinkRow[]);
+export const linksOfJob = (agentId: string, job: number) => (ensureSchema(), db().query("SELECT * FROM owner_links WHERE agent_id = ? AND job_id = ?").all(agentId, job) as LinkRow[]);
 /** After a step closes: the goals this job works on catch up now (a closed goal pushes at once, not on the next tick). */
 /** The done or failed report closed the job: one job_closed line on each goal it works on (spec 5.1; the grade comes later, from job_scores). */
 export function jobClosed(agentId: string, job: number, outcome: string, now = Date.now()) {

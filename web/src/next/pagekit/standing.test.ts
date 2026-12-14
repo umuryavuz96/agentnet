@@ -183,14 +183,18 @@ describe("permissions", () => {
 
 describe("tabs", () => {
   test("the base shows its lists only", () => {
-    expect(tabsOf("base").map(([t]) => t)).toEqual(["instructions", "skills", "connections", "permissions"]);
-    expect(tabsOf("agent").length).toBe(6);
+    expect(tabsOf("base").map(([t]) => t)).toEqual(["instructions", "skills", "connections", "permissions", "proof"]);
+    expect(tabsOf("agent").length).toBe(8);
+    expect(tabsOf("identity").map(([t]) => t)).toEqual(expect.arrayContaining(["events", "proof"]));
+    expect(tabsOf("base").map(([t]) => t)).not.toContain("events");
     expect(tabsOf("identity").map(([t]) => t)).not.toContain("run");
   });
   test("a refused field names its tab", () => {
     expect(tabOfField("connections.drive")).toBe("connections");
     expect(tabOfField("copies.max")).toBe("run");
     expect(tabOfField("permissions.deny[0]")).toBe("permissions");
+    expect(tabOfField("events[0].where.foo")).toBe("events");
+    expect(tabOfField("proof.kinds")).toBe("proof");
     expect(tabOfField(undefined)).toBeNull();
   });
 });

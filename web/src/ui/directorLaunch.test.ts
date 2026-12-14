@@ -14,18 +14,20 @@ let launch: unknown = { state: "failed", error: "Claude Code did not start withi
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async () => new Response(JSON.stringify({ launch }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
 afterAll(() => { globalThis.fetch = realFetch; });
+// wait for the state, not for a fixed time: a fixed 40 ms sleep lost the race to the first poll on a loaded machine
+const until = async (ok: () => boolean, ms = 3000) => { const t = Date.now(); while (!ok() && Date.now() - t < ms) await Bun.sleep(10); };
 
 describe("director launch follows the server", () => {
   test("a page with no click sees a start from elsewhere and a connect without reload", async () => {
     pollMs.slow = 100;
     const l = useDirectorLaunch();
-    await Bun.sleep(40);
+    await until(() => !!l.error.value);
     expect(l.error.value).toContain("did not start");
     launch = { state: "connected", startedAt: 1, deadlineAt: 2 };
-    await Bun.sleep(pollMs.slow + 80);
+    await until(() => l.error.value === null);
     expect(l.error.value).toBeNull();
     launch = { state: "starting", startedAt: Date.now(), deadlineAt: Date.now() + 60000 };
-    await Bun.sleep(pollMs.slow + 80);
+    await until(() => l.busy.value === true);
     expect(l.busy.value).toBe(true);
   });
 });

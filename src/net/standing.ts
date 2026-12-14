@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { db } from "../core/db";
-import { AGENT_FIELDS, agentsDir, BASE_FIELDS, baseFile, baseSkills, identityExists, isAgentFile, readDef, resolveDef, standingDir, typeDir, type Def, type Hooks } from "./agentEnv";
+import { AGENT_FIELDS, agentsDir, BASE_FIELDS, FIELD_WHY, baseFile, baseSkills, identityExists, isAgentFile, readDef, resolveDef, standingDir, typeDir, type Def, type Hooks } from "./agentEnv";
 import { DefError } from "./agentHome";
 import { brainNames, brainsDir, commitBrainFile, loadBrain, nextBrainHead, userBrainFile } from "./brains";
 import { builtAt } from "./agent-config";
@@ -32,7 +32,7 @@ const uniq = <T>(l: T[]) => [...new Set(l)];
 export class StandingError extends Error { constructor(message: string, readonly status: 404 | 409 | 422 | 502, readonly field?: string) { super(message); } }
 /** The field of the file that a start's problem points at ("skill nope" → skills), for the page to show it there. */
 const FIELD_OF: Record<string, string> = { skill: "skills", server: "servers", plugin: "plugins", key: "keys", connection: "connections", browser: "browser", "hook": "hooks", identity: "identity" };
-const fieldOf = (p: string) => { const m = /^(?:the )?(skill|server|plugin|key|connection|browser|hook|identity)\b/.exec(p) ?? /\b(identity) [a-z0-9-]+ of\b/.exec(p); return m ? FIELD_OF[m[1]!] : /bad fields: ([a-z_]+)/.exec(p)?.[1]; };
+const fieldOf = (p: string) => { const m = /^(?:the )?(skill|server|plugin|key|connection|browser|hook|identity)\b/.exec(p) ?? /\b(identity) [a-z0-9-]+ of\b/.exec(p); return m ? FIELD_OF[m[1]!] : /bad fields: ([a-z_]+(?:\[\d+\][A-Za-z0-9_.]*)?)/.exec(p)?.[1]; };
 const refuse = (who: string, p: string[]) => new StandingError(problemText(who, p), 422, fieldOf(p[0]!));
 
 export const agentFolder = (name: string) => join(standingDir(), name);
@@ -211,7 +211,7 @@ function applySet(raw: string, set: Json, fields: Record<string, (x: unknown) =>
   for (const [k, v] of Object.entries(set)) {
     if (forbid.includes(k) || !(k in fields)) throw new StandingError(`${k} is not a field here`, 422, k);
     if (v === null) { if (k in now) next = withoutField(next, k); continue; }
-    if (!fields[k]!(v)) throw new StandingError(`the value of ${k} is not allowed`, 422, k);
+    if (!fields[k]!(v)) { const w = FIELD_WHY[k]?.(v); throw w ? new StandingError(`${w.path}: ${w.reason}`, 422, w.path) : new StandingError(`the value of ${k} is not allowed`, 422, k); }
     if (JSON.stringify(now[k]) !== JSON.stringify(v)) next = withField(next, k, v);
   }
   return next;
@@ -278,7 +278,7 @@ export function changeIdentity(id: string, c: Change) {
   const committed = saved ? { committed: commitBrainFile(saved.file, `brain(${id}): v${saved.version} edited on the Agents page`) } : {};
   return { ...identityView(id), ...committed, counts_at: "next start" as const };
 }
-const TYPE_FIELDS = ["description", "skills", "plugins", "tools", "keys", "servers", "hooks", "permissions", "settings", "chrome", "common", "account", "connections", "browser"];
+const TYPE_FIELDS = ["description", "skills", "plugins", "tools", "keys", "servers", "hooks", "permissions", "settings", "chrome", "common", "account", "connections", "browser", "proof", "events"]; // proof and events: the default of its agents
 /** What a setup names that is not there; keys are the agents' own (their env files), so an identity is not checked for them. */
 const resolveProblems = (d: Def, base?: Json) => resolveDef(d, { project: homedir(), vars: new Proxy({}, { get: () => "" }) as Record<string, string>, ...(base ? { base } : {}) }).missing;
 
@@ -308,7 +308,7 @@ function everyProblem(base?: Json): Map<string, string> {
 export function changeBase(c: Change) {
   if (c.version !== baseVersion()) throw new StandingError("the base changed meanwhile: read it again", 409);
   const raw = read(baseFile()) ?? "{}\n", now = readJson(baseFile()), set = obj(c.set), text = obj(c.text);
-  for (const k of Object.keys(set)) if (!["skills", "settings", "permissions", "default"].includes(k)) throw new StandingError(`${k} of the base is a change in the file ${baseFile()}`, 422, k);
+  for (const k of Object.keys(set)) if (!["skills", "settings", "permissions", "default", "proof"].includes(k)) throw new StandingError(`${k} of the base is a change in the file ${baseFile()}`, 422, k);
   if ("permissions" in set) {
     const p = set.permissions; if (p !== null && !isObj(p)) throw new StandingError("the value of permissions is not allowed", 422, "permissions");
     const gone = strings(obj(now.permissions).deny).filter((r) => !strings(obj(p).deny).includes(r));

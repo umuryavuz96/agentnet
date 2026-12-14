@@ -27,7 +27,7 @@ beforeAll(() => {
   for (const col of ["auto_grade INTEGER", "est_cost_usd REAL", "parts TEXT"]) try { d.run(`ALTER TABLE job_scores ADD COLUMN ${col}`); } catch { /* there already */ }
   seed({ role: "web-dev", grade: 5, source: "root", auto: 4, ago: 1.2, cost: 4, est: 2 });                // ratio 2.0 over
   seed({ role: "web-dev", grade: 4, source: "root-confirmed", auto: 4, ago: 2, cost: 2, est: 2 });       // ratio 1.0
-  seed({ role: "web-dev", grade: 3, source: "root", auto: 5, ago: 3, parts: { cost_ratio: 3 } });        // ratio from parts: 3 over
+  seed({ role: "web-dev", grade: 3, source: "root", auto: 5, ago: 3, cost: 6, est: 2, parts: { cost_ratio: 0.1 } }); // ratio 3 over; a stale parts.cost_ratio is ignored
   seed({ role: "backend", grade: 4, source: "root", auto: 3, ago: 4, cost: 1, est: 2 });                // ratio 0.5
   seed({ role: "backend", grade: 2, source: "auto", auto: 2, ago: 5 });                                  // auto grade only
   seed({ role: "backend", grade: 5, source: "root", auto: 5, ago: 40, cost: 9, est: 1 });                // outside 30 days
@@ -46,7 +46,7 @@ describe("GET /agentnet/scores/grades", () => {
     const { agree } = (await get(``)).body;
     expect(agree).toEqual({ exact: 1, within1: 3, n: 4 });                      // (5,4) (4,4) (3,5) (4,3)
   });
-  test("roles: median cost ratio and the share over 1.5, from cost / estimate or parts.cost_ratio", async () => {
+  test("roles: median cost ratio and the share over 1.5, from cost / estimate of the row", async () => {
     const { roles } = (await get(``)).body;
     expect(roles).toEqual([
       { role: "web-dev", median_cost_ratio: 2, over_share: 2 / 3, n: 3 },

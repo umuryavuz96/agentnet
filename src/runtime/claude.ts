@@ -1,5 +1,5 @@
-// The Claude Code adapter. It holds no logic of its own for starting, stopping, typing or reading a transcript: each call
-// delegates to the function that did the work before the seam existed (agentRestart.ts, windows.ts, launch.ts, feed.ts).
+// The Claude Code adapter. Start, stop, restart, the start dialog and the feed delegate to the function that did the work before the
+// seam existed (agentRestart.ts, launch.ts, feed.ts). Typing, interrupting and answering a prompt are here, on the tmux helpers of terminal.ts.
 // The transcript path is the exception: where Claude Code keeps a session's file is Claude's own rule, so the rule lives here.
 // The pieces that are pure data mapping live here, moved from their callers: the usage keys, the price table, the account windows.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -7,23 +7,41 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import PRICES from "../core/modelPrices.json";
 import { readUsage } from "../net/claudeUsage";
+import { developmentAsk, pressPermission } from "../net/paneDialog";
+import { press, screen, sessionTarget, typeText, wait } from "./terminal";
 import type { AccountState, Caps, Handle, ModelInfo, Runtime, Tok, Usage } from "./types";
 
 /** The modules the adapter delegates to, loaded on the first call. A test hands in fakes; the real set is `claudeParts`. */
 export interface ClaudeParts {
-  agentRestart: () => Promise<Pick<typeof import("../net/agentRestart"), "startSession" | "stopSession" | "restartAgent" | "typeCommand" | "realDeps">>;
-  windows: () => Promise<Pick<typeof import("../net/windows"), "interrupt">>;
+  agentRestart: () => Promise<Pick<typeof import("../net/agentRestart"), "startSession" | "stopSession" | "restartAgent" | "realDeps">>;
   launch: () => Promise<Pick<typeof import("../net/launch"), "answerDialog">>;
   feed: () => Promise<Pick<typeof import("../net/feed"), "FeedParser">>;
 }
 export const claudeParts: ClaudeParts = {
   agentRestart: () => import("../net/agentRestart"),
-  windows: () => import("../net/windows"),
   launch: () => import("../net/launch"),
   feed: () => import("../net/feed"),
 };
 
 export const CLAUDE_KIND = "claude-code";
+
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+/** Does the pane (`capture-pane -e`) show an empty input box? Keys typed over a dialog would answer it, and over a draft
+ *  would send it. Dim text in the box is Claude Code's own hint. */
+export function inputReady(screen: string): boolean {
+  const lines = screen.split("\n"), bare = (l = "") => l.replace(ANSI, "");
+  for (let i = lines.length - 2; i > 0; i--) {
+    if (!bare(lines[i]).startsWith("❯")) continue;
+    const typed = bare(lines[i]!.replace(/\x1b\[2m.*?(\x1b\[(0|22)?m|$)/g, "")).slice(1).trim();
+    return !typed && bare(lines[i - 1]).startsWith("───") && bare(lines[i + 1]).startsWith("───");
+  }
+  return false;
+}
+const targetOf = (h: Handle): string => h.terminal ?? sessionTarget(h.session);
+/** The time Claude Code gets to redraw a dialog after a key. */
+const PRESS_PAUSE_MS = 250;
+/** The command menu opens first: the Enter that runs a typed command waits for it. */
+const MENU_MS = 300;
 const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: true, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true };
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
@@ -79,9 +97,30 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
     async start(spec) { const m = await parts.agentRestart(); return m.startSession(spec, m.realDeps); },
     async stop(h) { if (!h.pid) return false; const m = await parts.agentRestart(); return m.stopSession(h.session, h.pid, m.realDeps); },
     async restart(agent, o) { const m = await parts.agentRestart(); return m.restartAgent(agent, o.by, {}, o.host as "tmux" | "agentd" | undefined, o.force ?? false); },
-    async send(h, msg) { const m = await parts.agentRestart(); return m.typeCommand(h.agent, msg.text); },
-    async interrupt(h) { const m = await parts.windows(); return m.interrupt(h.session); },
+    async send(h, msg) {
+      const t = targetOf(h), shown = screen(t, { codes: true });
+      if (shown === null || !inputReady(shown)) return { ok: false, code: "input-busy", detail: `${h.agent}'s terminal shows a dialog or typed text, so nothing was typed. Open its window.` };
+      const typed = typeText(t, msg.text);
+      await wait(MENU_MS);
+      if (!typed || !press(t, ["Enter"])) return { ok: false, code: "failed", detail: "tmux refused the keys." };
+      return { ok: true, session: h.session };
+    },
+    // One Escape interrupts the turn (a second would open Claude Code's rewind menu).
+    async interrupt(h) { return press(targetOf(h), ["Escape"]); },
     async answer(choice) { const m = await parts.launch(); return m.answerDialog(choice); },
+    answerPermission(h, hash, n) {
+      const t = targetOf(h);
+      return pressPermission(hash, n, { capture: () => screen(t, { history: 2000 }) ?? "", keys: (k) => { press(t, k); }, pause: () => Bun.sleepSync(PRESS_PAUSE_MS) });
+    },
+    refusePermission(h) {
+      const t = targetOf(h), shown = screen(t);
+      if (shown === null || !/Esc to cancel/.test(shown)) return { ok: false, reason: "no-prompt" };
+      return press(t, ["Escape"]) ? { ok: true } : { ok: false, reason: "refused" };
+    },
+    confirmStart(h) {
+      const t = sessionTarget(h.session), shown = screen(t);
+      return shown !== null && developmentAsk(shown) && press(t, ["Enter"]);
+    },
     async history(h, o) {
       const path = transcriptFor({ session: h.conversation, project: h.project, pid: h.pid, name: h.agent });
       if (!path) return [];

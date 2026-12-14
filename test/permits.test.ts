@@ -1,5 +1,5 @@
 // Permission prompts in the owner's chat: the agent posts the ask, only the owner's tap answers it.
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,8 @@ import { Hono } from "hono";
 import type { Env } from "../src/core/http";
 import { LOOP, rootToken } from "./helpers";
 import { fakePane, screen as dialog } from "./fixtures/dialogs/fake";
+import { setTerminal } from "../src/runtime/terminal";
+afterAll(() => setTerminal(null));
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-permit-"));
 const p = await import("../src/net/permits");
@@ -128,7 +130,7 @@ describe("a prompt only the terminal answers", () => {
   const tmux = { run: (a: string[]) => { if (a[0] === "send-keys") keys.push(a); return { code: 0, out: a[0] === "capture-pane" ? screen : "" }; } };
   const api = new Hono<Env>(); ownerChatRoutes(api, { tmux });
   const tap = async (id: string, option: string, token = OWNER) => (await api.request("/agentnet/agents/pm-1/permission", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ id, option }) })).status;
-  beforeEach(() => { keys.length = 0; screen = " Bash command\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel · Tab to amend\n"; });
+  beforeEach(() => { setTerminal({ tmux }); keys.length = 0; screen = " Bash command\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel · Tab to amend\n"; });
 
   test("the chat offers only No: nothing here can allow it", async () => {
     const id = await raise();
@@ -185,7 +187,7 @@ describe("a terminal prompt read from the pane is answered in the chat", () => {
     return { status: r.status, detail: ((await r.json()) as any).detail as string | undefined };
   };
   const card = (t = Date.now()) => { lookAtPane("pm-1", { tmux }, t); return p.permitsOf("pm-1")[0]; };
-  beforeEach(() => { pane = fakePane(dialog("bash-always")); });
+  beforeEach(() => { setTerminal({ tmux }); pane = fakePane(dialog("bash-always")); });
 
   test("the card shows the dialog and its choices, never a mode switch", async () => {
     const id = await raise();

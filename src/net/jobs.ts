@@ -4,10 +4,11 @@
 // them is `legacy` and has no caps. Doc: docs/task-discipline.md.
 import type { Event, Snapshot, Task } from "./store";
 
-export type EvidenceKind = "commit" | "file" | "check" | "shot" | "msg" | "none" | "expected";
+export type EvidenceKind = "commit" | "file" | "check" | "shot" | "msg" | "none" | "expected" | "missing";
 /** `expected: <text>` marks a failure the step meant to show (a forged proof on a scratch server). Never verified on its own; it only
  *  keeps a failed `check:` line of the same step that it names out of the auto grade (finish.ts signalsOf). */
-export const EVIDENCE_KINDS: EvidenceKind[] = ["commit", "file", "check", "shot", "msg", "none", "expected"];
+export const EVIDENCE_KINDS: EvidenceKind[] = ["commit", "file", "check", "shot", "msg", "none", "expected", "missing"];
+/** `missing: <kind> <why>`: a proof kind the agent cannot make (proofSetting.ts). Never verified; it is said, not hidden. */
 /** `ok`: what the server could verify (true / false), null when it cannot be checked (`none`, an unknown project). */
 export interface Evidence { kind: EvidenceKind; value: string; ok: boolean | null }
 export type Origin = "brief" | "boss" | "self";

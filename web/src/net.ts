@@ -12,7 +12,7 @@ export type Life = "starting" | "live" | "stopping" | "gone" | "failed";
 export type Activity = "working" | "idle" | "waiting" | "blocked";
 export interface Task { id: number; text: string; status: "pending" | "in_progress" | "done"; startedAt?: number; doneAt?: number }
 // ---------- jobs: the unit above the task list (service: src/net/jobs.ts). A job has a goal, a plan of steps and an end. ----------
-export type EvidenceKind = "commit" | "file" | "check" | "shot" | "msg" | "none";
+export type EvidenceKind = "commit" | "file" | "check" | "shot" | "msg" | "none" | "expected" | "missing";
 /** `ok`: what the service could verify; null when it cannot be checked. */
 export interface Evidence { kind: EvidenceKind; value: string; ok: boolean | null }
 export interface Step {
@@ -55,6 +55,7 @@ export interface AgentRow {
   /** A lead's type and the member types it may start (src/net/leads.ts rowFacts). */ lead_type?: string | null; member_types?: string[];
   activeJob?: number; held?: { goal: number; title: string; epic?: { goal: number; title: string } | null; project?: { goal: number; title: string } | null }[];
   context: { tokens: number; window: number; pct: number; parts?: { id: string; name: string; tokens: number }[] } | null; cost: number | null;
+  /** The event that last woke it (src/net/store.ts EventRouted). */ lastEvent?: { event: number; source: string; kind: string; subject: string; title: string; at: number } | null;
   lastMsg: { dir: "in" | "out"; peer: string; kind: string; snippet: string; at: number } | null;
   doing: string | null; seq: number; progressPct?: number | null;
   /** What "done" looks like for this agent (the outcome, not the job); absent on agents spawned before the rule. */

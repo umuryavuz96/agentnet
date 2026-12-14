@@ -6,6 +6,7 @@ import { chooseOption, developmentAsk } from "./paneDialog";
 import { all } from "./store";
 import { isDirector, isScan } from "./roles";
 import { deathOf, hasSession as tmuxHas, realTmux, type Tmux } from "./windows";
+import { press, screen, sessionTarget } from "../runtime/terminal";
 
 export type LaunchState = "idle" | "starting" | "waiting" | "connected" | "failed";
 export type LaunchStage = "session" | "claude" | "trust" | "hello";
@@ -130,7 +131,7 @@ export const PANE_KEYS: Record<string, string[]> = { enter: ["Enter"], "down-ent
 const paneDialog = (): Dialog => ({ kind: "pane", title: "Claude Code shows a screen agentnet does not know. Read it below and choose a key.", options: [{ id: "enter", label: "Press Enter", selected: false }, { id: "down-enter", label: "Move down one, then Enter", selected: false }, { id: "esc", label: "Press Esc", selected: false }] });
 
 export interface AnswerDeps { capture: (s: string) => string; keys: (s: string, keys: string[]) => void; pause: () => void }
-const realAnswer: AnswerDeps = { capture: (s) => capturePane(s), keys: (s, k) => { realTmux.run(["send-keys", "-t", `=${s}:`, ...k]); }, pause: () => Bun.sleepSync(200) };
+const realAnswer: AnswerDeps = { capture: (s) => capturePane(s), keys: (s, k) => { press(sessionTarget(s), k); }, pause: () => Bun.sleepSync(200) };
 /** Answer the dialog the pane shows right now with option `id`: move the cursor, check on screen that it sits on that option, then Enter. Never sends a key when the pane shows no known dialog or no such option. */
 export function answerDialog(id: string, d: AnswerDeps = realAnswer): { ok: true; kind: Dialog["kind"] } | { ok: false; reason: string } {
   if (!cur) return { ok: false, reason: "no director start in progress" };
@@ -209,7 +210,7 @@ const realPluginLoaded = (s: string, t: Tmux = realTmux): boolean | null => {
   const ps = Bun.spawnSync(["ps", "-ax", "-o", "pid=,ppid=,args="]);
   return ps.exitCode === 0 ? pluginInPs(new TextDecoder().decode(ps.stdout), pid) : null;
 };
-const capturePane = (s: string, t: Tmux = realTmux): string => { const r = t.run(["capture-pane", "-p", "-t", `=${s}:`]); return r.code === 0 ? r.out : ""; };
+const capturePane = (s: string): string => screen(sessionTarget(s)) ?? "";
 /** Latest connectedAt of a live director or of the setup scan. */
 const rootHelloAt = (): number | null => { const r = all().filter((a) => (isDirector(a) || isScan(a)) && a.life === "live").map((a) => a.connectedAt ?? 0); return r.length ? Math.max(...r) : null; };
 const rootRan = (since: number): boolean => all().some((a) => (isDirector(a) || isScan(a)) && (a.connectedAt ?? 0) >= since);

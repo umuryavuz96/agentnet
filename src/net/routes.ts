@@ -69,6 +69,7 @@ import { activeStep, addError, briefSteps, cleanSteps, currentJob, isCeremony, j
 import { artifactPosted, bindArtifact, bindEvidence, prepareEvidence } from "./artifacts/bind";
 import { gitPass } from "./artifacts/kinds";
 import { EVIDENCE_HELP, parseEvidence, verifyEvidence } from "./evidence";
+import { jobProofGate, parseProof, proofOf, proofText, setAgentProof, stepProofGate } from "./proofSetting";
 import { disciplineConfig, gateReason } from "./discipline";
 import { createCheck, listChecks } from "./checks";
 import { likedSection } from "./ownerLearn";
@@ -130,7 +131,7 @@ export const byName = (n: string) => (ensureSchema(), db().query("SELECT * FROM 
 
 /** The agent endpoints, listed explicitly: the panel's requireAuth lets only these through to this module's own bearer
  *  check (unknown token = 401 here). snapshot and stream are not listed: they stay behind panel auth. */
-export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|toolsets\/call|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|standing|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|sessions\/(list|read|search)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule|lesson)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|reopen|relate|split|assign|focus|parent|project))?|projects\/G?\d+\/(folders|archive|epics)|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
+export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|toolsets\/call|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|standing|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|sessions\/(list|read|search)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule|lesson)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|reopen|relate|split|assign|focus|parent|project))?|projects\/G?\d+\/(folders|archive|epics)|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|proof|asks\/\d+\/close))?)?)$/.test(p);
 
 // ---------- the one hierarchy check: boss, own reports, teammates under the same boss; the director's outbound exempt ----------
 /** Why `from` may not reach `to`, or null. The lead gate binds everyone except root: root (the director) may always send, and a team whose lead is gone is not gated.
@@ -331,6 +332,7 @@ export function createAgent(i: SpawnInput, now = Date.now()): { id: string; toke
   if (origin !== "spawned") db().run("UPDATE agents SET origin = ? WHERE id = ?", [origin, id]);
   if (roles.standing) db().run("UPDATE agents SET standing = 1 WHERE id = ?", [id]);
   for (const k of ["director", "protected", "singleton", "scan"] as const) if (roles[k]) db().run(`UPDATE agents SET ${k} = 1 WHERE id = ?`, [id]);
+  db().run("UPDATE agents SET proof = (SELECT proof FROM agents WHERE name = ? AND gen < ? AND proof IS NOT NULL ORDER BY gen DESC LIMIT 1) WHERE id = ?", [i.name, gen, id]); // the owner's proof choice survives a respawn (proofSetting.ts)
   if (i.account) db().run("UPDATE agents SET account = ? WHERE id = ?", [i.account, id]);
   if (i.permissionMode) db().run("UPDATE agents SET permission_mode = ? WHERE id = ?", [i.permissionMode, id]);
   if (i.channel) db().run("UPDATE agents SET channel = ? WHERE id = ?", [JSON.stringify(i.channel), id]);
@@ -765,6 +767,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       if (open.length) return refuse(c, a, "report-open-steps", `agentnet: you cannot report done while ${open.length} step${open.length > 1 ? "s are" : " is"} open (${open.slice(0, 5).map((t) => `${job.id}.${t.n}`).join(", ")}). ${job.legacy ? "Finish them with mcp__agentnet__task_done first." : "Close each with mcp__agentnet__step_done and its proof, or drop it with mcp__agentnet__step_drop and a reason. The report is not a step."}`);
     }
     if (job && b.state === "done") { const og = reportGate(a.id, job.id); if (og) return refuse(c, a, "report-item-unproven", og); } // ownerAsks.ts: every item of the owner's goal has its proof
+    if (job && b.state === "done" && !job.legacy) { const pg = jobProofGate(proofOf(a.name).proof, job.id, job.steps.filter((x) => x.status === "done").map((x) => x.evidence)); if (pg) return refuse(c, a, "proof-setting", pg); } // proofSetting.ts: each chosen kind once in the job
     const k: Kind = kind === "report" ? "report" : kindOf(b.kind);
     const mine = !isDirector(a) && isLead(to) ? bossGoals(a.name)[0] : undefined, up = mine ? goalById(mine)?.parent_id : null; // a member's mail to a lead names the member's goal
     const sent = (closes && job && !job.legacy ? `${text}\n\n${planSummary(job, snap?.asks ?? [])}` : text) + (up ? `\n\nGoal: G${mine} (under G${up})` : "");
@@ -829,6 +832,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const { job, step } = open();
     if (!job || !step) return noStep(job ?? null);
     const og = stepGate(a.id, job.id, step.n, checked); if (og) return refuse(c, a, "item-needs-proof", og, 422); // ownerAsks.ts: a step of the owner's goal needs proof that checks out
+    const pg = stepProofGate(proofOf(a.name).proof, `${job.id}.${step.n}`, checked); if (pg) return refuse(c, a, "proof-setting", pg, 422); // proofSetting.ts: the proof chosen for this agent, at: step
     emit({ agent: a.id, type: "StepClosed", data: { n: step.n, evidence: checked, note: typeof b.note === "string" ? b.note.slice(0, 300) : null }, source: "mcp" }); flush();
     syncLinked(a.id, job.id);
     bindEvidence(a.id, job.id, step.n, project, checked, Date.now(), prepared); // artifacts.ts: proof binds on the job's goals at birth
@@ -1384,11 +1388,21 @@ export function agentnetRoutes(api: Hono<Env>) {
     db().run("UPDATE agents SET keep_list = ? WHERE id = ?", [JSON.stringify(next), a.id]);
     return c.json({ kept: next });
   });
+  // The proof setting (proofSetting.ts): read by the agent itself, its manager or the owner; set by the same, or cleared with {proof: null}.
+  const proofWho = (c: Ctx) => { const a = c.get("agent"), name = String(c.req.param("name")), row = NAME.test(name) ? byName(name) : null; return { row, ok: !!row && (row.id === a.id || mayManage(a, row)) }; };
+  r.get("/agents/:name/proof", (c: Ctx) => { const { row, ok } = proofWho(c); if (!row) return problem(c, 404, "Not Found", "no such agent"); if (!ok) return problem(c, 403, "Forbidden", "the agent itself, its boss or root"); return c.json(proofOf(row.name)); });
+  r.put("/agents/:name/proof", async (c: Ctx) => {
+    const { row, ok } = proofWho(c); if (!row) return problem(c, 404, "Not Found", "no such agent"); if (!ok) return problem(c, 403, "Forbidden", "the agent itself, its boss or root");
+    const b = await body(c); if (!("proof" in b)) return bad(c, 'give {"proof": {...}} or {"proof": null}');
+    const p = b.proof === null ? null : parseProof(b.proof); if (p && "error" in p) return bad(c, p.error);
+    setAgentProof(row.name, p); return c.json(proofOf(row.name));
+  });
   r.get("/agents/:name/handover", (c: Ctx) => { // root (spawn-agent.sh): the last run's handover (finish.ts), fetched on every spawn
     const name = String(c.req.param("name")); if (!mayManage(c.get("agent"), byName(name))) return problem(c, 403, "Forbidden", "root only"); // a lead's launcher: its own member
     if (!NAME.test(name)) return bad(c, "bad agent name");
     const liked = (() => { try { return likedSection(name, byName(name)?.project ?? null); } catch { return ""; } })(); // owner asks (e): work the owner liked
-    const text = handoverFor(name), lines = [bootSection(name), liked].filter(Boolean).join("\n\n"); // step 8a: the line block rides along when lines are on
+    const pf = (() => { try { const x = proofOf(name); return proofText(x.proof, x.from); } catch { return ""; } })(); // proofSetting.ts: the proof chosen for it, told at start
+    const text = handoverFor(name), lines = [bootSection(name), liked, pf].filter(Boolean).join("\n\n"); // step 8a: the line block rides along when lines are on
     return text || lines ? c.json({ text, ...(lines ? { lines } : {}) }) : c.body(null, 204);
   });
   r.post("/agents/:name/prepare-config", async (c: Ctx) => { // root (spawn-agent.sh): make the agent's own Claude config dir (agent-config.ts)

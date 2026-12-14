@@ -91,6 +91,19 @@ test("a grade by the boss finishes it at once and keeps the boss's grade", async
   expect(fin.reachableList().map((w) => w.name)).not.toContain(a.name);
 });
 
+test("a job graded by the boss in the reachable wait stores wall_ms, tokens and cost_usd; the boss's grade stays", async () => {
+  const a = await agent();
+  st.emit({ agent: a.id, type: "TurnEnded", data: { usage: { input_tokens: 120, output_tokens: 30, cache_read_input_tokens: 900, cache_creation_input_tokens: 10, model: "claude-sonnet-5-5" } }, source: "hook" }); st.flush();
+  await report(a.name);
+  const g = await j(call("root", "POST", `/agents/${a.name}/grade`, { grade: 4, note: "right first time" }));
+  expect(g.status).toBe(200);
+  const row = sc.jobScoreRow(a.id, 1)!;
+  expect(row).toMatchObject({ grade: 4, grade_source: "root", provisional: 0 });
+  expect(row.wall_ms).not.toBeNull(); expect(row.wall_ms!).toBeGreaterThan(0);
+  expect(row.tokens).toBe(160); expect(row.cost_usd!).toBeGreaterThan(0);
+  expect(row.points).not.toBeNull(); // the rubric still sits beside it
+});
+
 test("a new job from the boss keeps it; the sweep leaves it alone", async () => {
   const a = await agent(); await report(a.name);
   const until = fin.reachableList().find((w) => w.name === a.name)!.until;

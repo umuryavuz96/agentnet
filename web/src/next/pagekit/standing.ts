@@ -104,6 +104,8 @@ export interface Own {
   off?: Off;
   model?: string; effort?: string; context_window?: number; memory?: "project" | "own"; copies?: Copies;
   boss?: string; project?: string; channel?: Channel;
+  /** what wakes it (pagekit/events.ts) and which proof it delivers (pagekit/proof.ts) */
+  events?: import("./events").EventRule[]; proof?: import("./proof").Proof;
 }
 
 /** `label`: the title a program or a service shows (the server sends it); the name stays the key. */
@@ -422,15 +424,15 @@ export function setField<K extends keyof Own>(d: Draft, k: K, v: Own[K] | undefi
 // ---------- the modal's tabs ----------
 export const TABS = [
   ["overview", "Overview"], ["instructions", "Instructions"], ["skills", "Skills"],
-  ["connections", "Connections"], ["permissions", "Permissions"], ["run", "Run"],
+  ["connections", "Connections"], ["permissions", "Permissions"], ["events", "Events"], ["proof", "Proof"], ["run", "Run"],
 ] as const;
 export type Tab = (typeof TABS)[number][0];
 /** The tabs that fit a level: the base has no state and no run settings; an identity sets what its agents get, not
  *  how they run (model, effort, window, memory and copies are an agent's). */
 export const tabsOf = (level: Level): readonly (readonly [Tab, string])[] =>
-  level === "base" ? TABS.filter(([t]) => t !== "overview" && t !== "run") : level === "identity" ? TABS.filter(([t]) => t !== "run") : TABS;
+  level === "base" ? TABS.filter(([t]) => t !== "overview" && t !== "run" && t !== "events") : level === "identity" ? TABS.filter(([t]) => t !== "run") : TABS;
 /** What the base may change here (PATCH v1/panel/base/setup); its other fields change in its file only. */
-export const BASE_FIELDS = ["skills", "settings", "permissions", "default"] as const;
+export const BASE_FIELDS = ["skills", "settings", "permissions", "default", "proof"] as const;
 /** The tab of a field the server refused, so the modal can show the reason there. */
 export function tabOfField(field: string | undefined): Tab | null {
   if (!field) return null;
@@ -441,6 +443,8 @@ export function tabOfField(field: string | undefined): Tab | null {
   if (["connections", "browser", "servers"].includes(f)) return "connections";
   if (["permissions", "keys", "hooks", "settings"].includes(f)) return "permissions";
   if (["model", "effort", "context_window", "memory", "copies"].includes(f)) return "run";
+  if (f === "events") return "events";
+  if (f === "proof") return "proof";
   if (f === "off") return null;
   return null;
 }

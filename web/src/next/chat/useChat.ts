@@ -35,6 +35,8 @@ const newNonce = () => [...crypto.getRandomValues(new Uint32Array(4))].map((n) =
 export const chatActivity = reactive<Record<string, Activity | null>>({});
 /** When each open chat's owner message is on its way (view.ts pillSince), by agent name: the chat header's state reads it. */
 export const chatSending = reactive<Record<string, number | null>>({});
+/** When the owner last spoke in each open chat, by agent name: the chat header decides "Started by event" from it. */
+export const chatOwnerAt = reactive<Record<string, number | null>>({});
 
 export function useChat(name: string) {
   void loadSites(); // the self-hosted sites, so their keys are links
@@ -102,7 +104,7 @@ export function useChat(name: string) {
   // the stream is down: the feed says both again when it is back
   const unconn = watch(() => net.connected, (up) => { if (!up) { clearTimeout(early); activity.value = null; permits.value = []; } });
   const arm = setTimeout(() => { loaded.value = true; }, 3000);
-  onBeforeUnmount(() => { unfeed(); unconn(); clearTimeout(early); clearTimeout(arm); clearTimeout(boot); delete chatActivity[name]; delete chatSending[name]; for (const p of pics.value) URL.revokeObjectURL(p.src); });
+  onBeforeUnmount(() => { unfeed(); unconn(); clearTimeout(early); clearTimeout(arm); clearTimeout(boot); delete chatActivity[name]; delete chatSending[name]; delete chatOwnerAt[name]; for (const p of pics.value) URL.revokeObjectURL(p.src); });
 
   const firstKey = () => items.value.keys().next().value as string | undefined;
   /** The page before the oldest item. `around` runs with the change, so the list can hold the reader's place. */
@@ -149,6 +151,8 @@ export function useChat(name: string) {
   watch(() => pillSince(rows.value, (n) => waits.value.has(n)), (s) => { chatSending[name] = s; }, { immediate: true });
   /** When the owner last spoke: a closed plan leaves the shelf after that. */
   const ownerAt = computed(() => { for (let i = all.value.length - 1; i >= 0; i--) if (all.value[i]!.kind === "owner") return all.value[i]!.ts; return null; });
+
+  watch(() => (loaded.value ? ownerAt.value : undefined), (t) => { if (t === undefined) delete chatOwnerAt[name]; else chatOwnerAt[name] = t; }, { immediate: true });
 
   // ---------- the box ----------
   const text = draftOf(name);

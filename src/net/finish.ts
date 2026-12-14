@@ -17,7 +17,7 @@ import { jobsOf, openAsks, openJob, openSteps, type Ask, type Job } from "./jobs
 import { checksResult } from "./leads";
 import { rubric } from "./rubric";
 import { ADMIN, byName, enqueueMessage, goodPid, inTree, resolveTo, retireAgent, type AgentRow } from "./routes";
-import { clearAutoGrade, jobScoreRow, recomputeGoalsOf, recomputeRow, reviewBucket, setAutoGrade, storeRubric, verifyOf, windowCost } from "./scores";
+import { clearAutoGrade, jobScoreRow, recomputeGoalsOf, recomputeRow, reviewBucket, setAutoGrade, storeActuals, storeRubric, verifyOf, windowCost } from "./scores";
 export { recomputeGoalsOf, recomputeRow, verifyOf };
 /** Step 8a: root's grade or confirm replaced an auto grade (fired from scores.ts); lines.ts re-runs keep/revert on it. */
 export { onRegrade, type Regrade } from "./scores";
@@ -283,8 +283,8 @@ export async function finishAgent(a: AgentRow, ctx: { report: string; gotchas?: 
     const from = job.id === 1 ? a.spawned_at : job.openedAt, c = windowCost(a.id, from, now), had = jobScoreRow(a.id, job.id), real = had?.grade != null && had.provisional === 0 ? had.grade : null; // the boss graded it in the reachable wait: that grade stays
     const est = had?.est_cost_usd ?? null, r = rubric({ ...sig, outcome: job.outcome ?? "done", verifier: checker, ...verifyOf(a.id, job.id), costRatio: est && est > 0 && c.costUsd != null ? c.costUsd / est : null, rework: !!had?.rework });
     grade = r.grade;
-    if (real == null) graded = setAutoGrade(a.id, job.id, { grade, points: r.points, parts: r.parts, note: signalNote(sig), report: ctx.report.split("\n")[0] ?? "", tokensIn: c.tokensIn, tokensOut: c.tokensOut, cacheRead: c.cacheRead, tokens: c.tokens, costUsd: c.costUsd,
-      wallMs: now - from, model: s.model ?? a.model, effort: s.effort ?? a.effort }, now);
+    storeActuals(a.id, job.id, { tokensIn: c.tokensIn, tokensOut: c.tokensOut, cacheRead: c.cacheRead, tokens: c.tokens, costUsd: c.costUsd, wallMs: now - from, model: s.model ?? a.model, effort: s.effort ?? a.effort }); // measured, whoever grades
+    if (real == null) graded = setAutoGrade(a.id, job.id, { grade, points: r.points, parts: r.parts, note: signalNote(sig), report: ctx.report.split("\n")[0] ?? "" }, now);
     else storeRubric(a.id, job.id, r); // the boss's grade stays; the machine value sits beside it
     if (left.length) warnings.push(`worktrees left in place: ${left.join(", ")}`);
     const handover = writeHandover(a, ctx.report, ctx.gotchas, warnings);

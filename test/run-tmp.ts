@@ -10,6 +10,15 @@ type Env = Record<string, string | undefined>;
 export function runTempDir(env: Env = process.env, onExit: (fn: () => void) => void = afterAll): string {
   const dir = mkdtempSync(join(tmpdir(), "an-run-"));
   env.TMPDIR = dir;
-  onExit(() => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* gone */ } });
+  onExit(() => removeLater(dir));
   return dir;
+}
+
+/** Remove a folder in a detached `rm -rf` so the hook returns at once. A sync rmSync of a full run's temp folder took over
+ *  bun's 5 s hook limit on the CI runner: "a beforeEach/afterEach hook timed out" after the last file (run 49143970939). */
+export function removeLater(dir: string): void {
+  try {
+    const p = Bun.spawn(["rm", "-rf", dir], { stdio: ["ignore", "ignore", "ignore"], detached: true } as Parameters<typeof Bun.spawn>[1]);
+    p.unref();
+  } catch { try { rmSync(dir, { recursive: true, force: true }); } catch { /* gone */ } }
 }

@@ -182,6 +182,46 @@ paths:
       responses:
         "200":
           description: OK
+  /v1/agent/agents/{name}/proof:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: agent proof setting of one agent and where it comes from (agent, standing, identity, base, none)
+      responses:
+        "200":
+          description: OK
+    put:
+      summary: agent set or clear (proof null) the agent's own proof setting
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proof]
+              properties:
+                proof:
+                  nullable: true
+                  type: object
+                  properties:
+                    kinds:
+                      type: array
+                      items:
+                        type: string
+                        enum: [shot, video, report, page, test]
+                    at:
+                      type: string
+                      enum: [job, step]
+                    taste:
+                      type: string
+                      maxLength: 200
+      responses:
+        "200":
+          description: OK
   /v1/agent/teams:
     get:
       summary: agent teams
@@ -964,6 +1004,46 @@ paths:
       responses:
         "202":
           description: Accepted
+  /v1/panel/agents/{name}/proof:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: panel proof setting of one agent and where it comes from (agent, standing, identity, base, none)
+      responses:
+        "200":
+          description: OK
+    put:
+      summary: panel set or clear (proof null) the agent's own proof setting
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proof]
+              properties:
+                proof:
+                  nullable: true
+                  type: object
+                  properties:
+                    kinds:
+                      type: array
+                      items:
+                        type: string
+                        enum: [shot, video, report, page, test]
+                    at:
+                      type: string
+                      enum: [job, step]
+                    taste:
+                      type: string
+                      maxLength: 200
+      responses:
+        "200":
+          description: OK
   /v1/panel/agents/{name}/desired:
     parameters:
       - name: name
@@ -2334,6 +2414,46 @@ paths:
           description: Imported (name of the project and count of skills)
         "400":
           description: Not a folder, or no skills in it
+  /v1/panel/events:
+    get:
+      summary: panel recent events and what each did per agent (docs/research/events.md); the last 500 are kept
+      parameters:
+        - name: agent
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: events, newest first, each with routes (agent, state queued|running|ran|failed|skipped|merged, detail)
+  /v1/panel/events/sources:
+    get:
+      summary: panel the event sources with their kinds and where fields, for the rule editor; plane.ready says if the webhook secret is set
+      responses:
+        "200":
+          description: sources, plane
+  /v1/panel/events/test:
+    post:
+      summary: panel which agents a sample event hits (body source, kind, optional subject, title, fields); queues nothing
+      responses:
+        "200":
+          description: agents
+        "422":
+          description: A wrong source or no kind
+  /v1/events/plane:
+    post:
+      summary: Plane webhook; signed with X-Plane-Signature (HMAC SHA-256 of the body, secret AGENTNET_PLANE_WEBHOOK_SECRET); X-Plane-Delivery is the dedupe id
+      security: []
+      responses:
+        "202":
+          description: event, duplicate, routes; or ignored for a kind no rule can name
+        "401":
+          description: The signature does not match
+        "503":
+          description: No secret is set
   /v1/panel/schedules:
     get:
       summary: panel scheduled jobs that the service keeps for agents (docs/schedules.md)

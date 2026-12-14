@@ -1,11 +1,14 @@
 // Per agent: Reload plugins (typed into its pane) and Restart (same command, same conversation). Scratch AGENTNET_HOME,
 // in-memory store, tmux is a stub: no real session is ever touched here.
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Tmux } from "./windows";
 import { withChatOrigin } from "./chatOrigin";
+import { inputReady } from "../runtime/claude";
+import { setTerminal } from "../runtime/terminal";
+afterAll(() => setTerminal(null));
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "ar-agentnet-"));
 const { Database } = await import("bun:sqlite");
@@ -33,16 +36,16 @@ const DIALOG = [" Do you want to proceed?", " \x1b[38;5;153m❯\x1b[39m 1. Yes",
 
 describe("inputReady: keys are typed only into an empty input box", () => {
   test("empty, or only the dim hint Claude Code puts there", () => {
-    expect(ar.inputReady(IDLE)).toBe(true);
-    expect(ar.inputReady(pane(`\x1b[39m❯ ${dim("Press up to edit queued messages")}`))).toBe(true);
-    expect(ar.inputReady(pane(`❯ \x1b[2mTry "fix the tests"\x1b[22m`))).toBe(true);
+    expect(inputReady(IDLE)).toBe(true);
+    expect(inputReady(pane(`\x1b[39m❯ ${dim("Press up to edit queued messages")}`))).toBe(true);
+    expect(inputReady(pane(`❯ \x1b[2mTry "fix the tests"\x1b[22m`))).toBe(true);
   });
   test("not over typed text, a dialog, a second input line or a shell", () => {
-    expect(ar.inputReady(pane("\x1b[39m❯ half typed draft"))).toBe(false);
-    expect(ar.inputReady(DIALOG)).toBe(false);
-    expect(ar.inputReady([RULE, "❯ ", "  second line of a draft", RULE].join("\n"))).toBe(false);
-    expect(ar.inputReady("bash-3.2$ \n")).toBe(false);
-    expect(ar.inputReady("")).toBe(false);
+    expect(inputReady(pane("\x1b[39m❯ half typed draft"))).toBe(false);
+    expect(inputReady(DIALOG)).toBe(false);
+    expect(inputReady([RULE, "❯ ", "  second line of a draft", RULE].join("\n"))).toBe(false);
+    expect(inputReady("bash-3.2$ \n")).toBe(false);
+    expect(inputReady("")).toBe(false);
   });
 });
 
@@ -128,6 +131,7 @@ function world(o: { session?: string; screen?: string; paneDead?: boolean; dies?
       if (o.hello !== false && w.started.length && !o.paneDead) await call(ids.token, "POST", "/hello", { session: "sid-1", pid: 900, model: "claude-sonnet-x" });
     },
   };
+  setTerminal({ tmux, sleep: deps.sleep }); // the adapter types through the terminal helpers, not through deps.tmux
   return { w, deps };
 }
 

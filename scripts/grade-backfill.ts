@@ -1,19 +1,19 @@
 #!/usr/bin/env bun
 // G1043 design 6: fill auto_grade, points and parts of old job_scores rows with the measured rubric (src/net/rubric.ts).
 // Rows go in closed_at order; the estimate of a row comes from earlier rows only (no look-ahead). Default is a dry run that
-// prints the before/after table; --write fills only the new columns (never `grade`).
+// prints the before/after table; --write fills only the new columns (auto_grade, points, parts, and est_* where NULL; never `grade`).
 //   bun scripts/grade-backfill.ts [--write] [--db <agent-scores.db>] [--adb <agentnet.db>]
 // Default paths: <AGENTNET_HOME or ~/.local/share/agentnet>/data/{agent-scores,agentnet}.db.
 import { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { memberFacts } from "../src/net/hierarchy";
-import { MIN, WINDOW } from "../src/net/estimate";
+import { MIN, WINDOW, type Estimate, type EstimateClass } from "../src/net/estimate";
 import { rubric, type RubricParts } from "../src/net/rubric";
 
 export interface Row { id: number; agent_id: string; job_id: number; role: string; model: string | null; soul: string | null; outcome: string; done: number; verified: number;
-  rework: number; grade: number | null; note: string | null; cost_usd: number | null; closed_at: number }
-export interface Out { row: Row; points: number; grade: number; parts: RubricParts }
+  rework: number; grade: number | null; note: string | null; cost_usd: number | null; est_cost_usd?: number | null; wall_ms: number | null; tokens: number | null; closed_at: number }
+export interface Out { row: Row; points: number; grade: number; parts: RubricParts; est: Estimate | null }
 
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2; };
 const num = (re: RegExp, s: string | null) => Number(re.exec(s ?? "")?.[1] ?? 0);
@@ -21,7 +21,8 @@ const checker = (soul: string | null) => !!memberFacts((soul ?? "").split("@")[0
 
 /** The rubric of every row, in closed_at order. `adb` holds owner_links and owner_goals; without them there are no verdicts. */
 export function backfill(sdb: Database, adb: Database | null): Out[] {
-  const rows = sdb.query("SELECT id, agent_id, job_id, role, model, soul, outcome, done, verified, rework, grade, note, cost_usd, closed_at FROM job_scores ORDER BY closed_at, id").all() as Row[];
+  const has = (c: string) => (sdb.query("PRAGMA table_info(job_scores)").all() as { name: string }[]).some((x) => x.name === c); // a db from before the est_* columns
+  const rows = sdb.query(`SELECT id, agent_id, job_id, role, model, soul, outcome, done, verified, rework, grade, note, cost_usd, ${has("est_cost_usd") ? "est_cost_usd" : "NULL AS est_cost_usd"}, wall_ms, tokens, closed_at FROM job_scores ORDER BY closed_at, id`).all() as Row[];
   const links = new Map<string, number[]>(), byGoal = new Map<number, string[]>(), fails = new Map<number, number>();
   try {
     for (const l of adb?.query("SELECT agent_id, job_id, goal_id FROM owner_links").all() as { agent_id: string; job_id: number; goal_id: number }[] ?? []) {
@@ -30,22 +31,36 @@ export function backfill(sdb: Database, adb: Database | null): Out[] {
     for (const g of adb?.query("SELECT id, verify_fails FROM owner_goals").all() as { id: number; verify_fails: number | null }[] ?? []) fails.set(g.id, g.verify_fails ?? 0);
   } catch { /* no owner tables */ }
   const byKey = new Map(rows.map((r) => [`${r.agent_id}|${r.job_id}`, r]));
-  // reference class (estimate.ts): last WINDOW done rows with a cost, same role+model, else role, else all; MIN rows needed
-  const hist = new Map<string, number[]>(), est = (r: Row) => {
-    for (const k of [`${r.role}|${r.model}`, `${r.role}|`, "|"]) { const xs = (hist.get(k) ?? []).slice(-WINDOW); if (xs.length >= MIN) return median(xs); }
+  // reference class (estimate.ts): last WINDOW done rows with at least one metric, same role+model, else role, else all; MIN rows needed; each median over the rows that have the metric
+  const hist = new Map<string, Row[]>(), keys = (r: Row): [string, EstimateClass][] => [[`${r.role}|${r.model}`, "role+model"], [`${r.role}|`, "role"], ["|", "all"]];
+  const med = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x != null); return v.length ? median(v) : null; }, round = (x: number | null) => (x == null ? null : Math.round(x));
+  const est = (r: Row): Estimate | null => {
+    for (const [k, est_class] of keys(r)) {
+      if (est_class === "role+model" && r.model == null) continue;
+      const xs = (hist.get(k) ?? []).slice(-WINDOW);
+      if (xs.length >= MIN) return { est_wall_ms: round(med(xs.map((x) => x.wall_ms))), est_tokens: round(med(xs.map((x) => x.tokens))), est_cost_usd: med(xs.map((x) => x.cost_usd)), est_n: xs.length, est_class };
+    }
     return null;
   };
   const out: Out[] = [];
   for (const r of rows) {
-    const goals = [...new Set(links.get(`${r.agent_id}|${r.job_id}`) ?? [])], e = est(r);
+    const goals = [...new Set(links.get(`${r.agent_id}|${r.job_id}`) ?? [])], es = est(r), e = r.est_cost_usd ?? es?.est_cost_usd ?? null; // the stored estimate of the row first (job open), the reference class when it has none
     const verifyFails = goals.reduce((n, g) => n + (fails.get(g) ?? 0), 0);
     const verifyPass = goals.some((g) => (byGoal.get(g) ?? []).some((k) => { const o = byKey.get(k); return !!o && o.outcome === "done" && checker(o.soul); }));
     const res = rubric({ steps: r.done, verified: r.verified, refusals: num(/(\d+) refusals?/, r.note), failedChecks: num(/(\d+) failed checks?/, r.note), outcome: r.outcome,
       verifier: checker(r.soul), verifyPass, verifyFails, costRatio: e && e > 0 && r.cost_usd ? r.cost_usd / e : null, rework: !!r.rework });
-    out.push({ row: r, ...res });
-    if (r.outcome === "done" && r.cost_usd != null) for (const k of [`${r.role}|${r.model}`, `${r.role}|`, "|"]) hist.set(k, [...(hist.get(k) ?? []), r.cost_usd]);
+    out.push({ row: r, ...res, est: es });
+    if (r.outcome === "done" && (r.wall_ms != null || r.tokens != null || r.cost_usd != null)) for (const [k] of keys(r)) hist.set(k, [...(hist.get(k) ?? []), r]);
   }
   return out;
+}
+
+/** Fill est_wall_ms, est_tokens, est_cost_usd, est_n and est_class where the row has no estimate (est_n NULL). A stored estimate stays; est_router_min and `grade` are never touched. Returns the rows filled. */
+export function fillEstimates(sdb: Database, out: Out[]): number {
+  const up = sdb.prepare("UPDATE job_scores SET est_wall_ms = ?, est_tokens = ?, est_cost_usd = ?, est_n = ?, est_class = ? WHERE id = ? AND est_n IS NULL AND est_class IS NULL AND est_wall_ms IS NULL AND est_tokens IS NULL AND est_cost_usd IS NULL");
+  let n = 0;
+  sdb.transaction(() => { for (const o of out) if (o.est && up.run(o.est.est_wall_ms, o.est.est_tokens, o.est.est_cost_usd, o.est.est_n, o.est.est_class, o.row.id).changes) n++; })();
+  return n;
 }
 
 /** The before/after table over the rows root (or the server) graded. */
@@ -67,12 +82,12 @@ if (import.meta.main) {
   const home = process.env.AGENTNET_HOME ?? join(homedir(), ".local", "share", "agentnet"), write = a.includes("--write");
   const sPath = opt("--db") ?? join(home, "data", "agent-scores.db"), aPath = opt("--adb") ?? join(home, "data", "agentnet.db");
   const sdb = new Database(sPath), adb = new Database(aPath); // a WAL file cannot open readonly without its -shm; a dry run issues no write
-  if (write) for (const col of ["auto_grade INTEGER", "points INTEGER", "parts TEXT"]) try { sdb.run(`ALTER TABLE job_scores ADD COLUMN ${col}`); } catch { /* there already */ }
+  if (write) for (const col of ["auto_grade INTEGER", "points INTEGER", "parts TEXT", "est_wall_ms INTEGER", "est_tokens INTEGER", "est_cost_usd REAL", "est_n INTEGER", "est_class TEXT"]) try { sdb.run(`ALTER TABLE job_scores ADD COLUMN ${col}`); } catch { /* there already */ }
   const out = backfill(sdb, adb);
   console.log(`${write ? "WRITE" : "dry run"}: ${sPath} + ${aPath}\n`); console.log(table(out));
   if (write) {
     const up = sdb.prepare("UPDATE job_scores SET auto_grade = ?, points = ?, parts = ? WHERE id = ?");
     sdb.transaction(() => { for (const o of out) up.run(o.grade, o.points, JSON.stringify(o.parts), o.row.id); })();
-    console.log(`\nwrote auto_grade, points, parts on ${out.length} rows`);
+    console.log(`\nwrote auto_grade, points, parts on ${out.length} rows; filled est_* on ${fillEstimates(sdb, out)} rows that had none`);
   }
 }
