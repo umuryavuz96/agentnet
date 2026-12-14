@@ -19,7 +19,7 @@ import { DEFAULT_PROVIDER, providerOf, resolveRuntime, runtimeFor } from "../run
 import { newSession } from "../runtime/terminal";
 import { clearPermits } from "./permits";
 import { holdAgent, isHeld, releaseHold } from "./restartHold";
-import { readProc, type Proc } from "./rootRestart";
+import { readProc, type Proc } from "./directorFresh";
 import { claudeConfigDir, withStatusLine } from "../runtime/statusLineSettings";
 import { byName, NAME_RE, wakeByName } from "./routes";
 import { emit, flush, get } from "./store";

@@ -3,7 +3,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Tmux } from "./windows";
 
 const { Database } = await import("bun:sqlite");
@@ -11,7 +11,8 @@ const { useDatabase } = await import("../core/db");
 const store = await import("./store");
 useDatabase(new Database(":memory:")); store._reset();
 const routes = await import("./routes"); // before the rest: windows.ts and routes.ts import each other, as at service start
-const rr = await import("./rootRestart");
+const rr = await import("./directorFresh");
+const { freshPrompt, autoHandoff, _reset: resetFresh } = await import("./agentFresh");
 const cs = await import("../runtime/claudeStart");
 const { launchSettings } = await import("../runtime/statusLineSettings");
 const qq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -28,9 +29,9 @@ describe("freshArgv: the same command, minus resume, with the handoff prompt", (
     expect(cs.freshArgv(["claude", "--resume", "--model", "x"], "go")).toEqual(["claude", "go", "--model", "x"]); // bare --resume keeps the next flag
   });
   test("the prompt of an earlier restart is replaced, not repeated", () => {
-    const once = cs.freshArgv(["claude", "--model", "x"], rr.handoffPrompt("/h/a.md"));
-    expect(cs.freshArgv(once, rr.handoffPrompt("/h/b.md"))).toEqual(["claude", rr.handoffPrompt("/h/b.md"), "--model", "x"]);
-    expect(rr.handoffPrompt("/h/b.md")).toContain("/h/b.md");
+    const once = cs.freshArgv(["claude", "--model", "x"], freshPrompt("/h/a"));
+    expect(cs.freshArgv(once, freshPrompt("/h/b"))).toEqual(["claude", freshPrompt("/h/b"), "--model", "x"]);
+    expect(freshPrompt("/h/b")).toContain("/h/b/handoff-in.md");
   });
   test("the prompt the old process was started with is dropped, whatever it says", () => {
     expect(cs.freshArgv(["claude", "--channels", "plugin:telegram@x", "--model", "opus", "You are the director. Boot now."], "go")).toEqual(["claude", "go", "--channels", "plugin:telegram@x", "--model", "opus"]);
@@ -78,7 +79,7 @@ test("fallback handoff names live agents, their steps, open asks, owner checks a
   store.emit({ agent: a.id, type: "AgentConnected", data: { session: "s1", pid: 4242 }, source: "mod" }); store.flush();
   routes.enqueueMessage(routes.ADMIN, routes.byName("builder-one")!, "also handle empty files", "task", null, "handle empty files"); store.flush();
   createCheck({ agent: "builder-one", question: "Does the upload work on the phone?", by: "builder-one" });
-  const md = rr.fallbackHandoff(Date.parse("2026-12-01T10:00:00Z"));
+  const md = autoHandoff("root", Date.parse("2026-12-01T10:00:00Z"));
   for (const s of ["written by agentnet", "builder-one", "ship the parser", "write the parser", "wire the route", "handle empty files", "Does the upload work on the phone?", "## Owner goals"]) expect(md).toContain(s);
 });
 
@@ -100,26 +101,26 @@ function world(o: { mark?: string; session?: string; inTmux?: boolean; writes?: 
     if (args[0] === "capture-pane") return { code: 0, out: "agentnet: not joined (no)\n" };
     return { code: 0, out: "" };
   } };
-  const deps: Partial<import("./rootRestart").RestartDeps> = {
+  const deps: Partial<import("./directorFresh").RestartDeps> = {
     tmux, pid: () => 501, ppid: (p) => (p === 501 && o.inTmux !== false ? 500 : null), alive: () => alive,
     proc: () => ({ argv: ["claude", "--resume", "old-session", "--model", "fable"], env: { AGENTNET_AGENT: "root" } }), cwd: () => "/tmp",
-    ask: (f) => { file = f; log.push("ask"); return true; },
-    sleep: async (ms) => { now += ms; if (o.writes && file) writeFileSync(file, o.writes); }, now: () => now,
-    force: () => { log.push("force"); }, launcher: () => null, hello: () => !o.silent,
+    ask: (t) => { file = /Write your handoff now to (\S+)/.exec(t)![1]!; log.push("ask"); return true; },
+    sleep: async (ms) => { now += ms; if (o.writes && file && !existsSync(file)) writeFileSync(file, o.writes); }, now: () => now,
+    force: () => { log.push("force"); }, launcher: () => null, hello: () => !o.silent, watch: undefined, // no real watcher: the fake clock and its sleeps drive the poll
   };
   const w = { log, sessions, deps, started: null as string[] | null, marks: [] as string[][], clock: () => now };
   return w;
 }
-afterAll(() => rr._reset());
-beforeEach(() => rr._reset());
+afterAll(() => resetFresh());
+beforeEach(() => resetFresh());
 
-describe("restartRoot", () => {
+describe("restartDirector", () => {
   test("asks for the handoff, uses the root's file, stops the session, starts it fresh under the same name", async () => {
     const w = world({ writes: "# mine\njob A open\n" });
-    const r = rr.restartRoot("root", w.deps);
+    const r = rr.restartDirector("root", w.deps);
     if (!r.ok) throw new Error(r.detail);
     const end = await r.done;
-    expect(end).toMatchObject({ state: "done", wrote: "root", session: "agentnet-root" });
+    expect(end).toMatchObject({ state: "done", wrote: "agent" });
     expect(w.log.filter((x) => ["ask", "kill-session", "new-session"].includes(x))).toEqual(["ask", "kill-session", "new-session"]);
     expect(readFileSync(r.handoff, "utf8")).toBe("# mine\njob A open\n");
     const a = w.started!;
@@ -129,64 +130,72 @@ describe("restartRoot", () => {
     expect(statSync(script).mode & 0o777).toBe(0o600);
     const text = readFileSync(script, "utf8");
     expect(text).toContain("export AGENTNET_AGENT='root'");
-    expect(text).toContain(`exec 'claude' '${rr.handoffPrompt(r.handoff)}' '--model' 'fable'`);
+    expect(text).toContain(`exec 'claude' '${freshPrompt(dirname(r.handoff))}' '--model' 'fable'`);
     expect(text).not.toContain("--resume");
     expect(rr.restarting()).toBe(false);
   });
-  test("no file within 90 s: agentnet writes the handoff itself, then restarts", async () => {
+  test("the file is complete early: the watcher acts at once, and no text names a number of seconds", async () => {
+    const w = world({ writes: "# mine\n" }), t0 = w.clock(), asked: string[] = [];
+    const r = rr.restartDirector("root", { ...w.deps, ask: (t) => { asked.push(t); return w.deps.ask!(t); } });
+    if (!r.ok) throw new Error(r.detail);
+    expect((await r.done).state).toBe("done");
+    expect(w.clock() - t0).toBeLessThan(15_000); // the settle and the hello poll, never a wait for a limit
+    expect(asked.join("\n")).not.toMatch(/\b\d+ ?(s|sec|seconds|minutes?)\b/);
+  });
+  test("no file within the silent limit: agentnet writes handoff.auto.md itself, then restarts", async () => {
     const w = world(), t0 = w.clock();
-    const r = rr.restartRoot("root", w.deps);
+    const r = rr.restartDirector("root", { ...w.deps, waitMs: 90_000 });
     if (!r.ok) throw new Error(r.detail);
     const end = await r.done;
     expect(end).toMatchObject({ state: "done", wrote: "agentnet" });
     expect(w.clock() - t0).toBeGreaterThanOrEqual(90_000);
-    expect(readFileSync(r.handoff, "utf8")).toContain("written by agentnet");
+    expect(readFileSync(join(dirname(r.handoff), "handoff.auto.md"), "utf8")).toContain("written by agentnet");
   });
   test("one at a time", async () => {
     const w = world();
-    const first = rr.restartRoot("root", w.deps);
+    const first = rr.restartDirector("root", w.deps);
     expect(rr.restarting()).toBe(true);
-    expect(rr.restartRoot("root", w.deps)).toMatchObject({ ok: false, code: "busy" });
+    expect(rr.restartDirector("root", w.deps)).toMatchObject({ ok: false, code: "busy" });
     if (first.ok) await first.done;
   });
   test("refusals change nothing: no root, root outside tmux, root inside another agent's session, command unreadable", () => {
-    const none = world(); expect(rr.restartRoot("root", { ...none.deps, pid: () => null })).toMatchObject({ ok: false, code: "not-running" });
-    const dead = world(); expect(rr.restartRoot("root", { ...dead.deps, alive: () => false })).toMatchObject({ ok: false, code: "not-running" });
-    const out = world({ inTmux: false }); expect(rr.restartRoot("root", out.deps)).toMatchObject({ ok: false, code: "not-in-tmux" });
-    const other = world({ session: "agentnet-builder-one" }); expect(rr.restartRoot("root", other.deps)).toMatchObject({ ok: false, code: "not-in-tmux" });
-    const blind = world(); expect(rr.restartRoot("root", { ...blind.deps, proc: () => null })).toMatchObject({ ok: false, code: "failed" });
+    const none = world(); expect(rr.restartDirector("root", { ...none.deps, pid: () => null })).toMatchObject({ ok: false, code: "not-running" });
+    const dead = world(); expect(rr.restartDirector("root", { ...dead.deps, alive: () => false })).toMatchObject({ ok: false, code: "not-running" });
+    const out = world({ inTmux: false }); expect(rr.restartDirector("root", out.deps)).toMatchObject({ ok: false, code: "not-in-tmux" });
+    const other = world({ session: "agentnet-builder-one" }); expect(rr.restartDirector("root", other.deps)).toMatchObject({ ok: false, code: "not-in-tmux" });
+    const blind = world(); expect(rr.restartDirector("root", { ...blind.deps, proc: () => null })).toMatchObject({ ok: false, code: "failed" });
     for (const w of [none, dead, out, other, blind]) expect(w.log).toEqual([]);
     expect(rr.restarting()).toBe(false);
   });
   test("a root that will not stop is forced once; if it still lives nothing new is started", async () => {
     const w = world({ writes: "h", dies: false });
-    const r = rr.restartRoot("root", w.deps); if (!r.ok) throw new Error(r.detail);
+    const r = rr.restartDirector("root", w.deps); if (!r.ok) throw new Error(r.detail);
     expect(await r.done).toMatchObject({ state: "failed" });
     expect(w.log).toContain("force");
     expect(w.log).not.toContain("new-session");
   });
   test("another root took over while waiting: nothing is stopped", async () => {
     const w = world(); let n = 0;
-    const r = rr.restartRoot("root", { ...w.deps, pid: () => (n++ === 0 ? 501 : 777) }); if (!r.ok) throw new Error(r.detail);
+    const r = rr.restartDirector("root", { ...w.deps, pid: () => (n++ === 0 ? 501 : 777) }); if (!r.ok) throw new Error(r.detail);
     expect(await r.done).toMatchObject({ state: "failed" });
     expect(w.log).not.toContain("kill-session");
   });
   test("the director's row drops out of the registry while it writes the handoff (pid reads null): the same process still sits in the same session, so the restart goes on", async () => {
     const w = world({ writes: "h" }); let n = 0;
-    const r = rr.restartRoot("root", { ...w.deps, pid: () => (n++ === 0 ? 501 : null) }); if (!r.ok) throw new Error(r.detail);
+    const r = rr.restartDirector("root", { ...w.deps, pid: () => (n++ === 0 ? 501 : null) }); if (!r.ok) throw new Error(r.detail);
     expect(await r.done).toMatchObject({ state: "done" });
     expect(w.log).toContain("kill-session");
     expect(w.log).toContain("new-session");
   });
   test("tmux refuses the start: failed, and the script with the environment is removed", async () => {
     const w = world({ writes: "h", startCode: 1 });
-    const r = rr.restartRoot("root", w.deps); if (!r.ok) throw new Error(r.detail);
+    const r = rr.restartDirector("root", w.deps); if (!r.ok) throw new Error(r.detail);
     expect(await r.done).toMatchObject({ state: "failed" });
     expect(existsSync(/'([^']+\.sh)'/.exec(w.started!.join(" "))![1]!)).toBe(false);
   });
   test("claude exits at once: failed, with what it printed", async () => {
     const w = world({ writes: "h", paneDead: true });
-    const r = rr.restartRoot("root", w.deps); if (!r.ok) throw new Error(r.detail);
+    const r = rr.restartDirector("root", w.deps); if (!r.ok) throw new Error(r.detail);
     const end = await r.done;
     expect(end.state).toBe("failed");
     expect(end.detail).toContain("not joined");
@@ -194,7 +203,7 @@ describe("restartRoot", () => {
   // G1016: the log said "restarted fresh" while the new session sat at a question and never said hello
   test("the new session runs but says no hello: failed with what its screen shows, not done", async () => {
     const w = world({ writes: "h", silent: true });
-    const r = rr.restartRoot("root", w.deps); if (!r.ok) throw new Error(r.detail);
+    const r = rr.restartDirector("root", w.deps); if (!r.ok) throw new Error(r.detail);
     const end = await r.done;
     expect(end.state).toBe("failed");
     expect(end.detail).toContain("did not say hello");
@@ -202,13 +211,13 @@ describe("restartRoot", () => {
   });
   test("it says hello late: done", async () => {
     const w = world({ writes: "h" }); let n = 0;
-    const r = rr.restartRoot("root", { ...w.deps, hello: () => ++n > 5 }); if (!r.ok) throw new Error(r.detail);
+    const r = rr.restartDirector("root", { ...w.deps, hello: () => ++n > 5 }); if (!r.ok) throw new Error(r.detail);
     expect((await r.done).state).toBe("done");
   });
   // tmux answers a question about a session that is not there with empty fields and exit 0
   test("the new session is gone before the check: failed, not done", async () => {
     const w = world({ writes: "h", gone: true });
-    const r = rr.restartRoot("root", w.deps); if (!r.ok) throw new Error(r.detail);
+    const r = rr.restartDirector("root", w.deps); if (!r.ok) throw new Error(r.detail);
     expect((await r.done).state).toBe("failed");
   });
   test("the dead session watcher got there first: failed, with what it kept", async () => {
@@ -216,33 +225,33 @@ describe("restartRoot", () => {
     const { reapDead } = await import("./windows");
     const dead: Tmux = { run: (a) => ({ code: 0, out: a[0] === "display-message" ? "1 3\n" : a[0] === "capture-pane" ? "launcher: no token\n" : "" }) };
     const sleep = async (ms: number) => { await w.deps.sleep!(ms); if (w.started) reapDead("agentnet-root", dead); };
-    const r = rr.restartRoot("root", { ...w.deps, tmux: { run: (a) => (a[0] === "capture-pane" ? { code: 1, out: "" } : w.deps.tmux!.run(a)) }, sleep }); if (!r.ok) throw new Error(r.detail);
+    const r = rr.restartDirector("root", { ...w.deps, tmux: { run: (a) => (a[0] === "capture-pane" ? { code: 1, out: "" } : w.deps.tmux!.run(a)) }, sleep }); if (!r.ok) throw new Error(r.detail);
     expect((await r.done).detail).toContain("no token");
   });
 });
 
-describe("restartRoot with a setup of its own (config/director.json def)", () => {
+describe("restartDirector with a setup of its own (config/director.json def)", () => {
   const given = (w: ReturnType<typeof world>) => readFileSync(/sh '([^']+)'/.exec(w.started!.join(" "))![1]!, "utf8");
   const setup = { dir: "/homes/root/config", args: ["--new=1"], last: ["--old=1"], env: { HOME: "/h", CLAUDE_CONFIG_DIR: "/homes/root/config" }, work: "/homes/root/work", missing: [] };
   test("the new folder, flags and only the named variables; the rest of its command stays", async () => {
     const w = world({ writes: "# h\n" }), proc = () => ({ argv: ["claude", "--old=1", "--model", "fable"], env: { AGENTNET_AGENT: "root", OTHER_KEY: "no" } });
-    const r = rr.restartRoot("root", { ...w.deps, proc, setup: () => setup }); if (!r.ok) throw new Error(r.detail); expect((await r.done).state).toBe("done");
+    const r = rr.restartDirector("root", { ...w.deps, proc, setup: () => setup }); if (!r.ok) throw new Error(r.detail); expect((await r.done).state).toBe("done");
     expect(w.started![w.started!.indexOf("-c") + 1]).toBe("/homes/root/work"); const s = given(w);
-    expect(s).toContain(`'claude' '--new=1' '${rr.handoffPrompt(r.handoff)}' '--model' 'fable'`); expect(s).toContain("CLAUDE_CONFIG_DIR='/homes/root/config'"); expect(s).not.toContain("OTHER_KEY"); expect(s).not.toContain("--old=1");
+    expect(s).toContain(`'claude' '--new=1' '${freshPrompt(dirname(r.handoff))}' '--model' 'fable'`); expect(s).toContain("CLAUDE_CONFIG_DIR='/homes/root/config'"); expect(s).not.toContain("OTHER_KEY"); expect(s).not.toContain("--old=1");
   });
   test("a setup that cannot be used stops nothing", async () => {
-    const w = world({ writes: "# h\n" }), r = rr.restartRoot("root", { ...w.deps, setup: () => { throw new Error("missing: skill tdd"); } }); if (!r.ok) throw new Error(r.detail);
-    expect(await r.done).toMatchObject({ state: "failed", detail: expect.stringContaining("skill tdd") }); expect(w.log).not.toContain("kill-session");
+    const w = world({ writes: "# h\n" }), r = rr.restartDirector("root", { ...w.deps, setup: () => { throw new Error("missing: skill tdd"); } });
+    expect(r).toMatchObject({ ok: false, code: "failed", detail: expect.stringContaining("skill tdd") }); expect(w.log).not.toContain("kill-session");
   });
 });
 
-describe("restartRoot into a folder the director never ran in (the move to its own folder)", () => {
+describe("restartDirector into a folder the director never ran in (the move to its own folder)", () => {
   test("trusts the new folder in the config dir of the old process, and lets the pane watcher answer for it", async () => {
     const cfg = mkdtempSync(join(tmpdir(), "rr-trust-")), fresh = join(cfg, "never-trusted");
     writeFileSync(join(cfg, ".claude.json"), JSON.stringify({ projects: { "/tmp": { hasTrustDialogAccepted: true } } }));
     const w = world({ writes: "# h\n" });
     const proc = () => ({ argv: ["claude", "--model", "fable"], env: { AGENTNET_AGENT: "root", CLAUDE_CONFIG_DIR: cfg } });
-    const r = rr.restartRoot("root", { ...w.deps, proc, cwd: () => fresh });
+    const r = rr.restartDirector("root", { ...w.deps, proc, cwd: () => fresh });
     if (!r.ok) throw new Error(r.detail);
     await r.done;
     const j = JSON.parse(readFileSync(join(cfg, ".claude.json"), "utf8")) as { projects: Record<string, { hasTrustDialogAccepted?: boolean }> };
@@ -253,26 +262,26 @@ describe("restartRoot into a folder the director never ran in (the move to its o
   });
 });
 
-describe("restartRoot with a launcher configured: the owner's own command starts the director", () => {
+describe("restartDirector with a launcher configured: the owner's own command starts the director", () => {
   const cmdOf = (w: ReturnType<typeof world>) => w.started![w.started!.indexOf("-c", w.started!.indexOf("sh")) + 1]!;
   test("the launcher runs with the old model and the handoff prompt; nothing is rebuilt from the process", async () => {
     const w = world({ writes: "h" });
-    const r = rr.restartRoot("root", { ...w.deps, launcher: () => "/o/my launch" }); if (!r.ok) throw new Error(r.detail);
+    const r = rr.restartDirector("root", { ...w.deps, launcher: () => "/o/my launch" }); if (!r.ok) throw new Error(r.detail);
     expect(await r.done).toMatchObject({ state: "done" });
-    expect(cmdOf(w)).toBe(`exec '/o/my launch' '--model' 'fable' '--settings' ${qq(launchSettings())} '${rr.handoffPrompt(r.handoff)}'`);
+    expect(cmdOf(w)).toBe(`exec '/o/my launch' '--model' 'fable' '--settings' ${qq(launchSettings())} '${freshPrompt(dirname(r.handoff))}'`);
     expect(w.started!.join(" ")).not.toContain("env -i");
   });
   test("no model on the old command, or the command unreadable: the prompt stands behind --", async () => {
     for (const proc of [() => ({ argv: ["claude"], env: {} }), () => null]) {
-      rr._reset(); const w = world({ writes: "h" });
-      const r = rr.restartRoot("root", { ...w.deps, launcher: () => "/o/l", proc, cwd: () => null }); if (!r.ok) throw new Error(r.detail);
+      resetFresh(); const w = world({ writes: "h" });
+      const r = rr.restartDirector("root", { ...w.deps, launcher: () => "/o/l", proc, cwd: () => null }); if (!r.ok) throw new Error(r.detail);
       await r.done;
-      expect(cmdOf(w)).toBe(`exec '/o/l' '--settings' ${qq(launchSettings())} '--' '${rr.handoffPrompt(r.handoff)}'`);
+      expect(cmdOf(w)).toBe(`exec '/o/l' '--settings' ${qq(launchSettings())} '--' '${freshPrompt(dirname(r.handoff))}'`);
     }
   });
   test("--model=x is carried too", async () => {
     const w = world({ writes: "h" });
-    const r = rr.restartRoot("root", { ...w.deps, launcher: () => "/o/l", proc: () => ({ argv: ["claude", "--model=opus"], env: {} }) }); if (!r.ok) throw new Error(r.detail);
+    const r = rr.restartDirector("root", { ...w.deps, launcher: () => "/o/l", proc: () => ({ argv: ["claude", "--model=opus"], env: {} }) }); if (!r.ok) throw new Error(r.detail);
     await r.done;
     expect(cmdOf(w)).toContain("'--model' 'opus'");
   });
@@ -291,7 +300,7 @@ describe("route", () => {
     const app = new Hono(); directorRoutes(app as never);
     const w = world();
     let open!: () => void; const gate = new Promise<void>((res) => { open = res; });
-    const r = rr.restartRoot("root", { ...w.deps, sleep: async (ms) => { await gate; await w.deps.sleep!(ms); } }); if (!r.ok) throw new Error(r.detail);
+    const r = rr.restartDirector("root", { ...w.deps, sleep: async (ms) => { await gate; await w.deps.sleep!(ms); } }); if (!r.ok) throw new Error(r.detail);
     for (const p of ["/agent-director/start", "/agent-director/move", "/agent-director/reset"]) expect((await app.request(p, { method: "POST" })).status).toBe(409);
     expect((await app.request("/agent-director/restart", { method: "POST" })).status).toBe(409);
     const get = await (await app.request("/agent-director")).json() as { restart: { state: string } };
@@ -304,7 +313,7 @@ describe("@agentnet_token on a (re)started director session", () => {
   const tokenFile = () => (routes.byName("root") as { token_file: string }).token_file;
   const restart = async (o: { mark?: string } = {}) => {
     const w = world({ writes: "h", ...o });
-    const r = rr.restartRoot("root", w.deps); if (!r.ok) throw new Error(r.detail);
+    const r = rr.restartDirector("root", w.deps); if (!r.ok) throw new Error(r.detail);
     expect((await r.done).state).toBe("done");
     return w;
   };

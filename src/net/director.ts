@@ -19,7 +19,7 @@ import { ownsRow } from "./owns";
 import { markSession } from "./sweep";
 import { audit, logEvent } from "../core/logger";
 import { directorFromDef, type Remade } from "./agentStart";
-import { directorLauncher, launcherCommand, scriptCommand, tellLastGood, restartRoot, restarting, restartState } from "./rootRestart";
+import { directorLauncher, launcherCommand, scriptCommand, tellLastGood, restartDirector, restarting, restartState } from "./directorFresh";
 import { all, flush, forgetByName, get, live } from "./store";
 import { retireAgent, type AgentRow } from "./routes";
 import { director, directorRow, directorRuntime, DIRECTOR_NAME, isDirector } from "./roles";
@@ -334,13 +334,13 @@ export async function resetDirector(d: ResetDeps = realReset, now = Date.now()):
 }
 
 const STARTING = "The director is already starting. Wait for it to connect.";
-const RESTARTING = "The director is restarting. Wait about a minute.";
+const RESTARTING = "The director is restarting. Wait for it to connect.";
 export function directorRoutes(api: Hono<Env>): void {
   // While a restart runs the page sees no director: nothing else may start, move or reset one then.
   for (const p of ["start", "move", "reset"]) api.use(`/agent-director/${p}`, async (c, next) => (restarting() ? problem(c, 409, "restarting", RESTARTING) : next()));
-  // Restart the running director fresh (rootRestart.ts). Answers at once: the director itself may be the caller.
+  // Restart the running director fresh (directorFresh.ts). Answers at once: the director itself may be the caller.
   api.post("/agent-director/restart", (c) => {
-    const r = restartRoot(c.get("actor") ?? "unknown");
+    const r = restartDirector(c.get("actor") ?? "unknown");
     if (!r.ok) return problem(c, r.code === "busy" ? 409 : 422, r.code, r.detail);
     audit(c.get("actor"), "agentnet.root-restart", r.session, "ok", c.get("trace"), { handoff: r.handoff });
     return c.json({ ok: true, session: r.session, handoff: r.handoff }, 202);

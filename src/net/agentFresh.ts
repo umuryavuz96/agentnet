@@ -13,25 +13,27 @@ import { agentHome, rotate, rotatable, unsaved, workOf, type Place } from "./age
 import { no, type Refusal, type Restarted } from "./agentRestart";
 import { currentJob, openAsks } from "./jobs";
 import { byName, enqueueMessage, NAME_RE, PANEL, resolveTo } from "./routes";
-import { emit, flush, get } from "./store";
+import { emit, flush, get, live } from "./store";
+import { listChecks } from "./checks";
+import { goalsView } from "./ownerAsks";
 
 export type FreshState = "idle" | "asking" | "stopping" | "rotating" | "starting" | "done" | "failed";
-export interface FreshInfo { state: FreshState; at: number; handoff: string | null; wrote: "agent" | "agentnet" | null; detail?: string }
+export interface FreshInfo { state: FreshState; at: number; /** when this run began */ since: number; handoff: string | null; wrote: "agent" | "agentnet" | null; detail?: string }
 const states = new Map<string, FreshInfo>(); // agent name -> its run
 const BUSY: FreshState[] = ["asking", "stopping", "rotating", "starting"];
-export const freshState = (name: string): FreshInfo => states.get(name) ?? { state: "idle", at: 0, handoff: null, wrote: null };
+export const freshState = (name: string): FreshInfo => states.get(name) ?? { state: "idle", at: 0, since: 0, handoff: null, wrote: null };
 export const _reset = (): void => { states.clear(); };
 
-/** config/restart.json: `fresh_rotate` (default false) turns the rotation on; `fresh_wait_s` (default 90) is how long the agent has for its handoff. */
+/** config/restart.json: `fresh_rotate` (default false) turns the rotation on; `fresh_wait_s` (default 600) is the silent limit: the watcher acts when the handoff is complete, and the limit only ends a wait for a handoff that never comes. */
 export function freshConfig(): { rotate: boolean; waitMs: number } {
   let c: { fresh_rotate?: unknown; fresh_wait_s?: unknown } = {};
   try { c = JSON.parse(readFileSync(join(dir("config"), "restart.json"), "utf8")); } catch { /* defaults */ }
-  return { rotate: c.fresh_rotate === true, waitMs: typeof c.fresh_wait_s === "number" && c.fresh_wait_s > 0 ? c.fresh_wait_s * 1000 : 90_000 };
+  return { rotate: c.fresh_rotate === true, waitMs: typeof c.fresh_wait_s === "number" && c.fresh_wait_s > 0 ? c.fresh_wait_s * 1000 : 600_000 };
 }
 
 export const HANDOFF = "handoff.md", AUTO = "handoff.auto.md", HANDOFF_IN = "handoff-in.md";
 /** The request to the agent. */
-export const askText = (dir: string, waitMs: number) => autoPrompt("handoff-ask", `agentnet restarts you fresh in at most ${Math.round(waitMs / 1000)} seconds: this conversation will not come back. Write your handoff now to ${join(dir, HANDOFF)} (one write, Markdown): open work, what is left, decisions, where files are. Then stop.`);
+export const askText = (dir: string) => autoPrompt("handoff-ask", `agentnet restarts you fresh as soon as your handoff file is complete: this conversation will not come back. Write your handoff now to ${join(dir, HANDOFF)} (one write, Markdown): open work, what is left, decisions, where files are. Then stop.`);
 /** The first prompt of the new session. */
 export const freshPrompt = (dir: string) => autoPrompt("handoff-agent", `agentnet started you fresh. Read ${join(dir, HANDOFF_IN)} first, then carry on the work it lists. It is the note you wrote.`);
 
@@ -54,6 +56,8 @@ export interface FreshDeps {
   rotate: typeof rotate;
   /** A folder watcher of one agent: its sleep ends early when the folder changes. */
   watch?: (dir: string) => Watch;
+  /** A setup with no rotation of its own (the director): the folder of this run, made by the dep. Without it the agent's current folder is used. */
+  folder?: () => string;
   /** The new place is made: keep it (env_def of the row). */
   placed: (name: string, place: Place, current: string) => void;
 }
@@ -69,6 +73,19 @@ export async function awaitHandoff(file: string, d: Pick<FreshDeps, "now" | "wai
   return false;
 }
 
+/** What only the director holds: every live agent with its steps and asks, the checks and the goals that wait on the owner. */
+function directorSections(now: number): string[] {
+  const out = ["", "## Live agents"];
+  for (const s of live()) {
+    const job = currentJob(s);
+    out.push(`- ${s.name} (${s.job ?? "no role"}, boss ${s.boss ?? "root"}, ${s.life}/${s.state}): ${(job?.goal ?? s.goal ?? "no goal").slice(0, 200)}`);
+    if (job && job.closedAt == null) for (const st of job.steps) out.push(`  - [${st.status}] ${st.n}. ${st.text}`);
+    for (const k of openAsks(s)) out.push(`  - open ask #${k.id} from ${k.from}: ${k.subject}`);
+  }
+  out.push("", "## Waiting on the owner (checks)", ...listChecks("pending").map((c) => `- #${c.id} from ${c.agent}: ${c.question}`));
+  out.push("", "## Owner goals still open", ...goalsView(now).filter((g) => g.status === "open" || g.status === "doing" || g.status === "stuck").map((g) => `- #${g.id} [${g.status}] ${g.text.replace(/\s+/g, " ").slice(0, 200)}`));
+  return out;
+}
 const git = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", "-C", cwd, ...a], { stderr: "pipe" }); return r.success ? r.stdout.toString().trim() : ""; };
 /** What agentnet knows of the agent: the job and its steps, the last 10 events, unread mail, the branch and the changed files. */
 export function autoHandoff(name: string, now = Date.now()): string {
@@ -83,6 +100,7 @@ export function autoHandoff(name: string, now = Date.now()): string {
     const mail = db().query("SELECT subject FROM messages WHERE to_agent = ? AND state IN ('queued', 'delivered') ORDER BY id DESC LIMIT 10").all(a.id) as { subject: string | null }[];
     out.push("", "## Unread mail", ...(mail.length ? mail.map((m) => `- ${m.subject ?? "(no subject)"}`) : ["- none"]));
     const work = workOf(a as { env_def?: string | null });
+    if (a.director) out.push(...directorSections(now));
     if (work && existsSync(work)) out.push("", "## Work folder", `- ${work}`, `- branch: ${git(work, "rev-parse", "--abbrev-ref", "HEAD") || "none"}`, "- git status --short:", ...(git(work, "status", "--short").split("\n").filter(Boolean).map((l) => `  ${l}`)));
   }
   return `${out.join("\n")}\n`;
@@ -93,11 +111,11 @@ const sameDir = (name: string) => { try { return agentHome(name); } catch { retu
 export function runFresh(name: string, by: string, d: FreshDeps, o: { force?: boolean } = {}): { ok: true; done: Promise<FreshInfo> } | Refusal {
   const a = d.agent(name); if (!a) return no("not-found", "No live agent by that name.");
   if (BUSY.includes(freshState(name).state)) return no("fresh-busy", `${name} is restarting fresh already.`);
-  if (!rotatable(name)) return no("failed", `${name} has no current folder: it lives in the old layout.`);
+  if (!d.folder && !rotatable(name)) return no("failed", `${name} has no current folder: it lives in the old layout.`);
   if (a.turn && !o.force) return no("working", `${name} is in a turn. Wait for its end, or use force: that cuts the turn.`);
   if (a.unsaved.length && !o.force) return no("unsaved", `${name} has work that is nowhere else: ${a.unsaved.join(", ")}. Commit it first, or use force.`);
-  const current = sameDir(name), file = join(current, HANDOFF);
-  const set = (s: Partial<FreshInfo> & { state: FreshState }): FreshInfo => { const x = { ...freshState(name), ...s, at: d.now() }; states.set(name, x); logEvent(x.state === "failed" ? "error" : "info", `agentnet: fresh restart ${x.state}`, { by, agent: name, ...(x.detail ? { detail: x.detail } : {}) }); return x; };
+  const current = d.folder?.() ?? sameDir(name), file = join(current, HANDOFF);
+  const set = (s: Partial<FreshInfo> & { state: FreshState }): FreshInfo => { const x = { ...freshState(name), ...s, at: d.now() }; if (s.state === "asking") x.since = d.now(); states.set(name, x); logEvent(x.state === "failed" ? "error" : "info", `agentnet: fresh restart ${x.state}`, { by, agent: name, ...(x.detail ? { detail: x.detail } : {}) }); return x; };
   set({ state: "asking", handoff: file, wrote: null, detail: undefined });
   const w: Watch = d.watch?.(current) ?? { sleep: d.sleep, close: () => {} };
 
@@ -106,7 +124,7 @@ export function runFresh(name: string, by: string, d: FreshDeps, o: { force?: bo
       // 1. the agent's own handoff: an older file is moved aside first, so it never fires the watcher
       if (existsSync(file)) renameSync(file, join(current, "handoff.old.md"));
       let wrote: "agent" | "agentnet" = "agentnet";
-      if (a.awake && d.ask(name, askText(current, d.waitMs)) && await awaitHandoff(file, { ...d, sleep: w.sleep })) wrote = "agent";
+      if (a.awake && d.ask(name, askText(current)) && await awaitHandoff(file, { ...d, sleep: w.sleep })) wrote = "agent";
       w.close();
       if (wrote === "agentnet") writeAuto(current, d.auto(name));
       set({ state: "stopping", wrote });
@@ -127,11 +145,18 @@ export function runFresh(name: string, by: string, d: FreshDeps, o: { force?: bo
   return { ok: true, done: run() };
 }
 
+/** A folder watcher of one agent: its sleep ends at once when the folder changes. */
+export function watchFolder(dir: string): Watch {
+  let wake: (() => void) | null = null, w: ReturnType<typeof watch> | null = null;
+  try { w = watch(dir, () => wake?.()); } catch { /* the poll covers it */ }
+  return { sleep: (ms) => new Promise<void>((res) => { const t = setTimeout(res, ms); wake = () => { clearTimeout(t); res(); }; }), close: () => { w?.close(); } };
+}
+
 /** The real dependencies: the store, the mail, the sleep and start of sleep.ts. */
 export async function realFreshDeps(): Promise<FreshDeps> {
   const sl = await import("./sleep"), cfg = freshConfig();
   return {
-    now: Date.now, sleep: (ms) => Bun.sleep(ms), waitMs: cfg.waitMs, stableMs: 3_000, pollMs: 2_000, // the poll covers the gaps of fs.watch
+    now: Date.now, sleep: (ms) => Bun.sleep(ms), waitMs: cfg.waitMs, stableMs: 1_500, pollMs: 1_000, // the poll covers the gaps of fs.watch
     agent: (name) => {
       const a = NAME_RE.test(name) ? byName(name) : null, s = a ? get(a.id) : null; if (!a || !s || s.life === "gone" || s.life === "failed") return null;
       const repo = join(agentHome(name), "repo"), e = (() => { try { return JSON.parse(a.env_def ?? "{}") as { from?: string }; } catch { return {}; } })();
@@ -142,7 +167,7 @@ export async function realFreshDeps(): Promise<FreshDeps> {
     start: async (name, o) => { const r = await sl.startAgent(name, { fresh: true, noRotate: true, prompt: o.prompt, cwd: o.cwd }); return "done" in r ? r.done : { ok: false as const, detail: r.detail }; },
     auto: (name) => autoHandoff(name),
     rotate,
-    watch: (dir) => { let wake: (() => void) | null = null; let w: ReturnType<typeof watch> | null = null; try { w = watch(dir, () => wake?.()); } catch { /* the poll covers it */ } return { sleep: (ms) => new Promise<void>((res) => { const t = setTimeout(res, ms); wake = () => { clearTimeout(t); res(); }; }), close: () => { w?.close(); } }; },
+    watch: watchFolder,
     placed: (name, place, current) => {
       const a = byName(name); if (!a) return;
       let e: Record<string, unknown> = {}; try { e = JSON.parse(a.env_def ?? "{}"); } catch { /* none */ }

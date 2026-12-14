@@ -21,7 +21,7 @@ const store = await import("./store");
 useDatabase(new Database(":memory:")); store._reset();
 const routes = await import("./routes"); // before the rest: windows.ts and routes.ts import each other, as at service start
 const ar = await import("./agentRestart");
-const rr = await import("./rootRestart");
+const rr = await import("./directorFresh");
 const cs = await import("../runtime/claudeStart");
 const resume = (argv: string[], s: string | null, m: string | null, p = ar.RESUME_PROMPT, e: string | null = null) => cs.resumeArgv(argv, s, m, p, e);
 const hold = await import("./restartHold");

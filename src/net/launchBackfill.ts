@@ -1,8 +1,8 @@
-// Launch-record backfill at boot (spec 3.6 step 2). Apart from launchRecord.ts: this file reads processes (rootRestart.ts), and the routes import the record only.
+// Launch-record backfill at boot (spec 3.6 step 2). Apart from launchRecord.ts: this file reads processes (directorFresh.ts), and the routes import the record only.
 import { existsSync } from "node:fs";
 import { logEvent } from "../core/logger";
 import { copyFiles, getLaunch, saveLaunch } from "./launchRecord";
-import { readProc, type Proc } from "./rootRestart";
+import { readProc, type Proc } from "./directorFresh";
 import { runtimeFor } from "../runtime";
 import { onBoard } from "./store";
 

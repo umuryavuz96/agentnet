@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { brainNames } from "./brains";
-import { directorConfig } from "./rootRestart";
+import { directorConfig } from "./directorFresh";
 import { runtimeOfName } from "../runtime";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { directorName, directorRow } from "./roles";

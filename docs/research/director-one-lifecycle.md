@@ -97,3 +97,13 @@ Not implemented here. Each step needs its own run of `run.sh` (restart, fresh, c
 - macOS hides the environment of platform binaries from `sysctl KERN_PROCARGS2` (`readProc` returns env `{}` for `/bin/sh`). The
   real `claude` is not one. A director run by a system shell would restart with an empty environment: another reason to save the
   launch in the row (step 3) and stop reading it from the process.
+
+## Done in G991 (14 Dec)
+
+- Fresh restart of the director runs `agentFresh.runFresh` (one routine for agents and the director). The watcher of the folder of this run acts when the handoff
+  file is complete (1.5 s without change). The limit (`fresh_wait_s`, default 600) is silent. No text names seconds.
+- `rootRestart.ts` and its `restartRoot`, `fallbackHandoff`, `handoffPrompt` are gone. `directorFresh.ts` keeps only the process part (read the live process,
+  launcher or argv, stop the session, start it, wait for hello) as deps of `runFresh`. `autoHandoff` has the director's sections.
+- Still open (steps 3 to 5 above): the director row keeps no saved launch, so `directorFresh.ts` still reads the live process; `startDirector`, move and reset
+  still start it with their own code; `agentRestart.ts:209`, `sleep.ts:185` and the `director` terms of `stays()` and `liveness.ts` stand.
+- Proof: `DR_LAUNCHER=1 scripts/verify/director-restart/run.sh` (handoff at +5 s, new session 5 s later; before: 91 s) and `shot.mjs` (1920 shots).

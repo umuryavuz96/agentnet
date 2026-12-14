@@ -16,6 +16,10 @@ describe("window banner stack", () => {
     expect(bannerList({ ...none, back: true }).map((b) => [b.kind, b.tone, b.title])).toEqual([["connection", "ok", "Connection is back"]]);
     expect(kinds({ down: true, back: true })).toEqual(["connection"]);
   });
+  test("director restarting: a Starting banner with the elapsed seconds and no 90 s text", () => {
+    const b = bannerList({ ...none, restarting: true, restartingFor: 7 })[0]!;
+    expect(b.title).toBe("Starting the director"); expect(b.text).toContain("7 s"); expect(`${b.title} ${b.text}`).not.toMatch(/\b90\b/);
+  });
   test("director restarting", () => expect(bannerList({ ...none, restarting: true })[0]).toMatchObject({ kind: "restart", tone: "info", dismissible: false }));
   test("plugin stale: headline counts, Reload all only when something is reachable, rows behind a click", () => {
     const stale = { count: 2, reachable: 1, lines: ["a: old plugin", "b: type /reload-plugins in that terminal"], busy: false };
