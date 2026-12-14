@@ -1,14 +1,18 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { claudeRuntime } from "../../../../src/runtime/claude";
+import { modelCatalog } from "../../../../src/runtime/modelInfo";
+import { setCatalog } from "../agents/agent";
 import { axisText, breakdown, change, changeText, foldTip, niceTop, partTip, shares, tokens4, valueText } from "./breakdown";
 import type { ModelUse, ModelWindow } from "../../net";
 
+beforeAll(() => setCatalog(modelCatalog(claudeRuntime()))); afterAll(() => setCatalog([]));
 const m = (model: string, usd: number, o: Partial<ModelUse> = {}): ModelUse => ({ model, input: 1e6, output: 2e6, cacheRead: 9e6, cacheWrite: 1e6, turns: 10, cost: { input: usd * 0.1, output: usd * 0.5, cacheRead: usd * 0.15, cacheWrite: usd * 0.25 }, ...o });
 const w = (models: ModelUse[], prev: ModelWindow["prev"] = null): ModelWindow => ({ models, prev });
 
 describe("cost breakdown by model", () => {
   test("bars keep family order, newest version first, older version faded", () => {
     const b = breakdown(w([m("claude-haiku-5-5", 1), m("claude-sonnet-5-5", 2), m("claude-opus-5", 3), m("claude-fable-5-2", 4), m("claude-opus-5-5", 5)]), "cost");
-    expect(b.cols.map((c) => [c.label, c.hue, c.old])).toEqual([["Opus 5.5", "opus", false], ["Opus 5", "opus", true], ["Fable 5.2", "fable", false], ["Sonnet 5.5", "sonnet", false], ["Haiku 5.5", "haiku", false]]);
+    expect(b.cols.map((c) => [c.label, c.hue, c.old])).toEqual([["Opus 5.5", "m0", false], ["Opus 5", "m0", true], ["Fable 5.2", "m1", false], ["Sonnet 5.5", "m2", false], ["Haiku 5.5", "m3", false]]);
     expect(b.parts).toEqual(["Input", "Output", "Cache"]);
   });
   test("per-model costs are rounded to the cent and add up to the total; shares add up to 100", () => {

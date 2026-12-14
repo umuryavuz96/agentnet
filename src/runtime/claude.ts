@@ -57,7 +57,7 @@ function tokOf(u: Record<string, any>): Tok {
 function claudeModels(extra = process.env.AGENTNET_PRICES_FILE): ModelInfo[] {
   let own: ModelInfo[] = [];
   try { if (extra) own = (JSON.parse(readFileSync(extra, "utf8")).models ?? []) as ModelInfo[]; } catch { /* bad file: built-ins only */ }
-  return [...own, ...(PRICES as { models: ModelInfo[] }).models];
+  return [...own, ...(PRICES as { models: ModelInfo[] }).models].map((m) => ({ vendor: "anthropic", ...m })); // the adapter says who made its models
 }
 
 // ---------- which file is the agent's transcript ----------

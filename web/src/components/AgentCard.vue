@@ -32,7 +32,7 @@ import { useDirectorLaunch } from "../ui/directorLaunch";
 import { directorRowState, launchErrorLine } from "../ui/launchText";
 import { restWord } from "../cardline";
 import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
-import { runsNow } from "../next/agents/agent";
+import { can, runsNow } from "../next/agents/agent";
 
 const props = withDefaults(defineProps<{
   row: AgentRow | null; name: string; id?: string; dir?: boolean; lead?: boolean; sel?: boolean;
@@ -166,7 +166,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
           <button v-if="row" type="button" class="fdet" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop @pointerdown.stop><Icon name="panel-right" :size="14" /></button>
         </span>
         <span v-if="row" class="fr fmr">
-          <ModelLabel v-if="row.model" class="fmd" :model="row.model" />
+          <ModelLabel v-if="row.model" class="fmd" :model="row.model" :info="row.modelInfo" />
           <span v-if="isRoot" class="fchip role">Director</span><span v-else-if="isLead" class="fchip role">Lead</span>
           <span v-if="row.standing && !isRoot" class="fchip" title="Standing: not finished or put to sleep">Standing</span>
           <span v-if="winOpen" class="fchip win" title="Its Terminal window is open on the server Mac"><Icon name="square-terminal" :size="11" /> open</span>
@@ -196,19 +196,19 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
         <FoldKey v-if="kids" :n="kids" :folded="!!folded" noun="report" @fold="emit('fold')" />
       </span>
       <span v-if="offer" class="acts" @click.stop @keydown.stop>
-        <button type="button" class="cta" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')"><template v-if="boot">{{ launch.word.value }}</template><template v-else>Resume director <Icon name="arrow-up-right" :size="14" /></template></button>
+        <button v-if="can(row, 'resume')" type="button" class="cta" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')"><template v-if="boot">{{ launch.word.value }}</template><template v-else>Resume director <Icon name="arrow-up-right" :size="14" /></template></button>
         <button type="button" class="fresh" :disabled="boot" @click="emit('fresh')">Start fresh</button>
       </span>
       <span v-else-if="acts" class="acts" @click.stop @keydown.stop>
-        <button type="button" class="btn sm" :disabled="btnOff" :title="btnTip" :aria-label="`Open ${name} in Terminal`" @click="emit('open')"><Icon name="square-terminal" :size="14" /> Open</button>
-        <button type="button" class="btn sm ghost" :disabled="btnOff" :title="gone ? 'Agent is gone' : 'Closes its Terminal window; the agent keeps running'" :aria-label="`Close ${name} window`" @click="emit('close')"><Icon name="x" :size="14" /> Close</button>
+        <button v-if="can(row, 'screen')" type="button" class="btn sm" :disabled="btnOff" :title="btnTip" :aria-label="`Open ${name} in Terminal`" @click="emit('open')"><Icon name="square-terminal" :size="14" /> Open</button>
+        <button v-if="can(row, 'screen')" type="button" class="btn sm ghost" :disabled="btnOff" :title="gone ? 'Agent is gone' : 'Closes its Terminal window; the agent keeps running'" :aria-label="`Close ${name} window`" @click="emit('close')"><Icon name="x" :size="14" /> Close</button>
       </span>
     </template>
     <template v-else>
       <span class="fline" :title="failText ?? undefined">{{ failText ?? (hadRoot ? "The director ran before and is not running now." : "No director connected yet.") }}</span>
       <span v-if="hadRoot && folder" class="flast" :title="last?.dir ?? undefined"><span class="mono">{{ folder }}</span><span v-if="ago">last active {{ ago }}</span></span>
       <span v-if="hadRoot" class="acts" @click.stop @keydown.stop>
-        <button type="button" class="cta" @click="emit('resume')">Resume director <Icon name="arrow-up-right" :size="14" /></button>
+        <button v-if="can(row, 'resume')" type="button" class="cta" @click="emit('resume')">Resume director <Icon name="arrow-up-right" :size="14" /></button>
         <button type="button" class="fresh" @click="emit('fresh')">Start fresh</button>
       </span>
       <span v-else class="acts"><span class="cta">Set up now <Icon name="arrow-up-right" :size="14" /></span></span>

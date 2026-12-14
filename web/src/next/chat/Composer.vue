@@ -16,6 +16,7 @@ import OwnerHold from "./OwnerHold.vue";
 import { prefs } from "../../chatPrefs";
 import { LIMIT, keyAction, placeholder, recall, sendTitle, showsQueueHint } from "./compose";
 import type { ChatData } from "./useChat";
+import { can } from "../agents/agent";
 import { drop as dropRef, held, referTarget } from "../../works/refer";
 
 const props = defineProps<{ chat: ChatData; /** the chat on screen: it takes ⌘. */ active: boolean }>();
@@ -95,7 +96,7 @@ function onKey(e: KeyboardEvent) {
 }
 
 // ⌘. stops the agent's turn
-const canStop = computed(() => c.working.value && !c.isRoot && !c.gone.value);
+const canStop = computed(() => c.working.value && !c.isRoot && !c.gone.value && can(c.agent.value, "interrupt"));
 const stopKey = (e: KeyboardEvent) => { if (props.active && e.metaKey && e.key === "." && canStop.value && !e.defaultPrevented) { e.preventDefault(); void c.stop(); } };
 addEventListener("keydown", stopKey);
 onBeforeUnmount(() => { ro?.disconnect(); removeEventListener("keydown", stopKey); });

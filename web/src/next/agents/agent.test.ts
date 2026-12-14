@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { computed, reactive } from "vue";
 import type { AgentRow, Job } from "../../net";
-import { activeStep, contextLine, runsNow, startWord, elapsed, family, liveCount, modelText, planOf, runningBg, stateColor, stateWord, stepMinutes, stepWindow, tokensText, usd } from "./agent";
+import { claudeRuntime } from "../../../../src/runtime/claude";
+import { modelCatalog } from "../../../../src/runtime/modelInfo";
+import { catalogFamilies, familySlot, modelInfoOf, setCatalog, activeStep, contextLine, runsNow, startWord, elapsed, family, liveCount, modelText, planOf, runningBg, stateColor, stateWord, stepMinutes, stepWindow, tokensText, usd } from "./agent";
 
 const job = (steps: [number, string, string][]) => ({ id: 3, goal: "", brief: null, openedAt: 0, closedAt: null, outcome: null, plan: null, steps: steps.map(([n, text, status]) => ({ n, text, status, evidence: [] })) }) as unknown as Job;
 
@@ -86,4 +88,31 @@ test("AGENT-1176: a live row that sleeps or that the owner stopped does not run:
   expect(runsNow({ life: "gone" })).toBe(false);
   expect(runsNow(undefined)).toBe(false);
   expect(startWord(true)).toBe("Restart"); expect(startWord(false)).toBe("Start");
+});
+
+test("modelInfoOf: the row's modelInfo wins; no modelInfo reads the id the same way as before", () => {
+  const info = { id: "claude-opus-5-5", label: "opus 5.5", family: "opus" };
+  expect(modelInfoOf("claude-opus-5-5", info)).toBe(info);
+  expect(modelInfoOf("claude-opus-5-5", { ...info, id: "other" })).toEqual(info);
+  expect(modelInfoOf("claude-opus-5-5", { id: "claude-opus-5-5", label: "Zed", family: "z" })?.label).toBe("Zed");
+  const ID: [string, string, string][] = [
+    ["claude-opus-5-5", "opus 5.5", "opus"], ["claude-sonnet-5", "sonnet 5", "sonnet"], ["claude-haiku-4-5-20251001", "haiku 4.5", "haiku"],
+    ["claude-fable-5-2", "fable 5.2", "fable"], ["opus", "opus", "opus"], ["claude-opus-5-5[1m]", "opus 5.5", "opus"], ["gpt", "gpt", "gpt"], ["gpt-5", "gpt-5", "gpt"],
+  ];
+  for (const [id, label, fam] of ID) { expect(modelText(id)).toBe(label); expect(family(id)).toBe(fam); }
+  expect(modelInfoOf(null)).toBeNull();
+});
+
+test("catalog: the adapter's rows give vendor, family and hue slot to an id with no row of its own", () => {
+  setCatalog([]);
+  expect(modelInfoOf("claude-opus-5-5")?.vendor).toBeUndefined();
+  expect(catalogFamilies()).toEqual([]);
+  setCatalog(modelCatalog(claudeRuntime()));
+  try {
+    expect(modelInfoOf("claude-opus-5-5")).toEqual({ id: "claude-opus-5-5", label: "opus 5.5", family: "opus", vendor: "anthropic" });
+    expect(modelInfoOf("fable")).toEqual({ id: "fable", label: "fable", family: "fable", vendor: "anthropic" });
+    expect(modelInfoOf("gpt-5")?.vendor).toBeUndefined();
+    expect(catalogFamilies()).toEqual(["opus", "fable", "sonnet", "haiku"]);
+    expect([familySlot("opus"), familySlot("fable"), familySlot("sonnet"), familySlot("haiku"), familySlot("mythos"), familySlot("gpt")]).toEqual([0, 1, 2, 3, null, null]);
+  } finally { setCatalog([]); }
 });

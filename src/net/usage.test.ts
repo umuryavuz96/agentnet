@@ -95,3 +95,10 @@ test("the turns of the windows are read from an index alone, never by a scan of 
   const plan = (d.prepare(`EXPLAIN QUERY PLAN ${reads[0]!.replace("'?'", "'TurnEnded'")}`).all(0) as { detail: string }[]).map((r) => r.detail).join();
   expect(plan).toContain("USING COVERING INDEX agent_events_turns");
 });
+
+test("the usage feed carries the adapters' catalog: maker, family and hue slot, no prices", () => {
+  const u = usageByAgent(NOW);
+  expect(u.catalog.length).toBeGreaterThan(5);
+  expect(u.catalog.find((r) => r.match === "sonnet-5")).toEqual({ match: "sonnet-5", family: "sonnet", vendor: "anthropic", slot: 2 });
+  expect(u.catalog.every((r) => !("in" in r) && !("out" in r))).toBe(true);
+});
