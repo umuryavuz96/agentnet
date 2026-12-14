@@ -9,6 +9,7 @@ import { detectArtifacts } from "./artifacts";
 import { descriptionOf, isDeferredOf, readRule, MANUAL_FILE, type CapRole } from "./capabilities.gen";
 import { providerById } from "./providers";
 import { partsOf } from "./ctxparts";
+import { apiBlocks, applyToolsets, heldName } from "./toolsets";
 import { localText, LOCAL_HEAD } from "./locallayer";
 import { CONNECTORS, KEEP_MS, LOOKUP_MS, TOOLS, cardData, cardOf, itemOf, linkScan, ownCall, providerOfServer, saysGone, serves, whyNot, type Card, type ItemRef, type Provider } from "./links";
 
@@ -603,6 +604,7 @@ async function hello($: $): Promise<boolean> {
   LINES.on = h.json?.lines === true;
   S.main = typeof h.json?.main_checkout === "string" ? h.json.main_checkout : "";
   if (!S.registered) { S.registered = true; const root = h.json?.root === true, scan = h.json?.scan === true, lead = !root && h.json?.lead === true; S.role = root ? "director" : scan ? "scan" : lead ? "lead" : "worker"; await Promise.all([...WORKER_TOOLS, ...(root ? ROOT_TOOLS : []), ...(scan ? SCAN_TOOLS : []), ...(lead ? LEAD_TOOLS : []), ...(LINES.on ? LINE_TOOLS : [])].map((t) => $.tool.register(t))); }
+  await applyToolsets($, h.json?.toolsets).catch(() => {}); // the built-in sets of this agent (toolsets.ts)
   status($, undefined);
   if (typeof h.json?.chat === "string") S.chat = h.json.chat;
   await note($);
@@ -666,6 +668,8 @@ async function poll($: $) {
       backoff = BACKOFF_MIN; S.downSince = 0; status($, undefined);
       // Made lead after hello (a team update): the lead tools join this session now, before the message that says so is handed over.
       if (r.json?.lead === true && S.role === "worker") { S.role = "lead"; await Promise.all(LEAD_TOOLS.map((t) => $.tool.register(t))); }
+      // A setup change: the server sends the agent's sets again; new tools join, gone ones leave.
+      if (r.json?.toolsets) await applyToolsets($, r.json.toolsets).catch(() => {});
       // Owner chat: the owner's own words, submitted bare as theirs.
       // Not awaited: the engine holds it until the running turn ends, as it holds a prompt typed mid-turn.
       // A send Claude Code drops (a stop in the terminal, a hook) is reported, so the page offers a retry.
@@ -985,6 +989,18 @@ export const register: Register = (on) => {
     const id = String((e as unknown as Json).tool_use_id ?? ""), call = PERM.calls.get(id);
     permitDone($, id, e.tool); if (call) call.ran = true;
     return next(e);
+  });
+  // A tool of a built-in set (toolsets.ts): served at tool.run, the one place an answer may carry image blocks.
+  on("tool.run", { tool: /^mcp__agentnet__/ }, async ($, e, next) => {
+    const name = heldName(String(e.tool));
+    if (!name) return next(e);
+    if (!S.token) return { deny: "agentnet: this session has no agentnet identity" };
+    const { tool: _t, tool_use_id: _id, consent: _c, ...args } = e as unknown as Json;
+    const r = await api($, "POST", "/toolsets/call", { tool: name, args }).catch(() => null);
+    if (!r?.ok) return { deny: String(r?.json?.detail ?? r?.json?.error ?? `agentnet: HTTP ${r?.status ?? 0}`) };
+    const content = apiBlocks(Array.isArray(r.json?.content) ? r.json.content as Json[] : []), text = content.flatMap((b) => (b.type === "text" ? [String(b.text)] : [])).join("\n");
+    if (r.json?.isError === true) return { deny: text || `${name} failed` };
+    return { result: guardAnswer(name, text), content: content as never };
   });
   on("classic.PermissionRequest", async ($, e, next) => {
     if (!S.token) return next(e);
