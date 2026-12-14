@@ -9,4 +9,4 @@ const entries: Builtin[] = [telegram];
 
 export const builtinEntry = (id: string): Builtin | undefined => entries.find((e) => e.id === id);
 /** The built-in entries as services of the list. `url` is empty: nothing outside serves them. */
-export const builtinServices = (): Service[] => entries.map((e) => ({ id: e.id, label: e.label, url: "", from: "builtin", auth: e.auth, about: e.about }));
+export const builtinServices = (): Service[] => entries.map((e) => ({ id: e.id, label: e.label, url: "", from: "builtin", auth: e.auth, about: e.about, ...(e.home ? { home: e.home } : {}) }));

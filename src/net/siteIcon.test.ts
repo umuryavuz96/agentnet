@@ -112,3 +112,17 @@ test("icoToPng: a 32-bit BMP picture in an .ico becomes a PNG that passes the ch
   site["/"] = ["text/html", page("")]; site["/favicon.ico"] = ["image/x-icon", f];
   expect((await si.siteIcon("h.example"))?.type).toBe("png");
 });
+
+test("siteIcon: a host with no icon takes the icon of its parent domain, and keeps it under the asked host", async () => {
+  const seen: string[] = [];
+  si.useSiteNet(async (u: URL) => {
+    seen.push(u.hostname);
+    if (u.hostname === "mobbin.com" && u.pathname === "/apple-touch-icon.png") return { status: 200, type: "image/png", body: png(180) };
+    return { status: 404, type: "text/plain", body: Buffer.alloc(0) };
+  });
+  const r = await si.siteIcon("api.mobbin.com");
+  expect(r?.type).toBe("png"); expect(seen).toContain("api.mobbin.com"); expect(seen).toContain("mobbin.com");
+  expect(existsSync(join(dir(), "api.mobbin.com.png"))).toBe(true); expect(existsSync(join(dir(), "api.mobbin.com.miss"))).toBe(false);
+  seen.length = 0; expect((await si.siteIcon("api.mobbin.com"))?.type).toBe("png"); expect(seen).toEqual([]); // the second ask reads no site
+  expect(await si.siteIcon("nothing.example.com")).toBeNull(); // a registrable domain with none stops there
+});
