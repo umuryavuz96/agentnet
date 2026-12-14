@@ -52,7 +52,6 @@ describe("B: resume the last session", () => {
   });
   test("transcript path: every non-alphanumeric char becomes a dash", () => {
     expect(dr.transcriptSlug("/Users/a.b/my_proj")).toBe("-Users-a-b-my-proj");
-    expect(dr.transcriptPath("/Users/you/projects/agentnet", ID, "/H")).toBe(`/H/.claude/projects/-Users-you-projects-agentnet/${ID}.jsonl`);
   });
   test("transcript found: resumed; missing or bad id: fresh with a reason", () => {
     const calls: string[][] = [];

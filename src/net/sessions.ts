@@ -4,8 +4,9 @@
 // dated folders (transcript jsonl and handoffs) on the first query and brought up to date at every query and after a rotation: a folder is read again only when its files changed.
 // The code of src/net/trails.ts (notes, one shared db) is not reused: its db is global, and this one must lie inside the agent's own tree. Its FTS5 and bm25 way is the same.
 import { Database } from "bun:sqlite";
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
+import { runtimeOfName } from "../runtime";
 import { agentRoot, sessionsOf } from "./agentHome";
 
 export const SNIPPET_MAX = 300, HITS_MAX = 5, READ_MAX = 4_000, AROUND = 2, TURN_MAX = 20_000, FILE_MAX = 50_000_000;
@@ -25,10 +26,9 @@ function folderOf(name: string, session: string): string | null {
   } catch { return null; }
 }
 const within = (dir: string, f: string): boolean => { try { return realpathSync(f).startsWith(realpathSync(dir) + sep); } catch { return false; } };
-/** The transcript files of a session: config/projects/<slug>/*.jsonl, oldest first. */
-function transcripts(dir: string): string[] {
-  const base = join(dir, "config", "projects");
-  try { return readdirSync(base).flatMap((p) => { try { return readdirSync(join(base, p)).filter((n) => n.endsWith(".jsonl")).map((n) => join(base, p, n)); } catch { return []; } }).filter((f) => plain(f) && within(dir, f) && statSync(f).size <= FILE_MAX).sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs); } catch { return []; }
+/** The transcript files of a session (its config folder holds them, the adapter says where), oldest first. */
+function transcripts(name: string, dir: string): string[] {
+  try { return runtimeOfName(name).transcriptFiles(join(dir, "config")).filter((f) => plain(f) && within(dir, f) && statSync(f).size <= FILE_MAX); } catch { return []; }
 }
 const meta = (dir: string): { startedAt?: string; endedAt?: string; goal?: string } => { try { return JSON.parse(text(join(dir, ".session.json"))) as { startedAt?: string; endedAt?: string; goal?: string }; } catch { return {}; } };
 
@@ -52,7 +52,7 @@ function turnsOf(file: string, fallback: string): Turn[] {
   }
   return out;
 }
-const signature = (dir: string): string => [...transcripts(dir), join(dir, "handoff.md"), join(dir, "handoff.auto.md")].flatMap((f) => { try { const s = lstatSync(f); return s.isFile() ? [`${f.slice(dir.length)}:${s.size}:${Math.floor(s.mtimeMs)}`] : []; } catch { return []; } }).join("|");
+const signature = (name: string, dir: string): string => [...transcripts(name, dir), join(dir, "handoff.md"), join(dir, "handoff.auto.md")].flatMap((f) => { try { const s = lstatSync(f); return s.isFile() ? [`${f.slice(dir.length)}:${s.size}:${Math.floor(s.mtimeMs)}`] : []; } catch { return []; } }).join("|");
 const dbFile = (name: string) => join(agentRoot(name), ".sessions.db");
 /** Open (and bring up to date) the index of `name`; null when the agent has no folder or the file is not a plain file. */
 function index(name: string): Database | null {
@@ -66,14 +66,14 @@ function index(name: string): Database | null {
   const have = new Set(sessionsOf(name).filter((s) => folderOf(name, s)));
   for (const r of d.query("SELECT session FROM done").all() as { session: string }[]) if (!have.has(r.session)) { d.run("DELETE FROM turns WHERE session = ?", [r.session]); d.run("DELETE FROM done WHERE session = ?", [r.session]); }
   for (const s of have) {
-    const dir = folderOf(name, s)!, sig = signature(dir);
+    const dir = folderOf(name, s)!, sig = signature(name, dir);
     if ((d.query("SELECT sig FROM done WHERE session = ?").get(s) as { sig: string } | null)?.sig === sig) continue;
     const m = meta(dir), at = m.startedAt ?? "", ins = d.query("INSERT INTO turns (text, session, turn, role, ts) VALUES (?, ?, ?, ?, ?)");
     d.transaction(() => {
       d.run("DELETE FROM turns WHERE session = ?", [s]);
       let n = 0;
       for (const [file, role] of [["handoff.md", "handoff"], ["handoff.auto.md", "handoff-auto"]] as const) { const t = text(join(dir, file)).slice(0, TURN_MAX); if (t.trim()) ins.run(t, s, n++, role, at); }
-      for (const f of transcripts(dir)) for (const t of turnsOf(f, at)) ins.run(t.text, s, n++, t.role, t.ts);
+      for (const f of transcripts(name, dir)) for (const t of turnsOf(f, at)) ins.run(t.text, s, n++, t.role, t.ts);
       d.run("INSERT OR REPLACE INTO done (session, sig) VALUES (?, ?)", [s, sig]);
     })();
   }

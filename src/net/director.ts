@@ -132,7 +132,6 @@ export function killScanSession(session: string = scanSession(), t: Tmux = realT
 
 /** claude keeps a conversation at <config>/projects/<cwd with every non-alphanumeric char as "-">/<session>.jsonl. */
 export const transcriptSlug = (dir: string): string => dir.replace(/[^A-Za-z0-9]/g, "-");
-export const transcriptPath = (dir: string, session: string, home = homedir()): string => join(directorOwnDir() ? agentConfigDir(DIRECTOR_DIR) : join(home, ".claude"), "projects", transcriptSlug(dir), `${session}.jsonl`);
 /** Resume needs the transcript where claude will look for it. On its own config dir the director used to run on ~/.claude (the env never reached claude),
  *  so a conversation found only there is copied into the own dir (the original stays). Without an own dir: ~/.claude as before. */
 export function ensureTranscript(dir: string, session: string, own: string | null = directorOwnDir() ? agentConfigDir(DIRECTOR_DIR) : null, home = homedir()): boolean {

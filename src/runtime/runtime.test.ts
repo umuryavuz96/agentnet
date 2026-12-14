@@ -1,7 +1,7 @@
 // The runtime seam, step 1: every Runtime call of the Claude adapter reaches the code that ran before it, with the same
 // arguments, and hands the answer back unchanged. The registry resolves every agent row to an adapter.
 import { beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -21,7 +21,7 @@ function fakes() {
     agentRestart: async () => ({ startSession: fn("startSession", Promise.resolve({ state: "done" })), stopSession: fn("stopSession", Promise.resolve(true)), restartAgent: fn("restartAgent", { ok: true, session: "agentnet-web-dev-1", done: Promise.resolve({ state: "done" }) }), typeCommand: fn("typeCommand", Promise.resolve({ ok: true, session: "agentnet-web-dev-1" })), realDeps: { tag: "real" } }),
     windows: async () => ({ interrupt: fn("interrupt", true) }),
     launch: async () => ({ answerDialog: fn("answerDialog", { ok: true, kind: "trust" }) }),
-    feed: async () => ({ transcriptFor: fn("transcriptFor", null), FeedParser: class { } }),
+    feed: async () => ({ FeedParser: class { } }),
   } as unknown as ClaudeParts;
   return { parts, calls };
 }
@@ -71,23 +71,65 @@ test("answer delegates to answerDialog with the choice", async () => {
   expect(calls.answerDialog).toEqual([["yes"]]);
 });
 
-test("history finds the transcript with the handle, and is empty when there is none", async () => {
-  const { parts, calls } = fakes(), rt = claudeRuntime(parts);
-  expect(await rt.history(H)).toEqual([]);
-  expect(calls.transcriptFor).toEqual([[{ session: H.conversation, project: H.project, pid: H.pid, name: H.agent }]]);
+/** A scratch Claude home for one test: AGENTNET_CLAUDE_HOME points at it until `restore`. */
+function scratchHome() {
+  const was = process.env.AGENTNET_CLAUDE_HOME, home = mkdtempSync(join(tmpdir(), "an-rt-home-"));
+  process.env.AGENTNET_CLAUDE_HOME = home;
+  return { home, restore: () => { if (was === undefined) delete process.env.AGENTNET_CLAUDE_HOME; else process.env.AGENTNET_CLAUDE_HOME = was; } };
+}
+const TURN = { type: "assistant", uuid: "u1", timestamp: "2026-12-13T10:00:00.000Z", message: { id: "m1", role: "assistant", model: "claude-sonnet-5-5", content: [{ type: "text", text: "hello from the agent" }] } };
+
+test("transcriptDir: the projects folder of a working dir, every non-alphanumeric as a dash", () => {
+  const h = scratchHome();
+  try { expect(claudeRuntime(fakes().parts).transcriptDir("/Users/x/my.proj")).toBe(join(h.home, "projects", "-Users-x-my-proj")); } finally { h.restore(); }
 });
 
-test("history reads the real transcript through the feed parser", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "an-rt-")), file = join(dir, "t.jsonl");
-  const line = { type: "assistant", uuid: "u1", timestamp: "2026-12-13T10:00:00.000Z", message: { id: "m1", role: "assistant", model: "claude-sonnet-5-5", content: [{ type: "text", text: "hello from the agent" }] } };
-  writeFileSync(file, JSON.stringify(line) + "\n");
-  const feed = await import("../net/feed");
-  const rt = claudeRuntime({ ...fakes().parts, feed: async () => ({ ...feed, transcriptFor: () => file }) } as unknown as ClaudeParts);
-  const items = await rt.history(H);
-  const direct = new feed.FeedParser(file, H.agent); direct.update();
-  expect(items.length).toBeGreaterThan(0);
-  expect(items).toEqual(direct.recent(200));
-  expect(JSON.stringify(items)).toContain("hello from the agent");
+test("transcriptPath: the session's file by project, else the pid file, never another session's file", () => {
+  const h = scratchHome(), rt = claudeRuntime(fakes().parts);
+  try {
+    const dir = rt.transcriptDir(H.project!); mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "s1.jsonl"), "{}\n"); writeFileSync(join(dir, "s2.jsonl"), "{}\n");
+    expect(rt.transcriptPath({ ...H, conversation: "s1", pid: null })).toBe(join(dir, "s1.jsonl"));
+    mkdirSync(join(h.home, "sessions"), { recursive: true }); writeFileSync(join(h.home, "sessions", "77.json"), JSON.stringify({ sessionId: "s2", cwd: H.project }));
+    expect(rt.transcriptPath({ ...H, conversation: "gone", pid: 77 })).toBe(join(dir, "s2.jsonl"));
+    expect(rt.transcriptPath({ ...H, conversation: "not-written-yet", pid: null })).toBeNull(); // the newest file of the folder is never taken
+    expect(rt.transcriptPath({ ...H, conversation: "not-written-yet", pid: 424242 })).toBeNull();
+    expect(rt.transcriptPath({ ...H, conversation: null, pid: null })).toBeNull(); // joined, not connected yet
+    expect(rt.transcriptPath({ ...H, conversation: null, project: "/nope", pid: null })).toBeNull();
+  } finally { h.restore(); }
+});
+
+test("transcriptFile: one conversation's file inside a record folder", () => {
+  expect(claudeRuntime(fakes().parts).transcriptFile("/r/projects/-x", "abc")).toBe("/r/projects/-x/abc.jsonl");
+});
+
+test("transcriptFiles: the .jsonl files of a config dir, oldest first; nested ones only when asked; none for a missing dir", () => {
+  const cfg = mkdtempSync(join(tmpdir(), "an-rt-cfg-")), put = (rel: string, at: number) => { const f = join(cfg, "projects", rel); mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, "{}\n"); utimesSync(f, at, at); return f; };
+  const newer = put("-a/s-new.jsonl", 3000), older = put("-b/s-old.jsonl", 1000), mid = put("-a/s-mid.jsonl", 2000), deep = put("-a/s-mid/subagents/x.jsonl", 2500);
+  put("-a/notes.txt", 500);
+  const rt = claudeRuntime(fakes().parts);
+  expect(rt.transcriptFiles(cfg)).toEqual([older, mid, newer]);
+  expect(rt.transcriptFiles(cfg, { nested: true })).toEqual([older, mid, deep, newer]);
+  expect(rt.transcriptFiles(join(cfg, "missing"))).toEqual([]);
+});
+
+test("history is empty when the agent has no transcript", async () => {
+  const h = scratchHome();
+  try { expect(await claudeRuntime(fakes().parts).history({ ...H, conversation: "none-yet" })).toEqual([]); } finally { h.restore(); }
+});
+
+test("history returns the turns the feed parser reads from the fixture transcript", async () => {
+  const h = scratchHome();
+  try {
+    const rt = claudeRuntime(), dir = rt.transcriptDir(H.project!); mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${H.conversation}.jsonl`); writeFileSync(file, JSON.stringify(TURN) + "\n");
+    const { FeedParser } = await import("../net/feed"), direct = new FeedParser(file, H.agent); direct.update();
+    const items = await rt.history(H);
+    expect(items.length).toBeGreaterThan(0);
+    expect(items).toEqual(direct.recent(200));
+    expect(JSON.stringify(items)).toContain("hello from the agent");
+    expect(await rt.history(H, { max: 1 })).toEqual(direct.recent(1));
+  } finally { h.restore(); }
 });
 
 test("usage maps Claude keys to the one shape; bad numbers count as zero", () => {

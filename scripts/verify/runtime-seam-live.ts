@@ -69,7 +69,9 @@ try {
 
   // history
   const feed = await import("../../src/net/feed");
-  const items: { kind: string }[] = rt ? await rt.history(handle(), { max: 200 }) : (() => { const h = handle(), p = feed.transcriptFor({ session: h.conversation, project: h.project, pid: h.pid, name }); if (!p) return []; const fp = new feed.FeedParser(p, name); fp.update(); return fp.recent(200); })();
+  const claude = await import("../../src/runtime/claude"); // transcriptFor moved here from feed.ts (base 04d89781 still has it in feed.ts)
+  const transcriptFor = "transcriptFor" in feed ? (feed as unknown as typeof claude).transcriptFor : claude.transcriptFor;
+  const items: { kind: string }[] = rt ? await rt.history(handle(), { max: 200 }) : (() => { const h = handle(), p = transcriptFor({ session: h.conversation, project: h.project, pid: h.pid, name }); if (!p) return []; const fp = new feed.FeedParser(p, name); fp.update(); return fp.recent(200); })();
   const kinds: Record<string, number> = {}; for (const i of items) kinds[i.kind] = (kinds[i.kind] ?? 0) + 1;
   say("history", { items: items.length, kinds });
 

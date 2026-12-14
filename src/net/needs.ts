@@ -1,8 +1,9 @@
 // What an agent needs from a person before it can go on: one list on the agent, {kind, what, why, action, button}, in its snapshot (NeedChanged in store.ts).
 // Three kinds now. claude-sign-in: Claude Code has no valid sign-in in this agent's own config. mcp-sign-in: a server that its setup or its repo
 // names wants one. connection-sign-in: a connection that its setup names waits for the owner's sign-in (connections/). A row says which account or server and what to do; the words come from the kind alone. Each row clears by itself. Never a secret.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { providerOf, resolveRuntime, type Runtime } from "../runtime";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
 import { isAgentFile, namedIn, readDef, typeDir } from "./agentEnv";
 import { configDirOf, usesOwnDir } from "./agent-config";
@@ -71,16 +72,16 @@ export function restarted(id: string, fresh = true) {
 }
 
 /** With a refused sign-in Claude Code also refuses its plugins the network, so such an agent cannot say it. What its own session file says last: the error of that answer. */
-function lastError(dir: string, since: number): string | null {
+function lastError(rt: Runtime, dir: string, since: number): string | null {
   let file = "", at = since;
-  try { for (const n of readdirSync(join(dir, "projects"), { recursive: true }) as string[]) if (n.endsWith(".jsonl")) { const f = join(dir, "projects", n), m = statSync(f).mtimeMs; if (m >= at) { file = f; at = m; } } } catch { /* no session yet */ }
+  try { for (const f of rt.transcriptFiles(dir, { nested: true })) { const m = statSync(f).mtimeMs; if (m >= at) { file = f; at = m; } } } catch { /* no session yet */ }
   for (const l of file ? tailLines(file, 2000, 512_000).reverse() : []) try { const j = JSON.parse(l) as { type?: string; error?: string }; if (j.type === "assistant") return j.error ?? null; } catch { /* cut */ }
   return null;
 }
 function silentRefusals() {
   for (const a of db().query("SELECT * FROM agents WHERE archived_at IS NULL AND env_def IS NOT NULL").all() as AgentRow[]) {
     const s = get(a.id), dir = (JSON.parse(a.env_def!) as { dir?: string }).dir;
-    if (s && dir && !s.asleepAt && s.life !== "gone" && !polledLately(a.id) && lastError(dir, s.spawnedAt) === REFUSED) turnOver(a.id, REFUSED);
+    if (s && dir && !s.asleepAt && s.life !== "gone" && !polledLately(a.id) && lastError(resolveRuntime({ provider: providerOf(a.id) }), dir, s.spawnedAt) === REFUSED) turnOver(a.id, REFUSED);
   }
 }
 

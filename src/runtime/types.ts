@@ -63,6 +63,14 @@ export interface Runtime {
   answer?(choice: string): Promise<AnswerResult>;
   /** What the agent did, oldest first. Empty when the agent has no record yet. */
   history(h: Handle, o?: Page): Promise<HistoryItem[]>;
+  /** The file that holds the agent's record, or null while there is none. Only a record of a session the agent owns: never the newest file of a folder. */
+  transcriptPath(h: Handle): string | null;
+  /** The folder that holds the record files of a working dir; with an agent name, that agent's own folder. */
+  transcriptDir(project: string, agent?: string | null): string;
+  /** The file of one conversation inside a record folder (a `transcriptDir` or the folder of a `transcriptPath`). It may not exist. */
+  transcriptFile(dir: string, conversation: string): string;
+  /** Every record file under a config folder (`projects/<folder>/*.jsonl`), oldest first by change time; `nested` also takes the files below those folders. A missing folder gives []. */
+  transcriptFiles(configDir: string, o?: { nested?: boolean }): string[];
   /** The provider's usage object (a transcript record or a TurnEnded event) in the one shape. */
   usage(raw: Record<string, unknown>): Usage;
   /** The same object as price-math tokens; `source` says whether it came from a transcript or from a TurnEnded event. */

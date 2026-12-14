@@ -14,7 +14,7 @@ const st = await import("./store");
 const rt = await import("./routes");
 const oc = await import("./ownerChat");
 const jt = await import("./jobtail");
-const { projectDir } = await import("./feed");
+const { projectDir } = await import("../runtime/claude");
 
 const SLUG = "-work-jt-proj", CWD = "/work/jt-proj";
 const tmp = join(dir, "claude-tmp"), tasks = join(tmp, SLUG, "sess-j", "tasks");

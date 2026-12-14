@@ -5,6 +5,8 @@
 # after a move that lowers it, run `scripts/verify/runtime-seam.sh --record` and commit the new number.
 #
 # Second check: a symbol that moved behind the seam has no caller outside src/runtime/ (listed in MOVED below).
+# Third check: no file outside src/runtime/ joins the folder name "projects" with a .jsonl name (it builds or scans a transcript path).
+# The two files in PATH_ALLOWED hold resume code that moves in the next step; the list may only shrink.
 #
 #   scripts/verify/runtime-seam.sh            check; exit 1 when the count rose or a moved symbol is used again
 #   scripts/verify/runtime-seam.sh --record   write today's count to the count file (refused when it is higher than recorded)
@@ -13,7 +15,9 @@ set -u
 cd "$(dirname "$0")/../.." || exit 2
 COUNT_FILE=scripts/verify/runtime-seam.count
 # one regex per moved symbol, matched as a whole word in a non-test source file outside src/runtime/
-MOVED=("loadPrices" "tokOf")
+MOVED=("loadPrices" "tokOf" "transcriptFor")
+
+PATH_ALLOWED=("src/net/director.ts" "src/net/agentRestart.ts")
 
 files() { grep -rliE 'claude|tmux' src --include='*.ts' | grep -vE '\.test\.ts$|^src/runtime/' | sort; }
 
@@ -42,4 +46,9 @@ for sym in "${MOVED[@]}"; do
   if [ -n "$hits" ]; then echo "FAIL moved symbol $sym is used outside src/runtime:"; echo "$hits" | sed 's/^/  /'; status=1
   else echo "PASS moved symbol $sym: no caller outside src/runtime"; fi
 done
+
+paths=$(grep -rlE '"projects"' src --include='*.ts' | grep -vE '\.test\.ts$|^src/runtime/' | xargs grep -lE '\.jsonl' 2>/dev/null | sort || true)
+for ok in "${PATH_ALLOWED[@]}"; do paths=$(echo "$paths" | grep -vxF "$ok" || true); done
+if [ -n "$paths" ]; then echo "FAIL a file outside src/runtime joins \"projects\" with .jsonl (a transcript path):"; echo "$paths" | sed 's/^/  /'; status=1
+else echo "PASS no transcript path outside src/runtime (allowed until the resume move: ${PATH_ALLOWED[*]})"; fi
 exit $status
