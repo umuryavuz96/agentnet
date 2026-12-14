@@ -2,7 +2,7 @@
 // It adds no rule of its own: every phrase comes from a pattern the file has, and every example writes a plain
 // Claude Code pattern the user picks.
 import { modeHint } from "../../permissionMode";
-import { fromWord, type From, type Level } from "./standing";
+import { fromWord, type Level, type Source } from "./standing";
 
 /** Claude Code's own tools, by what they let the agent do. Tools not here read as "use <name>". */
 const TOOL: Record<string, string> = {
@@ -34,18 +34,21 @@ const some = (names: readonly string[], n = 4): string =>
   names.length <= n ? names.join(", ") : `${names.slice(0, n).join(", ")} and ${names.length - n} more`;
 const and = (names: readonly string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
-/** A long list as a few phrases with counts: the tools by what they do, then the commands, the servers, the rest. */
+/** A long list as a few phrases with counts: the tools by what they do, the paths by verb, then the commands, the servers, the rest. */
 export function summaryOf(rules: readonly string[]): string[] {
   const tools: string[] = [], cmds: string[] = [], servers: string[] = [], rest: string[] = [];
+  const paths = new Map<string, string[]>();
   const add = (l: string[], x: string) => { if (!l.includes(x)) l.push(x); };
   for (const r of rules) {
     const c = call(r), mcp = /^mcp__([^_]+(?:_[^_]+)*?)(?:__.+)?$/.exec(r);
     if (c?.tool === "Bash") add(cmds, command(c.arg));
+    else if (c && ON_PATH[c.tool]) { const v = ON_PATH[c.tool]!; if (!paths.has(v)) paths.set(v, []); add(paths.get(v)!, c.arg); }
     else if (mcp && !c) add(servers, mcp[1]!);
     else if (c || TOOL[r]) add(tools, ruleWord(r));
     else add(rest, r);
   }
   const out = [...tools];
+  for (const [v, l] of paths) out.push(l.length === 1 ? `${v} ${l[0]}` : `${v} ${l.length} paths: ${some(l, 3)}`);
   if (cmds.length) out.push(cmds.length === 1 ? `run ${cmds[0]}` : `run ${cmds.length} commands: ${some(cmds)}`);
   if (servers.length) out.push(`use the tools of ${and(servers)}`);
   if (rest.length) out.push(`${rest.length} more ${rest.length === 1 ? "tool" : "tools"}: ${some(rest, 3)}`);
@@ -62,7 +65,7 @@ export function askWord(mode: string | null | undefined): string {
 }
 
 /** A list split in the rules this level wrote (open) and those a lower level gives (folded under one count). */
-export function foldOf<R extends { name: string; from: From }>(rows: readonly R[], level: Level): { open: R[]; given: R[]; label: string } {
+export function foldOf<R extends { name: string; from: Source }>(rows: readonly R[], level: Level): { open: R[]; given: R[]; label: string } {
   const open = rows.filter((r) => r.from === level), given = rows.filter((r) => r.from !== level);
   const froms = [...new Set(given.map((r) => fromWord(r.from, level)))];
   const where = froms.length === 1 ? froms[0]! : `from ${and(froms.map((w) => w.replace(/^from /, "")))}`;
