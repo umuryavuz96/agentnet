@@ -72,7 +72,7 @@ export const realDeps: AgentDeps = {
 
 export const WAKE_PROMPT = autoPrompt("wake", "agentnet woke your session: same conversation, same agent. You were asleep because you had nothing to do. Read what arrives now and act on it; if nothing arrives, wait.");
 
-export interface Refusal { ok: false; code: "not-found" | "director" | "busy" | "running" | "working" | "channel-held" | "not-running" | "not-in-tmux" | "input-busy" | "no-conversation" | "foreign" | "fresh-busy" | "unsaved" | "failed"; detail: string }
+export interface Refusal { ok: false; code: "not-found" | "director" | "busy" | "running" | "working" | "channel-held" | "not-running" | "not-in-tmux" | "input-busy" | "no-conversation" | "foreign" | "failed"; detail: string }
 export const inTurn = (name: string) => `${name} is in a turn. Wait for its end, or use force: that cuts the turn.`;
 export const no = (code: Refusal["code"], detail: string): Refusal => ({ ok: false, code, detail });
 

@@ -3,8 +3,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
-import { agentHome } from "../src/net/agentHome";
+import { dirname, join, resolve } from "node:path";
 import type { Tmux } from "../src/net/windows";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-def-"));
@@ -31,7 +30,7 @@ const row = (n: string) => db().query("SELECT * FROM agents WHERE name = ? ORDER
 const mail = () => (db().query("SELECT body FROM messages").all() as { body: string }[]).map((m) => m.body).join("\n");
 let t = "", homes = "", project = "", state = "", envFile = "", rootToken = "";
 const git = (cwd: string, ...a: string[]) => Bun.spawnSync(["git", "-c", "user.name=a", "-c", "user.email=a@b", ...a], { cwd }).stdout.toString().trim();
-const repoAt = (name: string) => cfg.realPath(join(agentHome(name), "repo")); // a spawned agent is temporary: agents/temp/<type>/<name>/current
+const repoAt = (name: string) => cfg.realPath(join(homes, name, "repo"));
 const lib = (...f: string[]) => join(t, "agents", "library", ...f);
 /** The setup of a type, its fields written as YAML. */
 const def = (name: string, fields = "") => put(join(t, "agents", "types", name, "setup.json"), Bun.YAML.parse(fields) ?? {});
@@ -182,7 +181,7 @@ describe("every later start builds the folder again", () => {
 });
 
 describe("one folder for each agent name", () => {
-  const tree = () => [".agentnet", ...["config", "repo", "work"].flatMap((x) => (existsSync(join(agentHome("builder-1"), x)) ? [`builder-1/${x}`] : []))].sort();
+  const tree = () => readdirSync(homes).flatMap((n) => (n.startsWith(".") ? [n] : readdirSync(join(homes, n)).map((x) => `${n}/${x}`))).sort();
   test("three restarts: the same folders and the same paths, the work and the sessions stay", async () => {
     let s = await boot("builder-1", "--def", def("builder")); const d = cfg.ownConfigDir("builder-1"), first = tree(); expect(first).toEqual([".agentnet", "builder-1/config", "builder-1/repo"]);
     put(join(s.cwd, "half-done"), "x"); put(join(d, "projects", "p", "s.jsonl"), "{}");
@@ -208,7 +207,7 @@ describe("one folder for each agent name", () => {
     expect(step.evidence).toEqual([expect.objectContaining({ kind: "commit", ok: true }), expect.objectContaining({ kind: "file", ok: true })]); expect(git(project, "branch", "--show-current")).toBe("main"); expect(existsSync(join(project, "a"))).toBe(false);
   }, 30_000);
   test("a project without git: the agent starts in an empty folder of its own", async () => {
-    rmSync(join(project, ".git"), { recursive: true }); const s = await boot("builder-1", "--def", def("builder")); expect(s.cwd).toBe(cfg.realPath(join(agentHome("builder-1"), "work"))); expect(readdirSync(s.cwd)).toEqual([]); expect(s.argv.at(-1)).not.toContain("worktree");
+    rmSync(join(project, ".git"), { recursive: true }); const s = await boot("builder-1", "--def", def("builder")); expect(s.cwd).toBe(cfg.realPath(join(homes, "builder-1", "work"))); expect(readdirSync(s.cwd)).toEqual([]); expect(s.argv.at(-1)).not.toContain("worktree");
   }, 30_000);
 });
 
@@ -235,7 +234,7 @@ describe("the type of the agent decides, without a flag, once the owner says so"
     const ask = (x: object) => fetch(`http://127.0.0.1:${server.port}/api/v1/agentnet/spawn`, { method: "POST", headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" }, body: JSON.stringify({ project, model: "opus", job: "review one change", goal: "the review is written", launch: true, ...x }) }).then(async (r) => ({ status: r.status, text: await r.text() }));
     try {
       const all = await Promise.all(Array.from({ length: 10 }, () => ask({ role: "pr-reviewer" }))); expect(all.filter((r) => r.status >= 300)).toEqual([]);
-      const ten = Array.from({ length: 10 }, (_, i) => `pr-reviewer-${i + 1}`); expect(ten.map((n) => agentHome(n).includes(`${sep}temp${sep}pr-reviewer${sep}${n}${sep}current`)).every(Boolean)).toBe(true); expect(ten.every((n) => existsSync(agentHome(n)))).toBe(true);
+      const ten = Array.from({ length: 10 }, (_, i) => `pr-reviewer-${i + 1}`); expect(readdirSync(homes).filter((n) => !n.startsWith(".")).sort()).toEqual([...ten].sort());
       const plainOf = (n: string) => ["settings.json", ".claude.json", "CLAUDE.md", "skills/tdd/SKILL.md"].filter((f) => existsSync(join(cfg.ownConfigDir(n), f))).map((f) => [f, readFileSync(join(cfg.ownConfigDir(n), f), "utf8").replaceAll(n, "NAME")]);
       for (const n of ten) { expect(plainOf(n)).toEqual(plainOf(ten[0]!)); expect(git(repoAt(n), "rev-parse", "HEAD")).toBe(git(project, "rev-parse", "HEAD")); expect(row(n)!.boss).toBe("lead-1"); }
       const twice = await ask({ name: "pr-reviewer-3" }); expect(twice.status).toBeGreaterThanOrEqual(400); expect(twice.text).toContain("pr-reviewer-3");
