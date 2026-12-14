@@ -33,4 +33,5 @@ test("logoOf: a row with no catalog icon gets the site's own icon by the host it
   expect(logoOf({ id: "linear", home: "https://linear.app" }).icon).toEndWith(`${ICON}linear.svg`);
   expect(logoOf({ id: "local", url: "http://localhost:3000/mcp" }).icon).toBeNull(); // no dot, no web host
   expect(logoOf({ id: "none" }).icon).toBeNull();
+  expect(logoOf({ id: "telegram", logo: true, home: "https://telegram.org", url: "" })).toMatchObject({ icon: expect.stringContaining(`${SITE}telegram.org`) }); // a built-in service carries its home: bot rows draw the maker's icon, not the mask
 });

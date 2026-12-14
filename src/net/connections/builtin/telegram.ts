@@ -26,7 +26,7 @@ const prop = (type: string, description: string) => ({ type, description });
 const chatProp = prop("string", "Chat id or @name. Default: the bot's own chat.");
 
 export const telegram: Builtin = {
-  id: "telegram", label: "Telegram bot", about: "Send messages and photos as one Telegram bot", auth: "key", place: CHAT,
+  id: "telegram", label: "Telegram bot", about: "Send messages and photos as one Telegram bot", home: "https://telegram.org", auth: "key", place: CHAT,
   async checkKey(key) {
     if (!/^\d{3,20}:[\w-]{20,}$/.test(key)) throw new Error("that is not a bot token (it looks like 123456:ABC-...)");
     const me = await api(key, "getMe", {}).catch((e: Error) => { throw new Error(e.message.startsWith("Telegram refused") ? "Telegram refused this token. Check it and paste it again" : e.message); });

@@ -95,8 +95,18 @@ let net: Get | null = null;
 /** For the tests: their own GET. */
 export function useSiteNet(g: Get | null): void { net = g; running.clear(); }
 
-/** The icon of a host, from the copy while it is young, else read now. null: a bad host, or the site has none. */
-export function siteIcon(host: string, now: () => number = Date.now): Promise<SiteIcon | null> {
+/** The icon of a host. A host with no icon of its own takes the one of its parent domain, one label up at a time, down to two labels
+ *  (api.mobbin.com gives mobbin.com). The answer stays under the host that was asked (the copy of each step is its own). */
+export async function siteIcon(host: string, now: () => number = Date.now): Promise<SiteIcon | null> {
+  if (!HOST.test(host) || /\.\d+$/.test(host)) return null; // an address of numbers has no parent domain
+  for (let h = host; ; h = h.slice(h.indexOf(".") + 1)) {
+    const r = await ownIcon(h, now);
+    if (r && h !== host) { try { for (const x of ["svg", "png", "miss"]) rmSync(join(dir(), `${host}.${x}`), { force: true }); put(join(dir(), `${host}.${r.type}`), r.body); } catch { /* no copy kept */ } } // the asked host keeps the answer too
+    if (r || h.split(".").length <= 2) return r;
+  }
+}
+/** The icon of one host, from the copy while it is young, else read now. null: a bad host, or the site has none. */
+function ownIcon(host: string, now: () => number = Date.now): Promise<SiteIcon | null> {
   if (!HOST.test(host) || !readable(`https://${host}/`)) return Promise.resolve(null);
   const had = kept(host, now());
   if (had) return Promise.resolve(had === "miss" ? null : had);

@@ -9,6 +9,8 @@ export const text = (t: string, isError = false): McpResult => ({ content: [{ ty
 
 export interface Builtin {
   id: string; label: string; about: string;
+  /** the maker's web address: the row draws the site's own icon from it (web logoOf) */
+  home?: string;
   auth: "key";
   /** the form of a default place (`chat` of the connection), when the service has one */
   place?: RegExp;
