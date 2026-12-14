@@ -121,7 +121,7 @@ test("a hidden page that never gives a picture (Chrome 159 on Linux, G1100): the
     if (!s.getBrowser("n-noshot")) s.addBrowser({ name: "n-noshot" }); s.ensureFolders("n-noshot");
     const raw = await chromeLauncher.start({ profile: s.profileDir("n-noshot"), control: true, args: [], window: true });
     const run = await nativeSignIn(raw, "http://shop.test/login", false, 30, 10_000, 100); runs.push(run);
-    const st = await state(raw.cdp!) as { targets: { url: string; hidden: boolean }[] };
+    const st = await state(raw.cdp!) as unknown as { targets: { url: string; hidden: boolean }[] };
     const page = (await raw.cdp!.send("FakeChrome.state") as { targets: { url: string; hidden: boolean }[] }).targets.find((t) => t.url === "http://shop.test/login")!;
     expect(page.hidden).toBe(false);
     expect(st.targets.filter((t) => t.url === "http://shop.test/login").length).toBe(1); // the hidden one is closed
