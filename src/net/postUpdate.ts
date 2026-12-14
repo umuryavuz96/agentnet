@@ -16,7 +16,7 @@ import { dismissLayoutNotice, layoutNotice } from "./layoutUpgrade";
 import { userBrainFile } from "./brains";
 import { ensureLocation, locationBrainsDir as locationBrainsDirOf } from "./locations";
 import { directorPid } from "./paneOf";
-import { restartRoot } from "./rootRestart";
+import { restartDirector } from "./directorFresh";
 import { cwdOf } from "./windows";
 import { wsCatalog, wsPersona, AGENT_NAME } from "./workspace";
 
@@ -77,7 +77,7 @@ export function postUpdateNotice(deps: PostUpdateDeps = real): PostUpdateNotice 
 export function dismissPostUpdate(): void { const s = readState(); if (s) writeState({ ...s, dismissed: true }); dismissLayoutNotice(); }
 
 /** The button: restart the director fresh (handoff first, as Restart fresh does) but in $AGENTNET_HOME/director. */
-export function moveDirectorHome(restart: typeof restartRoot = restartRoot) {
+export function moveDirectorHome(restart: typeof restartDirector = restartDirector) {
   mkdirSync(ownFolder(), { recursive: true });
   return restart("post-update", { cwd: () => ownFolder() });
 }

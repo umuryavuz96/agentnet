@@ -22,11 +22,11 @@ test("POST restart with fresh: true goes to freshRestart: a stopped name answers
   expect(r.status).toBe(404);
 });
 test("config/restart.json: fresh_rotate is off by default; fresh_wait_s sets the wait", () => {
-  expect(f.freshConfig()).toEqual({ rotate: false, waitMs: 90_000 });
+  expect(f.freshConfig()).toEqual({ rotate: false, waitMs: 600_000 });
   mkdirSync(dir("config"), { recursive: true }); writeFileSync(join(dir("config"), "restart.json"), JSON.stringify({ fresh_rotate: true, fresh_wait_s: 30 }));
   expect(f.freshConfig()).toEqual({ rotate: true, waitMs: 30_000 });
 });
 test("the two prompts are marked: the chat shows them as notes", async () => {
   const { autoKind } = await import("../core/autoPrompts");
-  expect(autoKind(f.askText("/x", 90_000))?.kind).toBe("handoff-ask"); expect(autoKind(f.freshPrompt("/x"))?.kind).toBe("handoff-agent"); expect(f.freshPrompt("/x")).toContain("/x/handoff-in.md");
+  expect(autoKind(f.askText("/x"))?.kind).toBe("handoff-ask"); expect(autoKind(f.freshPrompt("/x"))?.kind).toBe("handoff-agent"); expect(f.freshPrompt("/x")).toContain("/x/handoff-in.md");
 });

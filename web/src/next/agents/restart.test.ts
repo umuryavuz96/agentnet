@@ -103,6 +103,7 @@ describe("reload and restart menu items", () => {
     expect([again.title, again.button]).toEqual(["Restart reef?", "Restart"]);
     expect(again.body).toMatch(/cut off/);
     expect(restartAsk("root", true, true).button).toBe("Restart fresh");
+    expect(restartAsk("root", true, true).body).not.toMatch(/\d+ ?(s|sec|seconds|minutes?)\b|\bminute\b/); // no timer text (owner 14 Dec)
     // a start cuts nothing off: its button and menu item are not red
     expect([start.danger, again.danger, restartAsk("root", true, true).danger]).toEqual([false, true, true]);
     expect(restartItems(row("reef", "live", 5)).map((i) => !!i.danger)).toEqual([false, false]);
