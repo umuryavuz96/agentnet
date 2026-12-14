@@ -107,3 +107,9 @@ Not implemented here. Each step needs its own run of `run.sh` (restart, fresh, c
 - Still open (steps 3 to 5 above): the director row keeps no saved launch, so `directorFresh.ts` still reads the live process; `startDirector`, move and reset
   still start it with their own code; `agentRestart.ts:209`, `sleep.ts:185` and the `director` terms of `stays()` and `liveness.ts` stand.
 - Proof: `DR_LAUNCHER=1 scripts/verify/director-restart/run.sh` (handoff at +5 s, new session 5 s later; before: 91 s) and `shot.mjs` (1920 shots).
+
+## Done in G991 job 2 (14 Dec)
+- `directorFresh.ts` and its test are deleted. Fresh restart of the director is `agentFresh.freshRestart`: a row with the `director` property takes a version folder (`versionDeps`) and the one `runFresh`. Stop is `sleepAgent`, start is `startAgent` -> `startSession`.
+- `startSession` runs the own start command of the row (`launcherOf`, data of `config/director.json`) and the setup def of the director (`startFromDef`), trusts the folder and marks the launch for the page watcher.
+- `readProc` lives in `procRead.ts`. Launcher and setup helpers live in `agentStart.ts`. The refusals "The director has its own restart" are gone from `restartAgent` and `startAgent`.
+- Still open: `startDirector` (first start, with no launch record), `moveDirector` and `resetDirector` in `director.ts`; the director terms in `stays()`, `liveness.ts` and `paneOf.ts`.

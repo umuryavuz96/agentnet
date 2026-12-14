@@ -16,7 +16,7 @@ import { dismissLayoutNotice, layoutNotice } from "./layoutUpgrade";
 import { userBrainFile } from "./brains";
 import { ensureLocation, locationBrainsDir as locationBrainsDirOf } from "./locations";
 import { directorPid } from "./paneOf";
-import { restartDirector } from "./directorFresh";
+import { restartDirectorFresh } from "./director";
 import { cwdOf } from "./windows";
 import { wsCatalog, wsPersona, AGENT_NAME } from "./workspace";
 
@@ -77,17 +77,17 @@ export function postUpdateNotice(deps: PostUpdateDeps = real): PostUpdateNotice 
 export function dismissPostUpdate(): void { const s = readState(); if (s) writeState({ ...s, dismissed: true }); dismissLayoutNotice(); }
 
 /** The button: restart the director fresh (handoff first, as Restart fresh does) but in $AGENTNET_HOME/director. */
-export function moveDirectorHome(restart: typeof restartDirector = restartDirector) {
+export function moveDirectorHome(restart: typeof restartDirectorFresh = restartDirectorFresh) {
   mkdirSync(ownFolder(), { recursive: true });
-  return restart("post-update", { cwd: () => ownFolder() });
+  return restart("post-update", { cwd: ownFolder() });
 }
 
 export function postUpdateRoutes(api: Hono<Env>): void {
   api.get("/post-update", (c) => c.json({ notice: postUpdateNotice() }));
   api.post("/post-update/dismiss", (c) => { dismissPostUpdate(); return c.json({ ok: true }); });
-  api.post("/post-update/move-director", (c) => {
-    const r = moveDirectorHome();
-    if (!r.ok) return problem(c, r.code === "busy" ? 409 : 422, r.code, r.detail);
+  api.post("/post-update/move-director", async (c) => {
+    const r = await moveDirectorHome();
+    if (!r.ok) return problem(c, r.code === "fresh-busy" ? 409 : 422, r.code, r.detail);
     audit(c.get("actor"), "agentnet.post-update.move-director", r.session, "ok", c.get("trace"), { handoff: r.handoff });
     return c.json({ ok: true, session: r.session }, 202);
   });

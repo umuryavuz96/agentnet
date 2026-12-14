@@ -21,7 +21,6 @@ const store = await import("./store");
 useDatabase(new Database(":memory:")); store._reset();
 const routes = await import("./routes"); // before the rest: windows.ts and routes.ts import each other, as at service start
 const ar = await import("./agentRestart");
-const rr = await import("./directorFresh");
 const cs = await import("../runtime/claudeStart");
 const resume = (argv: string[], s: string | null, m: string | null, p = ar.RESUME_PROMPT, e: string | null = null) => cs.resumeArgv(argv, s, m, p, e);
 const hold = await import("./restartHold");
@@ -296,14 +295,13 @@ describe("restart", () => {
     expect(w.started).toEqual([]);
   });
 
-  test("refused with nothing stopped: no saved conversation, another session, the director, a second restart", () => {
+  test("refused with nothing stopped: no saved conversation, another session, a second restart", () => {
     for (const [o, code] of [[{ transcript: false }, "no-conversation"], [{ session: "agentnet-someone-else" }, "not-in-tmux"]] as const) {
       const { w, deps } = world(o);
       expect(ar.restartAgent("builder-one", "test", deps)).toMatchObject({ ok: false, code });
       expect(w.calls.some((c) => c[0] === "kill-session")).toBe(false);
       expect(hold.isHeld(ids.id)).toBe(false);
     }
-    expect(ar.restartAgent("root", "test", world().deps)).toMatchObject({ ok: false, code: "director" });
     const { deps } = world();
     expect(ar.restartAgent("builder-one", "test", deps).ok).toBe(true);
     expect(ar.restartAgent("builder-one", "test", deps)).toMatchObject({ ok: false, code: "busy" });
@@ -333,7 +331,6 @@ describe("panel routes", () => {
     expect([restart.status, await restart.json()]).toEqual([202, { agent: "builder-one", session: "agentnet-builder-one", told: ["root"] }]);
     expect((await post("/agentnet/agents/builder-one/restart")).status).toBe(409);
     expect((await post("/agentnet/agents/nobody/restart")).status).toBe(404);
-    expect((await post("/agentnet/agents/root/restart")).status).toBe(403);
   });
   test("restart with a host moves the agent: its old session ends on the old host, the new one starts on the new host", async () => {
     const { w, deps } = world(), S = "agentnet-builder-one", where: string[] = [], run = deps.tmux.run;

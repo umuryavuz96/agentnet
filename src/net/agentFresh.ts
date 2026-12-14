@@ -2,15 +2,16 @@
 // then the server stops the session, renames current to its dated name, opens a new current and starts a new session that reads the handoff.
 // An auto handoff (handoff.auto.md) is written only when the agent wrote none, and never replaces one the agent wrote.
 //   asking -> stopping -> rotating -> starting -> done      (failed from any step; nothing is renamed before stopping ends)
-import { existsSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { autoPrompt } from "../core/autoPrompts";
-import { dir } from "../core/config";
+import { dir, ROOT } from "../core/config";
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
 import { sessionSync } from "./sessions";
 import { agentHome, rotate, rotatable, unsaved, workOf, type Place } from "./agentHome";
-import { no, type Refusal, type Restarted } from "./agentRestart";
+import { no, realDeps, resumable, type Refusal, type Restarted } from "./agentRestart";
+import { getLaunch } from "./launchRecord";
 import { currentJob, openAsks } from "./jobs";
 import { byName, enqueueMessage, NAME_RE, PANEL, resolveTo } from "./routes";
 import { emit, flush, get, live } from "./store";
@@ -163,7 +164,7 @@ export async function realFreshDeps(): Promise<FreshDeps> {
       return { project: e.from ?? a.project ?? repo, turn: !!s.turn, awake: !s.asleepAt, unsaved: existsSync(join(repo, ".git")) ? unsaved(repo) : [] };
     },
     ask: (name, text) => { const to = resolveTo(name); if (!to) return false; const r = enqueueMessage(PANEL, to, text, "info", null, "Write your handoff now"); flush(); return r.state === "queued"; },
-    stop: async (name) => (await sl.sleepAgent(name)).ok,
+    stop: async (name) => (await sl.sleepAgent(name, {}, { fresh: true })).ok,
     start: async (name, o) => { const r = await sl.startAgent(name, { fresh: true, noRotate: true, prompt: o.prompt, cwd: o.cwd }); return "done" in r ? r.done : { ok: false as const, detail: r.detail }; },
     auto: (name) => autoHandoff(name),
     rotate,
@@ -175,9 +176,26 @@ export async function realFreshDeps(): Promise<FreshDeps> {
     },
   };
 }
+/** A row whose folder is never rotated (the director: one, never retired) keeps each run's note in its own version folder. The watcher watches that folder only;
+ *  the new session reads the note from it. The place of the work stays the one of its last start, or `cwd`. */
+export function versionDeps(name: string, base: FreshDeps, o: { now?: number; cwd?: string } = {}): FreshDeps {
+  const now = o.now ?? Date.now();
+  const stamp = new Date(now).toISOString().replace(/[:.]/g, "-"), top = join(ROOT, "director", "handoff"), folder = join(top, stamp);
+  mkdirSync(folder, { recursive: true, mode: 0o700 }); chmodSync(top, 0o700); chmodSync(folder, 0o700);
+  const work = () => o.cwd ?? getLaunch(byName(name)?.id ?? "")?.cwd ?? folder;
+  return {
+    ...base, folder: () => folder, placed: () => {},
+    rotate: async (_n, _p, o) => { copyFileSync(join(folder, o?.handoff ?? HANDOFF), join(folder, HANDOFF_IN)); return { old: folder, current: folder, place: { work: work() } as Place }; },
+  };
+}
 /** The fresh restart of the live agent `name`. With config `fresh_rotate` off, or for an agent in the old layout, it is the old fresh start (no rotation). */
-export async function freshRestart(name: string, by: string, o: { force?: boolean } = {}): Promise<{ ok: true; done: Promise<FreshInfo> | Promise<unknown>; fresh: boolean } | Refusal> {
-  const sl = await import("./sleep");
+export async function freshRestart(name: string, by: string, o: { force?: boolean; /** the folder of the new session (the director only) */ cwd?: string } = {}): Promise<{ ok: true; done: Promise<FreshInfo> | Promise<unknown>; fresh: boolean; session?: string } | Refusal> {
+  const sl = await import("./sleep"), row = byName(name);
+  if (row?.director) { // the director: the same routine, a version folder for the note (a row property, not a name)
+    const t = resumable(name, realDeps, false); if (!t.ok) return t; // refused before anything is asked or stopped
+    const r = runFresh(name, by, versionDeps(name, await realFreshDeps(), { cwd: o.cwd }), { force: true });
+    return r.ok ? { ...r, fresh: true, session: t.session } : r;
+  }
   if (!freshConfig().rotate || !rotatable(name)) { const r = await sl.startAgent(name, { fresh: true, noRotate: true, force: o.force }); return r.ok ? { ok: true, done: r.done, fresh: false } : r; }
   const r = runFresh(name, by, await realFreshDeps(), o); return r.ok ? { ...r, fresh: true } : r;
 }

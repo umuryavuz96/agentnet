@@ -77,8 +77,8 @@ test("the summary shows until dismissed", () => {
   dismissPostUpdate(); expect(postUpdateNotice(inHome(null))).toBeNull();
 });
 
-test("the button restarts the director fresh into its own folder, handoff first", () => {
+test("the button restarts the director fresh into its own folder, handoff first", async () => {
   const got: { by?: string; cwd?: string | null } = {};
-  const r = moveDirectorHome(((by: string, deps: { cwd?: (p: number) => string | null }) => { got.by = by; got.cwd = deps.cwd?.(1) ?? null; return { ok: true, session: "s", handoff: "h", done: Promise.resolve({}) }; }) as never);
+  const r = await moveDirectorHome((async (by: string, o: { cwd?: string }) => { got.by = by; got.cwd = o.cwd ?? null; return { ok: true, session: "s", handoff: "h" }; }) as never);
   expect(r.ok).toBe(true); expect(got).toEqual({ by: "post-update", cwd: join(ROOT, "director") }); expect(existsSync(join(ROOT, "director"))).toBe(true);
 });
