@@ -85,8 +85,9 @@ test("the fake Chrome starts through the launcher, speaks the protocol and gets 
 });
 
 test("a throwaway launch has the mock keychain even when the test environment does not set it", async () => {
-  const { chromeLauncher, MOCK_KEYCHAIN } = await import("../src/net/browser/chrome");
+  const { chromeLauncher, MOCK_KEYCHAIN, keychain } = await import("../src/net/browser/chrome");
   const s = await import("../src/net/browser/store");
+  const reachable = keychain.reachable; keychain.reachable = () => true; // no read of the host keychain
   if (!s.getBrowser("fk2")) s.addBrowser({ name: "fk2" });
   s.ensureFolders("fk2"); mkdirSync(s.profileDir("fk2"), { recursive: true });
   const was = process.env.AGENTNET_MOCK_KEYCHAIN; delete process.env.AGENTNET_MOCK_KEYCHAIN;
@@ -98,7 +99,7 @@ test("a throwaway launch has the mock keychain even when the test environment do
     }
     expect(states[0]).not.toContain(MOCK_KEYCHAIN); // an account's profile keeps the login keychain
     expect(states[1]).toContain(MOCK_KEYCHAIN);
-  } finally { if (was !== undefined) process.env.AGENTNET_MOCK_KEYCHAIN = was; }
+  } finally { keychain.reachable = reachable; if (was !== undefined) process.env.AGENTNET_MOCK_KEYCHAIN = was; }
 });
 
 test("a saved login needs the login keychain: with none reachable the start says one sentence, no Chrome starts, nothing prompts", async () => {

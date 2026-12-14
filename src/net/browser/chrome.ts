@@ -108,6 +108,8 @@ export function keychainReachable(run: (cmd: string[]) => number = (cmd) => Bun.
   if (process.platform !== "darwin") return true;
   return run(["/usr/bin/security", "show-keychain-info", join(homedir(), "Library", "Keychains", "login.keychain-db")]) === 0;
 }
+/** The check that a start makes: tests replace `reachable` so no test reads the host keychain. */
+export const keychain = { reachable: (): boolean => keychainReachable() };
 export const KEYCHAIN_SAID = "the login keychain of this computer is not reachable from agentnet: start agentnet in the owner's login session, then try again";
 
 export const chromeLauncher: Launcher = {
@@ -116,7 +118,7 @@ export const chromeLauncher: Launcher = {
     const bin = findChrome();
     if (!bin) throw new BrowserError("no Chrome found on this computer: install Chrome or Chromium, or set AGENTNET_CHROME to its program", 501);
     const mock = throwaway || process.env.AGENTNET_MOCK_KEYCHAIN === "1";
-    if (!mock && !keychainReachable()) throw new BrowserError(KEYCHAIN_SAID, 503);
+    if (!mock && !keychain.reachable()) throw new BrowserError(KEYCHAIN_SAID, 503);
     await waitForFolder(profile, HELD_MS);
     if (!control) forgetTabs(profile);
     const p = spawn(bin, [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
