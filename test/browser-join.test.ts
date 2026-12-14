@@ -93,7 +93,11 @@ test("the folder holds one Playwright entry per browser with the gate's address,
   expect(e.args[1]).toContain("PLAYWRIGHT_MCP_CDP_HEADERS"); // the header goes in the program's environment, never on its command line
   expect(e.args).not.toContain("--isolated"); // a new context would be a new empty profile: the gate refuses it
   expect(b.mcpServers.sort()).toEqual(["browser-main", "docs"]);
-  for (const x of files(d)) { const s = readFileSync(x, "utf8"); expect(s).not.toContain(COOKIE); expect(s).not.toContain(a.token); expect(s).not.toContain(bs.browsersDir()); }
+  for (const x of files(d)) {
+    let s = readFileSync(x, "utf8");
+    if (x.endsWith("settings.json")) { const o = JSON.parse(s); delete o.permissions; s = JSON.stringify(o); } // its deny rules name browsers/** on purpose (3c3d8eef)
+    expect(s).not.toContain(COOKIE); expect(s).not.toContain(a.token); expect(s).not.toContain(bs.browsersDir());
+  }
 });
 
 test("the started browser tool gets the agent's token as its header, and the token is on no command line of its process tree", async () => {
