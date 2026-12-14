@@ -24,8 +24,17 @@ async function createHiddenTarget(cdp: Cdp, ms: number): Promise<string> {
   }
 }
 
+/** A hidden page that gives no picture: Chrome 159 on Linux (headless and under Xvfb, measured G1100) never answers Page.captureScreenshot on
+ *  a hidden target, while a normal target answers in under 100 ms. The first picture is asked for with this bound; no answer means the page
+ *  is a normal one in its own window instead (nobody sees a window on a server with no screen). */
+export const PROBE_MS = 3000;
+async function shows(cdp: Cdp, session: string, ms: number): Promise<boolean> {
+  const answered = cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 10 }, session).then(() => true, () => false);
+  return Promise.race([answered, Bun.sleep(ms).then(() => false)]);
+}
+
 /** Chrome (started with the control pipe, on the saved folder) turned into a sign-in browser: `screen` and `visits` are the seam that signin.ts reads. */
-export async function nativeSignIn(run: Launched, startUrl: string, mac: boolean, shotMs = SHOT_MS, hiddenWaitMs = HIDDEN_WAIT_MS): Promise<Launched> {
+export async function nativeSignIn(run: Launched, startUrl: string, mac: boolean, shotMs = SHOT_MS, hiddenWaitMs = HIDDEN_WAIT_MS, probeMs = PROBE_MS): Promise<Launched> {
   const cdp = run.cdp!;
   const visits: { url: string; t: number; at: number }[] = [];
   const viewers = new Set<{ frame: (jpeg: Uint8Array) => void; end: () => void }>();
@@ -57,9 +66,19 @@ export async function nativeSignIn(run: Launched, startUrl: string, mac: boolean
       await cdp.send("Browser.setWindowBounds", { windowId: w.windowId, bounds: { windowState: "minimized" } });
     } catch { /* no window to hide: nothing shows */ }
   }
-  session = String(((await cdp.send("Target.attachToTarget", { targetId: main, flatten: true })) as { sessionId: string }).sessionId);
-  await cdp.send("Page.enable", {}, session);
-  await cdp.send("Emulation.setDeviceMetricsOverride", { ...SIGNIN_SIZE, deviceScaleFactor: 1, mobile: false }, session);
+  const attach = async () => {
+    session = String(((await cdp.send("Target.attachToTarget", { targetId: main, flatten: true })) as { sessionId: string }).sessionId);
+    await cdp.send("Page.enable", {}, session);
+    await cdp.send("Emulation.setDeviceMetricsOverride", { ...SIGNIN_SIZE, deviceScaleFactor: 1, mobile: false }, session);
+  };
+  await attach();
+  if (!(await shows(cdp, session, probeMs))) { // a hidden page with no picture: use a normal page in a window of its own
+    const gone = main; main = "";
+    await cdp.send("Target.closeTarget", { targetId: gone }).catch(() => {});
+    main = String(((await cdp.send("Target.createTarget", { url: "about:blank", newWindow: true })) as { targetId: string }).targetId);
+    await attach();
+    logEvent("info", "browser sign-in page is a normal page: the hidden page gave no picture", { pid: run.pid });
+  }
   await cdp.send("Page.navigate", { url: startUrl }, session);
 
   const shoot = async () => {

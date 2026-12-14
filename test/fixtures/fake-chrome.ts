@@ -102,6 +102,8 @@ if (argv.includes("--remote-debugging-pipe")) {
       let m: { id?: number; method?: string; params?: Record<string, any>; sessionId?: string } = {}; try { m = JSON.parse(buf.subarray(0, i).toString()); } catch { /* skipped */ }
       buf = buf.subarray(i + 1);
       if (m.id === undefined || !m.method) continue;
+      // Like Chrome on Linux (measured, 159 headless and under Xvfb): a hidden page never answers a screenshot. AGENTNET_FAKE_HIDDEN_NO_SHOT=1
+      if (m.method === "Page.captureScreenshot" && process.env.AGENTNET_FAKE_HIDDEN_NO_SHOT === "1" && targetOf(m.sessionId)?.hidden) continue;
       try { out({ id: m.id, result: answer(m.method, m.params ?? {}, m.sessionId), ...(m.sessionId ? { sessionId: m.sessionId } : {}) }); }
       catch (e) { out({ id: m.id, error: { code: (e as any).code ?? -32000, message: (e as any).message ?? "failed" }, ...(m.sessionId ? { sessionId: m.sessionId } : {}) }); }
     }
