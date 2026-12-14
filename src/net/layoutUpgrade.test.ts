@@ -1,7 +1,7 @@
 // G1087: an install with the old layout (tokens, claude/base/settings.json, no ~/.agents) gets safe defaults from code and one boot step.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rmSync } from "node:fs";
@@ -20,7 +20,7 @@ import { layoutNotice, upgradeLayout } from "./layoutUpgrade";
 const keep = Object.fromEntries(["AGENTNET_CLAUDE_HOME", "AGENTNET_AGENTS_DIR", "AGENTNET_HOMES"].map((k) => [k, process.env[k]]));
 const t = mkdtempSync(join(tmpdir(), "an-lu-")), agents = join(t, "agents"), homes = join(t, "homes", "agents"), project = join(t, "app");
 const TOKENS = ["tok-alpha-4f8a1c9e77d2", "tok-bravo-0b6e53a2c8f1"], sha = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
-const tree = (d: string): string[] => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = join(d, e.name); return e.isDirectory() ? [`${p} d`, ...tree(p)] : [`${p} ${statSync(p).mtimeMs}`]; }) : []);
+const tree = (d: string): string[] => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = join(d, e.name); return e.isDirectory() ? [`${p} d`, ...tree(p)] : [`${p} ${lstatSync(p).mtimeMs}`]; }) : []);
 const put = (f: string, s: string) => { mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, s, { mode: 0o600 }); };
 
 beforeAll(() => {
