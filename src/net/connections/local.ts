@@ -81,4 +81,5 @@ export function stopProgram(name: string): void {
 }
 export function stopAllPrograms(): void { for (const n of [...runs.keys()]) stopProgram(n); }
 process.once("exit", stopAllPrograms);
-for (const sig of ["SIGTERM", "SIGINT"] as const) process.once(sig, () => { stopAllPrograms(); process.exit(0); });
+// A library must not take the process down when another part owns the signal (the eval runner reaps its own tree first): exit only when no other handler is left.
+for (const sig of ["SIGTERM", "SIGINT"] as const) process.once(sig, () => { stopAllPrograms(); if (process.listenerCount(sig) === 0) process.exit(0); });

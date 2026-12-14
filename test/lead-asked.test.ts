@@ -20,6 +20,7 @@ const brains = join(t, "brains"), agents = join(t, "agents");
 put(join(brains, "index.json"), { version: 1, default: "generalist", roles: { backend: "backend" } });
 for (const b of new Set(["generalist", ...Object.values(EXAMPLE.lead_types).map((l) => l.brain)])) put(join(brains, `${b}.md`), brainText(b));
 // Setups are the default: every type has one, the lead types too (types/<type>/setup.json).
+put(join(process.env.AGENTNET_HOME!, "accounts", "main", "oauth-token"), "made-up\n"); // defaultDef gives a setup only to a spawn whose account has a secret (e2df32f4)
 put(join(agents, "base", "setup.json"), { default: true }); put(join(agents, "base", "rules.md"), "rules");
 for (const ty of new Set(["generalist", "backend", ...Object.keys(EXAMPLE.lead_types), ...Object.values(EXAMPLE.lead_types).map((l) => l.brain)])) put(join(agents, "types", ty, "setup.json"), {});
 // research-lead has an identity text of its own: it wins over the hierarchy's `brain: researcher`.
