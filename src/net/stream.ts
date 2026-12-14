@@ -17,6 +17,7 @@ import { rowCaps } from "../runtime";
 import { notices } from "./notices";
 import { onCheck, visibleChecks, type Check } from "./checks";
 import { isStale, staleHow } from "./pluginStale";
+import { webBuild } from "./webBuild";
 import { standingOf } from "./teams";
 import { VERSION } from "../core/config";
 import { nameMap, onMessage, subjectOf } from "./routes";
@@ -111,7 +112,7 @@ export function agentnetStreamRoutes(api: Hono<Env>) {
     stream.onAbort(() => { off(); offMsg(); offCheck(); offReady(); offWorks(); offRevoke(); end(); wake?.(); });
     const hello = snapshot(); prev = hello.seq;
     for (const [id, s] of Object.entries(hello.agents)) last.set(id, s as unknown as Record<string, unknown>);
-    await stream.writeSSE({ id: String(hello.seq), event: "hello", data: JSON.stringify({ ...hello, prev: 0, cid }) });
+    await stream.writeSSE({ id: String(hello.seq), event: "hello", data: JSON.stringify({ ...hello, prev: 0, cid, build: webBuild() }) });
     let beat = Date.now();
     while (!stream.aborted && !revoked) {
       if (!queue.length) await new Promise<void>((r) => { wake = r; setTimeout(r, 15_000); });

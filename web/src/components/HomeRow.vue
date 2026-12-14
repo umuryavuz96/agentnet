@@ -22,7 +22,7 @@ import { costText, marksOf, runText } from "../cardParts";
 import { needKey } from "../needs";
 import { idleEpicMark, needsOwner, stateWordShown } from "../homeTree";
 import { vFit } from "../next/pagekit/fitText";
-import { can, runsNow } from "../next/agents/agent";
+import { can, freshView, runsNow } from "../next/agents/agent";
 import { useDirectorLaunch } from "../ui/directorLaunch";
 import { directorRowState, launchErrorLine } from "../ui/launchText";
 
@@ -45,6 +45,7 @@ const st = computed<St>(() => directorRowState(st0.value, !!props.dir, boot.valu
 const st0 = computed<St>(() => {
   const r = props.row;
   if (!r) return props.hadRoot ? "notrunning" : "setup";
+  const f = freshView(r); if (f) return f.st; // a fresh restart shows its phase, whatever the life of the row says
   if (props.dir && gone.value) return "notrunning";
   if (r.life === "starting") return "starting";
   if (r.life === "stopping") return "stopping";
@@ -54,7 +55,7 @@ const st0 = computed<St>(() => {
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
-const word = computed(() => (st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value]));
+const word = computed(() => freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
 const globe = computed<GlobeState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
 const launch = useDirectorLaunch(); // one start state for every card: Resume and Start fresh turn off while the director boots
 const boot = computed(() => !!props.dir && launch.busy.value && props.row?.life !== "live");

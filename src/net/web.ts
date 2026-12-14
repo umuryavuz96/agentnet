@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Context, Hono } from "hono";
 import { problem, type Env } from "../core/http";
+import { webDist } from "./webBuild";
 
 const TYPES: Record<string, string> = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png", ".jpg": "image/jpeg" };
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'self'";
@@ -19,7 +19,7 @@ export const SANDBOX_SHELL = `<!doctype html><meta charset="utf-8"><title>Live U
  *  ("/works/W64") → redirect to the app root as a hash route: the build's assets and the page's API calls are relative.
  *  When web/dist/index.html is missing: GET "/" → 503 problem "web app not built: run bun run web:build". */
 export function webRoutes(app: Hono<Env>, distDir?: string): void {
-  const dist = () => distDir ?? process.env.AGENTNET_WEB_DIR ?? fileURLToPath(new URL("../../web/dist", import.meta.url));
+  const dist = () => distDir ?? webDist();
   const html = async (c: Context<Env>) => {
     const f = Bun.file(join(dist(), "index.html"));
     if (!(await f.exists())) return problem(c, 503, "Service Unavailable", "web app not built: run bun run web:build");

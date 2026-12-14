@@ -24,6 +24,10 @@ const states = new Map<string, FreshInfo>(); // agent name -> its run
 const BUSY: FreshState[] = ["asking", "stopping", "rotating", "starting"];
 export const freshState = (name: string): FreshInfo => states.get(name) ?? { state: "idle", at: 0, since: 0, handoff: null, wrote: null };
 export const _reset = (): void => { states.clear(); };
+/** Put the run on the agent's row (FreshChanged folds to `fresh`), so a card and the banner stack read it from the stream. A done or failed run clears it. */
+function tell(name: string, x: FreshInfo): void {
+  try { const a = byName(name); if (a) { emit({ agent: a.id, type: "FreshChanged", data: BUSY.includes(x.state) ? { state: x.state, since: x.since } : {}, source: "service", ts: x.at }); } } catch { /* a test with no store */ }
+}
 
 /** config/restart.json: `fresh_rotate` (default false) turns the rotation on; `fresh_wait_s` (default 600) is the silent limit: the watcher acts when the handoff is complete, and the limit only ends a wait for a handoff that never comes. */
 export function freshConfig(): { rotate: boolean; waitMs: number } {
@@ -116,7 +120,7 @@ export function runFresh(name: string, by: string, d: FreshDeps, o: { force?: bo
   if (a.turn && !o.force) return no("working", `${name} is in a turn. Wait for its end, or use force: that cuts the turn.`);
   if (a.unsaved.length && !o.force) return no("unsaved", `${name} has work that is nowhere else: ${a.unsaved.join(", ")}. Commit it first, or use force.`);
   const current = d.folder?.() ?? sameDir(name), file = join(current, HANDOFF);
-  const set = (s: Partial<FreshInfo> & { state: FreshState }): FreshInfo => { const x = { ...freshState(name), ...s, at: d.now() }; if (s.state === "asking") x.since = d.now(); states.set(name, x); logEvent(x.state === "failed" ? "error" : "info", `agentnet: fresh restart ${x.state}`, { by, agent: name, ...(x.detail ? { detail: x.detail } : {}) }); return x; };
+  const set = (s: Partial<FreshInfo> & { state: FreshState }): FreshInfo => { const x = { ...freshState(name), ...s, at: d.now() }; if (s.state === "asking") x.since = d.now(); states.set(name, x); tell(name, x); logEvent(x.state === "failed" ? "error" : "info", `agentnet: fresh restart ${x.state}`, { by, agent: name, ...(x.detail ? { detail: x.detail } : {}) }); return x; };
   set({ state: "asking", handoff: file, wrote: null, detail: undefined });
   const w: Watch = d.watch?.(current) ?? { sleep: d.sleep, close: () => {} };
 
