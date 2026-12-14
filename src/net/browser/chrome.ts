@@ -89,7 +89,8 @@ async function askToQuit(pid: number, exited: Promise<void>, ms: number) {
  *  cookies are elsewhere: --restore-last-session keeps those with no end date (findings.md 5), and it brings the old tabs back too. */
 export const SAVED_TABS = "Default/Sessions";
 /** The control line's switches beside the pipe: no window of the last session opens, and a hidden page still runs. */
-export const CONTROL_SWITCHES = ["--no-startup-window", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"];
+export const NO_WINDOW = "--no-startup-window";
+export const CONTROL_SWITCHES = [NO_WINDOW, "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"];
 /** A window shows only the pages it is given: the tabs of earlier windows go, the cookies stay. */
 export function forgetTabs(profile: string): void {
   const dir = join(profile, dirname(SAVED_TABS)), start = basename(SAVED_TABS);
@@ -113,7 +114,7 @@ export const keychain = { reachable: (): boolean => keychainReachable() };
 export const KEYCHAIN_SAID = "the login keychain of this computer is not reachable from agentnet: start agentnet in the owner's login session, then try again";
 
 export const chromeLauncher: Launcher = {
-  async start({ profile, control, args, throwaway }) {
+  async start({ profile, control, args, throwaway, window }) {
     checkProfile(profile);
     const bin = findChrome();
     if (!bin) throw new BrowserError("no Chrome found on this computer: install Chrome or Chromium, or set AGENTNET_CHROME to its program", 501);
@@ -123,7 +124,7 @@ export const chromeLauncher: Launcher = {
     if (!control) forgetTabs(profile);
     const p = spawn(bin, [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
       ...(mock ? [MOCK_KEYCHAIN] : []),
-      ...(control ? ["--remote-debugging-pipe", ...CONTROL_SWITCHES] : []),
+      ...(control ? ["--remote-debugging-pipe", ...CONTROL_SWITCHES.filter((a) => window !== true || a !== NO_WINDOW)] : []),
       "--restore-last-session", // keeps the cookies that have no end date (findings.md 5)
       ...args], { stdio: ["ignore", "ignore", "ignore", ...(control ? ["pipe", "pipe"] as const : [])] });
     p.on("error", (e) => logEvent("warn", "browser process error", { pid: p.pid ?? null, error: e.name })); // first: an "error" with no listener ends the server

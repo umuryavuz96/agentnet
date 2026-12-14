@@ -47,6 +47,9 @@ export async function nativeSignIn(run: Launched, startUrl: string, mac: boolean
 
   await cdp.send("Target.setDiscoverTargets", { discover: true });
   main = await createHiddenTarget(cdp, hiddenWaitMs);
+  // The start had a window (chrome.ts NO_WINDOW says why): its startup page is closed, so the hidden page is the only one.
+  const targetInfos = ((await cdp.send("Target.getTargets")) as { targetInfos?: { targetId: string; type: string }[] }).targetInfos ?? [];
+  for (const t of targetInfos) if (t.type === "page" && t.targetId !== main) await cdp.send("Target.closeTarget", { targetId: t.targetId }).catch(() => {});
   session = String(((await cdp.send("Target.attachToTarget", { targetId: main, flatten: true })) as { sessionId: string }).sessionId);
   await cdp.send("Page.enable", {}, session);
   await cdp.send("Emulation.setDeviceMetricsOverride", { ...SIGNIN_SIZE, deviceScaleFactor: 1, mobile: false }, session);

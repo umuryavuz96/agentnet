@@ -91,3 +91,16 @@ test("a Chrome that refuses the hidden page until its remote debugging has start
     await expect(nativeSignIn(raw2, "http://shop.test/login", false, 30, 0)).rejects.toThrow(/Hidden target can be created only when remote debugging is enabled/);
   } finally { delete process.env.AGENTNET_FAKE_HIDDEN_AFTER_MS; }
 });
+
+test("a profile that ran before: the sign-in start still gets its hidden page, and no startup window stays (G1097)", async () => {
+  // Chrome 158 refuses a hidden page for ever when it starts with --no-startup-window on a profile that ran before.
+  // The first run of a profile opens a window by itself, so only the second sign-in in a browser failed.
+  const { holderOf } = await import("./holder");
+  if (!s.getBrowser("n-again")) s.addBrowser({ name: "n-again" }); s.ensureFolders("n-again");
+  const h = holderOf("n-again");
+  const first = await h.openWindow(["http://shop.test/login"]); await first.quit(); h.signInOver();
+  const second = await h.openWindow(["http://shop.test/login"]); runs.push(second);
+  const st = await (second.cdp as NonNullable<typeof second.cdp>).send("FakeChrome.state") as { args: string[]; targets: { type: string; url: string }[] };
+  expect(st.targets.filter((t) => t.type === "page").map((t) => t.url)).toEqual(["http://shop.test/login"]); // the hidden page only: the startup window's page is closed
+  expect(st.args).not.toContain("--no-startup-window");
+});
