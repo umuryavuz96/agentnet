@@ -10,6 +10,9 @@ const { Database } = await import("bun:sqlite");
 const s = await import("./store"), si = await import("./signin");
 const { BrowserError } = await import("./types");
 
+const h = await import("./holder"), { chromeLauncher } = await import("./chrome");
+// The holder keeps the launcher of the last test file in this process (browser.test.ts leaves a stand-in with no CDP: the check ended in "failed" on Linux CI order).
+h.configureBrowsers({ launcher: chromeLauncher }); // AGENTNET_CHROME is the fake (test/preload.ts)
 si.configureSignIn({ pollMs: 40, addressRule: () => null });
 afterAll(async () => { await si.endSignIns(); rmSync(s.browsersDir(), { recursive: true, force: true }); });
 
