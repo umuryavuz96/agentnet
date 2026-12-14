@@ -119,3 +119,24 @@ test("memory is the agent's own, unless a setup says autoMemoryDirectory: $PROJE
   expect(at(join(t, "plain"))).toBe(join(shared, "projects", join(t, "plain").replace(/[^a-zA-Z0-9]/g, "-"), "memory"));
   put(base, was);
 });
+
+// G1083: the owner's claude.ai account (connectors, skills, plugins) and the OS link handler stay out unless a setup says otherwise.
+const DEFAULTS = { disableClaudeAiConnectors: true, syncClaudeAiSkills: false, syncClaudeAiPlugins: false, disableDeepLinkRegistration: "disable" };
+test.each([
+  ["no settings key in the setup", undefined, DEFAULTS],
+  ["a setup's own value wins", { disableClaudeAiConnectors: false }, { ...DEFAULTS, disableClaudeAiConnectors: false }],
+])("claude.ai safety defaults: %s", (_n, settings, want) => {
+  const j = JSON.parse(readFileSync(def, "utf8")); if (settings) j.settings = settings; put(def, j); put(base, { ...JSON.parse(readFileSync(base, "utf8")), settings: {} });
+  expect(json(join(build().dir, "settings.json"))).toMatchObject(want);
+});
+
+// G1084: the director has no setup, so it starts through prepareConfig; it gets the same defaults, and the base settings.json wins.
+test.each([
+  ["an empty base settings.json", {}, DEFAULTS],
+  ["a base settings.json value wins", { disableClaudeAiConnectors: false }, { ...DEFAULTS, disableClaudeAiConnectors: false }],
+])("prepareConfig claude.ai defaults: %s", (_n, baseSettings, want) => {
+  rmSync(cfg.agentConfigDir("dir-1"), { recursive: true, force: true });
+  put(join(cfg.baseDir(), "settings.json"), baseSettings);
+  cfg.prepareConfig("dir-1", { project, mcp: [] });
+  expect(json(join(cfg.agentConfigDir("dir-1"), "settings.json"))).toMatchObject(want);
+});
