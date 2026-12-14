@@ -64,9 +64,6 @@ export const SCHEMAS: Record<string, Json> = {
   task_done: obj({ id: int("task id"), ...NOTE_FIELDS }, ["id"]),
   team_send: obj({ team: str("team id"), subject: str("one line, up to 60 characters"), body: str("the message"), kind: { type: "string", enum: ["task", "question", "answer", "report", "info"], description: "default info" } }, ["team", "body"]),
   team_tasks: obj({ team: str("team id"), action: { type: "string", enum: ["list", "add", "claim", "start", "done"] }, id: int("team task id for claim/start/done"), text: str("task text for add"), owner: str("member name for add, optional") }, ["team"]),
-  session_list: obj({}),
-  session_search: obj({ query: str("words that must all match; \"a phrase\" in quotes; the last word may be a prefix") }, ["query"]),
-  session_read: obj({ hit: int("a hit id from session_search"), session: str("a session name from session_list, for its handoff files"), offset: int("page start, from next_offset") }),
   trail_search: obj({ query: str("what you are about to do, in a few words"), repo: str("absolute repo path to scope to, optional"), limit: int("1-3, default 3") }, ["query"]),
   ask_owner_check: obj({ question: str("a plain question to the owner, one sentence"), options: { type: "array", minItems: 2, maxItems: 4, description: "answer buttons, in order", items: { type: "object", properties: { label: str("short button text, max ~5 words"), tone: { type: "string", enum: ["good", "bad", "neutral"], description: "good = green, bad = red, neutral = grey" } }, required: ["label", "tone"] } }, detail: str("how to check it, optional") }, ["question"]),
   agentnet_chat_guide: obj({}),
@@ -100,7 +97,7 @@ export const SCHEMAS: Record<string, Json> = {
 };
 /** A tool spec: the schema here, the description and load from the registry (capabilityOf throws for a tool without an entry). */
 const toolOf = (name: string): ToolSpec => ({ name, description: descriptionOf(name).replace("{{kinds}}", () => Object.entries(WORK_KINDS).map(([k, v]) => `${k} ${v}`).join("; ")), isDeferred: isDeferredOf(name), inputSchema: SCHEMAS[name]! });
-const WORKER_TOOLS: ToolSpec[] = ["capabilities", "send", "inbox", "report", "plan_set", "step_done", "step_add", "step_drop", "job_open", "task_add", "task_start", "task_done", "team_send", "team_tasks", "trail_search", "session_list", "session_search", "session_read", "ask_owner_check", "agentnet_chat_guide", "work_draft", "set_status", "keep", "work_plan"].map(toolOf);
+const WORKER_TOOLS: ToolSpec[] = ["capabilities", "send", "inbox", "report", "plan_set", "step_done", "step_add", "step_drop", "job_open", "task_add", "task_start", "task_done", "team_send", "team_tasks", "trail_search", "ask_owner_check", "agentnet_chat_guide", "work_draft", "set_status", "keep", "work_plan"].map(toolOf);
 const LINE_TOOLS: ToolSpec[] = ["propose_skill", "propose_rule"].map(toolOf);
 const ROOT_TOOLS: ToolSpec[] = ["owner_goals", "owner_goal_link", "owner_goal_drop", "ticket_split", "goal_switch", "owner_item_link", "owner_item_done", "list_checks", "list_agents", "get_status", "spawn", "plan_spawn", "grade", "ask_close", "review_list", "confirm", "despawn", "propose_lesson"].map(toolOf);
 const SCAN_TOOLS: ToolSpec[] = ["adopt_facts", "adopt_report", "adopt_apply"].map(toolOf);
@@ -131,9 +128,6 @@ export const ROUTES: Record<string, (a: Json) => { method: string; path: string;
   team_send: (a) => ({ method: "POST", path: "/send", body: { to: "team:" + String(a.team), body: a.body, subject: a.subject, kind: a.kind } }),
   team_tasks: (a) => { const t = encodeURIComponent(String(a.team)), act = String(a.action ?? "list"); return act === "list" ? { method: "GET", path: `/teams/${t}` } : act === "add" ? { method: "POST", path: `/teams/${t}/tasks`, body: { text: a.text, owner: a.owner } } : { method: "POST", path: `/teams/${t}/tasks/${Number(a.id)}/${act === "claim" ? "claim" : act === "start" ? "start" : "done"}` }; },
   trail_search: (a) => ({ method: "POST", path: "/trail/search", body: a }),
-  session_list: () => ({ method: "POST", path: "/sessions/list", body: {} }),
-  session_search: (a) => ({ method: "POST", path: "/sessions/search", body: { query: a.query } }),
-  session_read: (a) => ({ method: "POST", path: "/sessions/read", body: { hit: a.hit, session: a.session, offset: a.offset } }),
   ask_owner_check: (a) => ({ method: "POST", path: "/checks", body: { question: a.question, detail: a.detail, options: a.options } }),
   owner_goals: (a) => ({ method: "GET", path: `/owner-goals${qs({ ...a, compact: 1 }, ["compact", "since", "limit", "cursor", "goal"])}` }),
   owner_goal_link: (a) => ({ method: "POST", path: `/owner-goals/${Number(a.goal)}/link`, body: { agent: a.agent } }),

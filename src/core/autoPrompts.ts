@@ -12,8 +12,6 @@ export const AUTO_PROMPTS = {
   restart: { label: "Session restarted", show: "note", legacy: [/^agentnet restarted your session: same conversation, same agent\./] },
   wake: { label: "Woke from sleep", show: "note", legacy: [/^agentnet woke your session: same conversation, same agent\./] },
   handoff: { label: "Director restarted with a handoff", show: "note", body: true, legacy: [/^agentnet restarted you fresh\. Read the handoff file /] },
-  "handoff-ask": { label: "Asked to write a handoff", show: "note", body: true },
-  "handoff-agent": { label: "Started fresh with a handoff", show: "note", body: true },
   scan: { label: "Scan started", show: "hide", legacy: [/^Begin the scan\.$/] },
   boot: { label: "Agent started with its brief", show: "note", body: true, legacy: [/^You are [a-z0-9-]+ on the agentnet \(boss: [a-z0-9-]+\)\./] },
   "draft-action": { label: "Button pressed in a work", show: "note", body: true, starts: ["[draft-action] "] },

@@ -24,7 +24,6 @@ const HELP = `agentnet: a local network for Claude Code agents
   tail <name> [lines]       print the last lines of an agent's terminal (50)
   attach <name>             show an agent's terminal here; Ctrl-b d leaves it, the agent keeps running
   stop <name> [--force]     stop an agent and keep it: its conversation stays, and nothing wakes it; --force cuts a running turn
-  restart <name> [--fresh] [--force]   same conversation; --fresh = the agent writes a handoff, then a new session opens in a new current folder
   start <name> [--fresh] [--force]   start a stopped or ended agent again, same conversation; --fresh = a new one, also for an agent that runs
   terminal [tmux|agentd [<name>] | stop]   where agents' terminals live: no argument = the state; tmux or agentd = for new agents (default tmux);
                             with a name = restart that agent there, same conversation; stop = stop agentd (refused while an agent is in it)
@@ -690,7 +689,7 @@ async function main(): Promise<number> {
     case "install-hooks": return installHooks(rest);
     case "plan-spawn": return planSpawn(rest);
     case "despawn": return despawn(rest);
-    case "stop": case "start": case "restart": return (await import("./net/keepCommand")).keep(cmd, rest, { url: url(), headers: authed() });
+    case "stop": case "start": return (await import("./net/keepCommand")).keep(cmd, rest, { url: url(), headers: authed() });
     case "terminal": return (await import("./agentd/command")).terminal(rest, { url: url(), headers: authed(), local: tokenFile() === ROOT_TOKEN() });
     case "attach": {
       const s = `agentnet-${rest[0] ?? ""}`, { inAgentd } = await import("./agentd/host");

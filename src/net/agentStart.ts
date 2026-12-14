@@ -4,7 +4,7 @@
 import { accountFile } from "./accounts";
 import { buildEnv, builtOf, chromeSeat, ownConfigDir, swapEnvArgs, type Built } from "./agent-config";
 import { BASIC_ENV, readDef, resolveDef, startFields } from "./agentEnv";
-import { agentHome, checkPlace, DefError, isTemporary, typeOfAgent, type Place } from "./agentHome";
+import { agentHome, checkAbove, checkPlace, DefError, type Place } from "./agentHome";
 import { channelEnv, channelOf, channelVars, parseChannel, readEnvFile } from "./channels";
 import { db } from "../core/db";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -18,7 +18,7 @@ import { emit, flush, get } from "./store";
 import { browserNeeds, connectionNeeds, hasSignIn, noSignIn } from "./needs";
 
 /** The `env_def` column. `dir`: the folder it was built in; `work`: the folder it runs in; `from`: the project. */
-export interface EnvDef { def: string; env_file?: string; add_servers?: string[]; add_skills?: string[]; dir?: string; work?: string; from?: string; /** the folder type of agents/<type>/ (agentHome.ts), kept at the first placement */ type?: string; /** an agent the director spawned on demand: it lives in agents/temp/ */ temporary?: boolean }
+export interface EnvDef { def: string; env_file?: string; add_servers?: string[]; add_skills?: string[]; dir?: string; work?: string; from?: string }
 export interface Row { id: string; name: string; env_def?: string | null; channel?: string | null }
 export const envDefOf = (raw: string | null | undefined): EnvDef | null => { try { const e = raw ? JSON.parse(raw) as EnvDef : null; return e?.def ? e : null; } catch { return null; } };
 
@@ -73,9 +73,10 @@ export function prepareEnv(a: Row, project: string, o: { again?: boolean; place?
   const channel = channelOf(a.channel); let seat = e.dir === chromeSeat(); try { const d = readDef(e.def); seat = d.chrome && d.account !== "own"; } catch { /* buildEnv says it */ }
   if (seat) seatFree(a.name);
   signInFirst(a);
+  checkAbove(a.name);
   const work = o.place?.work ?? e.work ?? project, from = o.place ? project : e.from ?? project; inUse(work);
   const b = buildEnv(a.name, { def: e.def, project: from, work, vars: o.vars ?? varsOf(e), addSkills: e.add_skills, addServers: e.add_servers, again: o.again });
-  db().run("UPDATE agents SET env_def = ? WHERE id = ?", [JSON.stringify({ ...e, type: e.type ?? typeOfAgent(a.name, a), temporary: e.temporary ?? isTemporary(a.name, a), dir: b.dir, work, from }), a.id]);
+  db().run("UPDATE agents SET env_def = ? WHERE id = ?", [JSON.stringify({ ...e, dir: b.dir, work, from }), a.id]);
   connectionNeeds(a); browserNeeds(a);
   const not = channel ? channelVars(channel.spec) : [];
   return { ...b, work, env: b.env.filter((n) => !not.includes(n)), fixed: channel ? channelEnv(channel) : {} };
