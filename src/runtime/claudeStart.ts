@@ -1,5 +1,5 @@
 // The Claude Code command line and where its conversation lives (G1033, move 5 of the provider seam). Moved here, unchanged, from
-// agentRestart.ts, directorFresh.ts, agentStart.ts and director.ts: the flags a restart keeps, the --resume flag, the director's
+// agentRestart.ts, agentFresh.ts, agentStart.ts and director.ts: the flags a restart keeps, the --resume flag, the director's
 // shell command, the one-shot start script and the check that a conversation is saved where `--resume` looks. Nothing here starts
 // a process: the callers hand the text to tmux (terminal.ts newSession). The core reaches these through `Runtime.cmd`.
 import { copyFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
