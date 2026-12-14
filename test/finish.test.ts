@@ -238,24 +238,48 @@ test("handlers: throwing and slow handlers do not block", async () => {
   } finally { for (const o of offs) o(); }
 });
 
-test("autoGrade maps hard signals to 1-5", () => {
-  const cases: [import("../src/net/finish").Signals, number][] = [
-    [{ steps: 5, verified: 5, refusals: 0, failedChecks: 0 }, 5],
-    [{ steps: 5, verified: 4, refusals: 0, failedChecks: 0 }, 4],
-    [{ steps: 4, verified: 2, refusals: 0, failedChecks: 0 }, 3],
-    [{ steps: 5, verified: 1, refusals: 0, failedChecks: 0 }, 1],
-    [{ steps: 5, verified: 2, refusals: 0, failedChecks: 0 }, 2],
-    [{ steps: 5, verified: 5, refusals: 2, failedChecks: 0 }, 4],
-    [{ steps: 5, verified: 5, refusals: 6, failedChecks: 0 }, 3],
-    [{ steps: 5, verified: 5, refusals: 0, failedChecks: 1 }, 4],
-    [{ steps: 5, verified: 0, refusals: 9, failedChecks: 3 }, 1],
-  ];
-  for (const [s, g] of cases) expect([s, fin.autoGrade(s)]).toEqual([s, g]);
-  for (const s of cases.map((c) => c[0])) { const g = fin.autoGrade(s); expect(g).toBeGreaterThanOrEqual(1); expect(g).toBeLessThanOrEqual(5); }
-  expect(fin.autoGrade({ steps: 5, verified: 1, refusals: 0, failedChecks: 0 })).toBeLessThanOrEqual(2); // mostly not verified
-  const base = { steps: 4, verified: 4, refusals: 0, failedChecks: 0 };
-  expect(fin.autoGrade({ ...base, failedChecks: 1 })).toBeLessThanOrEqual(fin.autoGrade(base) - 1);
-  expect(fin.signalNote(base)).toBe("auto: 4/4 steps verified, 0 refusals, 0 failed checks");
+// G1043 design 3: the measured rubric. Parts: proof 40, checks 20, outcome 25, estimate 15, rework -15.
+const R = (o: Partial<import("../src/net/finish").RubricSignals> = {}): import("../src/net/finish").RubricSignals => ({ steps: 4, verified: 4, refusals: 0, failedChecks: 0, outcome: "done", ...o });
+test("rubric: proof part is 30 x verified share + 10 when done; 0.5 share with no steps", () => {
+  expect(fin.rubric(R()).parts.proof).toBe(40);
+  expect(fin.rubric(R({ verified: 2 })).parts.proof).toBe(25);
+  expect(fin.rubric(R({ outcome: "failed" })).parts.proof).toBe(30);
+  expect(fin.rubric(R({ steps: 0, verified: 0 })).parts.proof).toBe(25);
+});
+test("rubric: checks part loses 5 per failed check and 5 at 2 and 5 more at 5 refusals, min 0", () => {
+  expect(fin.rubric(R()).parts.checks).toBe(20);
+  expect(fin.rubric(R({ failedChecks: 1 })).parts.checks).toBe(15);
+  expect(fin.rubric(R({ refusals: 2 })).parts.checks).toBe(15);
+  expect(fin.rubric(R({ refusals: 5 })).parts.checks).toBe(10);
+  expect(fin.rubric(R({ failedChecks: 9, refusals: 9 })).parts.checks).toBe(0);
+});
+test("rubric: outcome part for verifier PASS, FAIL, none, PASS after 1 fail; a verifier's own job is 10", () => {
+  expect(fin.rubric(R({ verifyPass: true })).parts.outcome).toBe(25);
+  expect(fin.rubric(R({ verifyFails: 1 })).parts.outcome).toBe(0);
+  expect(fin.rubric(R()).parts.outcome).toBe(10);
+  expect(fin.rubric(R({ verifyPass: true, verifyFails: 1 })).parts.outcome).toBe(15);
+  expect(fin.rubric(R({ verifyPass: true, verifyFails: 4 })).parts.outcome).toBe(0);
+  expect(fin.rubric(R({ verifier: true, verifyPass: true, verifyFails: 2 })).parts.outcome).toBe(10);
+});
+test("rubric: estimate bands on the cost ratio; no estimate is 8", () => {
+  const e = (costRatio: number | null) => fin.rubric(R({ costRatio })).parts.estimate;
+  expect([e(1), e(1.25), e(1.5), e(2), e(2.5), e(3), e(3.1), e(null)]).toEqual([15, 15, 10, 10, 5, 5, 0, 8]);
+});
+test("rubric: rework takes 15 points; points add up the parts", () => {
+  const a = fin.rubric(R({ verifyPass: true, costRatio: 1 })), b = fin.rubric(R({ verifyPass: true, costRatio: 1, rework: true }));
+  expect(a.points).toBe(100); expect(b.parts.rework).toBe(-15); expect(b.points).toBe(85);
+  expect(b.parts).toMatchObject({ verify_pass: 1, verify_fails: 0, cost_ratio: 1 });
+});
+test("rubric: threshold map 90/75/60/40", () => {
+  expect([95, 90, 89, 75, 74, 60, 59, 40, 39, 0].map(fin.gradeOfPoints)).toEqual([5, 5, 4, 4, 3, 3, 2, 2, 1, 1]);
+});
+test("rubric: no verifier PASS gives at most 4", () => {
+  const best = fin.rubric(R({ costRatio: 0.5 }));
+  expect(best.points).toBe(85); expect(best.grade).toBe(4);
+  expect(fin.rubric(R({ verifyPass: true, costRatio: 0.5 })).grade).toBe(5);
+});
+test("signalNote names the hard signals", () => {
+  expect(fin.signalNote({ steps: 4, verified: 4, refusals: 0, failedChecks: 0 })).toBe("auto: 4/4 steps verified, 0 refusals, 0 failed checks");
 });
 
 // Step 8b.1 (root msgs 7330, 7332): an `expected:` line keeps a failed check of the SAME step out of the grade; Refused always counts.
@@ -270,21 +294,21 @@ async function signalsFor(evidence: (i: number) => string[], refused: string[] =
 test("auto grade: failed check named by expected: in the same step does not lower the grade", async () => {
   const s = await signalsFor((i) => i === 1 ? ["check: bun test 9 pass 0 fail", FORGED, "expected: forged curl proof refused"] : ["check: bun test 9 pass 0 fail"]);
   expect(s).toMatchObject({ steps: 3, verified: 3, refusals: 0, failedChecks: 0, expected: 1 });
-  expect(fin.autoGrade(s)).toBe(5);
+  expect(fin.rubric({ ...s, outcome: "done" }).parts.checks).toBe(20);
   expect(fin.signalNote(s)).toBe("auto: 3/3 steps verified, 0 refusals, 0 failed checks, 1 expected");
   // a too-short expected: ("fail") names nothing
   const short = await signalsFor((i) => i === 1 ? ["check: bun test 9 pass 0 fail", FORGED, "expected: fail"] : ["check: bun test 9 pass 0 fail"]);
-  expect(short.failedChecks).toBe(1); expect(fin.autoGrade(short)).toBe(4);
+  expect(short.failedChecks).toBe(1); expect(fin.rubric({ ...short, outcome: "done" }).parts.checks).toBe(15);
 });
 test("auto grade: a Refused event named in expected: still counts", async () => {
   const s = await signalsFor((i) => ["check: bun test 9 pass 0 fail", "expected: refused step-proof and refused report-first"].slice(0, i === 0 ? 2 : 1), ["step-proof", "report-first"]);
   expect(s.refusals).toBe(2); expect(s.expected ?? 0).toBe(0);
-  expect(fin.autoGrade(s)).toBe(4);
+  expect(fin.rubric({ ...s, outcome: "done" }).parts.checks).toBe(15);
 });
 test("auto grade: expected: on another step excludes nothing", async () => {
   const s = await signalsFor((i) => i === 0 ? ["check: bun test 9 pass 0 fail", "expected: forged curl proof refused"] : i === 1 ? ["check: bun test 9 pass 0 fail", FORGED] : ["check: bun test 9 pass 0 fail"]);
   expect(s.failedChecks).toBe(1); expect(s.expected ?? 0).toBe(0);
-  expect(fin.autoGrade(s)).toBe(4);
+  expect(fin.rubric({ ...s, outcome: "done" }).parts.checks).toBe(15);
 });
 
 test("review: ping only when the bucket is not empty", async () => {
@@ -376,6 +400,19 @@ test("auto-finish: a builder stays live on a failed report and takes a new job",
   expect((await j(call("root", "POST", "/jobs", { agent: a.name, goal: "rework the parser" }))).status).toBe(201);
 });
 
+test("auto-finish: wall time and cost of job 2 count from its open, not from the spawn (job 1 counts from the spawn)", async () => {
+  const a = await agent({ soul: "backend@v1" });
+  st.emit({ agent: a.id, type: "TurnEnded", data: { usage: { input_tokens: 1000, output_tokens: 0, model: "claude-sonnet-5-5" } }, source: "hook", ts: Date.now() - 20_000 }); st.flush(); // job 1's own turn
+  await closeSteps(a.name); await failedReport(a.name);
+  expect((await j(call("root", "POST", "/jobs", { agent: a.name, goal: "second job", steps: ["outcome 2"] }))).status).toBe(201);
+  st.emit({ agent: a.id, type: "TurnEnded", data: { usage: { input_tokens: 50, output_tokens: 5, model: "claude-sonnet-5-5" } }, source: "hook" }); st.flush();
+  await closeSteps(a.name, 1); await report(a.name);
+  const one = sc.jobScoreRow(a.id, 1)!, two = sc.jobScoreRow(a.id, 2)!;
+  expect(two.tokens).toBe(55); // the 1000 tokens of job 1 are not in job 2
+  expect(two.wall_ms).toBeLessThan(30_000); // the agent was spawned 60 s before
+  expect(one.wall_ms == null || one.wall_ms >= 0).toBe(true);
+});
+
 test("auto-finish: a standing verifier stays live on a failed report", async () => {
   const a = await verifier({ standing: true }); await closeSteps(a.name);
   const r = await failedReport(a.name);
@@ -403,12 +440,59 @@ test("auto-finish: after a failed verify the ticket stays open with its fix roun
   } finally { if (was === undefined) delete process.env.AGENTNET_OWNER_ASKS; else process.env.AGENTNET_OWNER_ASKS = was; }
 });
 
+// G1043 design 3: the builder finishes before its verifier, so a verifier close recomputes every job row of the goal.
+async function ticketWithBuilder() {
+  const oa = await import("../src/net/ownerAsks"); oa.ensureSchema();
+  const work = (oa.rootGoal("ship the import feature") as { id: number }).id, ticket = (oa.rootGoal("the import button of that feature") as { id: number }).id;
+  db().run("UPDATE owner_goals SET parent_id = ? WHERE id = ?", [work, ticket]);
+  const brief = join(mkdtempSync(join(tmpdir(), "an-finish-brief-")), "brief.md"); writeFileSync(brief, `Goal: G${ticket}\n`);
+  const builder = await agent({ brief, steps: 1, soul: "backend@v1" });
+  await closeSteps(builder.name, 1); await report(builder.name);
+  return { brief, builder };
+}
+const parts = (id: string) => JSON.parse(rowOf(id).parts ?? "{}");
+test("recompute: verifier FAIL then PASS gives the builder row verify_fails 1 and outcome 15", async () => {
+  const was = process.env.AGENTNET_OWNER_ASKS; process.env.AGENTNET_OWNER_ASKS = "1";
+  try {
+    const { brief, builder } = await ticketWithBuilder();
+    expect(parts(builder.id)).toMatchObject({ outcome: 10, verify_pass: 0, verify_fails: 0 });
+    const v1 = await verifier({ brief, steps: 1 }); await closeSteps(v1.name, 1); await failedReport(v1.name);
+    expect(parts(builder.id)).toMatchObject({ outcome: 0, verify_fails: 1, verify_pass: 0 });
+    const v2 = await verifier({ brief, steps: 1 }); await closeSteps(v2.name, 1); await report(v2.name);
+    const row = rowOf(builder.id);
+    expect(parts(builder.id)).toMatchObject({ outcome: 15, verify_fails: 1, verify_pass: 1 });
+    expect(row.points).toBe(40 + 20 + 15 + 8); expect(row.auto_grade).toBe(4); expect(row.grade).toBe(4); // still provisional: grade follows auto_grade
+    expect(parts(v2.id).outcome).toBe(10); // nobody verifies the verifier
+  } finally { if (was === undefined) delete process.env.AGENTNET_OWNER_ASKS; else process.env.AGENTNET_OWNER_ASKS = was; }
+});
+test("recompute: root's grade stays when a verifier closes later", async () => {
+  const was = process.env.AGENTNET_OWNER_ASKS; process.env.AGENTNET_OWNER_ASKS = "1";
+  try {
+    const { brief, builder } = await ticketWithBuilder();
+    expect("error" in sc.grade(builder.name, { grade: 2, note: "meh" })).toBe(false);
+    const v = await verifier({ brief, steps: 1 }); await closeSteps(v.name, 1); await report(v.name);
+    expect(rowOf(builder.id)).toMatchObject({ grade: 2, grade_source: "root", auto_grade: 5, points: 93 }); // 40 + 20 + 25 + 8
+    expect(parts(builder.id)).toMatchObject({ outcome: 25, verify_pass: 1 });
+  } finally { if (was === undefined) delete process.env.AGENTNET_OWNER_ASKS; else process.env.AGENTNET_OWNER_ASKS = was; }
+});
+test("recompute: root's rework grade takes 15 points off the rubric; confirm copies auto_grade into grade", async () => {
+  const a = await agent({ soul: "backend@v1" }); await closeSteps(a.name); await report(a.name);
+  expect(rowOf(a.id)).toMatchObject({ points: 78, auto_grade: 4 });
+  expect("error" in sc.grade(a.name, { grade: 3, note: "rework: the parser" })).toBe(false);
+  expect(rowOf(a.id)).toMatchObject({ grade: 3, points: 63, auto_grade: 3 });
+  expect(parts(a.id).rework).toBe(-15);
+  const b = await agent({ soul: "backend@v1" }); await closeSteps(b.name); await report(b.name);
+  sc.scoreDb().run("UPDATE job_scores SET grade = 1 WHERE agent_id = ?", [b.id]); // a stale grade: confirm takes the machine value
+  expect("error" in sc.confirmGrade(b.name, {})).toBe(false);
+  expect(rowOf(b.id)).toMatchObject({ grade: 4, grade_source: "root-confirmed" });
+});
+
 test("auto grade: a checker's FAIL check lines are findings, not failed checks", async () => {
   const lines = () => ["check: bun test 9 pass 0 fail", "check: FAIL the sheet cuts a long name"];
   const v = await verifier(); await closeSteps(v.name, 3, lines);
   await failedReport(v.name);
-  expect(rowOf(v.id)).toMatchObject({ grade: 5, note: "auto: 3/3 steps verified, 0 refusals, 0 failed checks" });
+  expect(rowOf(v.id)).toMatchObject({ grade: 3, auto_grade: 3, points: 68, note: "auto: 3/3 steps verified, 0 refusals, 0 failed checks" }); // 30 proof (failed) + 20 + 10 own outcome + 8
   const b = await agent({ soul: "backend@v1" }); await closeSteps(b.name, 3, lines);
   await report(b.name);
-  expect(rowOf(b.id)).toMatchObject({ grade: 3, note: "auto: 3/3 steps verified, 0 refusals, 3 failed checks" }); // a builder's FAIL still counts
+  expect(rowOf(b.id)).toMatchObject({ grade: 3, auto_grade: 3, points: 63, note: "auto: 3/3 steps verified, 0 refusals, 3 failed checks" }); // 40 + 5 + 10 + 8 // a builder's FAIL still counts
 });
