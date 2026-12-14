@@ -8,6 +8,7 @@ import Icon from "../../ui/Icon.vue";
 import Logo from "../chat/Logos/Logo.vue";
 import Seg from "../ui/Seg.vue";
 import ConnectSheet from "../pagekit/ConnectSheet.vue";
+import RowLogo from "../pagekit/RowLogo.vue";
 import IdeaSet from "../pagekit/IdeaSet.vue";
 import IdeaTile from "../pagekit/IdeaTile.vue";
 import { catalogOf, loadCatalog, logoOf } from "../pagekit/catalogStore";
@@ -99,7 +100,7 @@ async function connected(service: string) {
         <div v-for="r in rows" :key="r.card.id" class="as-row ir">
           <input type="checkbox" class="tk" :checked="r.on" :disabled="!r.connection || !!r.fixed" :title="r.fixed || (r.connection ? '' : 'Connect it first')"
             :aria-label="`${r.card.label}: ${r.on ? 'given' : 'not given'}`" @change="tick(r, ($event.target as HTMLInputElement).checked)" />
-          <span class="tile"><Logo :server="r.card.id" :size="20" v-bind="logoOf(r.card)" /></span>
+          <RowLogo :card="r.card" />
           <span class="tx"><span class="nm">{{ r.card.label }}</span><span class="ab" :title="r.card.about">{{ r.card.about }}</span></span>
           <span v-if="r.fixed" class="as-tag">{{ r.fixed }}</span>
           <Seg v-if="r.on && !r.fixed" class="gr" :items="KINDS" :model-value="kindOf(r.grant)" :label="`${r.card.label}: rights`" @update:model-value="setGrant(draft, r.connection!, $event)" />
@@ -139,9 +140,6 @@ async function connected(service: string) {
 .give:disabled{opacity:.45;cursor:default}
 .ir .tk{flex:none;width:16px;height:16px;margin:0 2px;accent-color:var(--an-sel);cursor:pointer}
 .ir .tk:disabled{cursor:default}
-.ir .tile{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:var(--an-r-in);background:var(--an-disc-tile);box-shadow:inset 0 0 0 1px var(--an-disc-tile-edge);color:var(--an-disc-tile-ink)}
-.ir .tile :deep(.logo.pic){--logo-r:4px;width:70% !important;height:70% !important;background:transparent}
-.ir .tile :deep(.letter){background:transparent;color:var(--an-disc-tile-ink)}
 .ir .gr{flex:none;width:140px}
 /* one width for the state, so the rows line up whether a service is connected or not */
 .ir .as-tag.ok,.ir .cn{width:150px;justify-content:center}
