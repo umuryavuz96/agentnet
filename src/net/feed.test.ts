@@ -5,7 +5,8 @@ import { join } from "node:path";
 
 const home = mkdtempSync(join(tmpdir(), "feed-"));
 process.env.AGENTNET_CLAUDE_HOME = home;
-const { FeedParser, Sent, stepTitle, toolKind, transcriptFor, projectDir, mcpOf } = await import("./feed");
+const { FeedParser, Sent, stepTitle, toolKind, mcpOf } = await import("./feed");
+const { transcriptFor, projectDir } = await import("../runtime/claude");
 const fx = join(import.meta.dir, "fixtures", "feed-session.jsonl");
 const none = () => null;
 import { withChatOrigin } from "./chatOrigin";

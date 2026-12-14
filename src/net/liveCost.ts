@@ -4,8 +4,7 @@
 // session.measure figure arrives only at the end of a turn: the store keeps it as `ccCost`, a check, never the shown number.
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { costUsd, priceFor, type ModelPrice, type Tok } from "../core/prices";
-import { allModels, resolveRuntime, type Runtime } from "../runtime";
-import { transcriptFor } from "./feed";
+import { allModels, resolveRuntime, transcriptFileOf, type Runtime } from "../runtime";
 import { EFFORTS } from "./routing";
 import { emit, live, type Snapshot } from "./store";
 
@@ -75,7 +74,7 @@ export function liveCostSync(now = Date.now(), agents: Snapshot[] = live(), forc
   let n = 0, left = READ_BUDGET, behind = false; const ids = new Set<string>();
   for (const s of agents) {
     ids.add(s.id);
-    const path = transcriptFor({ session: s.session, project: s.project, pid: s.pid, name: s.name });
+    const path = transcriptFileOf(s);
     if (!path) continue;
     let sc = scans.get(s.id); if (!sc || sc.path !== path) scans.set(s.id, (sc = new UsageScan(path)));
     if (sc.update(left)) unsent.add(s.id);

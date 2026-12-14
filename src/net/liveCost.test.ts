@@ -7,7 +7,7 @@ process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-livecost-"));
 const { useDatabase, db } = await import("../core/db");
 const st = await import("./store");
 const { UsageScan, liveCostSync, _reset } = await import("./liveCost");
-const { projectDir } = await import("./feed");
+const { projectDir } = await import("../runtime/claude");
 
 const T0 = 1_800_000_000_000;
 const call = (id: string, model: string, u: Record<string, unknown>, extra: Record<string, unknown> = {}) =>

@@ -8,12 +8,12 @@ import { dirname, join } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
+import { providerOf, resolveRuntime, transcriptFileOf } from "../runtime";
 import { assertInHome } from "../core/paths";
 import { redact } from "../core/redact";
 import { soulsDir } from "../core/layout";
 import { personaOf } from "./arsenal";
 import { workDirOf } from "./agent-config";
-import { projectDir, transcriptFor } from "./feed";
 import { median, roleOf } from "./score";
 import { jobScoreRow, scoreDb } from "./scores";
 import { get } from "./store";
@@ -309,7 +309,7 @@ export const eligible = (a: Who) => linesOn() && !a.id.startsWith("@") && a.kind
 /** The agent's current transcript file, found the way the feed finds it: its session's file (by project, or by the pid file). */
 export function transcriptOf(a: { id: string; name: string }): string | null {
   const s = get(a.id); if (!s) return null;
-  try { return transcriptFor({ session: s.session, project: s.project, pid: s.pid, name: a.name }); } catch { return null; }
+  try { return transcriptFileOf({ ...s, name: a.name }); } catch { return null; }
 }
 /** Session ids this agent generation said hello with, in order (a /clear or a resume adds one). A session belongs to the agent whose
  *  hello named it first: a later hello naming another agent's session does not make that transcript this agent's. */
@@ -321,12 +321,12 @@ export function sessionsOf(agentId: string): string[] {
 }
 /** Every transcript file of this agent generation: one per session it owns, in its project dir (or the dir of its current file). */
 export function transcriptsOf(a: { id: string; name: string }): string[] {
-  const row = db().query("SELECT project FROM agents WHERE id = ?").get(a.id) as { project: string | null } | null;
+  const row = db().query("SELECT project FROM agents WHERE id = ?").get(a.id) as { project: string | null } | null, rt = resolveRuntime({ provider: providerOf(a.id) });
   const cur = transcriptOf(a), dirs = new Set<string>();
-  const cwd = workDirOf(a.name) ?? row?.project; if (cwd) dirs.add(projectDir(cwd, a.name));
+  const cwd = workDirOf(a.name) ?? row?.project; if (cwd) dirs.add(rt.transcriptDir(cwd, a.name));
   if (cur) dirs.add(dirname(cur));
   const out: string[] = [];
-  for (const s of sessionsOf(a.id)) for (const d of dirs) { const f = join(d, `${s}.jsonl`); if (existsSync(f) && !out.includes(f)) out.push(f); }
+  for (const s of sessionsOf(a.id)) for (const d of dirs) { const f = rt.transcriptFile(d, s); if (existsSync(f) && !out.includes(f)) out.push(f); }
   return out;
 }
 // ---------- reward ----------

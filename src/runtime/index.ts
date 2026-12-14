@@ -32,5 +32,18 @@ export function runtimeFor(id: string): Runtime {
   return resolveRuntime(r);
 }
 
+/** The transcript file of an agent (a status snapshot or any object with its name, session, project and pid), found by the adapter of its
+ *  provider; null while it has none. `conversation` is the session id to look for (default: the object's own). The tmux session of the
+ *  handle stays empty: the file does not depend on it. */
+export function transcriptFileOf(a: { id?: string; name: string; session: string | null; project: string | null; pid: number | null }, conversation: string | null = a.session): string | null {
+  const rt = resolveRuntime({ provider: a.id ? providerOf(a.id) : null });
+  return rt.transcriptPath({ agent: a.name, session: "", pid: a.pid, conversation, project: a.project });
+}
+
+/** The adapter of the newest agent row with this name; the default adapter when there is no row or no database yet. */
+export function runtimeOfName(name: string): Runtime {
+  try { return resolveRuntime(db().query("SELECT provider FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(name) as { provider: string | null } | null ?? {}); } catch { return resolveRuntime({}); }
+}
+
 /** The models of every adapter, one list. The first row that matches a model id wins, so an earlier adapter's rows come first. */
 export const allModels = (): ModelInfo[] => runtimes().flatMap((r) => r.models());
