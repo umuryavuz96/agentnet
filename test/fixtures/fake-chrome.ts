@@ -35,6 +35,8 @@ if (argv.includes("--remote-debugging-pipe")) {
   };
   const targetOf = (sessionId?: string) => { const id = sessionId && sessions.get(sessionId); return id ? targets.get(id) : undefined; };
   const answer = (method: string, p: Record<string, any>, sessionId?: string): Record<string, unknown> => {
+    // A test makes one method fail the way a real Chrome can refuse it: AGENTNET_FAKE_CDP_FAIL=Target.createTarget
+    if (process.env.AGENTNET_FAKE_CDP_FAIL === method) throw { code: -32602, message: "Fake Chrome refuses this method" };
     switch (method) {
       case "Browser.getVersion": return { protocolVersion: "1.3", product: "FakeChrome/1.0", revision: "fake", userAgent: "FakeChrome/1.0", jsVersion: "fake" };
       case "Target.createBrowserContext": return { browserContextId: `CTX-${++n}` };
