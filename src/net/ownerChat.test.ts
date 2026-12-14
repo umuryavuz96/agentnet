@@ -18,7 +18,8 @@ const oc = await import("./ownerChat");
 const wn = await import("./windows");
 const op = await import("./ownerPlugin");
 const lv = await import("./liveness");
-const { projectDir, sent } = await import("./feed");
+const { sent } = await import("./feed");
+const { projectDir } = await import("../runtime/claude");
 const { JobFeed, LOOK_WAIT_MS } = await import("./jobtail");
 
 const calls: string[][] = [], sessions = new Set<string>(["agentnet-oc-1"]);

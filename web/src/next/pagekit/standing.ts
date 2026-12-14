@@ -3,11 +3,14 @@
 // additions and what it switched off. The setup modal edits one of three levels: the base (every agent), an identity
 // (every agent of it) or one agent. Pure: the store (standingStore.ts) does the calls; the modal keeps a draft here and
 // sends only what changed.
+import { runsNow } from "../agents/agent";
 
 /** Where a part of the setup comes from: the base, the identity, or the agent itself. */
 export type From = "base" | "identity" | "agent";
 /** The level the modal edits. */
 export type Level = "base" | "identity" | "agent";
+/** Where a thing the agent really has comes from: a level, its work folder, or agentnet itself at every start (src/net/standingHas.ts). */
+export type Source = From | "work" | "agentnet";
 /** A connection's rights: read only, all of it, or the tools named. */
 export type Grant = "read" | "all" | string[];
 export interface Copies { allowed: boolean; max: number }
@@ -31,7 +34,7 @@ export interface StandingRow {
 export type StartWay = "start" | "wake" | "runs";
 export function startWay(a: { life: string; asleepAt?: number | null } | undefined): StartWay {
   if (!a || a.life === "gone" || a.life === "failed") return "start";
-  return (a.life === "live" || a.life === "starting") && !a.asleepAt ? "runs" : "wake";
+  return runsNow(a) ? "runs" : "wake";
 }
 /** "Setup changed" only says something for an agent that runs: a stopped one reads its files at its next start anyway. */
 export const showChanged = (r: Pick<StandingRow, "changed" | "live">): boolean => !!r.changed && r.live;
@@ -60,8 +63,8 @@ export const picksOf = (lib: readonly LibItem[], have: readonly string[]): LibIt
   return lib.filter((i) => !h.has(i.name));
 };
 /** The line under an agent's Skills: it speaks of switching off only when a lower level gives a skill to switch off. */
-export function skillsSub(rows: readonly Pick<Row, "mine">[]): string {
-  return rows.some((r) => !r.mine)
+export function skillsSub(rows: readonly Pick<Row, "mine" | "fixed">[]): string {
+  return rows.some((r) => !r.mine && !r.fixed)
     ? "What it can do. Switch off a skill its identity gives, or add its own from the library."
     : "What it can do. Pick a skill from the library below.";
 }
@@ -101,6 +104,8 @@ export interface Own {
   off?: Off;
   model?: string; effort?: string; context_window?: number; memory?: "project" | "own"; copies?: Copies;
   boss?: string; project?: string; channel?: Channel;
+  /** what wakes it (pagekit/events.ts) and which proof it delivers (pagekit/proof.ts) */
+  events?: import("./events").EventRule[]; proof?: import("./proof").Proof;
 }
 
 /** `label`: the title a program or a service shows (the server sends it); the name stays the key. */
@@ -108,7 +113,7 @@ export interface Item { name: string; label?: string; about?: string; from: From
 /** A key: its name and whether the env file has it (never its value). */
 export interface KeyItem extends Item { set: boolean }
 export interface ConnItem extends Item { grant: Grant }
-export interface HookItem { event: string; command: string; from: From }
+export interface HookItem { event: string; command: string; from: Source }
 export interface Effective {
   skills: Item[]; servers: Item[]; connections: ConnItem[]; browser: Item[]; hooks: HookItem[];
   permissions: { mode: string | null; allow: Item[]; ask: Item[]; deny: Item[] };
@@ -120,6 +125,19 @@ export interface SetupView {
   text: { identity: string; own: string | null; rules: string };
   effective: Effective;
   /** the standing agents this level counts for */ agents: string[];
+  /** all that it really has beyond `effective`: the work folder's, agentnet's, the texts it reads, its memory */ has: Has;
+}
+/** One thing beyond `effective`, as GET has sends it. `state`: why it does not count. */
+export interface HasItem { name: string; from: Source; about?: string; path?: string; state?: string }
+/** One text it reads, in the order it reads them. `part`: base-rules, identity, own, identity-rules, rules, browser, work or memory. */
+export interface HasText { part: string; from: Source; path: string; text: string; size: number; when?: string }
+/** Two places give one name: Claude Code uses the one from `used`. */
+/** `by: "connection"`: a service of its setup with this name is used in its place. */
+export interface Lost { kind: "skills" | "servers"; name: string; from: Source; used: Source; by?: "connection" }
+export interface Memory { kind: "project" | "own" | "folder"; path: string; from: Source; file: boolean }
+export interface Has {
+  work: string | null; texts: HasText[]; skills: HasItem[]; servers: HasItem[]; plugins: HasItem[];
+  permissions: { allow: HasItem[]; ask: HasItem[]; deny: HasItem[] }; hooks: HookItem[]; memory: Memory | null; lost: Lost[];
 }
 export interface LibItem { name: string; label?: string; about: string }
 export interface Library { skills: LibItem[]; servers: LibItem[]; connections: LibItem[]; browser: LibItem[]; permissions: LibItem[] }
@@ -129,6 +147,8 @@ const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 
 const str = (x: unknown): string => (typeof x === "string" ? x : "");
 const FROMS: readonly From[] = ["base", "identity", "agent"];
 const fromOf = (x: unknown): From => (FROMS.includes(x as From) ? (x as From) : "identity");
+const SOURCES: readonly Source[] = [...FROMS, "work", "agentnet"];
+const sourceOf = (x: unknown): Source => (SOURCES.includes(x as Source) ? (x as Source) : "identity");
 const grantOf = (x: unknown): Grant => (x === "read" || x === "all" ? x : Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : "all");
 /** What names a list item: name, or item (browser), rule (permissions), key (settings). */
 const nameOf = (i: Record<string, unknown>) => str(i.name) || str(i.item) || str(i.rule) || str(i.key);
@@ -149,12 +169,28 @@ export function effectiveOf(x: unknown): Effective {
     settings: items(e.settings), keys, memory: e.memory === "project" ? "project" : "own",
   };
 }
+/** The `has` of an answer, every list present even when the server left it out (an older server sends none). */
+export function hasOf(x: unknown): Has {
+  const h = isObj(x) ? x : {}, p = isObj(h.permissions) ? h.permissions : {}, arr = (a: unknown) => (Array.isArray(a) ? a.filter(isObj) : []);
+  const list = (a: unknown): HasItem[] => arr(a).flatMap((i) => (str(i.name) ? [{ name: str(i.name), from: sourceOf(i.from), ...(str(i.about) ? { about: str(i.about) } : {}), ...(str(i.path) ? { path: str(i.path) } : {}), ...(str(i.state) ? { state: str(i.state) } : {}) }] : []));
+  const m = isObj(h.memory) ? h.memory : null, kind = m && ["project", "own", "folder"].includes(str(m.kind)) ? (str(m.kind) as Memory["kind"]) : null;
+  return {
+    work: str(h.work) || null,
+    texts: arr(h.texts).flatMap((t) => (str(t.part) && str(t.path) ? [{ part: str(t.part), from: sourceOf(t.from), path: str(t.path), text: str(t.text), size: typeof t.size === "number" ? t.size : str(t.text).length, ...(str(t.when) ? { when: str(t.when) } : {}) }] : [])),
+    skills: list(h.skills), servers: list(h.servers), plugins: list(h.plugins),
+    permissions: { allow: list(p.allow), ask: list(p.ask), deny: list(p.deny) },
+    hooks: arr(h.hooks).map((k) => ({ event: str(k.event), command: str(k.run) || str(k.command), from: sourceOf(k.from) })),
+    memory: m && kind ? { kind, path: str(m.path), from: sourceOf(m.from), file: m.file === true } : null,
+    lost: arr(h.lost).flatMap((l) => (str(l.name) && (l.kind === "skills" || l.kind === "servers") ? [{ kind: l.kind, name: str(l.name), from: sourceOf(l.from), used: sourceOf(l.used), ...(l.by === "connection" ? { by: "connection" as const } : {}) }] : [])),
+  };
+}
 export function viewOf(x: unknown): SetupView {
   const v = isObj(x) ? x : {}, t = isObj(v.text) ? v.text : {};
   return {
     version: String(v.version ?? ""), own: isObj(v.own) ? (v.own as Own) : {}, file: str(v.file), error: str(v.error),
     text: { identity: str(t.identity), own: typeof t.own === "string" && t.own ? t.own : null, rules: str(t.rules) },
     effective: effectiveOf(v.effective), agents: Array.isArray(v.agents) ? v.agents.filter((a): a is string => typeof a === "string") : [],
+    has: hasOf(v.has),
   };
 }
 /** GET v1/panel/library: what a setup can add is under `setup` (skills and prompts beside it are the Library page's).
@@ -171,10 +207,58 @@ export function libraryOf(x: unknown): Library {
 }
 
 // ---------- words ----------
-/** "from its identity", "from the base" or "its own", seen from the level the modal edits. */
-export function fromWord(from: From, level: Level): string {
-  if (from === level) return level === "base" ? "for every agent" : "its own";
-  return from === "base" ? "from the base" : "from its identity";
+/** Where a thing comes from in plain words, seen from the level the modal edits: "from every agent", "from its identity",
+ *  "only this agent", "from its work folder". */
+export function fromWord(from: Source, level: Level): string {
+  if (from === "work") return "from its work folder";
+  if (from === "agentnet") return "from agentnet";
+  if (from === level) return level === "base" ? "for every agent" : level === "agent" ? "only this agent" : "its own";
+  return from === "base" ? "from every agent" : from === "identity" ? "from its identity" : "only this agent";
+}
+/** The one of two with the same name that counts, as the reason on the one that does not. */
+function theOne(used: Source, level: Level): string {
+  if (used === "work") return "the one in its work folder";
+  if (used === "agentnet") return "agentnet's one";
+  if (used === level) return "its own one";
+  return used === "base" ? "the one every agent gets" : used === "identity" ? "the one from its identity" : "the agent's own one";
+}
+/** The rows of a list with what its work folder adds (fixed: no file of the setup changes them here), and the reason on each that does not count. */
+export function plusHas(level: Level, rows: readonly Row[], extra: readonly HasItem[], lost: readonly Lost[], kind: Lost["kind"]): Row[] {
+  const why = (name: string, from: Source) => { const l = lost.find((x) => x.kind === kind && x.name === name && x.from === from); return !l ? undefined : l.by === "connection" ? `Not used: the service ${name} of its setup is used in its place.` : `Not used: ${theOne(l.used, level)} has the same name.`; };
+  const out: Row[] = rows.map((r) => { const w = why(r.name, r.from); return w ? { ...r, lost: w } : r; });
+  for (const i of extra) {
+    const w = i.state ? `Not used: ${i.state}.` : why(i.name, i.from);
+    out.push({ name: i.name, label: i.name, about: i.about ?? "", from: i.from, on: true, mine: false, added: false, fixed: true, ...(i.path ? { path: i.path } : {}), ...(w ? { lost: w } : {}) });
+  }
+  return out;
+}
+/** The texts of the Instructions tab, in the order the agent reads them. `edit`: the draft text this level edits there (rules, own or
+ *  identity), null for one it reads only. An agent that takes its own version of its identity's text edits that in its place. A level's
+ *  editable text is there even when the server sent none. */
+export interface TextRow extends HasText { edit: "rules" | "own" | "identity" | null }
+export function textsOf(level: Level, texts: readonly HasText[], d: Draft): TextRow[] {
+  const own = d.text.own !== null;
+  const rows: TextRow[] = texts.map((t) => {
+    if (level === "agent" && (t.part === "identity" || t.part === "own")) return own ? { ...t, part: "own", from: "agent", edit: "own" } : { ...t, part: "identity", from: "identity", edit: null };
+    const edit = level === "agent" && t.part === "rules" ? "rules" : level === "identity" && t.part === "identity" ? "identity" : level === "identity" && t.part === "identity-rules" ? "rules" : level === "base" && t.part === "base-rules" ? "rules" : null;
+    return { ...t, edit };
+  });
+  const need: [string, TextRow["edit"], Source][] = level === "agent" ? [["rules", "rules", "agent"]] : level === "identity" ? [["identity", "identity", "identity"], ["identity-rules", "rules", "identity"]] : [["base-rules", "rules", "base"]];
+  for (const [part, edit, from] of need) if (!rows.some((r) => r.edit === edit)) rows.push({ part, from, path: "", text: "", size: 0, edit });
+  return rows;
+}
+/** The order of the Connections tab: the lists that hold something (as saved), then the ideas, then the empty lists. */
+export type ConnPart = "services" | "browser" | "programs" | "ideas";
+export function connOrder(v: Pick<SetupView, "effective" | "has">, readonly = false): ConnPart[] {
+  const e = v.effective, full = { services: e.connections.length > 0, browser: e.browser.length > 0, programs: e.servers.length + v.has.servers.length > 0 };
+  const lists = ["services", "browser", "programs"] as const;
+  return [...lists.filter((k) => full[k]), ...(readonly ? [] : ["ideas" as const]), ...lists.filter((k) => !full[k])];
+}
+/** The memory it keeps, in plain words. */
+export function memoryWord(m: Memory, level: Level): string {
+  if (m.kind === "own") return "Its own memory folder.";
+  if (m.kind === "project") return m.from === level ? "The project's memory." : `The project's memory, ${fromWord(m.from, level)}.`;
+  return m.from === level ? "A folder its own setting names." : m.from === "base" ? "A folder every agent gets." : m.from === "identity" ? "A folder its identity names." : "A folder this agent names.";
 }
 export const grantWord = (g: Grant): string => (g === "read" ? "Read" : g === "all" ? "All" : `${g.length} chosen`);
 const PLURAL: Record<string, string> = { identity: "identities", copy: "copies", agent: "agents" };
@@ -225,7 +309,11 @@ export function changeCount(v: SetupView, d: Draft): number {
 
 /** One row of a list tab: what the agent gets, where it comes from, and what the draft does to it. */
 /** `label`: its title (the name when the server gave none). */
-export interface Row { name: string; label: string; about: string; from: From; on: boolean; mine: boolean; added: boolean }
+export interface Row {
+  name: string; label: string; about: string; from: Source; on: boolean; mine: boolean; added: boolean;
+  /** given by a place the setup does not change (its work folder): no switch, no remove */ fixed?: boolean;
+  /** why it does not count */ lost?: string; /** where it lies */ path?: string;
+}
 /** A row's title and line: from the merged answer, else from the library, else the name alone. */
 const lineOf = (eff: readonly Item[], lib: readonly LibItem[]) => (n: string): { label: string; about: string } => {
   const i = eff.find((x) => x.name === n), l = lib.find((x) => x.name === n);
@@ -298,7 +386,7 @@ export function dropGrant(d: Draft, name: string): void {
 }
 
 /** The rules of the permissions tab: allow or deny. A deny of the base is locked for everybody else. */
-export interface RuleRow { name: string; from: From; mine: boolean; locked: boolean }
+export interface RuleRow { name: string; from: Source; mine: boolean; locked: boolean }
 /** Deny lists add up: a block given by a lower level stays, no level above can take it away. Allow and ask: the own list wins. */
 const stays = (which: "allow" | "deny", _i: Item) => which === "deny";
 /**
@@ -336,15 +424,15 @@ export function setField<K extends keyof Own>(d: Draft, k: K, v: Own[K] | undefi
 // ---------- the modal's tabs ----------
 export const TABS = [
   ["overview", "Overview"], ["instructions", "Instructions"], ["skills", "Skills"],
-  ["connections", "Connections"], ["permissions", "Permissions"], ["run", "Run"],
+  ["connections", "Connections"], ["permissions", "Permissions"], ["events", "Events"], ["proof", "Proof"], ["run", "Run"],
 ] as const;
 export type Tab = (typeof TABS)[number][0];
 /** The tabs that fit a level: the base has no state and no run settings; an identity sets what its agents get, not
  *  how they run (model, effort, window, memory and copies are an agent's). */
 export const tabsOf = (level: Level): readonly (readonly [Tab, string])[] =>
-  level === "base" ? TABS.filter(([t]) => t !== "overview" && t !== "run") : level === "identity" ? TABS.filter(([t]) => t !== "run") : TABS;
+  level === "base" ? TABS.filter(([t]) => t !== "overview" && t !== "run" && t !== "events") : level === "identity" ? TABS.filter(([t]) => t !== "run") : TABS;
 /** What the base may change here (PATCH v1/panel/base/setup); its other fields change in its file only. */
-export const BASE_FIELDS = ["skills", "settings", "permissions", "default"] as const;
+export const BASE_FIELDS = ["skills", "settings", "permissions", "default", "proof"] as const;
 /** The tab of a field the server refused, so the modal can show the reason there. */
 export function tabOfField(field: string | undefined): Tab | null {
   if (!field) return null;
@@ -355,6 +443,8 @@ export function tabOfField(field: string | undefined): Tab | null {
   if (["connections", "browser", "servers"].includes(f)) return "connections";
   if (["permissions", "keys", "hooks", "settings"].includes(f)) return "permissions";
   if (["model", "effort", "context_window", "memory", "copies"].includes(f)) return "run";
+  if (f === "events") return "events";
+  if (f === "proof") return "proof";
   if (f === "off") return null;
   return null;
 }

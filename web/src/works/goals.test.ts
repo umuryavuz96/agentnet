@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 (globalThis as { location?: URL }).location ??= new URL("http://page.test/");
-const { goalKey, goalOfKey, goalState, loadGoals, goals, loadGoal, rowAgents, rowCounts, rowId, ticketRows, ticketWorks, workRows } = await import("./goals");
+const { epicAgents, goalKey, goalOfKey, goalState, levelOf, loadGoals, goals, loadGoal, projectGroups, projectLast, projectOpenByDefault, projectLine, rowAgents, rowCounts, rowId, ticketRows, ticketWorks, workRows } = await import("./goals");
 type Row = Parameters<typeof workRows>[1][number];
 type Work = Parameters<typeof workRows>[0][number];
 
@@ -79,6 +79,84 @@ describe("goal works in the Works list", () => {
     const gs = [parent, ...kids, row(20, "other", "done", 100)] as Row[];
     expect(rowCounts(ws, gs)).toEqual({ active: 1, paused: 0, done: 1 });
     expect(rowCounts(ws, gs)).toEqual(Object.fromEntries(workRows(ws, gs, "", "all").map((g) => [g.id, g.list.length])) as never);
+  });
+});
+
+describe("the Works list by project (AGENT-1161)", () => {
+  // made-up data: two projects (one done), epics with tickets, and goals in no project
+  const tree = (): Row[] => [
+    { ...row(100, "Garden planner", "doing", 900), kind: "project", tickets: { done: 0, total: 2 }, leaves: { done: 1, total: 3 } },
+    { ...row(101, "Seed list page", "doing", 800), parent_id: 100, project_id: 100, lead: "lead-a", tickets: { done: 1, total: 2 }, leaves: { done: 1, total: 2 } },
+    { ...row(102, "Watering reminders", "open", 850), parent_id: 100, project_id: 100, lead: null, tickets: null, leaves: { done: 0, total: 1 } },
+    { ...row(103, "Seed list layout", "done", 700), parent_id: 101, project_id: 100 },
+    { ...row(104, "Seed list search", "doing", 750), parent_id: 101, project_id: 100 },
+    { ...row(110, "Old bird feeder app", "done", 300), kind: "project", tickets: { done: 1, total: 1 }, leaves: { done: 1, total: 1 } },
+    { ...row(111, "Feeder map", "done", 290), parent_id: 110, project_id: 110 },
+    row(120, "fix the footer colour", "doing", 950),
+    row(121, "old cleanup", "done", 100),
+  ] as Row[];
+  const shape = (g: ReturnType<typeof projectGroups>) => ({
+    projects: g.projects.map((s) => [s.id, s.list.map((n) => [`G${n.p.id}`, n.epics.map((e) => rowId(e))])]),
+    none: g.none.map(rowId),
+  });
+  test("levels: a project, its epics, their tickets; a goal with no parent has none", () => {
+    const gs = tree(), by = new Map(gs.map((g) => [g.id, g]));
+    expect([100, 101, 103, 120].map((id) => levelOf(by.get(id)!, by))).toEqual(["project", "epic", "ticket", null]);
+  });
+  test("projects sit in their state groups with their epics, live epics first, newest activity first; the rest is one last No project list", () => {
+    expect(shape(projectGroups([], tree(), "", "all"))).toEqual({
+      projects: [["active", [["G100", ["G102", "G101"]]]], ["paused", []], ["done", [["G110", ["G111"]]]]],
+      none: ["G120", "G121"],
+    });
+  });
+  test("the state filter keeps projects and no-project rows of that state", () => {
+    expect(shape(projectGroups([], tree(), "", "done"))).toEqual({ projects: [["done", [["G110", ["G111"]]]]], none: ["G121"] });
+    expect(shape(projectGroups([], tree(), "", "active"))).toEqual({ projects: [["active", [["G100", ["G102", "G101"]]]]], none: ["G120"] });
+  });
+  test("search: a project name keeps all its epics; an epic or a ticket word keeps only that epic", () => {
+    expect(shape(projectGroups([], tree(), "garden", "all")).projects[0]).toEqual(["active", [["G100", ["G102", "G101"]]]]);
+    expect(shape(projectGroups([], tree(), "watering", "all")).projects[0]).toEqual(["active", [["G100", ["G102"]]]]);
+    expect(shape(projectGroups([], tree(), "layout", "all")).projects[0]).toEqual(["active", [["G100", ["G101"]]]]);
+    expect(shape(projectGroups([], tree(), "footer", "all"))).toEqual({ projects: [["active", []], ["paused", []], ["done", []]], none: ["G120"] });
+  });
+  test("an epic with a tracked work is that work's row; the work leaves the No project list", () => {
+    const w = { ...work(9, "Seed list work", "active", 990), goalId: 101 } as Work;
+    const g = projectGroups([w, work(8, "loose work", "active", 10)], tree(), "", "all");
+    expect(g.projects[0]!.list[0]!.epics.map((r) => [rowId(r), r.kind])).toEqual([["G101", "work"], ["G102", "goal"]]); // the work's 990 is newer than G102's 850 // a work is named by its goal (one id)
+    expect(g.none.map(rowId)).toEqual(["G120", "W8", "G121"]);
+  });
+  test("the epic's tickets are its child rows; its agents start with the lead, then the ticket agents, once each", () => {
+    const gs = tree();
+    gs[1] = { ...gs[1]!, agents: [{ name: "lead-a", lead: true, copyOf: null, live: true }] };
+    gs[3] = { ...gs[3]!, ticket: { agent: "dev-b" } } as Row; gs[4] = { ...gs[4]!, ticket: { agent: "dev-c" } } as Row;
+    const epic = projectGroups([], gs, "", "all").projects[0]!.list[0]!.epics.find((r) => r.g!.id === 101)!;
+    expect(ticketRows(epic, gs).map((t) => t.id)).toEqual([103, 104]);
+    expect(epicAgents(epic, gs)).toEqual(["lead-a", "dev-b", "dev-c"]);
+  });
+  test("under All a dropped goal in no project is left out (so not counted); under Done it shows", () => {
+    const gs = [...tree(), row(122, "dropped idea", "dropped", 960)] as Row[];
+    expect(projectGroups([], gs, "", "all").none.map(rowId)).toEqual(["G120", "G121"]);
+    expect(projectGroups([], gs, "", "done").none.map(rowId)).toEqual(["G122", "G121"]);
+  });
+  test("an open project: live epics, then done epics behind their own list; each newest first", () => {
+    const gs = [...tree(), { ...row(105, "Old seed import", "done", 990), parent_id: 100, project_id: 100 }, { ...row(106, "Old seed export", "done", 200), parent_id: 100, project_id: 100 }] as Row[];
+    const n = projectGroups([], gs, "", "all").projects[0]!.list[0]!;
+    expect([n.live.map(rowId), n.done.map(rowId)]).toEqual([["G102", "G101"], ["G105", "G106"]]);
+    expect(n.epics.map(rowId)).toEqual(["G102", "G101", "G105", "G106"]);
+  });
+  test("a project's last activity is its newest goal; projects sort by it; only one with a live epic starts open", () => {
+    const gs = tree();
+    gs[7] = { ...gs[7]!, updated_at: 10 }; gs[6] = { ...gs[6]!, updated_at: 5000 }; // the done project's epic changed last
+    expect(projectLast(gs[5]!, gs)).toBe(5000);
+    const g = projectGroups([], gs, "", "all");
+    expect(g.projects[0]!.list.map((n) => [n.p.id, n.last, projectOpenByDefault(n)])).toEqual([[100, 900, true]]);
+    expect(g.projects[2]!.list.map((n) => [n.p.id, n.last, projectOpenByDefault(n)])).toEqual([[110, 5000, false]]);
+    const all = projectGroups([], gs.map((x) => (x.kind === "project" ? { ...x, status: "doing" } : x)) as Row[], "", "all").projects[0]!.list;
+    expect(all.map((n) => n.p.id)).toEqual([110, 100]);
+  });
+  test("the head line counts projects and epics; with no project it stays the flat count", () => {
+    expect(projectLine(tree())).toBe("1 project, 2 epics active, 1 project done");
+    expect(projectLine([row(1, "a", "open", 1)])).toBeNull();
   });
 });
 

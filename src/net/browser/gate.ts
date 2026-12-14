@@ -4,13 +4,14 @@
 // What an agent may call is a short list of named methods; every other call is refused, also one that Chrome adds later. Cookie values never reach an
 // agent. The way out (wayout.ts) holds for what a page does by itself. No disguise: no call that hides the automation or changes the
 // browser's name passes, and the gate adds none.
+import { isIP } from "node:net";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { logEvent } from "../../core/logger";
 import { agentByToken } from "../routes";
 import { holderOf } from "./holder";
 import { BROWSER_NAME, getBrowser } from "./store";
 import { BrowserError, CdpError, type Cdp, type CdpMessage, type Lease } from "./types";
-import { hostIn, useWayOut, type BrowserReach } from "./wayout";
+import { hostIn, isPublic, markOpenPage, useWayOut, type BrowserReach } from "./wayout";
 import { loadStopped, saveStopped, TabWatch, useGateControl, type GateControl } from "./watch";
 
 /** Who may use which browser, and for which sites. Job 5 answers it from the setups; `noBrowserGrants` lets nobody in. */
@@ -68,17 +69,25 @@ const scrubbed = (method: string, v: unknown) => (/^(Network|Fetch)\./.test(meth
 
 class Refused extends Error {}
 type Params = Record<string, unknown>;
-type TargetInfo = { targetId: string; type: string; url: string; openerId?: string };
+type TargetInfo = { targetId: string; type: string; url: string; openerId?: string; browserContextId?: string };
 /** One tab of the browser. `owner` null: agentnet's own tab (job 3's check page), never an agent's. */
 interface Tab { id: string; guard: string; owner: Conn | null; worker?: string; agentSession?: string; go?: () => void; watch?: TabWatch; /** its main page's address */ at?: string;
+  /** the agent's cookie-less context when the tab lives there; undefined: the browser's shared profile */ ctx?: string;
+  /** the off-list host this blank shared tab opened: its cookies go when the tab leaves it (cleanOpen) */ openHost?: string;
   /** since when the tab is off the agent's sites */ away?: { since: number; timer?: ReturnType<typeof setTimeout>; told: boolean } }
 type Sess = { kind: "guard"; tab: Tab } | { kind: "agent"; conn: Conn; tab: Tab };
-interface Conn { agentId: string; name: string; sites: string[]; ws: ServerWebSocket<GateData>; roots: Set<string>; lease: Lease; closed: boolean }
+interface Conn { agentId: string; name: string; sites: string[]; ws: ServerWebSocket<GateData>; roots: Set<string>; lease: Lease; closed: boolean;
+  /** the cookie-less context of this agent, made on its first off-list page (root, msg 18908); disposed with the line */ ctx?: string; ctxMaking?: Promise<string> }
 export interface GateData { browser: string; agentId: string; name: string; sites: string[]; lease: Lease; run: Run; conn?: Conn }
 
+/** A tab that holds an open page (an off-list host, root msgs 18922 and 18924): its own cookie-less context or the blank shared start tab's page. */
+const openTab = (t: Tab) => t.ctx !== undefined || t.openHost !== undefined;
 const pageUrl = (u: unknown): URL | null => { try { const x = new URL(String(u ?? "")); return /^https?:$/.test(x.protocol) ? x : null; } catch { return null; } };
 /** While the owner holds a tab (watch.ts), the agent still hears that its frames load, land and close, so its tool keeps track; nothing
  *  else: no picture, no console, no binding, no network event, no dialog. An address keeps no query: it can hold what the owner typed. */
+/** Targets that may run when their own guard fails: Chrome sends their requests through their tab's guard, and a service or shared worker
+ *  also has the browser-wide guard of newTarget. A worker left stopped (AGENT-1192) stalls the page that waits for it. */
+const UNGUARDED_OK = new Set(["worker", "service_worker", "shared_worker"]);
 const HELD_PASS = new Set(["Target.attachedToTarget", "Target.detachedFromTarget", "Target.targetInfoChanged", "Inspector.detached", "Inspector.targetCrashed",
   "Page.frameAttached", "Page.frameDetached", "Page.frameNavigated", "Page.navigatedWithinDocument", "Page.frameStartedLoading", "Page.frameStoppedLoading",
   "Page.lifecycleEvent", "Page.loadEventFired", "Page.domContentEventFired", "Runtime.executionContextCreated", "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared"]);
@@ -100,13 +109,31 @@ const onlyOnSites = (sites: string[]) => `{const h=location.hostname.toLowerCase
 /** The guard's rule for one request of an agent's tab (`sites`) or of a worker that no agent drives (`worker`: its own host). Pages: the
  *  agent's own sites; an address of the asks list: "ask". Pictures, scripts and the rest: those and the helpers. data:, blob: and about:
  *  leave nothing to the network; every other address that is not http(s) (file:, chrome:, view-source: ...) stops. */
-export function guardRule(url: string, page: boolean, who: { sites: string[] } | { worker: string }, reach: BrowserReach): "go" | "stop" | "ask" {
+export function guardRule(url: string, page: boolean, who: { sites: string[] } | { worker: string }, reach: BrowserReach): "go" | "stop" | "ask" | "open" {
   if (/^(data|blob|about):/i.test(url)) return "go";
   const u = pageUrl(url);
   if (!u) return "stop";
   if ("worker" in who) return u.hostname === who.worker || hostIn(reach.helpers, u.hostname) ? "go" : "stop";
   if (page && matches(reach.asks, u)) return "ask";
-  return hostIn(who.sites, u.hostname) || (!page && hostIn(reach.helpers, u.hostname)) ? "go" : "stop";
+  if (hostIn(who.sites, u.hostname)) return "go";
+  if (!page) return hostIn(reach.helpers, u.hostname) ? "go" : "stop";
+  // A page on a host that no list names opens in a cookie-less context (root, msg 18908); a host of the browser's list stays gated.
+  return hostIn(reach.sites, u.hostname) || hostIn(reach.helpers, u.hostname) || !openable(u) ? "stop" : "open";
+}
+
+/** A public https page that carries no login and names no address of this computer or the home network. The way out checks the address
+ *  again when the page loads (wayout.ts publicAddress). */
+/** Root (msg 18924): an open page loads public hosts: not a listed host, not a helper, a public address (the way out checks the address). */
+export function openAllowed(url: string, reach: BrowserReach): boolean {
+  const u = pageUrl(url);
+  return !!u && openable(u) && !hostIn(reach.sites, u.hostname) && !hostIn(reach.helpers, u.hostname);
+}
+export function openable(u: URL): boolean {
+  if (u.protocol !== "https:" || u.username || u.password) return false;
+  const h = u.hostname.toLowerCase();
+  if (h === "localhost" || /\.(local|home|lan)$/.test(h)) return false;
+  const ip = h.replace(/^\[|\]$/g, "");
+  return isIP(ip) ? isPublic(ip) : true;
 }
 
 /** The gate of one run of one browser: it lives as long as that Chrome. */
@@ -140,6 +167,7 @@ class Run {
   private event(m: CdpMessage) {
     const p = (m.params ?? {}) as Params, sid = m.sessionId;
     if (!sid) {
+      if (m.method === "Target.targetDestroyed" || m.method === "Target.targetCrashed") { const t = this.tabs.get(String(p.targetId)); if (t) void this.cleanOpen(t); } // root msg 18937: a crashed tab leaves nothing behind
       if (m.method === "Target.attachedToTarget") void this.newTarget(p.sessionId as string, p.targetInfo as TargetInfo).catch((e) => logEvent("warn", "browser tab not guarded", { browser: this.browser, error: (e as Error).message.slice(0, 120) }));
       else if (m.method === "Target.detachedFromTarget") this.detached(p.sessionId as string);
       return;
@@ -148,6 +176,7 @@ class Run {
     if (!s) return;
     if (s.kind === "guard") {
       if (m.method === "Fetch.requestPaused") this.guard(sid, s.tab, p);
+      else if (m.method === "Inspector.targetCrashed") void this.cleanOpen(s.tab, sid); // root msg 18937: a crashed open page leaves no cookie
       else if (m.method === "Target.attachedToTarget") void this.child(p.sessionId as string, s.tab, (p.targetInfo as TargetInfo | undefined)?.type ?? "").catch(() => {});
       else if (m.method === "Target.detachedFromTarget") this.sessions.delete(p.sessionId as string);
       else if (m.method === "Page.screencastFrame") s.tab.watch?.frame(p);
@@ -194,7 +223,7 @@ class Run {
       if (!opener) { void this.cdp.send("Target.closeTarget", { targetId: ti.targetId }).catch(() => {}); return; }
       owner = opener.owner;
     } else { await Promise.allSettled([...this.pending]); owner = this.owners.get(ti.targetId) ?? null; }
-    const tab: Tab = { id: ti.targetId, guard, owner };
+    const tab: Tab = { id: ti.targetId, guard, owner, ...(owner?.ctx && ti.browserContextId === owner.ctx ? { ctx: owner.ctx } : {}) };
     this.tabs.set(tab.id, tab); this.sessions.set(guard, { kind: "guard", tab });
     if (!owner) return void run();
     if (owner.closed) { void this.cdp.send("Target.closeTarget", { targetId: tab.id }).catch(() => {}); return; }
@@ -218,7 +247,7 @@ class Run {
   private async child(session: string, tab: Tab, type: string) {
     this.sessions.set(session, { kind: "guard", tab });
     if (tab.owner) try { await this.guardOn(session); } catch (e) {
-      if (type !== "worker") return logEvent("warn", "browser frame not guarded: it stays stopped", { browser: this.browser, type: type.slice(0, 40), error: (e as Error).message.slice(0, 120) });
+      if (!UNGUARDED_OK.has(type)) return logEvent("warn", "browser frame not guarded: it stays stopped", { browser: this.browser, type: type.slice(0, 40), error: (e as Error).message.slice(0, 120) });
     }
     await this.cdp.send("Runtime.runIfWaitingForDebugger", {}, session).catch(() => {});
   }
@@ -227,6 +256,7 @@ class Run {
     if (!s) return;
     this.sessions.delete(session);
     const t = s.tab;
+    if (s.kind === "guard" && t.guard === session && t.openHost) void this.cleanOpen(t); // the tab closes: its off-list cookies go
     if (s.kind === "agent") return this.tell(s.conn, { method: "Target.detachedFromTarget", params: { sessionId: session, targetId: t.id } });
     if (t.guard !== session) return;
     this.tabs.delete(t.id); t.watch?.close();
@@ -237,15 +267,18 @@ class Run {
   private allowed(tab: Tab, p: Params, ask: boolean): boolean {
     if (!tab.owner && tab.worker === undefined) return true;
     const url = String((p.request as { url?: unknown } | undefined)?.url ?? "");
-    let r = guardRule(url, p.resourceType === "Document", tab.worker !== undefined ? { worker: tab.worker } : { sites: tab.owner!.sites }, this.grants.reach(this.browser));
+    const reach = this.grants.reach(this.browser);
+    let r = guardRule(url, p.resourceType === "Document", tab.worker !== undefined ? { worker: tab.worker } : { sites: tab.owner!.sites }, reach);
     if (r === "stop" && tab.owner && this.grants.passes?.(tab.owner.agentId, this.browser, url)) r = "go";
+    // root (msg 18924): a tab that holds an open page loads the public hosts of its page (scripts, pictures, XHR), never a listed host
+    if (r === "stop" && p.resourceType !== "Document" && (tab.ctx !== undefined || tab.openHost !== undefined) && openAllowed(url, reach)) r = "open";
     if (r !== "go" && ask && tab.owner) {
       const u = pageUrl(url), where = u ? u.hostname + u.pathname : url.slice(0, url.indexOf(":") + 1);
       if (r === "ask") { const a = this.grants.ask; if (a) try { a(tab.owner.agentId, this.browser, where, url); } catch { /* the question is job 5's */ } }
       if (r === "stop" && p.resourceType !== "Document" && u && this.grants.missing) try { const hd = (p.request as { headers?: Record<string, string> }).headers ?? {}; this.grants.missing(tab.owner.agentId, this.browser, url, hd.Referer ?? hd.referer); } catch { /* the line is job 5's */ }
       logEvent("info", "browser request refused", { browser: this.browser, agent: tab.owner.name, host: (u?.hostname ?? where).slice(0, 120), asked: r === "ask" });
     }
-    return r === "go";
+    return r === "go" || (r === "open" && (tab.ctx !== undefined || tab.openHost !== undefined));
   }
   private guard(session: string, tab: Tab, p: Params) {
     const ok = this.allowed(tab, p, true);
@@ -263,18 +296,27 @@ class Run {
   drop(c: Conn) {
     if (c.closed) return;
     c.closed = true; this.conns.delete(c);
-    for (const t of this.tabs.values()) if (t.owner === c) { t.watch?.close(); void this.cdp.send("Target.closeTarget", { targetId: t.id }).catch(() => {}); } // its pictures end at once
+    for (const t of this.tabs.values()) if (t.owner === c) { t.watch?.close(); void this.cleanOpen(t); void this.cdp.send("Target.closeTarget", { targetId: t.id }).catch(() => {}); } // its pictures end at once; its off-list cookies go
     for (const [k, s] of this.sessions) if (s.kind === "agent" && s.conn === c) this.sessions.delete(k);
+    if (c.ctx) void this.cdp.send("Target.disposeBrowserContext", { browserContextId: c.ctx }).catch(() => {}); // its cookies end with its line
     c.lease.release();
   }
   private tell(c: Conn, m: unknown) { if (!c.closed && c.ws.readyState === 1) c.ws.send(JSON.stringify(m)); }
   private mine(c: Conn, targetId: unknown): Tab | null { const t = this.tabs.get(String(targetId)); return t?.owner === c ? t : null; }
-  private checkUrl(c: Conn, url: unknown) {
+  /** An address of an agent's own call: "blank", "grant" (its sites, the shared profile) or "open" (public, no list: its cookie-less context). */
+  private checkUrl(c: Conn, url: unknown): "blank" | "grant" | "open" {
     const s = String(url ?? "");
-    if (s === "" || s === "about:blank") return;
+    if (s === "" || s === "about:blank") return "blank";
     const u = pageUrl(s);
     if (!u) throw new Refused("only web addresses");
-    if (!hostIn(c.sites, u.hostname)) throw new Refused(`${u.hostname} is not on the list of this agent`);
+    if (hostIn(c.sites, u.hostname)) return "grant";
+    if (guardRule(s, true, { sites: [] }, this.grants.reach(this.browser)) === "open") return "open";
+    throw new Refused(`${u.hostname} is not on the list of this agent`);
+  }
+  /** The agent's cookie-less context: one per line, made by the gate itself (an agent never names a context). */
+  private contextOf(c: Conn): Promise<string> {
+    c.ctxMaking ??= this.cdp.send("Target.createBrowserContext", {}).then((r) => (c.ctx = r.browserContextId as string));
+    return c.ctxMaking;
   }
 
   async message(c: Conn, raw: string) {
@@ -291,8 +333,23 @@ class Run {
       if (!s || s.kind !== "agent" || s.conn !== c) throw new Refused("no such tab");
       if (!TAB.has(method)) throw new Refused(`${method} is not allowed`);
       if (method === "Input.dispatchDragEvent") { const f = (params.data as { files?: unknown } | undefined)?.files; if (f !== undefined && !(Array.isArray(f) && f.length === 0)) throw new Refused("a drag with files from this computer is not allowed"); }
-      if (method === "Page.navigate") this.checkUrl(c, params.url);
-      if (method === "Page.addScriptToEvaluateOnNewDocument" && typeof params.source === "string") params.source = onlyOnSites(c.sites) + params.source;
+      if (method === "Page.navigate") {
+        const kind = this.checkUrl(c, params.url);
+        if (kind === "open" && s.tab.ctx === undefined) {
+          // root (msg 18922, 18924): a blank shared tab, or one that holds an open page, may open another off-list page. Never when the
+          // profile holds a cookie for that address. The cookies of the page it leaves go first (cleanOpen).
+          const blank = s.tab.at === undefined || s.tab.at === "about:blank";
+          if (!blank && s.tab.openHost === undefined) throw new Refused("a tab with a page does not move to a site outside the list; open a new tab");
+          // root msg 18937: a cookie of an off-list host is a left-over of an open page, never an owner login (those are on listed hosts)
+          const host = pageUrl(String(params.url))?.hostname;
+          if (s.tab.openHost !== host) await this.cleanOpen(s.tab, sessionId);
+          if (host) await this.cleanHost(host, sessionId);
+          s.tab.openHost = host; markOpenPage(this.browser, s.tab.id, true);
+        } else if (kind === "grant" && s.tab.ctx === undefined && s.tab.openHost !== undefined) {
+          throw new Refused("a tab with an open page does not move to a listed site; open a new tab");
+        } else if (kind !== "blank" && (kind === "open") !== (s.tab.ctx !== undefined)) throw new Refused("a tab does not move between the shared profile and a site outside the list; open a new tab");
+      }
+      if (method === "Page.addScriptToEvaluateOnNewDocument" && typeof params.source === "string") params.source = openTab(s.tab) ? params.source : onlyOnSites(c.sites) + params.source; // an open page is no owner sign-in page: its script runs
       if (method === "Fetch.continueRequest" && params.url !== undefined) throw new Refused("a paused request keeps its address");
       if (method === "Runtime.runIfWaitingForDebugger" && s.tab.agentSession === sessionId) s.tab.go?.();
       const held = method === "Runtime.runIfWaitingForDebugger" ? null : s.tab.watch?.wait(); // a new frame never stays stopped while the owner holds the tab
@@ -324,8 +381,8 @@ class Run {
         break;
       case "Target.createTarget":
         if (p.browserContextId !== undefined) throw new Refused("a new empty profile is not allowed");
-        this.checkUrl(c, p.url);
-        return { targetId: await this.create(c, String(p.url || "about:blank")) };
+        const kind = this.checkUrl(c, p.url);
+        return { targetId: await this.create(c, String(p.url || "about:blank"), kind === "open" ? await this.contextOf(c) : undefined) };
       case "Target.closeTarget": case "Target.activateTarget":
         if (this.mine(c, p.targetId)) return this.cdp.send(method, { targetId: p.targetId });
         break;
@@ -347,13 +404,30 @@ class Run {
     throw new Refused("no such tab");
   }
   /** Job 5: the tab's main page is on the agent's own sites (or on no web page). Elsewhere it only passes: no input. */
-  private onSite(c: Conn, tab: Tab): boolean { const u = pageUrl(tab.at); return !u || hostIn(c.sites, u.hostname); }
+  private onSite(c: Conn, tab: Tab): boolean { const u = pageUrl(tab.at); return !u || hostIn(c.sites, u.hostname) || openTab(tab); }
   /** Job 5: the tab landed on a page that it may only pass. HOP_MS after it left the agent's sites, when it has not come back (the steps of
    *  a sign-in do not count again), the tab goes blank, and so does each next page off its sites (a page's own script can win against one
    *  blank). The grants hear of it once. Only its own sites or a page that is not on the web (about:blank, not agentnet's blank) end it. */
+  /** Root (msg 18922): the cookies that an off-list page set in the shared profile go when its tab leaves that host (or closes). */
+  private async cleanOpen(tab: Tab, session?: string) {
+    const host = tab.openHost; if (!host) return;
+    tab.openHost = undefined; markOpenPage(this.browser, tab.id, false);
+    await this.cleanHost(host, session);
+  }
+  /** The cookies and storage of one off-list host, in the shared profile. Only that host's own cookies: a parent domain's cookie may be a
+   *  listed site's login. */
+  private async cleanHost(host: string, session?: string) {
+    const r = await this.cdp.send("Network.getCookies", { urls: [`https://${host}/`] }, session).catch(() => ({ cookies: [] }));
+    for (const k of (r.cookies as { name: string; domain: string; path: string }[] | undefined) ?? [])
+      if (k.domain.replace(/^\./, "").toLowerCase() === host.toLowerCase()) await this.cdp.send("Network.deleteCookies", { name: k.name, domain: k.domain, path: k.path }, session).catch(() => {});
+    await this.cdp.send("Storage.clearDataForOrigin", { origin: `https://${host}`, storageTypes: "all" }).catch(() => {});
+  }
   private hop(tab: Tab, url: string) {
+    if (tab.openHost && pageUrl(url)?.hostname !== tab.openHost) void this.cleanOpen(tab, tab.guard);
     tab.at = url;
     const o = tab.owner;
+    // root (msg 18927): a tab that holds an open page is not off the agent's sites: no away timer, no blank for it
+    if (tab.ctx !== undefined || tab.openHost !== undefined) { clearTimeout(tab.away?.timer); tab.away = undefined; return; }
     // the blank that agentnet itself made does not end it: the sign-in page's own script can still win the race with it
     if (tab.away?.told && url === "about:blank") return;
     if (!o || this.onSite(o, tab)) { clearTimeout(tab.away?.timer); tab.away = undefined; return; }
@@ -367,8 +441,8 @@ class Run {
     }, Math.max(0, away.since + HOP_MS - Date.now()));
   }
   /** A tool expects to hear of the new tab before the answer to its call, as Chrome does it. */
-  private async create(c: Conn, url: string): Promise<string> {
-    const p = this.cdp.send("Target.createTarget", { url, newWindow: true, background: true }).then((r) => { this.owners.set(r.targetId as string, c); return r.targetId as string; });
+  private async create(c: Conn, url: string, ctx?: string): Promise<string> {
+    const p = this.cdp.send("Target.createTarget", { url, newWindow: true, background: true, ...(ctx ? { browserContextId: ctx } : {}) }).then((r) => { this.owners.set(r.targetId as string, c); return r.targetId as string; });
     this.pending.add(p);
     const id = await p.finally(() => this.pending.delete(p));
     if (!this.tabs.get(id)?.agentSession) await Promise.race([new Promise<void>((r) => this.told.set(id, r)), Bun.sleep(5000)]);

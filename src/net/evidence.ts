@@ -7,7 +7,7 @@ import { db } from "../core/db";
 import { findSha, gitPass, realPath, type Git } from "./artifacts/kinds";
 import { EVIDENCE_KINDS, type Evidence, type EvidenceKind } from "./jobs";
 
-export const EVIDENCE_HELP = 'evidence is a list of "kind: value": commit: <hash> | file: <path> | check: <the PASS line> | shot: <path> | msg: <message id> | none: <why there is no proof> | expected: <the failure this step meant to show>';
+export const EVIDENCE_HELP = 'evidence is a list of "kind: value": commit: <hash> | file: <path> | check: <the PASS line> | shot: <path> | msg: <message id> | none: <why there is no proof> | expected: <the failure this step meant to show> | missing: <proof kind> <why you cannot make it>';
 /** A bare template slot such as "<PASS line>" or "<hash>": the brief template text, not a proof. */
 const PLACEHOLDER = /^<[^<>]*>$/;
 /** "commit: abc123" or {kind, value} to kind and value. Error text when a line has no known kind, no value or a template placeholder. */
@@ -34,6 +34,7 @@ export function verifyEvidence(list: { kind: EvidenceKind; value: string }[], wh
       const h = /\b[0-9a-f]{7,40}\b/i.exec(value)?.[0], repo = value.split(/\s+/).find((w) => isAbsolute(w)) ?? who.project;
       ok = !h ? false : repo ? (await findSha(git, realPath(repo) ?? repo, h)) != null : null;
     }
+    else if (kind === "file" && /^https?:\/\//i.test(value)) ok = null; // an address: not checkable here (proofSetting.ts kind page)
     else if (kind === "file" || kind === "shot") ok = onDisk(who.work ?? who.project, value.split(/\s+/)[0]!);
     else if (kind === "check") ok = /\bPASS(ED)?\b|\b0 fail\b|Validation passed/i.test(value) && !/\bFAIL(ED|URE)?\b/.test(value) && !/\b[1-9]\d* fail/i.test(value);
     else if (kind === "msg") { const id = Number(/\d+/.exec(value)?.[0]); ok = Number.isInteger(id) && !!db().query("SELECT 1 FROM messages WHERE id = ? AND (from_agent = ? OR to_agent = ?)").get(id, who.id, who.id); }

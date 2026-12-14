@@ -17,6 +17,8 @@ const launch = computed(() => (info.value?.launch && info.value.launch.state !==
 const failed = computed(() => !p.rootLive && !busy.value && launch.value?.state === "failed");
 const running = computed(() => !p.rootLive && !failed.value && !err.value && (busy.value || (asked.value && tick.value - askedAt.value < 15_000) || launch.value?.state === "starting" || launch.value?.state === "waiting"));
 const stages = computed(() => startStages(launch.value, p.rootLive, busy.value || (asked.value && tick.value - askedAt.value < 15_000)));
+/** "Starting… 12 s": the seconds since the server marked the start (or since the click, until it answers) */
+const startWord = computed(() => { const from = launch.value?.startedAt ?? (asked.value ? askedAt.value : 0); return from ? `Starting… ${Math.max(0, Math.floor((tick.value - from) / 1000))} s` : "Starting…"; });
 const dialog = computed(() => (p.rootLive || failed.value ? null : (launch.value?.dialog ?? null)));
 const answers = computed(() => answersOf(dialog.value));
 const shown = computed(() => (info.value?.dir ?? "").replace(p.home, "~"));
@@ -86,7 +88,7 @@ onBeforeUnmount(() => clearInterval(poll));
       <pre v-if="pane" tabindex="0" aria-label="Last lines of the director terminal">{{ pane }}</pre>
       <p v-if="calm" class="quiet">{{ rootLive ? "It is on the map now." : running ? "agentnet answers Claude Code's first questions for you." : "Everything is ready. This starts Claude Code in the director folder, in its own terminal session." }}</p>
     </section>
-    <div class="go"><AnButton kind="primary" :disabled="running || rootLive || signedOut" @click="start">{{ rootLive ? "Director is live" : running ? "Starting" : failed || err ? "Retry" : "Start director" }}</AnButton></div>
+    <div class="go"><AnButton kind="primary" :disabled="running || rootLive || signedOut" @click="start">{{ rootLive ? "Director is live" : running ? startWord : failed || err ? "Retry" : "Start director" }}</AnButton></div>
   </div>
 </template>
 

@@ -115,3 +115,25 @@ test("a sign-in need shows on each agent that uses the connection and clears by 
     s.removeConnection("mail-all"); expect(needs(other.id)).toEqual([]); // gone: nothing to sign in to
   } finally { off(); }
 });
+
+test("AGENT-1176: a server of the work folder's .mcp.json with the name of a connection is switched off for the agent; the folder's file does not change", () => {
+  const mcp = JSON.stringify({ mcpServers: { mail: { type: "http", url: "https://post.example/mcp" }, docs2: { command: "x" } } });
+  put(join(project, ".mcp.json"), mcp);
+  try {
+    const a = agent({ connections: { mail: "read" }, servers: ["docs"] }); prepareEnv(row(a.id), project); const d = cfg.ownConfigDir(a.name);
+    const set = json(join(d, "settings.json"));
+    expect(set.disabledMcpjsonServers).toEqual(["mail"]); // only the name its setup gives as a connection; docs2 stays on
+    expect(set.enableAllProjectMcpServers).toBe(true);
+    expect(readFileSync(join(project, ".mcp.json"), "utf8")).toBe(mcp);
+    // the agent's page says in plain words which one it uses: Claude Code reports the user-level one
+    const rows = loadedOf(a.name, project, { servers: [{ name: "mail", scope: "user", state: "connected" }, { name: "docs2", scope: "project", state: "connected" }] }).rows.filter((r) => r.kind === "server");
+    expect(rows.find((r) => r.name === "mail" && r.from === "repo")).toMatchObject({ loaded: false, state: "not used: the connection mail of its setup is used in its place" });
+    expect(rows.find((r) => r.name === "mail" && r.from !== "repo")).toMatchObject({ loaded: true });
+    expect(rows.find((r) => r.name === "docs2")).toMatchObject({ loaded: true });
+    // without a report yet, the same words
+    expect(loadedOf(a.name, project).rows.find((r) => r.kind === "server" && r.name === "mail" && r.from === "repo")).toMatchObject({ state: "not used: the connection mail of its setup is used in its place" });
+    // no clash: no list
+    rmSync(join(project, ".mcp.json")); prepareEnv(row(a.id), project);
+    expect(json(join(d, "settings.json")).disabledMcpjsonServers).toBeUndefined();
+  } finally { rmSync(join(project, ".mcp.json"), { force: true }); }
+});

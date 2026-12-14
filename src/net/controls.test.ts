@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { setTerminal } from "../runtime/terminal";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +29,7 @@ const { sent } = await import("./feed");
 
 const spawned: string[] = [], exits: ((code: number) => void)[] = [], keys: string[][] = [], sessions = new Set<string>(["agentnet-ctl-agent"]);
 const tmux: import("./windows").Tmux = { run: (a) => { keys.push(a); if (a[0] === "has-session") return { code: sessions.has(a[2]!.replace(/^=/, "")) ? 0 : 1, out: "" }; return { code: 0, out: "" }; } };
+setTerminal({ tmux }); afterAll(() => setTerminal(null));
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); ct.agentControlRoutes(api, { spawn: (c, onExit) => { spawned.push(c); if (onExit) exits.push(onExit); }, tmux, kill: () => {} }); app.route("/api/v1", api);
 const req = (method: string, path: string, body?: unknown) => app.request(`/api/v1/agentnet/agents/ctl-agent${path}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
 const inbox = (to: string) => (rt.nameMap(), (useDatabaseRows(to)));

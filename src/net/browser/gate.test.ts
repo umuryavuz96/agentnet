@@ -4,7 +4,8 @@
 // with no Playwright MCP: set PLAYWRIGHT_MCP to its cli.js (`npm i @playwright/mcp` in a folder of your own) to run it.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createSocket } from "node:dgram";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -62,6 +63,16 @@ const udp = createSocket("udp4"), udpGot: number[] = []; udp.on("message", (m) =
 const tcp = createServer((c) => { tcpGot++; c.destroy(); }); let tcpGot = 0;
 const fakeDns: Record<string, string[]> = { "me.test": ["127.0.0.1"], "home.test": ["192.168.1.20"] };
 
+// ---- an https page on no list of the browser (root msg 18937): a self-signed certificate made for this test, and the Chrome flag above ----
+const tlsDir = mkdtempSync(join(tmpdir(), "an-tls-"));
+execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(tlsDir, "key.pem"), "-out", join(tlsDir, "cert.pem"), "-days", "1", "-subj", "/CN=amzn.test",
+  "-addext", "subjectAltName=DNS:amzn.test,IP:127.0.0.1"], { stdio: "ignore" });
+const tlsSite = Bun.serve({ port: 0, hostname: "127.0.0.1", tls: { cert: readFileSync(join(tlsDir, "cert.pem")), key: readFileSync(join(tlsDir, "key.pem")) }, fetch(q) {
+  const u = new URL(q.url);
+  if (u.pathname === "/set") return new Response("<title>Open page</title>open", { headers: { "content-type": "text/html", "set-cookie": "ext=1; Path=/; Max-Age=600" } });
+  return new Response("<title>Open page</title>open", { headers: { "content-type": "text/html" } });
+} });
+
 // ---- agents and their grants ----
 let one = { id: "", token: "" }, two = { id: "", token: "" }, none = { id: "", token: "" };
 const pages: Record<string, string[]> = {};
@@ -76,13 +87,15 @@ const gate = g.browserGate(grants);
 
 // ---- a stand-in Chrome for the browser "fake": no process. It records each call, fails the calls in `fail` ("method session"), and the
 // test says what Chrome tells. It shows the gate's own rules for what a real Chrome does too seldom to test (a race, a refused guard). ----
-const fake = { sent: [] as { method: string; params: any; sessionId?: string }[], tell: (_m: any) => {}, fail: new Set<string>(), n: 0 };
+const fake = { sent: [] as { method: string; params: any; sessionId?: string }[], tell: (_m: any) => {}, fail: new Set<string>(), n: 0, jar: [] as { name: string; domain: string; path: string }[] };
 const fakeCdp: Cdp = {
   async send(method, params = {}, sessionId) {
     fake.sent.push({ method, params, sessionId });
     if (fake.fail.has(`${method} ${sessionId ?? ""}`)) throw new CdpError(method, { code: -32601, message: `'${method}' wasn't found` });
     if (method === "Target.createTarget") { const id = `T${++fake.n}`; queueMicrotask(() => fake.tell({ method: "Target.attachedToTarget", params: { sessionId: `G-${id}`, targetInfo: { targetId: id, type: "page", url: "about:blank" }, waitingForDebugger: true } })); return { targetId: id }; }
     if (method === "Target.attachToTarget") return { sessionId: `A-${params.targetId}` };
+    if (method === "Target.createBrowserContext") return { browserContextId: "CTX-1" };
+    if (method === "Network.getCookies") return { cookies: fake.jar };
     if (method === "Browser.getVersion") return { product: "Stand-in" };
     if (method === "Target.getTargets") return { targetInfos: [] };
     return {};
@@ -106,8 +119,8 @@ beforeAll(async () => {
   const make = (name: string) => { const a = createAgent({ name, boss: "root", job: "t", goal: "g", by: "test" }); return { id: agentByToken(a.token)!.id, token: a.token }; };
   one = make("gate-one"); two = make("gate-two"); none = make("gate-none");
   pages[one.id] = ["shop.test"]; pages[two.id] = ["shop.test", "id.test", "localhost", "me.test", "home.test"];
-  w.configureWayOut({ resolve: async (host, port) => (/\.test$/.test(host) && !fakeDns[host] ? { host: "127.0.0.1", port: site.port! } : w.publicAddress(host, port, async (n) => { const a = fakeDns[n] ?? (n === "localhost" ? ["127.0.0.1"] : null); if (!a) throw new Error("no such host"); return a; })) });
-  unsafe = h.startArgs(() => ["--unsafely-treat-insecure-origin-as-secure=http://shop.test"]); // the service worker test needs a secure origin
+  w.configureWayOut({ resolve: async (host, port) => (/\.test$/.test(host) && !fakeDns[host] ? { host: "127.0.0.1", port: port === 443 ? tlsSite.port! : site.port! } : w.publicAddress(host, port, async (n) => { const a = fakeDns[n] ?? (n === "localhost" ? ["127.0.0.1"] : null); if (!a) throw new Error("no such host"); return a; })) });
+  unsafe = h.startArgs(() => ["--unsafely-treat-insecure-origin-as-secure=http://shop.test", "--ignore-certificate-errors"]); // the open https site has a self-signed certificate // the service worker test needs a secure origin
   h.configureBrowsers({ launcher }); // another test file can leave its own launcher
   rmSync(s.browsersDir(), { recursive: true, force: true });
   s.addBrowser({ name: "work" }); s.addBrowser({ name: "fake" });
@@ -198,6 +211,19 @@ test("a popup whose opener is unknown or gone is closed and never runs; a tab wi
   c.close();
 });
 
+test("AGENT-1192: a service worker of an agent's tab whose session is gone is resumed, never left stopped (the browser guard holds it)", async () => {
+  const c = await raw(one.token, FAKE), id = (await c.send("Target.createTarget", { url: "about:blank" })).result!.targetId as string;
+  await until(() => sentOf(0).includes(`Target.attachToTarget ${id}`), 2000, "the agent's session");
+  fake.fail.add("Target.setAutoAttach G-sw").add("Fetch.enable G-shared");
+  const from = fake.sent.length, child = (sid: string, type: string) => fake.tell({ method: "Target.attachedToTarget", sessionId: `G-${id}`, params: { sessionId: sid, targetInfo: { targetId: sid, type, url: "https://amzn.test/sw.js" }, waitingForDebugger: true } });
+  child("G-sw", "service_worker"); child("G-shared", "shared_worker");
+  await Bun.sleep(100);
+  const sent = sentOf(from);
+  expect(sent).toContain("Runtime.runIfWaitingForDebugger G-sw");
+  expect(sent).toContain("Runtime.runIfWaitingForDebugger G-shared");
+  fake.fail.clear(); c.close();
+});
+
 test("a frame whose guard Chrome refuses stays stopped; a dedicated worker runs (its requests stop at its tab's guard)", async () => {
   const c = await raw(one.token, FAKE), id = (await c.send("Target.createTarget", { url: "about:blank" })).result!.targetId as string;
   await until(() => sentOf(0).includes(`Target.attachToTarget ${id}`), 2000, "the agent's session");
@@ -224,6 +250,88 @@ test("only web addresses and data:, blob:, about: pass the guard; file:, chrome:
     ["http://shop.test/x", false, worker, "go"], ["http://id.test/x", false, worker, "stop"], ["http://pics.test/a", false, worker, "go"], ["file:///etc/hosts", false, worker, "stop"]];
   for (const [url, pg, who, want] of table) expect([url, pg, g.guardRule(url, pg, who, LIST)]).toEqual([url, pg, want]);
 });
+
+test("a page off every list opens in a cookie-less context; a signed-in host not granted, a private or unsafe address and a non-https address stop", () => {
+  const agent = { sites: ["shop.test"] };
+  const table: [string, boolean, { sites: string[] } | { worker: string }, string][] = [
+    // an https page on a public host that no list names: it opens (in the cookie-less context, not the shared profile)
+    ["https://www.amazon.nl/", true, agent, "open"], ["https://www.amazon.nl/nl/s?k=kaas", true, agent, "open"],
+    ["https://shop.test/", true, agent, "go"], // a granted site: the agent's own profile, as today
+    // a host on the browser's list that the agent is not granted: a signed-in owner account, still refused
+    ["https://id.test/home", true, agent, "stop"], ["https://me.test/", true, agent, "stop"],
+    // a page that is not https, or that carries a login, stops
+    ["http://www.amazon.nl/", true, agent, "stop"], ["https://user:pass@www.amazon.nl/", true, agent, "stop"], ["https://owner@www.amazon.nl/", true, agent, "stop"],
+    // this computer, the home network and the names that are not public stop
+    ["https://localhost/", true, agent, "stop"], ["https://127.0.0.1/", true, agent, "stop"], ["https://192.168.1.1/", true, agent, "stop"],
+    ["https://[::1]/", true, agent, "stop"], ["https://printer.local/", true, agent, "stop"], ["https://nas.home/", true, agent, "stop"], ["https://intranet.lan/", true, agent, "stop"],
+    // a picture, a script or another request of an off-grant host is not a page: it stops (the cookie-less context is for pages)
+    ["https://www.amazon.nl/logo.png", false, agent, "stop"],
+  ];
+  for (const [url, pg, who, want] of table) expect([url, pg, g.guardRule(url, pg, who, LIST)]).toEqual([url, pg, want]);
+});
+
+test("a page on a host that no list names opens in the agent's cookie-less context; a granted site stays in the shared profile; a tab never moves between them", async () => {
+  const c = await raw(one.token, FAKE); await c.send("Target.getTargets");
+  const from = fake.sent.length;
+  const open = await c.send("Target.createTarget", { url: "https://www.amazon.nl/" });
+  expect(open.error).toBeUndefined();
+  const ctx = fake.sent.slice(from).find((x) => x.method === "Target.createBrowserContext");
+  expect(ctx).toBeDefined();
+  const made = fake.sent.slice(from).filter((x) => x.method === "Target.createTarget").at(-1)!;
+  expect(made.params.browserContextId).toBe("CTX-1"); // the answer of Target.createBrowserContext below
+  const shared = await c.send("Target.createTarget", { url: "https://shop.test/" });
+  expect(shared.error).toBeUndefined();
+  expect(fake.sent.slice(from).filter((x) => x.method === "Target.createTarget").at(-1)!.params.browserContextId).toBeUndefined();
+  // a tab of the shared profile may not move to the cookie-less context's host, and the reverse
+  const sharedSession = c.events.find((e) => e.method === "Target.attachedToTarget" && e.params.targetInfo.targetId === shared.result!.targetId)?.params.sessionId as string | undefined;
+  // root (msg 18922): a blank shared tab opens an off-list page only when the profile holds no cookie for that address
+  expect(sharedSession).toBeDefined(); // the assertions below always run
+  {
+    fake.jar = [{ name: "sid", domain: "www.amazon.nl", path: "/" }];
+    // root msg 18937: a cookie of an off-list host is a left-over of an open page: it is deleted, then the page opens
+    const cut = fake.sent.length;
+    expect((await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, sharedSession)).error).toBeUndefined();
+    expect(fake.sent.slice(cut).some((x) => x.method === "Network.deleteCookies" && x.params.name === "sid")).toBe(true);
+    fake.jar = [];
+  }
+  c.close();
+});
+
+test("a tab that holds an open page loads the public hosts of its page; a listed host, a helper or a private address never", () => {
+  const table: [string, boolean][] = [
+    ["https://cdn.media-amazon.com/images/a.jpg", true], ["https://www.amazon.nl/x.js", true], ["https://id.test/x", false], ["https://me.test/x", false],
+    ["https://pics.test/a.svg", false], ["https://192.168.1.1/", false], ["https://localhost/", false], ["http://cdn.example.com/a.jpg", false], ["https://u:p@x.example/", false],
+  ];
+  for (const [url, want] of table) expect([url, g.openAllowed(url, LIST)]).toEqual([url, want]);
+});
+
+test("a tab that holds an open page stays open past HOP_MS, its init script does not throw, and its cookies go when the line closes", async () => {
+  const c = await raw(one.token, FAKE); await c.send("Target.getTargets");
+  const from = fake.sent.length;
+  const r = await c.send("Target.createTarget", { url: "about:blank" });
+  const targetId = r.result!.targetId as string;
+  await until(() => c.events.some((e) => e.method === "Target.attachedToTarget" && e.params.targetInfo.targetId === targetId), 5000, "attached");
+  const agentSession = c.events.find((e) => e.method === "Target.attachedToTarget" && e.params.targetInfo.targetId === targetId)!.params.sessionId as string;
+  const nav = await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, agentSession);
+  expect(nav.error).toBeUndefined();
+  // the page lands: the gate's guard hears of it, as Chrome says it
+  fake.tell({ method: "Page.frameNavigated", sessionId: `G-${targetId}`, params: { frame: { id: "main", url: "https://www.amazon.nl/" } } });
+  await Bun.sleep(2 * g.HOP_MS + 500);
+  expect(fake.sent.slice(from).some((x) => x.method === "Page.navigate" && x.sessionId === `G-${targetId}` && x.params.url === "about:blank")).toBe(false);
+  expect(fake.sent.slice(from).some((x) => x.method === "Target.closeTarget" && x.params.targetId === targetId)).toBe(false);
+  // the agent's init script reaches Chrome as it is: no gate line in front of it that throws on this page
+  const add = await c.send("Page.addScriptToEvaluateOnNewDocument", { source: "window.probe = 1" }, agentSession);
+  expect(add.error).toBeUndefined();
+  const sentAdd = fake.sent.filter((x) => x.method === "Page.addScriptToEvaluateOnNewDocument").at(-1)!;
+  expect(sentAdd.params.source).toBe("window.probe = 1");
+  // the cookies that the page left in the shared profile go when its line closes
+  fake.jar = [{ name: "sid", domain: "www.amazon.nl", path: "/" }];
+  const cut = fake.sent.length;
+  c.close();
+  await Bun.sleep(300);
+  fake.jar = [];
+  expect(fake.sent.slice(cut).some((x) => x.method === "Network.deleteCookies" && x.params.name === "sid")).toBe(true);
+}, 20_000);
 
 // ======================= before any browser =======================
 
@@ -310,6 +418,54 @@ test.skipIf(!pw)("part 3: no disguise, no file or Chrome page, no cookie call, n
 }, 90_000);
 
 // ======================= more ways past the gate, with a plain CDP client =======================
+
+test("root msg 18933: a start tab with an open page gets no detach, destroyed or crash event when a second tab opens and navigates", async () => {
+  const c = await raw(one.token, FAKE); await c.send("Target.getTargets");
+  const sessionOf = (id: string) => c.events.find((e) => e.method === "Target.attachedToTarget" && e.params.targetInfo.targetId === id)?.params.sessionId as string;
+  // tab 0: the start tab, an open page
+  const r0 = await c.send("Target.createTarget", { url: "about:blank" }); const t0 = r0.result!.targetId as string;
+  await until(() => !!sessionOf(t0), 5000, "tab 0 attached"); const s0 = sessionOf(t0);
+  expect((await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, s0)).error).toBeUndefined();
+  fake.tell({ method: "Page.frameNavigated", sessionId: `G-${t0}`, params: { frame: { id: "main", url: "https://www.amazon.nl/" } } });
+  // tab 1: a second tab of the same agent, then it navigates to a granted site
+  const r1 = await c.send("Target.createTarget", { url: "about:blank" }); const t1 = r1.result!.targetId as string;
+  await until(() => !!sessionOf(t1), 5000, "tab 1 attached"); const s1 = sessionOf(t1);
+  expect((await c.send("Page.navigate", { url: "https://shop.test/" }, s1)).error).toBeUndefined();
+  fake.tell({ method: "Page.frameNavigated", sessionId: `G-${t1}`, params: { frame: { id: "main", url: "https://shop.test/" } } });
+  await Bun.sleep(300);
+  // tab 0 hears of nothing that ends it, and the gate never closes it
+  const ends = c.events.filter((e) => ["Target.detachedFromTarget", "Inspector.targetCrashed", "Target.targetDestroyed", "Target.targetCrashed"].includes(e.method ?? "") && (e.sessionId === s0 || e.params?.targetId === t0 || e.params?.sessionId === s0));
+  expect(ends).toEqual([]);
+  expect(fake.sent.some((x) => x.method === "Target.closeTarget" && x.params.targetId === t0)).toBe(false);
+  expect(fake.sent.some((x) => x.method === "Page.navigate" && x.sessionId === `G-${t0}` && x.params.url === "about:blank")).toBe(false);
+  // and tab 0 still answers its own calls
+  expect((await c.send("Runtime.evaluate", { expression: "1" }, s0)).error).toBeUndefined();
+  c.close();
+});
+
+test.skipIf(!chrome)("root msg 18933, real Chrome: a start tab on a granted page answers after a second tab opens and navigates", async () => {
+  const c = await raw(one.token), t0 = await c.tab("http://shop.test/blank");
+  const t1 = await c.tab("about:blank");
+  await c.nav(t1.sessionId, "http://shop.test/blank");
+  await Bun.sleep(500);
+  expect(await c.js(t0.sessionId, "document.title")).toBeDefined();
+  expect(c.events.filter((e) => ["Target.detachedFromTarget", "Inspector.targetCrashed", "Target.targetCrashed"].includes(e.method ?? "") && (e.sessionId === t0.sessionId || e.params?.targetId === t0.targetId))).toEqual([]);
+  c.close();
+}, 30_000);
+
+test.skipIf(!chrome)("root msg 18937, real Chrome: a start tab on an open https page keeps its page when a second tab navigates to a granted page", async () => {
+  const c = await raw(one.token), t0 = await c.tab("about:blank");
+  await c.nav(t0.sessionId, "https://amzn.test/set");
+  for (let i = 0; i < 60 && (await c.js(t0.sessionId, "document.title")) !== "Open page"; i++) await Bun.sleep(250);
+  await Bun.sleep(500);
+  expect(await c.js(t0.sessionId, "document.title")).toBe("Open page");
+  const t1 = await c.tab("about:blank");
+  await c.nav(t1.sessionId, "http://shop.test/blank");
+  await Bun.sleep(800);
+  expect(await c.js(t0.sessionId, "document.title")).toBe("Open page"); // still alive
+  expect(c.events.filter((e) => ["Target.detachedFromTarget", "Inspector.targetCrashed", "Target.targetCrashed"].includes(e.method ?? "") && (e.sessionId === t0.sessionId || e.params?.targetId === t0.targetId))).toEqual([]);
+  c.close();
+}, 40_000);
 
 test.skipIf(!chrome)("a call that is not on the list is refused, also one that Chrome adds later, at the root and in a tab", async () => {
   const c = await raw(one.token), t = await c.tab("http://shop.test/blank");

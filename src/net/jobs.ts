@@ -4,10 +4,11 @@
 // them is `legacy` and has no caps. Doc: docs/task-discipline.md.
 import type { Event, Snapshot, Task } from "./store";
 
-export type EvidenceKind = "commit" | "file" | "check" | "shot" | "msg" | "none" | "expected";
+export type EvidenceKind = "commit" | "file" | "check" | "shot" | "msg" | "none" | "expected" | "missing";
 /** `expected: <text>` marks a failure the step meant to show (a forged proof on a scratch server). Never verified on its own; it only
  *  keeps a failed `check:` line of the same step that it names out of the auto grade (finish.ts signalsOf). */
-export const EVIDENCE_KINDS: EvidenceKind[] = ["commit", "file", "check", "shot", "msg", "none", "expected"];
+export const EVIDENCE_KINDS: EvidenceKind[] = ["commit", "file", "check", "shot", "msg", "none", "expected", "missing"];
+/** `missing: <kind> <why>`: a proof kind the agent cannot make (proofSetting.ts). Never verified; it is said, not hidden. */
 /** `ok`: what the server could verify (true / false), null when it cannot be checked (`none`, an unknown project). */
 export interface Evidence { kind: EvidenceKind; value: string; ok: boolean | null }
 export type Origin = "brief" | "boss" | "self";
@@ -23,7 +24,7 @@ export interface Step {
   /** Work tool calls the server saw while the step was active. Absent on steps taken over from an old task list. */
   workCalls?: number;
 }
-export type Outcome = "done" | "blocked" | "failed" | "dropped";
+export type Outcome = "done" | "blocked" | "failed" | "dropped" | /** the epic went to another lead (epicAssign.ts) */ "moved";
 export interface Job {
   id: number; goal: string | null; brief: string | null; openedBy: string; openedAt: number; closedAt: number | null; outcome: Outcome | null;
   /** Steps in the plan when it was set: the fixed total. Steps added later are counted apart. */
@@ -231,7 +232,7 @@ export function foldJob(n: Snapshot, e: Event): void {
       put(activate({ ...j, steps: j.steps.map((x) => (x.n === id ? { ...x, status: "dropped", closedAt: at, reason: String(d.reason ?? "").slice(0, 200) } : x)) }, at, id ?? undefined));
       break;
     }
-    case "JobClosed": if (j) { const o = str(d.outcome); close(o === "blocked" || o === "failed" || o === "dropped" ? o : "done", str(d.reason) ?? o ?? "closed"); } break;
+    case "JobClosed": if (j) { const o = str(d.outcome); close(o === "blocked" || o === "failed" || o === "dropped" || o === "moved" ? o : "done", str(d.reason) ?? o ?? "closed"); } break;
     case "AgentGone": for (const o of jobs.filter((x) => x.closedAt == null)) { j = o; const ph = n.reported?.phase; close(ph === "blocked" || ph === "failed" ? ph : openSteps(o).length ? "dropped" : "done", "despawn"); } break; // close-out: nothing stays open on a gone agent
     case "JobGraded": { const id = num(d.job); jobs = jobs.map((x) => (x.id === id ? { ...x, grade: num(d.grade), gradeNote: str(d.note) } : x)); break; }
   }

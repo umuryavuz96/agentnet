@@ -19,6 +19,7 @@ import type { Item, Selector, Status, WorkState } from "./model";
 import { picturesRoutes } from "./picturesRoutes";
 import { draftRoutes } from "./drafts";
 import { goalPanelRoutes } from "./goalPanel";
+import { projectPanelRoutes } from "./projectPanel";
 import { reviewRoutes } from "./reviews";
 import { Refused, setStatus, workHead } from "./status";
 import { refKinds } from "./refs";
@@ -77,6 +78,7 @@ export function worksRoutes(api: Hono<Env>) {
     return c.redirect(`${c.req.path.slice(0, c.req.path.lastIndexOf("/"))}/${w.kind === "tracked" && w.goal_id != null ? `G${w.goal_id}` : id}`, 308);
   });
   goalPanelRoutes(api); // one panel per work G<n> (goalPanel.ts)
+  projectPanelRoutes(api); // projects in the goal tree: new, folders, archive, epics, move (projectPanel.ts)
   api.get(`${P}/works/:id{[0-9]+}`, (c) => { const w = workById(Number(c.req.param("id"))); return w ? c.json({ work: workView(w, sourcesFor(workFolder(w.id))) }) : notFound(c); });
   api.patch(`${P}/works/:id{[0-9]+}`, async (c) => {
     const b = await body(c);

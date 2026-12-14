@@ -2,8 +2,7 @@
 // and the owner's typed prompts. Ported (not imported) from server-dash modules/bots/transcript.ts + dashsent.ts + botRoutes.ts.
 // The parser follows the file by byte offset and hands out only the items that changed. Reads only; every text is redacted.
 import { StringDecoder } from "node:string_decoder";
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { autoKind } from "../core/autoPrompts";
 import { join } from "node:path";
 import { redactText as redactSecrets } from "./bgsum";
@@ -61,7 +60,6 @@ export function redactText(text: string): string {
   return kept.length ? out.replace(/\u0000(\d+)\u0000/g, (_, i) => kept[Number(i)] ?? "") : out;
 }
 const IMG_FILE = /\.(png|jpe?g|gif|webp)$/i;
-import { configDirOf, workDirOf } from "./agent-config";
 import { withoutChatOrigin } from "./chatOrigin";
 
 export interface FeedItem {
@@ -371,25 +369,7 @@ export class FeedParser {
   }
 }
 
-// ---------- which file is the agent's transcript ----------
-export const claudeHome = () => process.env.AGENTNET_CLAUDE_HOME ?? join(homedir(), ".claude");
-/** The transcript folder of a working dir; with an agent, inside that agent's own config dir when it runs on one (agent-config.ts). */
-export const projectDir = (cwd: string, agent?: string | null) => join(agent ? configDirOf(agent) : claudeHome(), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
-/** The session's own transcript: status-row session -> its jsonl; else ~/.claude/sessions/<pid>.json -> session + cwd; else null.
- *  Never "the newest jsonl of the project folder": Claude Code writes a session's file only after its first prompt, and until
- *  then the newest file there is another session's (the one before a director reset, a hook's `claude -p`, a teammate). */
-export function transcriptFor(a: { session: string | null; project: string | null; pid: number | null; name?: string }): string | null {
-  const ok = (p: string) => (existsSync(p) ? p : null), who = a.name ?? null;
-  const cwd = (who ? workDirOf(who) : undefined) ?? a.project;
-  if (a.session && cwd) { const p = ok(join(projectDir(cwd, who), `${a.session}.jsonl`)); if (p) return p; }
-  if (a.pid) {
-    try {
-      const j = JSON.parse(readFileSync(join(who ? configDirOf(who) : claudeHome(), "sessions", `${a.pid}.json`), "utf8")) as { sessionId?: string; cwd?: string };
-      if (j.sessionId && j.cwd) return ok(join(projectDir(j.cwd, who), `${j.sessionId}.jsonl`));
-    } catch { /* no pid file */ }
-  }
-  return null;
-}
+export { claudeHome } from "../runtime/claude";
 
 /** A message the owner sent through a channel plugin, as Claude Code hands it over:
  *  `<channel source="plugin:telegram:telegram" ... image_path="/x.jpg">text</channel>`. The text, its picture as an

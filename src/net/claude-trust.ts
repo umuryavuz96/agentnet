@@ -1,13 +1,28 @@
 // Pre-accept Claude Code's "do you trust this folder" question for a folder agentnet itself starts the director in.
 // Claude Code keeps the answer in <config>/.claude.json: projects["<dir>"].hasTrustDialogAccepted. We merge one flag into that file,
 // never overwrite it: parse, set, write a temp file next to it, rename. A copy of the old file goes to the backup folder first.
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ROOT } from "../core/config";
 
 export const claudeJsonPath = (env: Record<string, string | undefined> = process.env, home = homedir()): string =>
   env.CLAUDE_CONFIG_DIR ? join(env.CLAUDE_CONFIG_DIR, ".claude.json") : join(home, ".claude.json");
+
+/** How many claude.json copies stay in the backup folder. */
+export const BACKUP_KEEP = 10;
+/** Copy the config file into the backup folder, then drop the oldest copies so only the newest BACKUP_KEEP `claude.json.<number>.bak` stay.
+ *  Other files in the folder are never touched. A failed clean-up never stops the change: only the copy itself may throw. */
+function backupConfig(file: string, dir: string, now: number): void {
+  mkdirSync(dir, { recursive: true });
+  const bak = join(dir, `claude.json.${now}.bak`);
+  copyFileSync(file, bak); chmodSync(bak, 0o600);
+  try {
+    const stamp = (n: string): number => Number(/^claude\.json\.(\d+)\.bak$/.exec(n)?.[1] ?? NaN);
+    const mine = readdirSync(dir).filter((n) => Number.isFinite(stamp(n))).sort((a, b) => stamp(b) - stamp(a));
+    for (const n of mine.slice(BACKUP_KEEP)) { try { rmSync(join(dir, n)); } catch { /* keep going */ } }
+  } catch { /* clean-up is best effort */ }
+}
 
 export interface TrustResult { changed: string[]; error?: string }
 /** Mark each folder trusted (and its real path, when that differs). Does nothing when the file is missing (a first run: Claude Code makes it, and the pane watcher answers) or is not valid JSON. */
@@ -30,9 +45,7 @@ export function acceptTrust(dirs: string[], o: { file?: string; backupDir?: stri
     }
     if (!changed.length) return { changed };
     const dir = o.backupDir ?? join(ROOT, "backups");
-    mkdirSync(dir, { recursive: true });
-    const bak = join(dir, `claude.json.${o.now ?? Date.now()}.bak`);
-    copyFileSync(file, bak); chmodSync(bak, 0o600);
+    backupConfig(file, dir, o.now ?? Date.now());
     const indent = /^\{\n( +)"/.exec(text)?.[1]?.length ?? 2;
     const tmp = `${file}.agentnet-${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(j, null, indent) + (text.endsWith("\n") ? "\n" : ""), { mode: statSync(file).mode & 0o777 });
@@ -83,9 +96,7 @@ export function preAnswerProject(dir: string, o: { enable?: string[]; file?: str
     }
     if (!changed.length) return none;
     const bdir = o.backupDir ?? join(ROOT, "backups");
-    mkdirSync(bdir, { recursive: true });
-    const bak = join(bdir, `claude.json.${o.now ?? Date.now()}.bak`);
-    copyFileSync(file, bak); chmodSync(bak, 0o600);
+    backupConfig(file, bdir, o.now ?? Date.now());
     const indent = /^\{\n( +)"/.exec(text)?.[1]?.length ?? 2;
     const tmp = `${file}.agentnet-${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(j, null, indent) + (text.endsWith("\n") ? "\n" : ""), { mode: statSync(file).mode & 0o777 });

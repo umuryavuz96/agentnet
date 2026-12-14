@@ -84,6 +84,12 @@ export const CAPABILITIES: Capability[] = [
   // ---- trail, owner, chat, sidekick
   t({ id: "trail_search", group: "trail", load: "start", reason: "past decisions save re-exploring code", summary: "Search past work: agent decision notes, checkpoints, past Claude sessions. At most 3 compact hits.",
     when: "Call before your first Read, Grep or Bash on code, with what you are about to do in a few words.", not_when: "Hits may be stale: verify them.", example: { call: { query: "capability registry tool descriptions" } } }),
+  t({ id: "session_list", group: "trail", load: "deferred", reason: "your earlier sessions hold what you did before", summary: "List your own earlier sessions as a compact table: name, start, end, goal, which handoff files exist.",
+    when: "You need to know which earlier sessions of yours exist, before session_search or session_read.", not_when: "Only your own history: there is no agent argument, the server finds you by your token.", example: { call: {} } }),
+  t({ id: "session_search", group: "trail", load: "deferred", reason: "search your history without loading it", summary: "Search your own earlier sessions (transcripts, handoffs). At most 5 ranked hits of about 300 characters, plus a total.",
+    when: "You need what you decided or did in an earlier session. Words must all match, \"a phrase\" in quotes, the last word may be a prefix.", detail: "Each hit has an id, session, time, role and a snippet with the match in [brackets]. Open one hit with session_read.", not_when: "Only your own history. Never returns a whole transcript.", example: { call: { query: "migration \"rate limit\"" } } }),
+  t({ id: "session_read", group: "trail", load: "deferred", reason: "read a hit in its place", summary: "Read one search hit with the turns around it, or the handoff of one session. At most 4 KB a call; offset pages.",
+    when: "A session_search hit looks right and you need its context: give `hit`. Or give `session` (a name from session_list) for its handoff files.", not_when: "Only your own history. A hit id of another agent opens nothing.", example: { call: { hit: 42 } } }),
   t({ id: "ask_owner_check", group: "owner", load: "start", reason: "only the owner can see the real world", summary: "Ask the owner to check something only they can see, with 2-4 answer buttons, then stop.",
     when: "A result needs the owner's eyes (a device, a screen, a real account). Do not idle waiting: the check stays until they tap.", detail: "Write `question` as a plain question. Without options the buttons are Works / Not yet. The answer reaches root.",
     example: { call: { question: "Do you see a Voice button in the bot header?", options: [{ label: "Yes, it's there", tone: "good" }, { label: "No button", tone: "bad" }] } } }),
@@ -138,7 +144,8 @@ export const CAPABILITIES: Capability[] = [
     when: "An auto link is wrong or missing.", example: { call: { goal: 12, agent: "web-dev-1" } } }),
   t({ id: "ticket_split", group: "owner", roles: LEAD, summary: "Root, or a lead for its own work: split work G<n> into child tickets, each with a check line and an optional sub-team.",
     when: "You hold a work and split it into tickets before you spawn members for them.", not_when: "At most 7 tickets a call; a parent closes only after every ticket is done or dropped.",
-    example: { call: { goal: "G12", tickets: [{ title: "Add the parent column", check: "bun test test/x.test.ts passes", team: "backend" }] } } }),
+    detail: "A ticket from an outside tracker gives key (and url): the key binds to the ticket's tracked work, and its row shows the key chip. A member's later work_draft track of that key joins the same work. A tickets draft with meta.parent G<n> makes its tickets this way when you report its create action done.",
+    example: { call: { goal: "G12", tickets: [{ title: "Add the parent column", check: "bun test test/x.test.ts passes", team: "backend", key: "ABC-12" }] } } }),
   t({ id: "goal_switch", group: "owner", roles: LEAD, summary: "A lead that holds more than one goal: make one of them the active goal. Answers that job's plan.",
     when: "Your next work belongs to another goal you hold, or your boss asks you to switch.", not_when: "A member holds one goal and never switches.", detail: "Each held goal is one open job. step_done and report act on the active job only. Root or a lead's boss passes agent.",
     example: { call: { goal: "G12" } } }),
@@ -268,7 +275,9 @@ Answer in this order. Stop at the first yes.
 3. Is the larger goal without a lead, and is more work likely? Spawn a lead on the larger goal.
 4. Is it one closed piece of work? Spawn a plain agent on that goal.
 
-Never give a lead a ticket when its epic has a goal.`;
+Never give a lead a ticket when its epic has a goal.
+Make a project (\`agentnet project new "<name>" --folder <repo>\`) when a repo gets a second top goal: its goals sort under it. A lead holds an epic of a project, never the project.
+Goals form a tree: project > epic > ticket, at most 3 deep. \`agentnet goal assign G<epic> [lead]\` gives an epic to a live lead, or starts a lead when you name none. Name another lead and the epic moves to it. \`ticket_split\` takes an optional tracker \`key\` (and \`url\`) for each ticket.`;
 
 const entry = (c: Capability): string => {
   const out = [`### \`${c.id}\`${c.load === "deferred" ? " (deferred: load it with ToolSearch)" : ""}`, c.summary, `**Use it when:** ${c.when}`];

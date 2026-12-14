@@ -6,6 +6,7 @@
 //   types/<type>/brain.md  who it is (brains.ts); no part of this
 //   agents/<name>/setup.json  a standing agent: its identity (a type) and what it gets on top (standing.ts). Read through readDef like a type's
 // This module reads the files and finds each named thing; agent-config.ts builds the agent's own folder from the answer.
+import { isRules, rulesWhy } from "./eventRules";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -17,6 +18,7 @@ import { browserService, CONNECTION_NAME, getConnection } from "./connections/st
 import { getBrowser } from "./browser/store";
 import { brainNames } from "./brains";
 import { EFFORTS, MODELS } from "./routing";
+import { isProof } from "./proofSetting";
 import type { Grant } from "./connections/types";
 
 type Json = Record<string, unknown>;
@@ -27,6 +29,7 @@ export interface Permissions { defaultMode?: string; allow: string[]; deny: stri
 const isObj = (x: unknown): x is Json => !!x && typeof x === "object" && !Array.isArray(x);
 const obj = (x: unknown): Json => (isObj(x) ? x : {});
 const strings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []);
+export const readSetupJson = (f: string): Json | null => readJson(f);
 const readJson = (f: string): Json | null => { try { const j: unknown = JSON.parse(readFileSync(f, "utf8")); return isObj(j) ? j : null; } catch { return null; } };
 const uniq = (l: string[]) => [...new Set(l)];
 
@@ -81,6 +84,8 @@ const isHooks = (x: unknown) => isObj(x) && Object.values(x).every((l) => Array.
 const FIELDS: Record<string, (x: unknown) => boolean> = {
   description: (x) => typeof x === "string", skills: list(plain), plugins: list(plain), tools: list(Boolean), keys: isKeys, servers: list(plain), hooks: isHooks, permissions: isObj, settings: isObj,
   chrome: (x) => typeof x === "boolean", common: (x) => typeof x === "boolean", account: (x) => typeof x === "string" && plain(x), connections: isConnections, browser: list((s) => BROWSER_ITEM.test(s)),
+  events: isRules, // which events wake it (eventRules.ts); a type's list is the default of its agents
+  proof: (x) => isProof(x), // the proof it delivers (proofSetting.ts)
 };
 
 /** The fields of a standing agent's file on top of those of a type (docs/api.md, Standing agents and identities). */
@@ -95,10 +100,15 @@ export const AGENT_FIELDS: typeof FIELDS = {
   boss: (x) => typeof x === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(x), project: isPath, env_file: isPath,
   channel: (x) => isObj(x) && typeof x.spec === "string" && typeof x.state === "string" && (x.env_file === undefined || isPath(x.env_file)) && Object.keys(x).every((k) => ["spec", "state", "env_file"].includes(k)),
 };
-export const BASE_FIELDS: typeof FIELDS = { description: FIELDS.description!, skills: FIELDS.skills!, hooks: isHooks, permissions: isObj, settings: isObj, default: (x) => typeof x === "boolean" };
+export const BASE_FIELDS: typeof FIELDS = { description: FIELDS.description!, skills: FIELDS.skills!, hooks: isHooks, permissions: isObj, settings: isObj, default: (x) => typeof x === "boolean", builtin_toolsets: (x) => typeof x === "boolean" || (Array.isArray(x) && x.every((v) => typeof v === "string")), proof: (x) => isProof(x) };
 /** The skills that the base gives every agent. */
 export const baseSkills = () => strings(readJson(baseFile())?.skills);
 const badFields = (j: Json, fields: typeof FIELDS) => Object.keys(j).filter((k) => !fields[k]?.(j[k]));
+/** Fields that can say where their value is bad and why: the path from the field ("events[0].where.foo") and one reason. The page maps a
+ *  field by its first word, so a path starts with the field's name. */
+export const FIELD_WHY: Record<string, (x: unknown) => { path: string; reason: string } | null> = { events: rulesWhy };
+/** One bad field in words: "events[0].kind: <reason>" when the field can say it, else its name. */
+export const badText = (k: string, v: unknown, fields: typeof FIELDS) => { const w = k in fields ? FIELD_WHY[k]?.(v) : null; return w ? `${w.path}: ${w.reason}` : k in fields ? k : `${k} (not a field)`; };
 /** The setup in `file` (types/<type>/setup.json, or a standing agent's agents/<name>/setup.json merged with its identity).
  *  Throws a DefError that names every bad field. `raw`: the text to read in place of the file's (a change that is not written yet). */
 export function readDef(file: string, raw?: string): Def {
@@ -106,7 +116,7 @@ export function readDef(file: string, raw?: string): Def {
   let fm: Json; try { const j: unknown = JSON.parse(raw); if (!isObj(j)) throw new Error("not an object"); fm = j; } catch (e) { throw new DefError(`the setup ${file}: ${(e as Error).message}`); }
   const agent = isAgentFile(file), fields = agent ? AGENT_FIELDS : FIELDS, bad = badFields(fm, fields), name = basename(dirname(file));
   if (basename(file) !== "setup.json" || !plain(name)) throw new DefError(`${file} is no setup: it is the file setup.json in a folder with the name of the type`);
-  if (bad.length) throw new DefError(`the setup ${file} has bad fields: ${bad.map((k) => (k in fields ? k : `${k} (not a field)`)).join(", ")}`);
+  if (bad.length) throw new DefError(`the setup ${file} has bad fields: ${bad.map((k) => badText(k, fm[k], fields)).join(", ")}`);
   if (agent) return mergeAgent(file, name, fm);
   return {
     file, name, skills: strings(fm.skills), plugins: strings(fm.plugins), keys: strings(fm.keys), servers: strings(fm.servers),

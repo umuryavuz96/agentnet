@@ -17,7 +17,7 @@ const st = await import("../src/net/store");
 const rt = await import("../src/net/routes");
 const ac = await import("../src/net/accounts");
 const cfg = await import("../src/net/agent-config");
-const feed = await import("../src/net/feed");
+const feed = await import("../src/runtime/claude");
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); app.route("/api/v1", api);
 const tok: Record<string, string> = {};

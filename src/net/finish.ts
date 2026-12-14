@@ -15,8 +15,10 @@ import { runLater } from "../core/run";
 import { ownedRunning, stopJob } from "./bgjobs";
 import { jobsOf, openAsks, openJob, openSteps, type Ask, type Job } from "./jobs";
 import { checksResult } from "./leads";
+import { rubric } from "./rubric";
 import { ADMIN, byName, enqueueMessage, goodPid, inTree, resolveTo, retireAgent, type AgentRow } from "./routes";
-import { clearAutoGrade, jobScoreRow, reviewBucket, setAutoGrade, windowCost } from "./scores";
+import { clearAutoGrade, jobScoreRow, recomputeGoalsOf, recomputeRow, reviewBucket, setAutoGrade, storeActuals, storeRubric, verifyOf, windowCost } from "./scores";
+export { recomputeGoalsOf, recomputeRow, verifyOf };
 /** Step 8a: root's grade or confirm replaced an auto grade (fired from scores.ts); lines.ts re-runs keep/revert on it. */
 export { onRegrade, type Regrade } from "./scores";
 import { all, emit, flush, get } from "./store";
@@ -30,15 +32,9 @@ import { readSession } from "./tmuxBin";
 import { directorPid, homeSession } from "./paneOf";
 
 // ---------- the grade ----------
-export interface Signals { steps: number; verified: number; refusals: number; failedChecks: number; /** Failed checks left out: an `expected:` line of the same step names them. */ expected?: number }
-/** 1-5 from hard signals only: the share of closed steps with verified proof, refused step_done/report calls, failed checks in the evidence. */
-export function autoGrade(s: Signals): number {
-  const share = s.steps > 0 ? s.verified / s.steps : 0.5;
-  let g = share >= 0.9 ? 5 : share >= 0.7 ? 4 : share >= 0.5 ? 3 : share >= 0.25 ? 2 : 1;
-  g -= s.refusals >= 5 ? 2 : s.refusals >= 2 ? 1 : 0;
-  g -= Math.min(2, s.failedChecks);
-  return Math.max(1, Math.min(5, g));
-}
+export type { Signals } from "./rubric";
+import type { Signals } from "./rubric";
+export { gradeOfPoints, outcomePart, rubric, type RubricParts, type RubricSignals } from "./rubric";
 export const signalNote = (s: Signals) => `auto: ${s.verified}/${s.steps} steps verified, ${s.refusals} refusal${s.refusals === 1 ? "" : "s"}, ${s.failedChecks} failed check${s.failedChecks === 1 ? "" : "s"}${s.expected ? `, ${s.expected} expected` : ""}`;
 const failed = (v: string) => /\bFAIL(ED|URE)?\b/.test(v) || /\b[1-9]\d* fail/i.test(v); // same test as evidence.ts
 /** A failed check line is named by an `expected:` line of its step: one contains the other (case-insensitive). A short `expected:`
@@ -277,15 +273,19 @@ export const isStanding = (a: Pick<AgentRow, "standing">) => Number(a.standing ?
 export async function finishAgent(a: AgentRow, ctx: { report: string; gotchas?: unknown; asksAtReport: Ask[] }, d = finishDeps, now = Date.now()): Promise<Finished | null> {
   const s = get(a.id), job = s ? jobsOf(s).filter((j) => j.closedAt != null).sort((x, y) => x.closedAt! - y.closedAt!).at(-1) ?? null : null; // the job closed last, not the newest id
   if (!s || !job) throw new Error(`${a.name} has no closed job to finish`);
-  const sig = signalsOf(a.id, job, checksResult(a)), grade = autoGrade(sig);
+  const checker = checksResult(a), sig = signalsOf(a.id, job, checker);
+  let grade = 1;
   let graded = false;
   try {
     const [seen, warnings, left] = await Promise.all([look(a, d.procs), warningsOf(a, job, d.git), worktreesAfter(a.project, a.spawned_at, d.git)]);
     const after = get(a.id);
     if (byName(a.name)?.id !== a.id || (after && openJob(after))) { logEvent("info", "auto-finish skipped: the agent changed during the read", { agent: a.name }); return null; }
-    const c = windowCost(a.id, a.spawned_at, now), had = jobScoreRow(a.id, job.id), real = had?.grade != null && had.provisional === 0 ? had.grade : null; // the boss graded it in the reachable wait: that grade stays
-    if (real == null) graded = setAutoGrade(a.id, job.id, { grade, note: signalNote(sig), report: ctx.report.split("\n")[0] ?? "", tokensIn: c.tokensIn, tokensOut: c.tokensOut, cacheRead: c.cacheRead, tokens: c.tokens, costUsd: c.costUsd,
-      wallMs: now - a.spawned_at, model: s.model ?? a.model, effort: s.effort ?? a.effort }, now);
+    const from = job.id === 1 ? a.spawned_at : job.openedAt, c = windowCost(a.id, from, now), had = jobScoreRow(a.id, job.id), real = had?.grade != null && had.provisional === 0 ? had.grade : null; // the boss graded it in the reachable wait: that grade stays
+    const est = had?.est_cost_usd ?? null, r = rubric({ ...sig, outcome: job.outcome ?? "done", verifier: checker, ...verifyOf(a.id, job.id), costRatio: est && est > 0 && c.costUsd != null ? c.costUsd / est : null, rework: !!had?.rework });
+    grade = r.grade;
+    storeActuals(a.id, job.id, { tokensIn: c.tokensIn, tokensOut: c.tokensOut, cacheRead: c.cacheRead, tokens: c.tokens, costUsd: c.costUsd, wallMs: now - from, model: s.model ?? a.model, effort: s.effort ?? a.effort }); // measured, whoever grades
+    if (real == null) graded = setAutoGrade(a.id, job.id, { grade, points: r.points, parts: r.parts, note: signalNote(sig), report: ctx.report.split("\n")[0] ?? "" }, now);
+    else storeRubric(a.id, job.id, r); // the boss's grade stays; the machine value sits beside it
     if (left.length) warnings.push(`worktrees left in place: ${left.join(", ")}`);
     const handover = writeHandover(a, ctx.report, ctx.gotchas, warnings);
     const { stopped, kept } = cleanup(a, seen, d.procs, d.serverPid);

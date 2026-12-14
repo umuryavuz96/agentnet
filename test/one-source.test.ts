@@ -37,7 +37,7 @@ test("the hook event list is typed once", () => { expect(hits(/"(SessionStart|Us
 test("the matcher event list is typed once", () => { expect(hits(/"PreToolUse", ?"PostToolUse"/)).toEqual(["src/net/hook-templates.ts"]); });
 test("the default port is typed once", () => { expect(hits(/\b3096\b/)).toEqual(["plugin/hooks/register.ts", "src/core/defaults.json"]); });
 test("a version string is typed only where a file cannot read package.json", () => {
-  expect(hits(/"0\.[0-9]+\.[0-9]+"/)).toEqual(["plugin/.claude-plugin/plugin.json", "plugin/hooks/register.ts"]);
+  expect(hits(/"0\.[0-9]+\.[0-9]+"/)).toEqual(["plugin/.claude-plugin/plugin.json", "plugin/hooks/register.ts", "src/net/toolsets/browser-tools.json"]);
 });
 test("no page or helper keeps its own copy of hook names or the sonnet cost baseline", () => {
   expect(hits(/key\.includes\("sonnet"\)/)).toEqual([]);

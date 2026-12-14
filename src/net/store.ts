@@ -51,6 +51,7 @@ export function ensureSchema() {
   try { db().run("ALTER TABLE agents ADD COLUMN account TEXT DEFAULT 'main'"); } catch { /* fresh or already added */ } // the Claude account it logs in with (accounts.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN standing INTEGER NOT NULL DEFAULT 0"); } catch { /* fresh or already added */ } // never auto-finished (finish.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN keep_list TEXT"); } catch { /* fresh or already added */ } // the agent's keep tool: [{pid?, port?, reason}]
+  try { db().run("ALTER TABLE agents ADD COLUMN proof TEXT"); } catch { /* fresh or already added */ } // the proof it delivers, JSON (proofSetting.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN pending_kill_at INTEGER"); } catch { /* fresh or already added */ } // finish.ts: session kill due (sweep.ts)
   try { db().run("ALTER TABLE teams ADD COLUMN parent_id TEXT"); } catch { /* fresh or already added */ } // a sub-team's product team (hierarchy doc 5: depth 2)
   try { db().run("ALTER TABLE teams ADD COLUMN standing INTEGER NOT NULL DEFAULT 0"); } catch { /* fresh or already added */ } // a standing team: each member is standing (teams.ts)
@@ -81,6 +82,7 @@ export function ensureSchema() {
     db().run("ALTER TABLE agents ADD COLUMN restart TEXT NOT NULL DEFAULT 'auto'");
     db().run("UPDATE agents SET restart = 'never' WHERE kind = 'member' OR scan = 1");
   } catch { /* fresh or already added */ }
+  try { db().run("ALTER TABLE agents ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude-code'"); } catch { /* fresh or already added */ } // which runtime adapter runs it (src/runtime/index.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN channel TEXT"); } catch { /* fresh or already added */ } // an agent with its own channel: JSON {spec, state, env_file?} (channels.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN env_def TEXT"); } catch { /* fresh or already added */ } // what an agent with a setup of its own starts from: JSON EnvDef (agentStart.ts); {"shared": reason} for a start that keeps the shared setup
   // The launch record: how an agent was started, rewritten on every start (launchRecord.ts). One row per agent id.
@@ -133,11 +135,12 @@ export interface ChannelView { id: string; server: string; state: "ok" | "down" 
 /** A server need that the connect window can do (needs.ts connectOf): the window's service, its label, and the agent type whose direct entry the connection takes the place of. */
 /** `type`: the setup whose `servers` entry the connection takes the place of (a type, or a standing agent's identity). `agent`: a standing
  *  agent whose own file names the server: the move goes there (PUT /v1/panel/who/agent/{agent}), not to the type. */
-export interface NeedConnect { service: string; label: string; type: string; agent?: string }
+/** `given`: that setup has the connection now in place of the server (needs.ts givenOf); what is left is a start, and a new process clears the need. */
+export interface NeedConnect { service: string; label: string; type: string; agent?: string; given?: true }
 export interface Need { kind: "claude-sign-in" | "mcp-sign-in" | "connection-sign-in" | "browser-sign-in" | "browser-ask"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | "open-connections" | "connect" | null; connect?: NeedConnect; at: number; by: "check" | "turn" }
 const connectOf = (x: unknown): { connect?: NeedConnect } => {
   const c = x && typeof x === "object" ? x as Record<string, unknown> : null;
-  return c && typeof c.service === "string" && typeof c.label === "string" && typeof c.type === "string" ? { connect: { service: c.service, label: c.label, type: c.type, ...(typeof c.agent === "string" ? { agent: c.agent } : {}) } } : {};
+  return c && typeof c.service === "string" && typeof c.label === "string" && typeof c.type === "string" ? { connect: { service: c.service, label: c.label, type: c.type, ...(typeof c.agent === "string" ? { agent: c.agent } : {}), ...(c.given === true ? { given: true as const } : {}) } } : {};
 };
 export interface Snapshot {
   id: string; name: string; gen: number; /** Roles from the agents row (roles.ts); absent = false. */ director?: boolean; protected?: boolean; scan?: boolean; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal: string | null; audit: string | null; compactWindow: number | null; /** claude --permission-mode it was spawned with; null/absent = none (Claude's own setting). */ permissionMode?: string | null; project: string | null;
@@ -152,6 +155,8 @@ export interface Snapshot {
   channel?: ChannelView;
   /** The owner interrupted its turn: agent and system messages wait until the owner types to it or presses Resume (routes.ts). */
   ownerHoldAt?: number | null;
+  /** The last event that was handed to it (events.ts): the reason it woke. */
+  lastEvent?: { event: number; source: string; kind: string; subject: string; title: string; at: number } | null;
   /** No turn is open and background work still runs: what the agent waits on, in words. `state` is then "working". */
   waitingOn?: string | null;
   /** What it needs from a person, oldest first; absent or empty = nothing. */
@@ -293,6 +298,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     case "BossChanged": n.boss = str(d.boss); break;
     case "OwnerHeld": n.ownerHoldAt = at; break;
     case "OwnerReleased": n.ownerHoldAt = null; break;
+    case "EventRouted": n.lastEvent = { event: Number(d.event), source: str(d.source) ?? "", kind: str(d.kind) ?? "", subject: str(d.subject) ?? "", title: str(d.title) ?? "", at }; break;
     case "NeedChanged": {
       const rest = (s.needs ?? []).filter((x) => x.kind !== d.kind || x.what !== d.what), action = str(d.action);
       n.needs = action ? [...rest, { kind: d.kind as Need["kind"], what: String(d.what), why: str(d.why) ?? "", action, button: (str(d.button) ?? null) as Need["button"], ...connectOf(d.connect), at, by: d.by === "turn" ? "turn" : "check" }] : rest; break;
@@ -353,6 +359,14 @@ export function desiredOf(id: string): Desired | null {
 /** The state word that every list shows: an agent that sleeps says asleep, or stopped when the owner stopped it; else its state. */
 export const shownState = (s: Pick<Snapshot, "id" | "asleepAt" | "state">, desired: Desired | null = desiredOf(s.id)): string => (s.asleepAt ? (desired === "stopped" ? "stopped" : "asleep") : s.state);
 const isRemoved = (desired: Desired | null, s: Snapshot): boolean => (desired ?? (s.life === "gone" || s.life === "failed" ? "retired" : "running")) === "retired";
+/** Events that cut an open turn: after one of them no turn of the old process goes on (schedules.ts reads the same cut). */
+const TURN_CUTS = new Set(["AgentGone", "AgentSlept", "AgentFailed", "AgentRestarted", "TurnStarted"]);
+/** The TurnEnded the server writes for a turn the agent never closed. It ends at the cut; durationMs runs to the turn's last work event. */
+function closeTurn(cut: Pending, turn: NonNullable<Snapshot["turn"]>): Pending {
+  const ts = cut.ts ?? Date.now();
+  const last = db().query("SELECT MAX(ts) AS t FROM agent_events WHERE agent_id = ? AND type IN ('ToolStarted', 'ToolFinished') AND ts >= ? AND ts <= ?").get(cut.agent, turn.startedAt, ts) as { t: number | null };
+  return { agent: cut.agent, type: "TurnEnded", data: { turn: turn.id, reason: "closed-by-server", durationMs: Math.max(0, (last.t ?? turn.startedAt) - turn.startedAt), by: cut.type }, source: "service", ts };
+}
 /** Queue one event; the writer commits it within DRAIN_MS. `transient` applies to the fold in memory only (ToolStarted). */
 export function emit(p: Pending) { queue.push(p); timer ??= setTimeout(() => { timer = null; flush(); }, DRAIN_MS); }
 /** Commit the queue now (tests call this directly). Returns the patches it produced. */
@@ -365,21 +379,26 @@ export function flush(): Patch[] {
   const ins = d.query("INSERT OR IGNORE INTO agent_events (agent_id, v, type, schema, ts, source, corr, dedup, data) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)");
   const up = d.query("INSERT INTO agent_status (agent_id, seq, v, json, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(agent_id) DO UPDATE SET seq = excluded.seq, v = excluded.v, json = excluded.json, updated_at = excluded.updated_at");
   d.transaction(() => {
-    for (const p of batch) {
+    const apply = (p: Pending) => {
       const prev = status.get(p.agent) ?? null, ts = p.ts ?? Date.now();
-      if (p.type === "ToolStarted" && typeof p.data.tool_use_id === "string" && finished.get(p.agent)?.includes(p.data.tool_use_id)) continue; // late start for a finished tool
+      if (p.type === "ToolStarted" && typeof p.data.tool_use_id === "string" && finished.get(p.agent)?.includes(p.data.tool_use_id)) return; // late start for a finished tool
       if (p.type === "ToolFinished" && typeof p.data.tool_use_id === "string") { const l = finished.get(p.agent) ?? []; l.push(p.data.tool_use_id); if (l.length > FINISHED_KEEP) l.shift(); finished.set(p.agent, l); }
       const ev: Event = { type: p.type, ts, data: p.data, source: p.source };
       const next = reduce(prev, ev);
-      if (!next) continue; // unknown agent (no AgentSpawned yet): dropped, never a row without a spawn
-      if (p.transient) { next.seq = prev?.seq ?? 0; next.v = prev?.v ?? 0; status.set(p.agent, next); patches.set(p.agent, { id: p.agent, snapshot: next, removed: false }); continue; }
+      if (!next) return; // unknown agent (no AgentSpawned yet): dropped, never a row without a spawn
+      if (p.transient) { next.seq = prev?.seq ?? 0; next.v = prev?.v ?? 0; status.set(p.agent, next); patches.set(p.agent, { id: p.agent, snapshot: next, removed: false }); return; }
       const v = (prev?.v ?? 0) + 1;
       const r = ins.run(p.agent, v, p.type, ts, p.source, p.corr ?? null, p.dedup ?? null, JSON.stringify(p.data));
-      if (r.changes === 0) continue; // duplicate (dedup key seen): the first one stands
+      if (r.changes === 0) return; // duplicate (dedup key seen): the first one stands
       next.seq = Number(r.lastInsertRowid); next.v = v;
       up.run(p.agent, next.seq, v, JSON.stringify(next), ts);
       status.set(p.agent, next);
       patches.set(p.agent, { id: p.agent, snapshot: next, removed: isRemoved(desiredOf(p.agent), next) });
+    };
+    for (const p of batch) {
+      const turn = status.get(p.agent)?.turn;
+      if (turn && TURN_CUTS.has(p.type) && !(p.type === "TurnStarted" && String(p.data.turn ?? "") === turn.id)) apply(closeTurn(p, turn)); // the agent stopped or began again with a turn open: the server ends it
+      apply(p);
     }
   })();
   const out = [...patches.values()];

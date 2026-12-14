@@ -129,7 +129,7 @@ function settleRunning(r: RunRow, now: number) {
   // The turn is known by its first words. When it took other prompts along, the first one after the hand-over is it.
   const start = starts.find((e) => e.snippet?.startsWith(head)) ?? (now - handed > UNSEEN_MS ? starts.find((e) => e.ts >= handed - TICK_MS) : undefined);
   if (!start) { if (now - handed > START_MS && !get(r.agent_id)?.turn) end(r, "failed", "The agent did not start it.", now); return; }
-  const over = evs.find((e) => e.type === "TurnEnded" && e.turn === start.turn), began = () => db().run("UPDATE schedule_runs SET started_at = ? WHERE id = ?", [start.ts, r.id]);
+  const over = evs.find((e) => e.type === "TurnEnded" && e.turn === start.turn && e.reason !== "closed-by-server"), began = () => db().run("UPDATE schedule_runs SET started_at = ? WHERE id = ?", [start.ts, r.id]);
   if (over) { began(); end(r, over.reason === "aborted" || over.reason === "error" ? "failed" : "ran", over.reason === "aborted" ? "The run was stopped." : over.reason === "error" ? "The turn ended with an error." : null, over.ts); return; }
   const cut = evs.find((e) => e.seq > start.seq && (e.type === "ActivityReconciled" ? e.state === "idle" : e.type !== "TurnEnded"));
   if (!cut || now - cut.ts <= UNSEEN_MS) return;

@@ -9,6 +9,7 @@ import { detectArtifacts } from "./artifacts";
 import { descriptionOf, isDeferredOf, readRule, MANUAL_FILE, type CapRole } from "./capabilities.gen";
 import { providerById } from "./providers";
 import { partsOf } from "./ctxparts";
+import { apiBlocks, applyToolsets, heldName } from "./toolsets";
 import { localText, LOCAL_HEAD } from "./locallayer";
 import { CONNECTORS, KEEP_MS, LOOKUP_MS, TOOLS, cardData, cardOf, itemOf, linkScan, ownCall, providerOfServer, saysGone, serves, whyNot, type Card, type ItemRef, type Provider } from "./links";
 
@@ -22,7 +23,7 @@ const MIN_VERSION = "2.1.293", RECOMMENDED_VERSION = "2.1.318";
 /** This plugin's own version (plugin.json, package.json): hello reports it so the server can say which sessions run an old one. A test keeps it equal. */
 const PLUGIN_VERSION = "0.8.20";
 /** The work kinds the agent tool opens and the content each takes: a copy of src/net/works/kinds.ts, written by scripts/sync-kinds.ts (a test keeps them equal). */
-const WORK_KINDS: Record<string, string> = {"tickets":"{items*: [{id, title*, description, type, points, parent}], meta: {project, tool: gmail|confluence|jira|atlassian|plane|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}","checklist":"{items*: [{id, text*, done}]}","table":"{meta*: {columns*: [string]}, items*: [{id, cells*: [string]}]}","text":"{body*, meta: {format: message|commit|brief|post, to, reply, limit, tool: gmail|confluence|jira|atlassian|plane|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}","review":"{meta*: {pr*, what, why, suggested: comment|changes|approve, tool: gmail|confluence|jira|atlassian|plane|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore, risk: high|medium|low, riskWhy: [string], summary, author, add, del, files, ci: passed|failed|running, sources: [{label*, kind}], head, dryRun, preparing}, items: [{id, kind*: bug|question|nit, text*, file, line, sure, note, evidence: {label*, detail}, diff: [{k*: ctx|add|del, n, t*}], mark}]}"};
+const WORK_KINDS: Record<string, string> = {"tickets":"{items*: [{id, title*, description, type, points, parent, check, key, url}], meta: {project, tool: gmail|confluence|jira|atlassian|plane|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore, parent}}","checklist":"{items*: [{id, text*, done}]}","table":"{meta*: {columns*: [string]}, items*: [{id, cells*: [string]}]}","text":"{body*, meta: {format: message|commit|brief|post, to, reply, limit, tool: gmail|confluence|jira|atlassian|plane|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore}}","review":"{meta*: {pr*, what, why, suggested: comment|changes|approve, tool: gmail|confluence|jira|atlassian|plane|figma|notion|linear|x|github|gitlab|git|chrome|posthog|launchdarkly|slack|google|supabase|sentry|playwright|xcode|telegram|claude|googlecalendar|googledrive|googlebigquery|homeassistant|turkishairlines|appstore, risk: high|medium|low, riskWhy: [string], summary, author, add, del, files, ci: passed|failed|running, sources: [{label*, kind}], head, dryRun, preparing}, items: [{id, kind*: bug|question|nit, text*, file, line, sure, note, evidence: {label*, detail}, diff: [{k*: ctx|add|del, n, t*}], mark}]}"};
 const olderThan = (v: string, min: string) => { const a = (/\d+(?:\.\d+){0,2}/.exec(v)?.[0] ?? "").split(".").map(Number), b = min.split(".").map(Number); for (let i = 0; i < 3; i++) { const x = a[i] ?? 0; if (x !== b[i]) return x < b[i]!; } return false; };
 /** Does this host offer an event? Call it once with an argument that names nothing: a host without it throws a TypeError, and any other answer or error means it is there. (The engine only lets $ be spelled $.noun.event(...) at a call site, so a typeof read is refused.) */
 const offered = async (call: () => unknown) => { try { await call(); return true; } catch (e) { return !(e instanceof TypeError); } };
@@ -64,6 +65,9 @@ export const SCHEMAS: Record<string, Json> = {
   task_done: obj({ id: int("task id"), ...NOTE_FIELDS }, ["id"]),
   team_send: obj({ team: str("team id"), subject: str("one line, up to 60 characters"), body: str("the message"), kind: { type: "string", enum: ["task", "question", "answer", "report", "info"], description: "default info" } }, ["team", "body"]),
   team_tasks: obj({ team: str("team id"), action: { type: "string", enum: ["list", "add", "claim", "start", "done"] }, id: int("team task id for claim/start/done"), text: str("task text for add"), owner: str("member name for add, optional") }, ["team"]),
+  session_list: obj({}),
+  session_search: obj({ query: str("words that must all match; \"a phrase\" in quotes; the last word may be a prefix") }, ["query"]),
+  session_read: obj({ hit: int("a hit id from session_search"), session: str("a session name from session_list, for its handoff files"), offset: int("page start, from next_offset") }),
   trail_search: obj({ query: str("what you are about to do, in a few words"), repo: str("absolute repo path to scope to, optional"), limit: int("1-3, default 3") }, ["query"]),
   ask_owner_check: obj({ question: str("a plain question to the owner, one sentence"), options: { type: "array", minItems: 2, maxItems: 4, description: "answer buttons, in order", items: { type: "object", properties: { label: str("short button text, max ~5 words"), tone: { type: "string", enum: ["good", "bad", "neutral"], description: "good = green, bad = red, neutral = grey" } }, required: ["label", "tone"] } }, detail: str("how to check it, optional") }, ["question"]),
   agentnet_chat_guide: obj({}),
@@ -77,7 +81,7 @@ export const SCHEMAS: Record<string, Json> = {
   owner_goals: obj({ since: int("ms epoch; default 7 days ago"), limit: int("goals per page, default 8, max 20"), cursor: str("next_cursor of the last answer"), goal: int("one goal number, whole text") }),
   owner_goal_link: obj({ goal: int("goal number, G12 = 12"), agent: str("agent name") }, ["goal", "agent"]),
   goal_switch: obj({ goal: str("a goal you hold, G<n>"), agent: str("root or a boss only: the lead to switch; omit for yourself") }, ["goal"]),
-  ticket_split: obj({ goal: str("the work to split, G<n>"), tickets: { type: "array", description: "1-7 tickets", items: obj({ title: str("the ticket in a few words"), description: str("optional, 2-4 sentences"), check: str("REQUIRED: the checkable line that means done"), team: str("optional sub-team name") }, ["title", "check"]) } }, ["goal", "tickets"]),
+  ticket_split: obj({ goal: str("the work to split, G<n>"), tickets: { type: "array", description: "1-7 tickets", items: obj({ title: str("the ticket in a few words"), description: str("optional, 2-4 sentences"), check: str("REQUIRED: the checkable line that means done"), team: str("optional sub-team name"), key: str("optional outside tracker key; binds the ticket to that key's tracked work"), url: str("optional http(s) link of that key") }, ["title", "check"]) } }, ["goal", "tickets"]),
   owner_goal_drop: obj({ goal: int("goal number"), reason: str("why") }, ["goal", "reason"]),
   owner_item_link: obj({ item: int("item id"), agent: str("agent name"), step: int("step number") }, ["item", "agent", "step"]),
   owner_item_done: obj({ item: int("item id"), proof: str("one evidence line") }, ["item", "proof"]),
@@ -97,7 +101,7 @@ export const SCHEMAS: Record<string, Json> = {
 };
 /** A tool spec: the schema here, the description and load from the registry (capabilityOf throws for a tool without an entry). */
 const toolOf = (name: string): ToolSpec => ({ name, description: descriptionOf(name).replace("{{kinds}}", () => Object.entries(WORK_KINDS).map(([k, v]) => `${k} ${v}`).join("; ")), isDeferred: isDeferredOf(name), inputSchema: SCHEMAS[name]! });
-const WORKER_TOOLS: ToolSpec[] = ["capabilities", "send", "inbox", "report", "plan_set", "step_done", "step_add", "step_drop", "job_open", "task_add", "task_start", "task_done", "team_send", "team_tasks", "trail_search", "ask_owner_check", "agentnet_chat_guide", "work_draft", "set_status", "keep", "work_plan"].map(toolOf);
+const WORKER_TOOLS: ToolSpec[] = ["capabilities", "send", "inbox", "report", "plan_set", "step_done", "step_add", "step_drop", "job_open", "task_add", "task_start", "task_done", "team_send", "team_tasks", "trail_search", "session_list", "session_search", "session_read", "ask_owner_check", "agentnet_chat_guide", "work_draft", "set_status", "keep", "work_plan"].map(toolOf);
 const LINE_TOOLS: ToolSpec[] = ["propose_skill", "propose_rule"].map(toolOf);
 const ROOT_TOOLS: ToolSpec[] = ["owner_goals", "owner_goal_link", "owner_goal_drop", "ticket_split", "goal_switch", "owner_item_link", "owner_item_done", "list_checks", "list_agents", "get_status", "spawn", "plan_spawn", "grade", "ask_close", "review_list", "confirm", "despawn", "propose_lesson"].map(toolOf);
 const SCAN_TOOLS: ToolSpec[] = ["adopt_facts", "adopt_report", "adopt_apply"].map(toolOf);
@@ -128,6 +132,9 @@ export const ROUTES: Record<string, (a: Json) => { method: string; path: string;
   team_send: (a) => ({ method: "POST", path: "/send", body: { to: "team:" + String(a.team), body: a.body, subject: a.subject, kind: a.kind } }),
   team_tasks: (a) => { const t = encodeURIComponent(String(a.team)), act = String(a.action ?? "list"); return act === "list" ? { method: "GET", path: `/teams/${t}` } : act === "add" ? { method: "POST", path: `/teams/${t}/tasks`, body: { text: a.text, owner: a.owner } } : { method: "POST", path: `/teams/${t}/tasks/${Number(a.id)}/${act === "claim" ? "claim" : act === "start" ? "start" : "done"}` }; },
   trail_search: (a) => ({ method: "POST", path: "/trail/search", body: a }),
+  session_list: () => ({ method: "POST", path: "/sessions/list", body: {} }),
+  session_search: (a) => ({ method: "POST", path: "/sessions/search", body: { query: a.query } }),
+  session_read: (a) => ({ method: "POST", path: "/sessions/read", body: { hit: a.hit, session: a.session, offset: a.offset } }),
   ask_owner_check: (a) => ({ method: "POST", path: "/checks", body: { question: a.question, detail: a.detail, options: a.options } }),
   owner_goals: (a) => ({ method: "GET", path: `/owner-goals${qs({ ...a, compact: 1 }, ["compact", "since", "limit", "cursor", "goal"])}` }),
   owner_goal_link: (a) => ({ method: "POST", path: `/owner-goals/${Number(a.goal)}/link`, body: { agent: a.agent } }),
@@ -603,6 +610,7 @@ async function hello($: $): Promise<boolean> {
   LINES.on = h.json?.lines === true;
   S.main = typeof h.json?.main_checkout === "string" ? h.json.main_checkout : "";
   if (!S.registered) { S.registered = true; const root = h.json?.root === true, scan = h.json?.scan === true, lead = !root && h.json?.lead === true; S.role = root ? "director" : scan ? "scan" : lead ? "lead" : "worker"; await Promise.all([...WORKER_TOOLS, ...(root ? ROOT_TOOLS : []), ...(scan ? SCAN_TOOLS : []), ...(lead ? LEAD_TOOLS : []), ...(LINES.on ? LINE_TOOLS : [])].map((t) => $.tool.register(t))); }
+  await applyToolsets($, h.json?.toolsets).catch(() => {}); // the built-in sets of this agent (toolsets.ts)
   status($, undefined);
   if (typeof h.json?.chat === "string") S.chat = h.json.chat;
   await note($);
@@ -666,6 +674,8 @@ async function poll($: $) {
       backoff = BACKOFF_MIN; S.downSince = 0; status($, undefined);
       // Made lead after hello (a team update): the lead tools join this session now, before the message that says so is handed over.
       if (r.json?.lead === true && S.role === "worker") { S.role = "lead"; await Promise.all(LEAD_TOOLS.map((t) => $.tool.register(t))); }
+      // A setup change: the server sends the agent's sets again; new tools join, gone ones leave.
+      if (r.json?.toolsets) await applyToolsets($, r.json.toolsets).catch(() => {});
       // Owner chat: the owner's own words, submitted bare as theirs.
       // Not awaited: the engine holds it until the running turn ends, as it holds a prompt typed mid-turn.
       // A send Claude Code drops (a stop in the terminal, a hook) is reported, so the page offers a retry.
@@ -985,6 +995,18 @@ export const register: Register = (on) => {
     const id = String((e as unknown as Json).tool_use_id ?? ""), call = PERM.calls.get(id);
     permitDone($, id, e.tool); if (call) call.ran = true;
     return next(e);
+  });
+  // A tool of a built-in set (toolsets.ts): served at tool.run, the one place an answer may carry image blocks.
+  on("tool.run", { tool: /^mcp__agentnet__/ }, async ($, e, next) => {
+    const name = heldName(String(e.tool));
+    if (!name) return next(e);
+    if (!S.token) return { deny: "agentnet: this session has no agentnet identity" };
+    const { tool: _t, tool_use_id: _id, consent: _c, ...args } = e as unknown as Json;
+    const r = await api($, "POST", "/toolsets/call", { tool: name, args }).catch(() => null);
+    if (!r?.ok) return { deny: String(r?.json?.detail ?? r?.json?.error ?? `agentnet: HTTP ${r?.status ?? 0}`) };
+    const content = apiBlocks(Array.isArray(r.json?.content) ? r.json.content as Json[] : []), text = content.flatMap((b) => (b.type === "text" ? [String(b.text)] : [])).join("\n");
+    if (r.json?.isError === true) return { deny: text || `${name} failed` };
+    return { result: guardAnswer(name, text), content: content as never };
   });
   on("classic.PermissionRequest", async ($, e, next) => {
     if (!S.token) return next(e);

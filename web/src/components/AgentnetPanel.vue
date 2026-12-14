@@ -29,11 +29,15 @@ import { phrase } from "../trail";
 import { restWord } from "../cardline";
 import { short, trailView } from "../trailView";
 import { earlierJobs, openAsks, planCount, type PlanCount } from "../plan";
-import { net, hooks, teams, humanDoing, ctxView, windows, planFocus, type AgentRow, type HookFire, type Job } from "../net";
+import { net, hooks, teams, humanDoing, ctxView, windows, planFocus, fetchAgentScore, type AgentRow, type Estimate, type HookFire, type Job } from "../net";
+import JobGradeLine from "./JobGradeLine.vue";
+import JobGradeParts from "./JobGradeParts.vue";
+import { jobGradeOf, loadJobGrades } from "../jobGradesLoad";
 import { isDirectorName } from "../director";
 import { canStop, stopText, stopAgent as stopCall } from "../next/agents/despawn";
 import { api, toast } from "../ui/api";
 import StandingSwitch from "./StandingSwitch.vue";
+import { runsNow, startWord } from "../next/agents/agent";
 
 const props = defineProps<{ row: AgentRow | null; name: string; sheet: boolean; startTab?: "trail" }>();
 const emit = defineEmits<{ close: []; open: []; closeWin: []; chat: [] }>();
@@ -60,6 +64,14 @@ const oldestAsk = computed(() => (asks.value.length ? Math.min(...asks.value.map
 /** Jobs before the current one, newest first. Each opens to its steps, read only: the same rail, fed a still row. */
 const earlier = computed(() => { const x = r.value; return !x ? [] : earlierJobs(x).map((j) => ({ j, c: planCount(j), row: { ...x, jobs: [j], asks: [], tasks: [], life: "live" as const, state: "idle" as const, action: null, lastTool: null, bg: [] } })); });
 const openEarlier = ref(false), openJob = ref(0), seenJobs = ref(new Set<number>());
+// Grade, auto grade, points, estimate and actual of each closed job come from the score rows, not only from the JobGraded event (an auto grade has no event).
+const gen = computed(() => Number(/#(\d+)$/.exec(r.value?.id ?? "")?.[1] ?? 0) || undefined);
+const gradeRow = (id: number) => jobGradeOf(props.name, id, gen.value);
+const gradeKey = computed(() => earlier.value.map((e) => `${e.j.id}:${e.j.grade ?? ""}`).join(","));
+watch([() => props.name, gradeKey], () => { if (props.name) void loadJobGrades(props.name); }, { immediate: true });
+// The open job shows what it is expected to take; its numbers come from the score read.
+const estimate = ref<Estimate | null>(null);
+watch([() => props.name, () => job.value?.id, () => job.value?.closedAt], async ([n]) => { estimate.value = null; const s = n ? await fetchAgentScore(n) : null; if (n === props.name) estimate.value = s?.estimate ?? null; }, { immediate: true });
 const toggleJob = (id: number) => { seenJobs.value.add(id); openJob.value = openJob.value === id ? 0 : id; };
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const TH_C = 2 * Math.PI * 18;
@@ -236,7 +248,7 @@ defineExpose({ el });
       <BrowserTab v-else-if="tab === 'browser'" :key="name" :name="name" />
       <p v-else-if="!r" class="none">No live reading for {{ name }} yet.</p>
       <template v-else-if="tab === 'now'">
-        <TransitionGroup name="need"><div v-for="n in needs" :key="needKey(n)" class="need"><NeedSignIn :agent="name" :live="r.life === 'live'" :need="n" focuses /></div></TransitionGroup>
+        <TransitionGroup name="need"><div v-for="n in needs" :key="needKey(n)" class="need"><NeedSignIn :agent="name" :live="r.life === 'live'" :runs="runsNow(r)" :need="n" focuses /></div></TransitionGroup>
         <!-- Now: the loudest block, GitHub Actions style -->
         <section :class="['now', { working: dot === 'working', blocked: !!rep?.blockedOn }]" aria-label="Now">
           <p v-if="rep?.blockedOn" class="blk"><Icon name="triangle-alert" :size="16" /><span>Blocked on {{ rep.blockedOn }}</span></p>
@@ -269,6 +281,7 @@ defineExpose({ el });
         </div>
         <h3 v-if="plan && job" class="trh"><span class="tl">Job {{ job.id }} · plan</span><span v-if="plan.grew" class="grew-c" title="The plan grew by more than half of the brief's steps">Scope grew</span><span class="sp" /><span class="ap-num">{{ job.closedAt != null ? "closed " + time(job.closedAt) : `opened ${time(job.openedAt)} by ${job.openedBy}` }}</span></h3>
         <h3 v-else-if="tasks.length" class="trh"><span class="tl">Trail</span><span class="sp" /><span class="ap-num">{{ thDone }} of {{ tasks.length }} done</span></h3>
+        <p v-if="plan && job && job.closedAt == null && estimate" class="ej-est"><JobGradeLine :row="null" :estimate="estimate" estimate-only /></p>
         <AgentTrail :row="r" @msg="goMsg" />
         <section v-if="asks.length" class="asks-b" aria-label="Open asks">
           <p class="asks-h"><span class="tl">Open asks</span><span class="ap-num">{{ asks.length }}</span></p>
@@ -281,9 +294,10 @@ defineExpose({ el });
             <div v-for="e in earlier" :key="e.j.id" class="job">
               <button type="button" class="job-h" :aria-expanded="openJob === e.j.id" :aria-controls="`ap-ej-${e.j.id}`" @click="toggleJob(e.j.id)">
                 <span class="jn">Job {{ e.j.id }}</span><span class="jg">{{ e.j.goal ?? e.j.brief ?? "No goal written" }}</span>
-                <span class="job-m"><span :class="['out', { bad: e.j.outcome !== 'done' }]">{{ cap(e.j.outcome ?? "open") }}</span><span v-if="!e.j.legacy">{{ e.c.done }}/{{ e.c.plan }}<template v-if="e.c.added"> +{{ e.c.added }}</template></span><span v-else>{{ e.j.steps.filter((x) => x.status === "done").length }}/{{ e.j.steps.length }}</span><span>{{ e.j.grade != null ? "grade " + e.j.grade : "not graded" }}</span><span v-if="e.j.closedAt != null">closed {{ time(e.j.closedAt) }}</span></span>
+                <span class="job-m"><span :class="['out', { bad: e.j.outcome !== 'done' }]">{{ cap(e.j.outcome ?? "open") }}</span><span v-if="!e.j.legacy">{{ e.c.done }}/{{ e.c.plan }}<template v-if="e.c.added"> +{{ e.c.added }}</template></span><span v-else>{{ e.j.steps.filter((x) => x.status === "done").length }}/{{ e.j.steps.length }}</span><span v-if="e.j.closedAt != null">closed {{ time(e.j.closedAt) }}</span></span>
+                <span class="job-g"><JobGradeLine :row="gradeRow(e.j.id)" :event-grade="e.j.grade ?? null" /></span>
               </button>
-              <div :id="`ap-ej-${e.j.id}`" class="fb" :class="{ 'is-open': openJob === e.j.id }" :inert="openJob !== e.j.id || undefined"><div><AgentTrail v-if="seenJobs.has(e.j.id)" :row="e.row" @msg="goMsg" /></div></div>
+              <div :id="`ap-ej-${e.j.id}`" class="fb" :class="{ 'is-open': openJob === e.j.id }" :inert="openJob !== e.j.id || undefined"><div><JobGradeParts v-if="gradeRow(e.j.id)?.parts" :row="gradeRow(e.j.id)" /><AgentTrail v-if="seenJobs.has(e.j.id)" :row="e.row" @msg="goMsg" /></div></div>
             </div>
           </div></div>
         </section>
@@ -370,7 +384,7 @@ defineExpose({ el });
         <template v-if="r?.life === 'live'">
           <hr />
           <button type="button" role="menuitem" @click="menuOpen = false; reloadPlugins(r.name)"><Icon name="refresh-cw" :size="16" /> Reload plugins</button>
-          <button type="button" role="menuitem" class="bad" @click="menuOpen = false; director.askRestart = r.name"><Icon name="rotate-ccw" :size="16" /> {{ isRoot ? "Restart fresh…" : "Restart…" }}</button>
+          <button type="button" role="menuitem" class="bad" @click="menuOpen = false; director.askRestart = r.name"><Icon name="rotate-ccw" :size="16" /> {{ isRoot ? "Restart fresh…" : `${startWord(runsNow(r))}…` }}</button>
         </template>
       </div>
     </footer>
@@ -499,6 +513,8 @@ defineExpose({ el });
 .job-h .jn{font:600 11px/1.5 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .job-h .jg{overflow-wrap:anywhere}
 .job-m{grid-column:2;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font:500 12px/1.4 var(--mono);color:var(--muted)}
+.job-g{grid-column:2;min-width:0}
+.ej-est{margin:-4px 0 12px}
 .job-m .out{font-family:var(--body);font-weight:600;color:var(--ink)}
 .job-m .out.bad{color:var(--bad)}
 .job>.fb>div{padding-inline:12px}

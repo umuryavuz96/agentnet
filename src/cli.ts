@@ -24,6 +24,7 @@ const HELP = `agentnet: a local network for Claude Code agents
   tail <name> [lines]       print the last lines of an agent's terminal (50)
   attach <name>             show an agent's terminal here; Ctrl-b d leaves it, the agent keeps running
   stop <name> [--force]     stop an agent and keep it: its conversation stays, and nothing wakes it; --force cuts a running turn
+  restart <name> [--fresh] [--force]   same conversation; --fresh = the agent writes a handoff, then a new session opens in a new current folder
   start <name> [--fresh] [--force]   start a stopped or ended agent again, same conversation; --fresh = a new one, also for an agent that runs
   terminal [tmux|agentd [<name>] | stop]   where agents' terminals live: no argument = the state; tmux or agentd = for new agents (default tmux);
                             with a name = restart that agent there, same conversation; stop = stop agentd (refused while an agent is in it)
@@ -32,12 +33,18 @@ const HELP = `agentnet: a local network for Claude Code agents
   goal new "<text>"         root: make a goal for internal work that has no owner message; prints G<n>. Refuses work a goal covers
                             ("matches G<n>: <title>"); --force files it anyway
   goal relate G<a> G<b>     root: keep two goals together as related work (Works panel, context, owner_goals)
-  goal assign G<n> <lead> [--brief F]   root: hand a work to a lead (a job on it; a paused job when it is busy)
+  goal assign G<n> [<lead>] [--brief F]   root: hand an epic to a lead (a job on it; paused when busy). No lead: start a new lead. A lead that holds it already: move it
   goal focus G<n> <lead>    root or the lead's boss: make a goal the lead holds its active goal
   goal parent G<child> G<parent>   root: put a goal under another (repairs a flat goal; refuses a cycle)
   goal done G<n> "<why>"    root: close a goal by hand (goals also close by themselves when their jobs are done)
   goal drop G<n> "<why>"    root: drop a goal that is not work or no longer wanted
   goal reopen G<n> ["<why>"]   root: set a goal back to doing; it closes by itself again after a job closes done
+  project new "<name>" [--text "<goal>"] [--folder DIR]...   root: make a project (a goal of kind project); each folder sorts the top goals
+                            whose agents and tracked works ran only there into it; prints G<n>
+  project folder G<p> add|remove DIR   root: add or remove a folder of a project (a folder belongs to one project)
+  project epic G<p> "<text>"   root: a new epic in a project
+  project move G<n> G<p>|none   root: move a goal to a project, or out of every project (the sort never moves it again)
+  project archive G<p> done|drop ["<why>"]   root: close a project (done waits for its open epics)
   team check|add|list|remove|run|runs|stop|find   team packs: a team of agents with its flows, in one folder or git repository
   adopt scan --dir D [--static] | plan --scan ID [--accept all|recommended] | apply --plan ID [--confirm-global] | rollback [RUN] [--force] | runs
                             adopt an existing workspace: scan, preview, apply with a backup, roll back. rollback and runs work with the server down
@@ -482,6 +489,31 @@ async function context(args: string[]): Promise<number> {
     console.log(t); return 0;
   } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
 }
+/** `agentnet project new|folder|epic|move|archive` (root, works-projects spec 2). */
+async function projectCmd(args: string[]): Promise<number> {
+  const G = (x: string | undefined) => /^G?(\d+)$/i.exec(x ?? "")?.[1], usage = () => { console.error('usage: agentnet project new "<name>" [--text "<goal>"] [--folder DIR]... | agentnet project folder G<p> add|remove DIR | agentnet project epic G<p> "<text>" | agentnet project move G<n> G<p>|none | agentnet project archive G<p> done|drop ["<why>"]'); return 2; };
+  const call = async (path: string, b: Record<string, unknown>, say: (j: any) => string): Promise<number> => {
+    try {
+      const r = await fetch(`${url()}${path}`, { method: "POST", headers: authed(), body: JSON.stringify(b), signal: AbortSignal.timeout(60000) }); // a folder runs the sort
+      const j = await r.json().catch(() => ({})) as any;
+      if (!r.ok) { console.error(`agentnet: ${j.detail ?? j.error ?? r.status}`); return 1; }
+      console.log(say(j)); return 0;
+    } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
+  };
+  const moved = (j: any) => (j.moved?.length ? ` (moved into it: ${j.moved.join(", ")})` : "");
+  const [op, a, b, ...more] = args;
+  if (op === "new") {
+    const rest = args.slice(1), folders: string[] = [], words: string[] = []; let text: string | undefined;
+    for (let i = 0; i < rest.length; i++) { const x = rest[i]!; if (x === "--folder" && rest[i + 1]) folders.push(resolve(rest[++i]!)); else if (x === "--text" && rest[i + 1]) text = rest[++i]; else words.push(x); }
+    if (!words.join(" ").trim()) return usage();
+    return call("/goals", { kind: "project", title: words.join(" ").trim(), ...(text ? { text } : {}), ...(folders.length ? { folders } : {}) }, (j) => `G${j.goal}${moved(j)}`);
+  }
+  if (op === "folder" && G(a) && (b === "add" || b === "remove") && more[0]) return call(`/projects/${G(a)}/folders`, { path: resolve(more[0]), remove: b === "remove" }, (j) => `${j.goal} folders: ${j.folders.join(", ") || "none"}${moved(j)}`);
+  if (op === "epic" && G(a) && [b, ...more].join(" ").trim()) return call(`/projects/${G(a)}/epics`, { text: [b, ...more].join(" ").trim() }, (j) => `${j.goal} (epic of ${j.parent})`);
+  if (op === "move" && G(a) && (G(b) || b === "none")) return call(`/goals/${G(a)}/project`, { project: b === "none" ? null : `G${G(b)}` }, (j) => `${j.goal} is ${j.project ? `in ${j.project}` : "in no project"}`);
+  if (op === "archive" && G(a) && (b === "done" || b === "drop")) return call(`/projects/${G(a)}/archive`, { as: b, reason: more.join(" ") }, (j) => `${j.goal}: ${j.status}`);
+  return usage();
+}
 /** `agentnet goal new "<text>"` (root). */
 async function goalCmd(args: string[]): Promise<number> {
   if (args[0] === "title") return goalTitle(args.slice(1));
@@ -502,15 +534,15 @@ async function goalCmd(args: string[]): Promise<number> {
     console.log(`G${j.goal}`); return 0;
   } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
 }
-/** `agentnet goal assign G<n> <lead> [--brief FILE.md]` (root only): open a job for the work on the lead (paused when it is busy). */
+/** `agentnet goal assign G<n> [<lead>] [--brief FILE.md]` (root only): open a job for the work on the lead (paused when it is busy); with no lead, the server starts one. */
 async function goalAssign(args: string[]): Promise<number> {
-  const m = /^G?(\d+)$/i.exec(args[0] ?? ""), lead = args[1], bi = args.indexOf("--brief"), brief = bi >= 0 ? args[bi + 1] : undefined;
-  if (!m || !lead || lead.startsWith("--") || (bi >= 0 && !brief)) { console.error("usage: agentnet goal assign G<n> <lead> [--brief FILE.md]"); return 2; }
+  const m = /^G?(\d+)$/i.exec(args[0] ?? ""), lead = args[1]?.startsWith("--") ? undefined : args[1], bi = args.indexOf("--brief"), brief = bi >= 0 ? args[bi + 1] : undefined;
+  if (!m || (bi >= 0 && !brief)) { console.error("usage: agentnet goal assign G<n> [<lead>] [--brief FILE.md]   (no lead: start a new lead)"); return 2; }
   try {
-    const r = await fetch(`${url()}/goals/${m[1]}/assign`, { method: "POST", headers: authed(), body: JSON.stringify({ lead, ...(brief ? { brief: resolve(brief) } : {}) }), signal: AbortSignal.timeout(120000) }); // a copy runs the launcher
+    const r = await fetch(`${url()}/goals/${m[1]}/assign`, { method: "POST", headers: authed(), body: JSON.stringify({ ...(lead ? { lead } : {}), ...(brief ? { brief: resolve(brief) } : {}) }), signal: AbortSignal.timeout(120000) }); // a copy runs the launcher
     const j = await r.json().catch(() => ({})) as any;
     if (!r.ok) { console.error(`agentnet: ${j.detail ?? j.error ?? r.status}`); return 1; }
-    console.log(j.job ? `G${m[1]}: job ${j.job} opened on ${j.agent}${j.paused ? " (paused)" : ""}` : `G${m[1]}: ${j.note}`); return 0;
+    console.log(j.job ? `G${m[1]}: job ${j.job} opened on ${j.agent}${j.paused ? " (paused)" : ""}` : `G${m[1]}: ${j.note ?? (j.started_lead ? `lead ${j.lead} started` : "done")}`); return 0;
   } catch (e) { console.error(`agentnet: the server did not answer (${(e as Error).message})`); return 1; }
 }
 /** `agentnet goal focus G<n> <lead>` and `agentnet goal parent G<child> G<parent>` (goal-handover spec 2 and 5). */
@@ -658,7 +690,7 @@ async function main(): Promise<number> {
     case "install-hooks": return installHooks(rest);
     case "plan-spawn": return planSpawn(rest);
     case "despawn": return despawn(rest);
-    case "stop": case "start": return (await import("./net/keepCommand")).keep(cmd, rest, { url: url(), headers: authed() });
+    case "stop": case "start": case "restart": return (await import("./net/keepCommand")).keep(cmd, rest, { url: url(), headers: authed() });
     case "terminal": return (await import("./agentd/command")).terminal(rest, { url: url(), headers: authed(), local: tokenFile() === ROOT_TOKEN() });
     case "attach": {
       const s = `agentnet-${rest[0] ?? ""}`, { inAgentd } = await import("./agentd/host");
@@ -702,6 +734,7 @@ async function main(): Promise<number> {
     }
     case "context": return context(rest);
     case "goal": return goalCmd(rest);
+    case "project": return projectCmd(rest);
     case "team": return (await import("./packs/cli")).teamCmd(rest, { panel: `${url()}-panel`, headers: authed() });
     case "status": return status();
     case "claim-home": return claimHomeCmd();

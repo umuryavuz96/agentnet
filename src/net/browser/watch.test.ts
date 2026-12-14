@@ -328,7 +328,7 @@ test.skipIf(!chrome)("the picture moves while the agent's window is minimised, a
     const { windowId } = await peek.cdp.send("Browser.getWindowForTarget", { targetId: t.targetId });
     await peek.cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "minimized" } }); await Bun.sleep(500);
     const p = await picture(t.targetId); const from = Date.now();
-    await until(() => p.frames.length >= 10, 10_000, "10 frames while minimised");
+    await until(() => p.frames.length >= 6, 10_000, "6 frames while minimised"); // one still each second (watch.ts QUIET_MS)
     expect(distinct(p.frames)).toBeGreaterThanOrEqual(5);
     console.log(`watch.test: minimised window, ${p.frames.length} frames in ${Date.now() - from} ms`);
     p.close();

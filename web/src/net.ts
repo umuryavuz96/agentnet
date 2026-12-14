@@ -12,7 +12,7 @@ export type Life = "starting" | "live" | "stopping" | "gone" | "failed";
 export type Activity = "working" | "idle" | "waiting" | "blocked";
 export interface Task { id: number; text: string; status: "pending" | "in_progress" | "done"; startedAt?: number; doneAt?: number }
 // ---------- jobs: the unit above the task list (service: src/net/jobs.ts). A job has a goal, a plan of steps and an end. ----------
-export type EvidenceKind = "commit" | "file" | "check" | "shot" | "msg" | "none";
+export type EvidenceKind = "commit" | "file" | "check" | "shot" | "msg" | "none" | "expected" | "missing";
 /** `ok`: what the service could verify; null when it cannot be checked. */
 export interface Evidence { kind: EvidenceKind; value: string; ok: boolean | null }
 export interface Step {
@@ -28,7 +28,7 @@ export interface Step {
 }
 export interface Job {
   id: number; goal: string | null; brief: string | null; openedBy: string; openedAt: number; closedAt: number | null;
-  outcome: "done" | "blocked" | "failed" | "dropped" | null;
+  outcome: "done" | "blocked" | "failed" | "dropped" | "moved" | null;
   /** Steps in the plan when it was set: the fixed total. */
   plan: number; planMax?: number; planSets?: number; /** Planned with the old task tools: a plain list, no proof expected. */ legacy?: true;
   steps: Step[]; grade?: number | null; gradeNote?: string | null;
@@ -53,8 +53,9 @@ export interface AgentRow {
   /** Set once the director got the notice: a lead holds goal `goal` and no agent works on it since `since` (src/net/idleEpic.ts). */ idle_epic?: { goal: number; since: number } | null;
   /** Why the director started this agent itself (the root rule line; src/net/leads.ts rowFacts). */ spawn_reason?: string;
   /** A lead's type and the member types it may start (src/net/leads.ts rowFacts). */ lead_type?: string | null; member_types?: string[];
-  activeJob?: number; held?: { goal: number; title: string }[];
+  activeJob?: number; held?: { goal: number; title: string; epic?: { goal: number; title: string } | null; project?: { goal: number; title: string } | null }[];
   context: { tokens: number; window: number; pct: number; parts?: { id: string; name: string; tokens: number }[] } | null; cost: number | null;
+  /** The event that last woke it (src/net/store.ts EventRouted). */ lastEvent?: { event: number; source: string; kind: string; subject: string; title: string; at: number } | null;
   lastMsg: { dir: "in" | "out"; peer: string; kind: string; snippet: string; at: number } | null;
   doing: string | null; seq: number; progressPct?: number | null;
   /** What "done" looks like for this agent (the outcome, not the job); absent on agents spawned before the rule. */
@@ -386,12 +387,18 @@ export interface GroupScoreRow extends ScoreBase { key: string }
 export interface ScoresData { discipline: { days: DisciplineDay[]; today: DisciplineDay | null; all: number | null; checks?: DisciplineChecks; jobs?: number; steps?: number }; at: number; minGraded: number; weights: Record<keyof SubScores, number>; agents: AgentScoreRow[]; byRole: GroupScoreRow[]; byModel: GroupScoreRow[]; bySoul: GroupScoreRow[]; byBrain?: (GroupScoreRow & { versions: number[] })[]; /** the model the cost comparison starts from: the routing builder model */ baseline?: string }
 /** A grade of a closed job (unit "job": agent_id is name#generation) or of an old task (unit "task", with the raw grade and the old penalty). */
 export interface ScoreGrade { id: number; unit?: "job" | "task"; agent_id?: string; job?: number; task_id?: number; text: string; grade: number | null; grade_raw?: number | null; penalty?: number; note: string | null; rework: boolean; owner_rounds: number | null; done_at: number; graded_at: number | null; cost_usd: number | null }
-export interface AgentScore extends ScoreBase { discipline: Discipline; agent: string; role: string; minGraded: number; weights: Record<keyof SubScores, number>; last: ScoreGrade[]; lastAvgRounds: number | null }
-export const scores = reactive({ data: null as ScoresData | null, err: "" });
+export type { Estimate } from "./jobGrades";
+/** `estimate`: what the open job is expected to take (reference class median at job open); null when none. */
+export interface AgentScore extends ScoreBase { estimate?: import("./jobGrades").Estimate | null; discipline: Discipline; agent: string; role: string; minGraded: number; weights: Record<keyof SubScores, number>; last: ScoreGrade[]; lastAvgRounds: number | null }
+/** GET v1/panel/scores/grades (src/net/scores.ts gradeStats): root and auto grades of the closed jobs of the last `days` days, how often they agree, cost against estimate per role. */
+export interface GradeStats { days: number; spread: Record<number, number>; auto_spread: Record<number, number>; agree: { exact: number; within1: number; n: number }; roles: { role: string; median_cost_ratio: number; over_share: number; n: number }[] }
+export const scores = reactive({ data: null as ScoresData | null, grades: null as GradeStats | null, err: "" });
 let sTimer: ReturnType<typeof setInterval> | undefined;
 let sUsers = 0;
 async function loadScores() {
   if (document.hidden) return;
+  // the grade picture is its own read: a server without it leaves the page as it was
+  void fetch(url("v1/panel/scores/grades?days=30")).then(async (g) => { if (g.ok) scores.grades = await g.json() as GradeStats; }).catch(() => {});
   try { const r = await fetch(url("v1/panel/scores")); if (!r.ok) throw new Error(`HTTP ${r.status}`); scores.data = await r.json() as ScoresData; scores.err = ""; }
   catch (e) { scores.err = (e as Error).message; }
 }

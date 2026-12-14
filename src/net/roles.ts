@@ -3,6 +3,7 @@
 // despawned from outside), singleton (a ghost row of its name is replaced on re-join), standing (never auto-finished)
 // and scan (the read-only setup scan, which gets the adopt tools). Code asks these, never compares an agent name.
 import { db } from "../core/db";
+import { resolveRuntime, runtimeOfName, type Runtime } from "../runtime";
 import { all, ensureSchema, type Snapshot } from "./store";
 
 /** The name the director is given at start, and the name of the ADMIN pseudo-row. A default only: nothing decides by it. */
@@ -44,6 +45,9 @@ export const directorRow = <T>(): T | null => (ensureSchema(), db().query("SELEC
 
 /** The name messages for the director go to: its row's name, else the start name (the ADMIN pseudo-row answers to it). */
 export const directorName = (): string => directorRow<{ name: string }>()?.name ?? DIRECTOR_NAME;
+
+/** The adapter that runs the director: its row's, else the default one (also when there is no database yet). */
+export const directorRuntime = (): Runtime => { try { return runtimeOfName(directorName()); } catch { return resolveRuntime({}); } };
 
 /** May `from` give `to` work (a task message that becomes an ask, a because for step_add)? Its boss may, and the director may. */
 export const canAssign = (from: { name: string } & HasRoles, to: { boss?: string | null }): boolean => isDirector(from) || (!!to.boss && from.name === to.boss);

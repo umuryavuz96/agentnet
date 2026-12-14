@@ -427,6 +427,14 @@ which account, ask your boss. An agent reads them at its next start.
 
 **Grants** (`BrowserGrants` in `gate.ts`, read from the setup at each call, so a change counts at once):
 - an agent's sites in a browser: the `sites` of each service that its setup names in that browser. None named: 403 at the gate.
+- **Open pages (G940):** an agent may open any public https page whose host is on no list of the browser. `guardRule` returns `open`; the gate
+  makes the agent its own cookie-less context (`Target.createBrowserContext`, one per line, disposed when the line closes) and opens the page there.
+  A granted site stays in the shared profile. A tab never moves between the shared profile and an open page: `Page.navigate` across the line refuses.
+  Still refused: private, local and `.local`/`.home`/`.lan` addresses, localhost, `user:pass`, non-https, and every host of the browser's list that the agent is not granted.
+  A blank start tab of the shared profile may open one off-list page. Before it opens, the gate deletes that host's own cookies and storage from the
+  shared profile (a cookie of an off-list host is a left-over, never an owner login). Cookies that such a page leaves go when its tab leaves that host,
+  closes, or crashes, and when its line closes. Until then they can sit in the shared profile, and other agents' tabs see them only for that open host.
+  While a tab holds an open page, the way out passes public hosts too (never a listed host, never a private address).
 - the browser's whole list (the way out): the `sites` of every service of that browser (`services` and `addresses` in `browser.json`),
   plus the hosts of each service's `start`, `check` and `signedOutAt` (agentnet opens the check page through the way out). Those extra
   hosts never become sites of an agent. Helpers: the registry's and the learned and allowed hosts below. Asks: the `asks` of each service.
@@ -524,6 +532,7 @@ A setup of a type works as before for job agents.
 | `GET /v1/panel/standing` | `{agents: [{name, identity, label?, description, state, live, model, effort, boss, copies, counts: {skills, connections, programs}, error?, changed, setup, editable, note?}]}`. `state`: the state word of every list: `asleep` while it sleeps, `stopped` when the owner stopped it or it does not run, else its live state. `live`: its process runs now (`false` for `asleep` and `stopped`). `counts`: the skills, connections and programs (servers) its setup names, also for a `type` agent; all `0` for a `shared` one. `error`: why it cannot start now. `changed`: its files are newer than its last start. `setup`: `file` (an agent with a file: the routes below change it), `shared` (a standing agent on the shared setup) or `type` (a standing agent on a setup of a type). Only `file` has `editable: true`; the others have a `note` that says why, and only adopt (`agentnet agents adopt` or `POST /v1/panel/standing/{name}/adopt`) changes a `type` agent |
 | `GET /v1/panel/standing/{name}` | `{name, version, file, own, text: {identity, own, rules}, effective, agents}`. `own`: the file as written. `effective`: `{skills: [{name, about, from}], servers: [{name, about, from}], connections: [{name, grant, from}], browser: [{item, from}], hooks: [{event, run, from}], permissions: {allow, ask, deny: [{rule, from}], defaultMode?}, settings: [{key, from}], keys: [{name, from, set}], memory}`. `from` is `base`, `identity` or `agent`. `keys` gives names and whether the env file has them, never a value. `agents`: its live copies |
 | `GET /v1/panel/identities/{id}/setup` | The same form for an identity: `own` is its `setup.json`, `text.identity` its text, `text.rules` its `rules.md`, `agents` its standing agents. 404 for an unknown identity |
+| `has` in the answers of an agent, an identity and the base (GET and PATCH) | All that the level really has, read from the files, so a stopped agent shows the same (src/net/standingHas.ts). `work`: its work folder (null before a first start with no project). `texts`: every text it reads, in the order Claude Code reads them, each `{part, from, path, text, size, when?}`; `part` is base-rules, identity, own, identity-rules, rules, browser, work or memory. `skills`, `servers`: what its work folder adds. `plugins`, `hooks`, `permissions.{allow,ask,deny}`: on top of `effective`, what the work folder and agentnet add. `memory`: `{kind: project\|own\|folder, path, from, file}`. `lost`: `{kind, name, from, used}` for a thing that two places give with one name: Claude Code uses the one from `used` (a skill of its own folder wins over the work folder's; a program of the work folder wins). `from` is base, identity, agent, work or agentnet. `counts`: the real totals, also in the list rows. Names and texts only: never a value of a key or of a program's settings |
 | `GET /v1/panel/base/setup` | The base, what every agent gets, in the same form: `{id: "base", version, file, own, text: {identity: "", own: null, rules}, effective, agents, identities}`. `own` is `base/setup.json`, `text.rules` is `base/rules.md`, every `effective` item has `from: "base"`. `agents`: every standing agent; `identities`: every identity |
 | `PATCH /v1/panel/base/setup` `{version, set: {skills?, settings?, permissions?, default?}, text?: {rules?}}` | `skills` here go to every agent. A deny rule or a hook of the base is never taken away here: 422 names the file to change by hand (`"a deny rule of the base stays: Bash(sudo rm:*). Take it away in the file /home/me/.agents/base/setup.json"`). Every identity and standing agent that starts now must start after it: else 422 names each one (`"helper would not start: skill nope; builder would not start: skill nope"`). 409 when the base changed after `version` was read |
 | `POST /v1/panel/standing` `{name, identity, description, ...fields}` | Makes the files only (201, the form above). 409 when the name has a file. 422 for a bad field or an unknown identity. A body with `on` is the standing switch below |
@@ -582,6 +591,85 @@ or when a file exists already. `--dry-run` opens the database read only, writes 
 never stops or starts the agent: the change counts at its next start. The old files stay. An agent on the shared setup is refused, and
 the refusal says what is missing. When the text came from the work folder's `CLAUDE.md`, the output says that file is now double: move
 it away before the next start, or the agent reads the text twice.
+
+## Projects, epics and tickets (works-projects)
+
+A goal sits in a tree: project > epic > ticket. The most depth is 3. A project has `kind` "project" and never a parent. An epic is a top goal, or a goal under a project. A ticket sits under an epic. A ticket never sits directly under a project.
+
+These routes are not in `spec/openapi.yaml`: they have no `/v1` path yet (`V1_PATHS` in `src/net/mount.ts`). They live under the legacy prefix `/api/v1`. The routes under `/agentnet` take the root token. All of them answer RFC 9457 problems (see Errors).
+
+### Root routes (`/api/v1/agentnet/...`, root only; others get 403 `root only`)
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /goals` | `text` as before. New: `kind` "project" with `title`, `text`, `folders` (list of paths); or `parent` `G<n>` to make the goal under that goal | A project: 201 `{goal, kind, title, text, folders, moved}` (`moved`: goals the sort put in it, as `G<n>`). A goal with a parent: 201 `{goal, text, parent}` |
+| `POST /projects/{ref}/folders` | `path`, `remove` (true removes) | `{goal, folders}`; an add also gives `moved` |
+| `POST /projects/{ref}/archive` | `as` "done" or "drop", `reason` | `{goal, status}`. "done" waits until every epic is closed |
+| `POST /projects/{ref}/epics` | `text` (8 characters or more), `title` | 201 `{goal, parent}` |
+| `POST /goals/{ref}/project` | `project` `G<n>`, or `null` / "none" | `{goal, project}`; `project` is null when the goal left every project |
+| `POST /goals/{id}/assign` | `lead` (name, optional), `brief` (file, optional) | See "Assign an epic" |
+
+`POST /goals` refusals: `kind` other than "project" gives 400; `folders` without kind "project" gives 400; a project with a `parent` gives 400; an unknown `parent` gives 404; a parent that breaks the tree rule gives 422.
+
+Folders. A folder belongs to one project. A folder of another project gives 409 `<path> belongs to project G<n>`. Removing a folder that the project does not have gives 404. A goal that the sort moved stays where it is after a remove.
+
+Move. A move by a person is recorded with `by`. The sort never moves that goal again (see docs/project-sort.md). A move keeps `updated_at` of the goal. Moving to none is refused for a ticket (422: move its epic).
+
+### Panel routes (`/api/v1/agentnet-panel/projects`, owner writes)
+
+Same moves, written by the owner. A panel write needs a loopback call or the root token.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /projects` | | `{projects: [{goal, id, title, text, status, folders}]}` |
+| `POST /projects` | `title`, `text`, `folders` | 201 project, plus `moved` |
+| `POST /projects/move` | `goal` `G<n>`, `project` `G<n>` or "none" | `{goal, project}` |
+| `POST /projects/{ref}/folders` | `path` | `{goal, folders, moved}` |
+| `POST /projects/{ref}/folders/remove` | `path` | `{goal, folders}` |
+| `POST /projects/{ref}/archive` | `as`, `reason` | `{goal, status}` |
+| `POST /projects/{ref}/epics` | `text`, `title` | 201 `{goal, parent}` |
+| `POST /projects/epics/{ref}/assign` | `lead` (optional), `brief` | See "Assign an epic" |
+| `POST /projects/epics/{ref}/move` | `lead` (required) | See "Assign an epic" |
+
+### Tree rules and refusals
+
+| Rule | When | Status |
+|---|---|---|
+| depth | A goal under a parent makes depth over 3 (project > epic > ticket) | 422 |
+| project parent | A project gets a parent | 422 |
+| ticket under project | A ticket is put directly under a project, or `ticket_split` runs on a project (make an epic first) | 422 |
+| `lead-goal-narrow` | A lead is given a project or a ticket as its goal. Give it the epic | 422, problem has `rule` |
+| `epic-has-lead` | `assign` without a lead name while a live lead holds the epic | 409, problem has `rule` |
+
+### Assign an epic
+
+`POST /goals/{id}/assign` (root) and `POST /agentnet-panel/projects/epics/{ref}/assign` (owner) run the same function. The `lead` name is optional.
+
+- With a live lead named: that lead gets a job on the epic. A busy lead holds it as a paused job.
+- With no name: the server starts a new lead on the epic. The lead type comes from the project's first folder.
+- A name that is a live agent but no lead gives 422. A name no agent ever had gives 404.
+- A project or a ticket gives 422 `lead-goal-narrow`.
+
+The answer is the job-open or spawn answer, plus `lead`, `goal`, and when they apply `started_lead` (true), `moved_from` (leads whose job on the epic closed), `bossed` (agents of its tickets that now report to the new lead) and `not_bossed` (`[{agent, error}]`). No ticket changes.
+
+Move. `POST .../epics/{ref}/move` needs `lead` (422 without it) and a live lead that holds the epic now (409 `no lead holds G<n>: assign it`). The old lead's job on the epic closes as "moved". Its tickets stay. The agents on them report to the new lead.
+
+### `ticket_split` and tracker keys
+
+`POST /goals/{id}/split` (the `ticket_split` tool; body `tickets`, at most 7) takes root, or the lead whose open job holds the goal. Each ticket may have `key` (a tracker key such as `ABC-12`) and `url` (needs `key`, starts with http:// or https://). The key binds to the ticket's tracked work. Refusals (422): `url` without `key`, a bad `url`, the same key twice in one call. 409: the key is work `G<n>` already. A tickets draft with `meta.parent` `G<n>` splits that epic with the same rules when its create action ends.
+
+### Goal rows (`GET /api/v1/agentnet-panel/goal-works`)
+
+Each goal row has four new fields:
+
+| Field | Meaning |
+|---|---|
+| `kind` | "project", or null |
+| `project_id` | The project above the row, null for a project and for a goal in no project |
+| `lead` | The live lead that holds an epic. Null for a project and for a ticket |
+| `leaves` | `{done, total}` of the leaves under the row. An epic with no tickets counts as one leaf |
+
+For a project or an epic, `updated_at` is the newest activity of its subtree. A move never changes it. `list_agents` and `get_status` add `epic` and `project` (`{goal, title}` or null) to each held goal.
 
 ## Paging (tool answers)
 

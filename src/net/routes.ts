@@ -1,5 +1,7 @@
 // agentnet HTTP API (/api/v1/agentnet/*): identity by per-agent token, the message outbox with a server-owned cursor,
 // the one hierarchy check, status posts, and root-only spawn/despawn. Mounted only with AGENTNET=1.
+import "./toolsets/builtin";
+import { callTool, changedToolsets, sentToolsets, toolsetsOf, toolsetsOn, ToolsetError } from "./toolsets/registry";
 import type { Hono, Context } from "hono";
 import { channelProblem, channelVars, type Channel } from "./channels";
 import { slashOf, withChatOrigin } from "./chatOrigin";
@@ -8,6 +10,7 @@ import { answerCapabilities, MANUAL_FILE } from "../core/capabilities";
 import { ownFolder, pluginDir } from "../core/pluginDir";
 import { ensureDirectorHome } from "./director";
 import { launchSpawn, type Runner } from "./spawnLaunch";
+import { NEUTRAL_EVENT_TYPES, providerOf } from "../runtime";
 import { checksResult, goalForChild, mayGrade, mayManage, maySpawn, refusal, rootRule, rowFacts, spawnLimit, spawnReading } from "./leads";
 import { hierarchyConfig, markLead, spawnableTypes } from "./hierarchy";
 import { takeTrustNote } from "./launch";
@@ -41,6 +44,8 @@ import { homeSession, isTerminal, paneAtHello, paneAtSpawn } from "./paneOf";
 import { canAssign, DIRECTOR_NAME, directorName, directorRow, guardProtected, isDirector, isLead, isScan, isSingleton, rolesAtStart, stays } from "./roles";
 import { sameTeam, getTeam, addMember, leaveTeams, createTeam, updateTeam, liveAgent, gatePasses, leadGate, teamsOf, goalError, goneAgent, onPromoted, inStandingTeam, markStanding } from "./teams";
 import { teamRoutes, sendTeam } from "./teamRoutes";
+import { projectAgentRoutes } from "./works/projectPanel";
+import { foldersOf, newProject } from "./projects";
 import { trailSearch, trailInject, cassReady } from "./trailSearch";
 import { lineDetail, linesList } from "./linesView";
 import { approveProposal, lessonCaller, listProposals, proposeLesson, proposeRule, proposeSkill, rejectProposal } from "./proposals";
@@ -49,25 +54,28 @@ import { freshName, planSpawn, type PlanInput } from "./placement";
 import { fromBody as launchFromBody, saveLaunch, touchSession } from "./launchRecord";
 import { readBrief } from "./briefFacts";
 import { confirmGrade, grade, recordJob, scoreDb } from "./scores";
-import { finishAgent, finishOnGrade, handoverFor, holdFinish, isStanding, reachableMin, reviewList } from "./finish";
+import { saveEstimate } from "./estimate";
+import { finishAgent, finishOnGrade, handoverFor, holdFinish, isStanding, reachableMin, recomputeGoalsOf, reviewList } from "./finish";
 import { ACCOUNT_ID, DEFAULT_ACCOUNT } from "./accounts";
 import { prepareConfig, usesOwnDir } from "./agent-config";
 import { defaultDef, startFields } from "./agentEnv";
 import { makePlace, workOf, DefError } from "./agentHome";
 import { checkEnv, envDefOf, envOfBody, extrasOf, prepareEnv, signInFirst, type EnvDef } from "./agentStart";
-import { readReport } from "./loaded";
+import { aboveSaid, readReport } from "./loaded";
+import { sessionList, sessionRead, sessionSearch } from "./sessions";
 import { restarted, serversSaid, turnOver } from "./needs";
 import { showThinking } from "./thinking";
 import { activeStep, addError, briefSteps, cleanSteps, currentJob, isCeremony, jobCounts, jobsOf, openAsks, openJob, openSteps, planError, planSummary, PLAN_MAX, STEPS_MAX, type Job, type Origin } from "./jobs";
 import { artifactPosted, bindArtifact, bindEvidence, prepareEvidence } from "./artifacts/bind";
 import { gitPass } from "./artifacts/kinds";
 import { EVIDENCE_HELP, parseEvidence, verifyEvidence } from "./evidence";
+import { jobProofGate, parseProof, proofOf, proofText, setAgentProof, stepProofGate } from "./proofSetting";
 import { disciplineConfig, gateReason } from "./discipline";
 import { createCheck, listChecks } from "./checks";
 import { likedSection } from "./ownerLearn";
 import { clipDeep, intParam, numKey, oneLine, pageOf } from "./paging";
 import { contextText, fileOnGoal, goalContext, goalsOfAgent, PARTS, type Part } from "./ownerContext";
-import { bossGoals, goalById, goalFor, goalNum, goalParent, goalRequired, heldGoals, heldView, ownerAsksOn, matchGoal, relate, rootAttach, rootGoal, rootRelate, rootTitle, ticketSplit, ticketVerifyFailed } from "./ownerAsks";
+import { bossGoals, goalById, goalFor, goalNum, goalParent, goalRequired, heldGoals, heldView, ownerAsksOn, matchGoal, maySplit, placeRule, relate, rootAttach, rootGoal, rootRelate, rootTitle, ticketSplit, ticketVerifyFailed } from "./ownerAsks";
 import { closeBareTickets, goalClosedFns, goalsView, jobClosed, linkOpenedJob, linksOf, reportGate, rootDone, rootDrop, rootItemDone, rootItemLink, rootLink, rootReopen, stepGate, syncLinked } from "./ownerAsks";
 import { joinOpenedJob } from "./works/workJobs";
 import { attachShots, fillPairs } from "./works/pairs";
@@ -123,7 +131,7 @@ export const byName = (n: string) => (ensureSchema(), db().query("SELECT * FROM 
 
 /** The agent endpoints, listed explicitly: the panel's requireAuth lets only these through to this module's own bearer
  *  check (unknown token = 401 here). snapshot and stream are not listed: they stay behind panel auth. */
-export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|standing|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule|lesson)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|reopen|relate|split|assign|focus|parent))?|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|asks\/\d+\/close))?)?)$/.test(p);
+export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|toolsets\/call|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|standing|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|sessions\/(list|read|search)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule|lesson)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|reopen|relate|split|assign|focus|parent|project))?|projects\/G?\d+\/(folders|archive|epics)|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|proof|asks\/\d+\/close))?)?)$/.test(p);
 
 // ---------- the one hierarchy check: boss, own reports, teammates under the same boss; the director's outbound exempt ----------
 /** Why `from` may not reach `to`, or null. The lead gate binds everyone except root: root (the director) may always send, and a team whose lead is gone is not gated.
@@ -324,6 +332,7 @@ export function createAgent(i: SpawnInput, now = Date.now()): { id: string; toke
   if (origin !== "spawned") db().run("UPDATE agents SET origin = ? WHERE id = ?", [origin, id]);
   if (roles.standing) db().run("UPDATE agents SET standing = 1 WHERE id = ?", [id]);
   for (const k of ["director", "protected", "singleton", "scan"] as const) if (roles[k]) db().run(`UPDATE agents SET ${k} = 1 WHERE id = ?`, [id]);
+  db().run("UPDATE agents SET proof = (SELECT proof FROM agents WHERE name = ? AND gen < ? AND proof IS NOT NULL ORDER BY gen DESC LIMIT 1) WHERE id = ?", [i.name, gen, id]); // the owner's proof choice survives a respawn (proofSetting.ts)
   if (i.account) db().run("UPDATE agents SET account = ? WHERE id = ?", [i.account, id]);
   if (i.permissionMode) db().run("UPDATE agents SET permission_mode = ? WHERE id = ?", [i.permissionMode, id]);
   if (i.channel) db().run("UPDATE agents SET channel = ? WHERE id = ?", [JSON.stringify(i.channel), id]);
@@ -417,6 +426,7 @@ export function startJob(agentId: string, i: { by: string; goal?: string | null;
   else if (steps.length) emit({ agent: agentId, type: "PlanSet", data: { steps, origin: given.length ? "boss" : "brief", by: i.by, ...(pausedId ? { job: pausedId } : {}) }, source: "service", ts: now });
   else if (i.brief) warnings.push("the brief has no `## Steps` section with numbered lines: the agent sets the plan with plan_set");
   flush();
+  if (!i.replace) { const o = get(agentId), j = o ? jobsOf(o).at(-1) : null; if (o && j) saveEstimate(o, j.id, now); } // estimate.ts: the reference class and the router minutes, kept until the job closes
   const n = warnings.length ? 0 : steps.length;
   const og = (() => { try { return linkOpenedJob(agentId, readBrief(i.brief ?? undefined), i.goalId, jobsOf(get(agentId)!).at(-1)!.id, now); } catch (e) { logEvent("warn", "owner goal link failed", { error: String(e) }); return null; } })(); // ownerAsks.ts: the job's plan becomes the goal's items
   if (og) warnings.push(og);
@@ -467,12 +477,12 @@ function refuse(c: Context, a: AgentRow, rule: string, detail: string, status: 4
   if (a.id !== ADMIN.id && get(a.id)) { emit({ agent: a.id, type: "Refused", data: { rule, detail: detail.slice(0, 300) }, source: "service" }); flush(); }
   return problem(c, status, "Can't do that", detail, { rule });
 }
-const viewOf = (s: Snapshot) => ({ ...s, ...rowFacts(s.id), desired: desiredOf(s.id), doing: doing(s), progressPct: progressPct(s), held: heldView(s) });
+const viewOf = (s: Snapshot) => ({ ...s, ...rowFacts(s.id), provider: providerOf(s.id), desired: desiredOf(s.id), doing: doing(s), progressPct: progressPct(s), held: heldView(s) });
 const LIVES = ["starting", "live", "stopping", "gone", "failed"];
 /** One compact row of list_agents: what root needs to pick an agent, about 400 bytes. The whole snapshot is get_status. */
 export const agentRow = (s: Snapshot) => {
   const st = activeStep(openJob(s)), rf = rowFacts(s.id);
-  return { id: s.id, name: s.name, gen: s.gen, life: s.life, state: shownState(s), ...(s.waitingOn ? { waitingOn: s.waitingOn } : {}), ...(s.channel ? { channel: s.channel } : {}), model: s.model, boss: s.boss, project: s.project, goal: oneLine(openJob(s)?.goal ?? s.goal, 160), doing: oneLine(doing(s), 100), progress: progressPct(s), cost: s.cost, contextPct: s.context?.pct ?? null, lastMsgAt: s.lastMsg?.at ?? null, step: st ? { n: st.n, text: oneLine(st.text, 120) } : null, spawnedAt: s.spawnedAt, held: heldView(s), ...(rf.spawn_reason ? { spawn_reason: rf.spawn_reason } : {}) };
+  return { id: s.id, name: s.name, gen: s.gen, life: s.life, state: shownState(s), ...(s.waitingOn ? { waitingOn: s.waitingOn } : {}), ...(s.channel ? { channel: s.channel } : {}), model: s.model, provider: providerOf(s.id), boss: s.boss, project: s.project, goal: oneLine(openJob(s)?.goal ?? s.goal, 160), doing: oneLine(doing(s), 100), progress: progressPct(s), cost: s.cost, contextPct: s.context?.pct ?? null, lastMsgAt: s.lastMsg?.at ?? null, step: st ? { n: st.n, text: oneLine(st.text, 120) } : null, spawnedAt: s.spawnedAt, held: heldView(s), ...(rf.spawn_reason ? { spawn_reason: rf.spawn_reason } : {}) };
 };
 /** get_status without the weight: steps of closed jobs lose their evidence lines (only a count stays), long text is cut. `jobs=all` keeps it all. */
 export const compactStatus = (s: Snapshot, keepAll: boolean) => {
@@ -531,15 +541,15 @@ export const _setLauncher = (r?: Runner) => { launcher = r; };
 /** The runner a launch uses now: the test's, else the launcher script. */
 export const currentLauncher = (): Runner | undefined => launcher;
 /** The spawn tool: the same checks as a plain spawn (goal, mode, reserve mode through the placement plan), then the launcher starts the agent. */
-async function launchRoute(c: Ctx, b: Record<string, unknown>) {
+export async function launchRoute(c: Context, b: Record<string, unknown>, a: AgentRow = (c as Ctx).get("agent")) {
   const ge = goalError(b.goal); if (ge) return bad(c, ge);
   if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
   let project: string | null = null, type: string | undefined, role: string | undefined;
   try { const p = await planSpawn(planInput(b)); project = p.project; type = p.brain?.name ?? p.role; role = p.role; } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
-  const a = c.get("agent"), brief = readBrief(str(b.brief) ?? undefined), no = maySpawn(a, b, project ?? str(b.project), brief, type, role); if (no) return problem(c, no.status, no.status === 403 ? "Forbidden" : "Can't do that", no.error, { rule: no.rule });
+  const brief = readBrief(str(b.brief) ?? undefined), no = maySpawn(a, b, project ?? str(b.project), brief, type, role); if (no) return problem(c, no.status, no.status === 403 ? "Forbidden" : "Can't do that", no.error, { rule: no.rule });
   const rr = isDirector(a) && b.kind !== "member" ? rootRule(b, project ?? str(b.project), brief, [type, role]) : null; // lead-layer spec 5: the rule that applied (warn mode lets case 0 through)
   const r = await launchSpawn(b, launcher, isLead(a) && !isDirector(a) ? a.token_file ?? undefined : undefined); // a lead's launcher registers with the lead's own token: spawned_by = the lead
-  audit(`agent:${c.get("agent").name}`, "agentnet.spawn.launch", String(b.name ?? b.role ?? ""), r.ok ? "ok" : "failed", c.get("trace"));
+  audit(`agent:${a.name}`, "agentnet.spawn.launch", String(b.name ?? b.role ?? ""), r.ok ? "ok" : "failed", c.get("trace"));
   return r.ok ? c.json({ started: true, state: "started", output: r.output, ...(rr ? { root_rule: rr.rule, spawn_reason: rr.say } : {}) }) : problem(c, 502, "Not started", r.output || "the launcher failed");
 }
 /** The map's Create button: the owner spawns through the same plan, limits and launcher as the spawn tool. The agent starts with no
@@ -551,6 +561,48 @@ export async function ownerSpawn(b: Record<string, unknown>): Promise<{ ok: true
   const r = await launchSpawn({ ...input, name: plan.name, role: plan.role, project: home ?? plan.project ?? ownFolder(ensureDirectorHome) }, launcher);
   return r.ok ? { ok: true, name: plan.name } : { ok: false, name: plan.name, status: 502, error: r.output || "the launcher failed" };
 }
+/** job_open, and `goal assign` on a running lead: `a` opens a job on `b.agent` (the panel passes the owner as root). */
+export async function openJobRoute(c: Context, b: Record<string, unknown>, a: AgentRow = (c as Ctx).get("agent")) {
+  const target = typeof b.agent === "string" ? byName(b.agent) : null;
+  if (!target) return problem(c, 404, "Not Found", "no such live agent");
+  if (target.id === a.id || !canTask(a, target)) return problem(c, 403, "Forbidden", gateDenied(a, target) ?? "only the agent's boss or root may open a job on it");
+  const goal = typeof b.goal === "string" ? b.goal.replace(/\s+/g, " ").trim().slice(0, 500) : "", snap = get(target.id);
+  if (!goal) return bad(c, "goal is required: one line that says what done looks like");
+  if (!snap) return problem(c, 404, "Not Found", "no status yet");
+  const open = openJob(snap), lead = isLead(target), brief = str(b.brief), text = readBrief(brief ?? undefined);
+  const asked = ownerAsksOn() ? goalNum(b.goal_id) || (goalFor(text, b.goal_id)?.id ?? 0) : 0, held = ownerAsksOn() ? heldGoals(target.name) : [];
+  const under = asked ? goalById(asked)?.parent_id : null;
+  if (lead && asked && (held.includes(asked) || (!!under && held.includes(under)))) { // a ticket of a work the lead holds makes no job
+    const msg = enqueueMessage(a, target, `G${asked} is part of your work: ${goal}${brief ? `\nBrief: ${brief}` : ""}`, "task", null, `G${asked}: ${goal}`.slice(0, 60)); flush();
+    return c.json({ agent: target.name, job: null, goal: `G${asked}`, msg_id: msg.id, note: `${target.name} holds G${under && held.includes(under) ? under : asked}: no job, a message` });
+  }
+  const onHeld = !asked || !held.length || held.some((h) => h === asked || h === under || goalById(h)?.parent_id === asked), drops = open ? openSteps(open).length : 0;
+  const replace = !!open && !(lead && mayManage(a, target)) && onHeld && (!!text.trim() || cleanSteps(b.steps).length > 0); // a new brief for the job in hand, on the goal it holds
+  if (open && !replace && !(lead && mayManage(a, target))) {
+    if (held.length) { const no = refusal("one-goal", `${target.name} works on G${held[0]}; a member holds one goal`, "wait for its report, spawn another member, or send a brief for the goal it holds: that replaces its open steps"); return refuse(c, a, no.rule!, no.error, 409); }
+    return refuse(c, a, "job-open", `agentnet: job ${open.id} of ${target.name} is still open (${openSteps(open).length} open steps). It closes with the agent's done report; ask for it first. Or pass a brief or steps: a new brief replaces its open steps.`);
+  }
+  let goalId = b.goal_id;
+  if (replace && held.length) goalId = `G${held[0]}`; // the same work, briefed again
+  else if (ownerAsksOn()) { // the opener sets the goal (leads.ts goalForChild)
+    if (isDirector(a)) { const gr = goalRequired(text, b.goal_id); if (gr) return refuse(c, a, "job-goal", gr, 422); }
+    const x = goalForChild(a, { goal_id: b.goal_id, lead }, text, lead ? target.lead_type ?? "" : (target.soul ?? "").split("@")[0]);
+    if ("error" in x) return problem(c, x.status, "Can't do that", x.error, { rule: x.rule });
+    if ("goal" in x) goalId = x.goal || undefined;
+    else goalId = childGoal(x.under, str(b.job) ?? goal, goal, a.name);
+  }
+  const made = startJob(target.id, { by: a.name, goal, brief, steps: b.steps, maxSteps: b.max_steps, goalId, work: b.work, paused: !!open && !replace, replace });
+  const j = replace ? jobsOf(get(target.id)!).find((x) => x.id === open!.id)! : jobsOf(get(target.id)!).at(-1)!, paused = open && !replace ? ` (paused: you stay on job ${open.id}; switch with mcp__agentnet__goal_switch)` : "";
+  const msg = enqueueMessage(a, target, `${replace ? "New brief for job" : "New job"} ${j.id}${paused}: ${goal}${brief ? `\nBrief: ${brief}` : ""}\n${j.steps.length ? planSummary(j) : "No plan yet: read the brief and set it with mcp__agentnet__plan_set (at most 7 steps)."}`, "info", null, `new ${replace ? "brief for job" : "job"} ${j.id}: ${goal}`.slice(0, 60)); flush();
+  audit(`agent:${a.name}`, "agentnet.job-open", target.id, "ok", c.get("trace"), { job: j.id, steps: made.steps });
+  return c.json({ agent: target.name, job: j.id, steps: made.steps, msg_id: msg.id, ...(replace ? { replaced: drops } : open ? { paused: true } : {}), ...(made.warnings.length ? { warnings: made.warnings } : {}) }, 201);
+}
+/** The child goal the server makes for a member a lead gives no ticket: title = the job, check = what done looks like. */
+export const childGoal = (parent: number, job: string, check: string, by: string): string => {
+  const out = ticketSplit(parent, [{ title: job, check }], by);
+  if ("error" in out) throw new Error(out.error);
+  return `G${out.tickets[0]!.id}`;
+};
 export function agentnetRoutes(api: Hono<Env>) {
   installReadDoor(); // Sidekick source reads ride on these routes' polls
   ensureSchema();
@@ -586,7 +638,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     touchSession(a.id, session);
     emit({ agent: a.id, type: "AgentConnected", data: { session, pid: goodPid(b.pid), ...(pane ? { pane } : {}), version: b.version ?? null, plugin, model: b.model ?? null, client: b.client ?? "claude-code" }, source: "mod", ts: now, dedup: session && same ? `hello:${a.id}:${session}:${b.pid ?? ""}:${prev?.life === "gone" ? prev.lifeSince : 0}` : undefined });
     releaseHeld(a.id, now);
-    restarted(a.id); // needs.ts: a sign-in that was saved since gets its chance
+    restarted(a.id, prev?.pid !== goodPid(b.pid)); // needs.ts: a sign-in that was saved since gets its chance; a new process has the connection
     // One notice per version change: the row now holds the new version, so the next hello is no change. Only the version
     // this service ships, because only its manual path is known.
     if (prev?.plugin && plugin === VERSION && prev.plugin !== plugin)
@@ -596,7 +648,9 @@ export function agentnetRoutes(api: Hono<Env>) {
     setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setSourceCapable(a.name, caps.includes("source-read")); setAnswerCapable(a.name, caps.includes("ui-answer"));
     audit(`agent:${a.name}`, "agentnet.hello", a.id, "ok", c.get("trace"));
     const snap = get(a.id); // null for the root pseudo-row (root.token): it has no card
-    return c.json({ agent: snap ? viewOf(snap) : null, root: isDirector(a), scan: isScan(a), lead: isLead(a), main_checkout: isDirector(a) || a.origin === "terminal" ? null : (mainCheckout ??= repoOf(import.meta.dir)), lines: eligible(whoOf(a)), poll_max_s: POLL_MAX_S, chat: [chatBrief(), isDirector(a) ? takeTrustNote() : null].filter(Boolean).join("\n\n") });
+    const sets = toolsetsOn() ? { toolsets: toolsetsOf(a) } : {};
+    if (sets.toolsets) sentToolsets(a.id, sets.toolsets); // hello carries the sets now: a mark from before is spent
+    return c.json({ ...sets, agent: snap ? viewOf(snap) : null, root: isDirector(a), scan: isScan(a), lead: isLead(a), main_checkout: isDirector(a) || a.origin === "terminal" ? null : (mainCheckout ??= repoOf(import.meta.dir)), lines: eligible(whoOf(a)), poll_max_s: POLL_MAX_S, chat: [chatBrief(), isDirector(a) ? takeTrustNote() : null].filter(Boolean).join("\n\n") });
   });
   r.post("/bye", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
@@ -629,12 +683,21 @@ export function agentnetRoutes(api: Hono<Env>) {
     const own = ownerTake(a.name), endCommands = cutEndsCommands(a.name), cut = ownerTakeCut(a.name), mcp = mcpTake(a.name), lookup = linkTake(a.name), reads = sourceTake(a.name), answers = answersDue(a.name, a.spawned_at);
     const names = nameMap(), out = msgs.map((m) => pub(m, names));
     const me = byName(a.name), leads = !!me && !isDirector(me) && isLead(me); // read now: an agent made lead mid-session gets its tools on this answer
-    return c.json({ messages: out, text: out.length ? deliveryText(out) : null, ...(leads ? { lead: true } : {}), ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text: withChatOrigin(text), command: slashOf(text) })) } : {}), ...(cut === null ? {} : { abort: cut, ...(endCommands ? { endCommands } : {}) }), ...(mcp ? { mcp } : {}), ...(lookup ? { lookup } : {}), ...(reads ? { sourceReads: reads } : {}), ...(answers.length ? { answers } : {}) });
+    const changed = changedToolsets(a), sets = changed ? { toolsets: changed } : {}; // a setup change: the new sets on this answer (toolsets/registry.ts)
+    return c.json({ ...sets, messages: out, text: out.length ? deliveryText(out) : null, ...(leads ? { lead: true } : {}), ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text: withChatOrigin(text), command: slashOf(text) })) } : {}), ...(cut === null ? {} : { abort: cut, ...(endCommands ? { endCommands } : {}) }), ...(mcp ? { mcp } : {}), ...(lookup ? { lookup } : {}), ...(reads ? { sourceReads: reads } : {}), ...(answers.length ? { answers } : {}) });
   });
   // The session's MCP servers as the plugin reads them (after hello, a switch, or the panel asking).
+  // A call of a built-in tool set's tool (toolsets/registry.ts): the set and the grant are read again at this call.
+  r.post("/toolsets/call", async (c: Ctx) => {
+    const a = c.get("agent"), b = await body(c);
+    const tool = typeof b.tool === "string" ? b.tool : "", args = b.args && typeof b.args === "object" && !Array.isArray(b.args) ? b.args as Record<string, unknown> : {};
+    const token = (c.req.header("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+    try { return c.json(await callTool({ id: a.id, name: a.name, token }, tool, args)); }
+    catch (e) { if (e instanceof ToolsetError) return problem(c, e.status, e.status === 403 ? "Forbidden" : "Not Found", e.message); throw e; }
+  });
   r.post("/mcp", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
-    const loaded = readReport(b.loaded); if (loaded) { loadedSaid(a.name, loaded); serversSaid(a.id, loaded); flush(); } // what the session loaded comes in a post of its own (loaded.ts)
+    const loaded = readReport(b.loaded); if (loaded) { loadedSaid(a.name, loaded); serversSaid(a.id, loaded); aboveSaid(a, loaded); flush(); } // what the session loaded comes in a post of its own (loaded.ts)
     else mcpReported(a.name, b.servers);
     return c.body(null, 204);
   });
@@ -704,6 +767,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       if (open.length) return refuse(c, a, "report-open-steps", `agentnet: you cannot report done while ${open.length} step${open.length > 1 ? "s are" : " is"} open (${open.slice(0, 5).map((t) => `${job.id}.${t.n}`).join(", ")}). ${job.legacy ? "Finish them with mcp__agentnet__task_done first." : "Close each with mcp__agentnet__step_done and its proof, or drop it with mcp__agentnet__step_drop and a reason. The report is not a step."}`);
     }
     if (job && b.state === "done") { const og = reportGate(a.id, job.id); if (og) return refuse(c, a, "report-item-unproven", og); } // ownerAsks.ts: every item of the owner's goal has its proof
+    if (job && b.state === "done" && !job.legacy) { const pg = jobProofGate(proofOf(a.name).proof, job.id, job.steps.filter((x) => x.status === "done").map((x) => x.evidence)); if (pg) return refuse(c, a, "proof-setting", pg); } // proofSetting.ts: each chosen kind once in the job
     const k: Kind = kind === "report" ? "report" : kindOf(b.kind);
     const mine = !isDirector(a) && isLead(to) ? bossGoals(a.name)[0] : undefined, up = mine ? goalById(mine)?.parent_id : null; // a member's mail to a lead names the member's goal
     const sent = (closes && job && !job.legacy ? `${text}\n\n${planSummary(job, snap?.asks ?? [])}` : text) + (up ? `\n\nGoal: G${mine} (under G${up})` : "");
@@ -711,6 +775,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const out = enqueueMessage(a, to, sent, k, Number(b.reply_to) || null, subjectOf(b.subject, text));
     if (closes && out.id != null) { emit({ agent: a.id, type: "JobClosed", data: { outcome: b.state === "failed" ? "failed" : "done", reason: String(b.state), msg_id: out.id, ...(job ? { job: job.id } : {}) }, source: "mcp" }); flush(); scoreJob(a, job?.id); if (job) { jobClosed(a.id, job.id, b.state === "failed" ? "failed" : "done"); if (b.state === "done") { closeBareTickets(a.id, job.id); fillPairs(a.id, job.id, str(b.result) ?? text); } syncLinked(a.id, job.id); } } // the goals this job works on close now, not on the next tick
     if (closes && job && b.state === "failed" && checksResult(a)) ticketVerifyFailed(a.id, job.id, hierarchyConfig().leads.fix_rounds); // a failed verify: a fix round of the ticket, past fix_rounds stuck
+    if (closes && job && checksResult(a)) recomputeGoalsOf(a.id, job.id); // G1043: the builders on the same goal finished first; their rubric reads this verdict
     if (kind === "report" && b.state === "done" && hasNoteFields(b)) noteFor(a, text.split("\n")[0]!.slice(0, 160), b);
     if (kind === "report") { emit({ agent: a.id, type: "Reported", data: { to: to.name, msg_id: out.id }, source: "mcp" }); if (b.state) emit({ agent: a.id, type: "StatusReported", data: { doing: text.slice(0, 120), phase: String(b.state), progress: null, blockedOn: b.state === "blocked" ? text.slice(0, 120) : null }, source: "mcp" }); }
     flush();
@@ -767,6 +832,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const { job, step } = open();
     if (!job || !step) return noStep(job ?? null);
     const og = stepGate(a.id, job.id, step.n, checked); if (og) return refuse(c, a, "item-needs-proof", og, 422); // ownerAsks.ts: a step of the owner's goal needs proof that checks out
+    const pg = stepProofGate(proofOf(a.name).proof, `${job.id}.${step.n}`, checked); if (pg) return refuse(c, a, "proof-setting", pg, 422); // proofSetting.ts: the proof chosen for this agent, at: step
     emit({ agent: a.id, type: "StepClosed", data: { n: step.n, evidence: checked, note: typeof b.note === "string" ? b.note.slice(0, 300) : null }, source: "mcp" }); flush();
     syncLinked(a.id, job.id);
     bindEvidence(a.id, job.id, step.n, project, checked, Date.now(), prepared); // artifacts.ts: proof binds on the job's goals at birth
@@ -797,55 +863,11 @@ export function agentnetRoutes(api: Hono<Env>) {
     return c.json(planOut(a.id));
   });
   r.post("/jobs", async (c: Ctx) => openJobRoute(c, await body(c))); // job_open: the boss or root gives a live agent a new job; the old one must be closed
-  r.post("/goals/:id/assign", async (c: Ctx) => { // `agentnet goal assign G<n> <lead>` (lead-layer spec 3.1): root hands a work to a lead; a busy lead holds it as a paused job
+  r.post("/goals/:id/assign", async (c: Ctx) => { // `agentnet goal assign G<epic> [lead]` (lead-layer spec 3.1, AGENT-1159): root gives an epic to a lead, starts one, or moves it (epicAssign.ts)
     const a = c.get("agent"); if (!isDirector(a)) return problem(c, 403, "Forbidden", "root only");
-    const b = await body(c), n = Number(String(c.req.param("id")).replace(/^G/i, "")), g = goalById(n), t = typeof b.lead === "string" ? byName(b.lead) : null;
-    if (!g) return problem(c, 404, "Not Found", `no goal G${n}`);
-    if (!t || !isLead(t)) return problem(c, 422, "Can't do that", `${String(b.lead ?? "")} is not a live lead: start one first (scripts/lead-start.ts)`);
-    const goal = `G${n} ${g.title || g.text.split("\n")[0]!}: split it into tickets with ticket_split, build them, report one result to root`;
-    return openJobRoute(c, { agent: t.name, goal, goal_id: `G${n}`, job: `Work G${n}: ${g.title || g.text.split("\n")[0]!}`.slice(0, 200), ...(str(b.brief) ? { brief: str(b.brief) } : {}) });
+    const { assignEpic } = await import("./epicAssign"); // epicAssign reads mapPanel, which reads this module at load
+    return assignEpic(c, a, goalNum(c.req.param("id")), await body(c));
   });
-  async function openJobRoute(c: Ctx, b: Record<string, unknown>) {
-    const a = c.get("agent"), target = typeof b.agent === "string" ? byName(b.agent) : null;
-    if (!target) return problem(c, 404, "Not Found", "no such live agent");
-    if (target.id === a.id || !canTask(a, target)) return problem(c, 403, "Forbidden", gateDenied(a, target) ?? "only the agent's boss or root may open a job on it");
-    const goal = typeof b.goal === "string" ? b.goal.replace(/\s+/g, " ").trim().slice(0, 500) : "", snap = get(target.id);
-    if (!goal) return bad(c, "goal is required: one line that says what done looks like");
-    if (!snap) return problem(c, 404, "Not Found", "no status yet");
-    const open = openJob(snap), lead = isLead(target), brief = str(b.brief), text = readBrief(brief ?? undefined);
-    const asked = ownerAsksOn() ? goalNum(b.goal_id) || (goalFor(text, b.goal_id)?.id ?? 0) : 0, held = ownerAsksOn() ? heldGoals(target.name) : [];
-    const under = asked ? goalById(asked)?.parent_id : null;
-    if (lead && asked && (held.includes(asked) || (!!under && held.includes(under)))) { // a ticket of a work the lead holds makes no job
-      const msg = enqueueMessage(a, target, `G${asked} is part of your work: ${goal}${brief ? `\nBrief: ${brief}` : ""}`, "task", null, `G${asked}: ${goal}`.slice(0, 60)); flush();
-      return c.json({ agent: target.name, job: null, goal: `G${asked}`, msg_id: msg.id, note: `${target.name} holds G${under && held.includes(under) ? under : asked}: no job, a message` });
-    }
-    const onHeld = !asked || !held.length || held.some((h) => h === asked || h === under || goalById(h)?.parent_id === asked), drops = open ? openSteps(open).length : 0;
-    const replace = !!open && !(lead && mayManage(a, target)) && onHeld && (!!text.trim() || cleanSteps(b.steps).length > 0); // a new brief for the job in hand, on the goal it holds
-    if (open && !replace && !(lead && mayManage(a, target))) {
-      if (held.length) { const no = refusal("one-goal", `${target.name} works on G${held[0]}; a member holds one goal`, "wait for its report, spawn another member, or send a brief for the goal it holds: that replaces its open steps"); return refuse(c, a, no.rule!, no.error, 409); }
-      return refuse(c, a, "job-open", `agentnet: job ${open.id} of ${target.name} is still open (${openSteps(open).length} open steps). It closes with the agent's done report; ask for it first. Or pass a brief or steps: a new brief replaces its open steps.`);
-    }
-    let goalId = b.goal_id;
-    if (replace && held.length) goalId = `G${held[0]}`; // the same work, briefed again
-    else if (ownerAsksOn()) { // the opener sets the goal (leads.ts goalForChild)
-      if (isDirector(a)) { const gr = goalRequired(text, b.goal_id); if (gr) return refuse(c, a, "job-goal", gr, 422); }
-      const x = goalForChild(a, { goal_id: b.goal_id, lead }, text, lead ? target.lead_type ?? "" : (target.soul ?? "").split("@")[0]);
-      if ("error" in x) return problem(c, x.status, "Can't do that", x.error, { rule: x.rule });
-      if ("goal" in x) goalId = x.goal || undefined;
-      else goalId = childGoal(x.under, str(b.job) ?? goal, goal, a.name);
-    }
-    const made = startJob(target.id, { by: a.name, goal, brief, steps: b.steps, maxSteps: b.max_steps, goalId, work: b.work, paused: !!open && !replace, replace });
-    const j = replace ? jobsOf(get(target.id)!).find((x) => x.id === open!.id)! : jobsOf(get(target.id)!).at(-1)!, paused = open && !replace ? ` (paused: you stay on job ${open.id}; switch with mcp__agentnet__goal_switch)` : "";
-    const msg = enqueueMessage(a, target, `${replace ? "New brief for job" : "New job"} ${j.id}${paused}: ${goal}${brief ? `\nBrief: ${brief}` : ""}\n${j.steps.length ? planSummary(j) : "No plan yet: read the brief and set it with mcp__agentnet__plan_set (at most 7 steps)."}`, "info", null, `new ${replace ? "brief for job" : "job"} ${j.id}: ${goal}`.slice(0, 60)); flush();
-    audit(`agent:${a.name}`, "agentnet.job-open", target.id, "ok", c.get("trace"), { job: j.id, steps: made.steps });
-    return c.json({ agent: target.name, job: j.id, steps: made.steps, msg_id: msg.id, ...(replace ? { replaced: drops } : open ? { paused: true } : {}), ...(made.warnings.length ? { warnings: made.warnings } : {}) }, 201);
-  }
-  /** The child goal the server makes for a member a lead gives no ticket: title = the job, check = what done looks like. */
-  const childGoal = (parent: number, job: string, check: string, by: string): string => {
-    const out = ticketSplit(parent, [{ title: job, check }], by);
-    if ("error" in out) throw new Error(out.error);
-    return `G${out.tickets[0]!.id}`;
-  };
   // ---------- switch the active goal, and repair a goal's parent (goal-handover spec 2, 5) ----------
   r.post("/goals/:id/focus", async (c: Ctx) => { // goal_switch and `agentnet goal focus G<n> <lead>`: a lead for itself; root or the boss names `agent`
     const a = c.get("agent"), b = await body(c), g = goalNum(c.req.param("id")), t = str(b.agent) ? byName(str(b.agent)!) : a;
@@ -895,16 +917,28 @@ export function agentnetRoutes(api: Hono<Env>) {
     return "error" in out ? problem(c, 422, "Can't do that", out.error) : c.json({ goal: g, kind, ...out }, 201);
   });
   r.post("/goals", async (c: Ctx) => { // `agentnet goal new "<text>"`: root makes a goal for internal work that has no owner message
-    if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
+    const a = c.get("agent"); if (!isDirector(a)) return problem(c, 403, "Forbidden", "root only");
     const b = await body(c), text = String(b.text ?? "");
+    // works-projects spec 2: kind "project" (with folders) makes a project; parent G<n> makes the goal under it (an epic in a project, a ticket in an epic)
+    if (b.kind != null && b.kind !== "project") return bad(c, 'kind is "project", or leave it out');
+    if (b.folders != null && b.kind !== "project") return bad(c, 'folders go with kind "project"');
+    if (b.kind === "project") {
+      if (b.parent != null) return bad(c, "a project never has a parent");
+      const p = newProject({ title: b.title, text: b.text, folders: b.folders }, a.name);
+      return "error" in p ? ownerErr(c, p) : c.json({ goal: p.id, kind: "project", title: p.title, text: p.text, folders: foldersOf(p.id), moved: (p.moved ?? []).map((x) => `G${x}`) }, 201);
+    }
+    const parent = b.parent != null ? goalNum(b.parent) : 0, pg = parent ? goalById(parent) : null;
+    if (b.parent != null && !pg) return problem(c, 404, "Not Found", `no goal ${String(b.parent)}`);
+    const no = pg ? placeRule(null, pg) : null; if (no) return ownerErr(c, no);
     const m = b.force === true || text.trim().length < 8 ? null : await matchGoal(text), same = m?.goal; // the same match as an owner message; --force files it anyway
     if (same) return c.json({ match: same.id, title: same.title ?? same.text.slice(0, 90), detail: `matches G${same.id}: ${same.title ?? same.text.slice(0, 90)}` }, 409);
     const out = rootGoal(text);
     if ("error" in out) return ownerErr(c, out);
+    if (pg) { const placed = goalParent(out.id, pg.id, a.name); if ("error" in placed) return ownerErr(c, placed); }
     for (const x of m?.related ?? []) relate(out.id, x, "related", "model");
     const msgs = Array.isArray(b.msgs) ? b.msgs.map(String) : [];
     const att = msgs.length ? rootAttach(out.id, msgs) : null; // `goal new --msg`: the goal is made even when an id is unknown; the answer says which
-    return c.json({ goal: out.id, text: out.text, ...(att ? ("error" in att ? { msgs_error: att.error } : { attached: att.attached }) : {}) }, 201);
+    return c.json({ goal: out.id, text: out.text, ...(pg ? { parent: `G${pg.id}` } : {}), ...(att ? ("error" in att ? { msgs_error: att.error } : { attached: att.attached }) : {}) }, 201);
   });
   r.post("/goals/:id/relate", async (c: Ctx) => { // `agentnet goal relate G<a> G<b>`
     if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
@@ -923,7 +957,7 @@ export function agentnetRoutes(api: Hono<Env>) {
   });
   r.post("/goals/:id/split", async (c: Ctx) => { // ticket_split: root, or a lead for a work its open job holds (lead-layer spec 3.2)
     const a = c.get("agent"), id = goalNum(c.req.param("id"));
-    if (!isDirector(a) && !(isLead(a) && heldGoals(a.name).includes(id))) return problem(c, 403, "Forbidden", isLead(a) ? `G${id} is not a work you hold` : "root or a lead only");
+    if (!maySplit(a, id)) return problem(c, 403, "Forbidden", isLead(a) ? `G${id} is not a work you hold` : "root or a lead only");
     const out = ticketSplit(id, (await body(c)).tickets, a.name);
     return "error" in out ? ownerErr(c, out) : c.json({ goal: `G${out.goal}`, tickets: out.tickets.map((t) => ({ id: `G${t.id}`, title: t.title, team: t.team ?? null })) });
   });
@@ -1000,6 +1034,10 @@ export function agentnetRoutes(api: Hono<Env>) {
     const note = op === "done" && hasNoteFields(b) ? noteFor(a, task.text, b) : null;
     return c.json({ tasks: get(a.id)!.tasks, ...(note ? { note } : {}) });
   });
+  // session_list, session_read, session_search: the caller's own older sessions (sessions.ts). No argument names an agent: the token does.
+  r.post("/sessions/list", async (c: Ctx) => c.json({ sessions: sessionList(c.get("agent").name) }));
+  r.post("/sessions/read", async (c: Ctx) => { const b = await body(c), x = sessionRead(c.get("agent").name, { hit: b.hit === undefined ? undefined : Number(b.hit), session: typeof b.session === "string" ? b.session : undefined, offset: Number(b.offset) || 0 }); return x.ok ? c.json(x) : bad(c, x.detail); });
+  r.post("/sessions/search", async (c: Ctx) => { const b = await body(c), q = typeof b.query === "string" ? b.query : ""; return q.trim() ? c.json(sessionSearch(c.get("agent").name, q)) : bad(c, "query is required"); });
   r.post("/trail/search", async (c: Ctx) => { // trail_search: FTS5 (notes + Entire) first, cass fills up to 3; compact text for the model
     const a = c.get("agent"), b = await body(c), q = typeof b.query === "string" ? b.query.slice(0, 500) : "";
     if (!q.trim()) return bad(c, "query is required");
@@ -1038,7 +1076,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     return c.json({ agent: viewOf(get(a.id)!) });
   });
   // Status posts from the mod: {events: [{type, data, dedup?, ts?, transient?}]}; unknown types fold to nothing and are dropped by the reducer.
-  const EVENT_TYPES = new Set(["TurnStarted", "ToolStarted", "ToolFinished", "TurnEnded", "AwaitingInput", "ContextMeasured", "CostMeasured", "RateWindow", "TaskAdded", "TaskStarted", "TaskDone", "SubagentStarted", "SubagentFinished"]);
+  const EVENT_TYPES = new Set<string>(NEUTRAL_EVENT_TYPES);
   const answered = (e: Record<string, unknown>): string | null | undefined => { const d = (e.data ?? {}) as Record<string, unknown>; return e.type === "TurnFailed" ? String(d.error) : e.type === "TurnEnded" && d.reason === "answer" ? null : undefined; };
   r.post("/events", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c), list = (Array.isArray(b.events) ? b.events : [b]).slice(0, EVENTS_PER_CALL);
@@ -1350,11 +1388,21 @@ export function agentnetRoutes(api: Hono<Env>) {
     db().run("UPDATE agents SET keep_list = ? WHERE id = ?", [JSON.stringify(next), a.id]);
     return c.json({ kept: next });
   });
+  // The proof setting (proofSetting.ts): read by the agent itself, its manager or the owner; set by the same, or cleared with {proof: null}.
+  const proofWho = (c: Ctx) => { const a = c.get("agent"), name = String(c.req.param("name")), row = NAME.test(name) ? byName(name) : null; return { row, ok: !!row && (row.id === a.id || mayManage(a, row)) }; };
+  r.get("/agents/:name/proof", (c: Ctx) => { const { row, ok } = proofWho(c); if (!row) return problem(c, 404, "Not Found", "no such agent"); if (!ok) return problem(c, 403, "Forbidden", "the agent itself, its boss or root"); return c.json(proofOf(row.name)); });
+  r.put("/agents/:name/proof", async (c: Ctx) => {
+    const { row, ok } = proofWho(c); if (!row) return problem(c, 404, "Not Found", "no such agent"); if (!ok) return problem(c, 403, "Forbidden", "the agent itself, its boss or root");
+    const b = await body(c); if (!("proof" in b)) return bad(c, 'give {"proof": {...}} or {"proof": null}');
+    const p = b.proof === null ? null : parseProof(b.proof); if (p && "error" in p) return bad(c, p.error);
+    setAgentProof(row.name, p); return c.json(proofOf(row.name));
+  });
   r.get("/agents/:name/handover", (c: Ctx) => { // root (spawn-agent.sh): the last run's handover (finish.ts), fetched on every spawn
     const name = String(c.req.param("name")); if (!mayManage(c.get("agent"), byName(name))) return problem(c, 403, "Forbidden", "root only"); // a lead's launcher: its own member
     if (!NAME.test(name)) return bad(c, "bad agent name");
     const liked = (() => { try { return likedSection(name, byName(name)?.project ?? null); } catch { return ""; } })(); // owner asks (e): work the owner liked
-    const text = handoverFor(name), lines = [bootSection(name), liked].filter(Boolean).join("\n\n"); // step 8a: the line block rides along when lines are on
+    const pf = (() => { try { const x = proofOf(name); return proofText(x.proof, x.from); } catch { return ""; } })(); // proofSetting.ts: the proof chosen for it, told at start
+    const text = handoverFor(name), lines = [bootSection(name), liked, pf].filter(Boolean).join("\n\n"); // step 8a: the line block rides along when lines are on
     return text || lines ? c.json({ text, ...(lines ? { lines } : {}) }) : c.body(null, 204);
   });
   r.post("/agents/:name/prepare-config", async (c: Ctx) => { // root (spawn-agent.sh): make the agent's own Claude config dir (agent-config.ts)
@@ -1395,6 +1443,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     return c.json({ ...out, ...(finished ? { finished } : {}) });
   });
   teamRoutes(r as never, (c) => (c as Ctx).get("agent"));
+  projectAgentRoutes(r as never, (c) => (c as Ctx).get("agent")); // `agentnet project folder|archive|epic|move` (works/projectPanel.ts)
   r.post("/despawn", async (c: Ctx) => {
     const a = c.get("agent"); if (!isDirector(a)) return problem(c, 403, "Forbidden", "root only");
     const b = await body(c), t = typeof b.agent === "string" ? byName(b.agent) : null;
@@ -1412,7 +1461,7 @@ const str = (x: unknown) => (typeof x === "string" && x ? x : undefined);
 const lastRow = (name: string) => db().query("SELECT boss FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(name) as { boss: string | null } | null;
 const whoOf = (a: AgentRow): Who => ({ id: a.id, name: lineName(a), gen: a.gen, kind: a.kind, standing: a.standing ?? null });
 /** Spawn/plan body to planner input. Numbers may arrive as strings (query params). */
-const planInput = (b: Record<string, unknown>): PlanInput => {
+export const planInput = (b: Record<string, unknown>): PlanInput => {
   const n = (x: unknown) => { const v = typeof x === "string" && x.trim() ? Number(x) : x; return typeof v === "number" && Number.isFinite(v) ? v : undefined; };
   return { name: str(b.name), role: str(b.role), job: str(b.job), project: str(b.project), projectDefault: b.project_default === true, boss: str(b.boss), team: str(b.team), model: str(b.model), effort: str(b.effort), soul: str(b.soul), brain: str(b.brain), risk: n(b.risk), need: str(b.need), ask: str(b.ask), brief: str(b.brief), goal: str(b.goal), standing: b.standing === true, leadType: str(b.lead_type), lead: b.lead === true, product: str(b.product), copyOf: str(b.copy_of), unlike: str(b.unlike) };
 };

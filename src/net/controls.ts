@@ -8,7 +8,8 @@ import { problem, type Env } from "../core/http";
 import { nextRun } from "./cron";
 import { emit, flush, get, type Snapshot } from "./store";
 import { byName, enqueueMessage, holdForOwner, releaseOwnerHold, PANEL, resolveTo, retireAgent, subjectOf, NAME_RE, type AgentRow } from "./routes";
-import { agentSession, hasSession, interrupt, realTmux, type Tmux } from "./windows";
+import { agentSession, hasSession, realTmux, type Tmux } from "./windows";
+import { runtimeFor } from "../runtime";
 import { homeSession } from "./paneOf";
 import { ownsRow, ownsSession } from "./owns";
 import { sent } from "./feed";
@@ -119,6 +120,8 @@ export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}
   const refused = (c: Context<Env>, r: Refusal) =>
     problem(c, r.code === "not-found" ? 404 : r.code === "director" ? 403 : r.code === "failed" ? 422 : 409, "Can't do that", r.detail, { code: r.code });
   const woken = (name: string) => { const session = NAME_RE.test(name) ? wakeAgent(name) : null; return session ? { ok: true as const, session } : null; };
+  /** A live agent with no process (the owner stopped it, or a wake did not go): Restart starts it as Start does, with Start's refusals. */
+  const started = async (name: string) => { const row = NAME_RE.test(name) ? byName(name) : null, s = row ? get(row.id) : null; return s?.life === "live" && s.asleepAt ? startAgent(name) : null; };
   api.post("/agentnet/agents/:name/reload", async (c) => {
     const name = String(c.req.param("name")), r = woken(name) ?? await reloadPlugins(name, deps);
     if (!r.ok) return refused(c, r);
@@ -126,19 +129,29 @@ export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}
     return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "reload", "") });
   });
   api.post("/agentnet/agents/:name/restart", async (c) => {
-    const name = String(c.req.param("name")), { host, force } = ((await c.req.json().catch(() => null)) ?? {}) as { host?: Host; force?: unknown }; // host: move it to tmux or to agentd; force: cut the turn that runs
+    const name = String(c.req.param("name")), { host, force, fresh } = ((await c.req.json().catch(() => null)) ?? {}) as { host?: Host; force?: unknown; fresh?: unknown }; // host: move it to tmux or to agentd; force: cut the turn that runs; fresh: a new session (agentFresh.ts)
+    if (fresh === true && !host) {
+      const f = await import("./agentFresh"), r = await f.freshRestart(name, c.get("actor") ?? "panel", { force: force === true });
+      if (!r.ok) return refused(c, r);
+      audit(c.get("actor"), "agentnet.restart", name, "ok", c.get("trace"));
+      return c.json({ agent: name, fresh: r.fresh, ...f.freshState(name) }, 202);
+    }
     if (host !== undefined && !HOSTS.includes(host)) return problem(c, 422, "Can't do that", `host is one of ${HOSTS.join(", ")}`);
     const row = host && NAME_RE.test(name) ? byName(name) : null;
     if (host && row && get(row.id)?.asleepAt && !isHeld(row.id)) { moveTo(agentSession(name), host); audit(c.get("actor"), "agentnet.terminal", name, "ok", c.get("trace")); return c.json({ agent: name, session: agentSession(name), asleep: true }); }
-    const r = (host ? null : woken(name)) ?? restartAgent(name, c.get("actor") ?? "panel", deps, host, force === true);
+    const r = (host ? null : woken(name) ?? await started(name)) ?? restartAgent(name, c.get("actor") ?? "panel", deps, host, force === true); // a host move never starts a stopped agent
     if (!r.ok) return refused(c, r);
     audit(c.get("actor"), "agentnet.restart", name, "ok", c.get("trace"));
     return c.json({ agent: name, session: r.session, told: adminAction(byName(name)!, "restart", "") }, 202);
   });
+  api.get("/agentnet/agents/:name/fresh", async (c) => { // where a fresh restart stands (agentFresh.ts)
+    const name = String(c.req.param("name")); if (!NAME_RE.test(name) || !byName(name)) return problem(c, 404, "Can't do that", "No agent by that name.");
+    const f = await import("./agentFresh"); return c.json({ agent: name, ...f.freshState(name) });
+  });
   api.post("/agentnet/agents/:name/desired", async (c) => { // stop an agent and keep it, or start it again (sleep.ts)
     const name = String(c.req.param("name")), b = ((await c.req.json().catch(() => null)) ?? {}) as { state?: unknown; fresh?: unknown; force?: unknown }, force = b.force === true;
     if (b.state !== "stopped" && b.state !== "running") return problem(c, 422, "Can't do that", "state is stopped or running");
-    const r = b.state === "stopped" ? await stopAgent(name, { force }) : await startAgent(name, { fresh: b.fresh === true, force });
+    const r = b.state === "stopped" ? await stopAgent(name, { force }) : await startAgent(name, { fresh: b.fresh === true, force, by: c.get("actor") ?? "panel" });
     if (!r.ok) return refused(c, r);
     audit(c.get("actor"), `agentnet.${b.state === "stopped" ? "stop" : "start"}`, name, "ok", c.get("trace"));
     return c.json({ agent: name, state: b.state }, b.state === "stopped" ? 200 : 202);
@@ -198,7 +211,7 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     audit(c.get("actor"), "agentnet.mcp", `${t.name}:${b.server}:${b.on ? "on" : "off"}`, "ok", c.get("trace"));
     return c.json({ agent: t.name, ...mcpView(t.name, t.id) });
   });
-  api.post("/agentnet/agents/:name/stop", (c) => {
+  api.post("/agentnet/agents/:name/stop", async (c) => {
     const name = String(c.req.param("name")), t = find(name), no = guardProtected(t, "stopped from the panel");
     if (no) return problem(c, 403, "Forbidden", no);
     if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
@@ -209,7 +222,7 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
       const session = homeSession(t);
       if (!session || !hasSession(session, deps.tmux)) return problem(c, 404, "Not Found", `no tmux session ${session}`);
       if (!ownsRow(t.id) || !ownsSession(t.id, session, deps.tmux ?? realTmux)) return problem(c, 409, "Can't do that", `${t.name} was started by another agentnet home. Nothing was typed.`);
-      if (!interrupt(session, deps.tmux)) return problem(c, 500, "Stop failed", "tmux refused the keys");
+      if (!(await runtimeFor(t.id).interrupt?.({ agent: t.name, session, pid: null, conversation: null, project: null }))) return problem(c, 500, "Stop failed", "tmux refused the keys");
       if (now && now.state !== "idle" && !now.waitingOn) for (const e of sent.pending(t.name)) if (e.nonce) sent.fail(t.name, e.nonce);
     }
     holdForOwner(t); // no new turn from agent or system messages until the owner speaks

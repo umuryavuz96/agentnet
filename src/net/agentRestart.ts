@@ -1,8 +1,7 @@
 // Controls for one agent. Reload plugins types /reload-plugins into its pane. Restart stops its session and starts the
 // same command again under the same name, resuming its own conversation: same agent, boss, team and mail. Sleep (sleep.ts)
 // is the same stop, and wake is the same start. All act only on the tmux session that holds the agent's own process.
-import { existsSync, mkdirSync, chmodSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, chmodSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { leaveAgentd, useAgentd } from "../agentd/host";
 import { autoPrompt } from "../core/autoPrompts";
@@ -12,13 +11,15 @@ import { logEvent } from "../core/logger";
 import { outOfBundle } from "../core/pluginDir";
 import { clearActivity } from "./activity";
 import { startFromDef } from "./agentStart";
+import { channelWanted, keepChannel, rowChannel, withChannelArgv } from "./channelFile";
 import { channelOf, holderOf, withChannelEnv } from "./channels";
-import { transcriptSlug } from "./director";
 import { holdUnread } from "./liveness";
 import { ownsRow, ownsSession } from "./owns";
+import { resolveRuntime, runtimeFor } from "../runtime";
+import { newSession } from "../runtime/terminal";
 import { clearPermits } from "./permits";
 import { holdAgent, isHeld, releaseHold } from "./restartHold";
-import { argvHead, keptArgs, readProc, startScript, type Proc } from "./rootRestart";
+import { readProc, type Proc } from "./rootRestart";
 import { claudeConfigDir, withStatusLine } from "./statusLineSettings";
 import { byName, NAME_RE, wakeByName } from "./routes";
 import { emit, flush, get } from "./store";
@@ -26,52 +27,23 @@ import { isDirector, stays } from "./roles";
 import { paneByPid, paneOf } from "./paneOf";
 import { cleanOutput, cwdOf, parentOf, realTmux, type Tmux } from "./windows";
 
-const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
-/** Does the pane (`capture-pane -e`) show an empty input box? Keys typed over a dialog would answer it, and over a draft
- *  would send it. Dim text in the box is Claude Code's own hint. */
-export function inputReady(screen: string): boolean {
-  const lines = screen.split("\n"), bare = (l = "") => l.replace(ANSI, "");
-  for (let i = lines.length - 2; i > 0; i--) {
-    if (!bare(lines[i]).startsWith("❯")) continue;
-    const typed = bare(lines[i]!.replace(/\x1b\[2m.*?(\x1b\[(0|22)?m|$)/g, "")).slice(1).trim();
-    return !typed && bare(lines[i - 1]).startsWith("───") && bare(lines[i + 1]).startsWith("───");
-  }
-  return false;
-}
-
 /** The first prompt of a restarted agent. It must be there: resumed without one, Claude Code can stop at a question about
  *  the old, large context, and nobody sits at an agent's terminal. */
 export const RESUME_PROMPT = autoPrompt("restart", "agentnet restarted your session: same conversation, same agent. If you were in the middle of something, carry on; else say ready and wait.");
 
-/** The argv the agent was started with, resuming `session` (null: a new conversation), with the model it runs now. The prompt
- *  goes first, so no variadic flag swallows it. */
-export function resumeArgv(argv: string[], session: string | null, model: string | null, prompt = RESUME_PROMPT, effort: string | null = null): string[] {
-  const head = argvHead(argv), args = keptArgs(argv.slice(head)).map((a, i, all) => (all[i - 1] === "--plugin-dir" ? outOfBundle(a) : a));
-  for (const [flag, value] of [["--model", model], ["--effort", effort]] as const) {
-    if (!value) continue;
-    const i = args.findIndex((a) => a === flag || a.startsWith(`${flag}=`));
-    if (i < 0) args.push(flag, value); else args.splice(i, args[i] === flag ? 2 : 1, flag, value);
-  }
-  return [...argv.slice(0, head), prompt, ...args, ...(session ? ["--resume", session] : [])];
-}
-
-/** Is the conversation saved where `claude --resume` of this process would look? */
-export const hasConversation = (env: Record<string, string>, cwd: string, session: string): boolean =>
-  existsSync(join(env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude"), "projects", transcriptSlug(cwd), `${session}.jsonl`));
-
 export interface AgentDeps {
   tmux: Tmux; ppid: (p: number) => number | null; alive: (pid: number) => boolean; proc: (pid: number) => Proc | null; cwd: (pid: number) => string | null;
-  transcript: typeof hasConversation; force: (pid: number) => void; sleep: (ms: number) => Promise<unknown>; now: () => number;
+  transcript: (env: Record<string, string>, cwd: string, session: string) => boolean; force: (pid: number) => void; sleep: (ms: number) => Promise<unknown>; now: () => number;
 }
 export const realDeps: AgentDeps = {
-  tmux: realTmux, ppid: parentOf, proc: readProc, cwd: cwdOf, transcript: hasConversation, sleep: (ms) => Bun.sleep(ms), now: Date.now,
+  tmux: realTmux, ppid: parentOf, proc: readProc, cwd: cwdOf, transcript: (env, cwd, session) => resolveRuntime({}).cmd.hasConversation(env, cwd, session), sleep: (ms) => Bun.sleep(ms), now: Date.now,
   alive: (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } },
   force: (pid) => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } },
 };
 
 export const WAKE_PROMPT = autoPrompt("wake", "agentnet woke your session: same conversation, same agent. You were asleep because you had nothing to do. Read what arrives now and act on it; if nothing arrives, wait.");
 
-export interface Refusal { ok: false; code: "not-found" | "director" | "busy" | "running" | "working" | "channel-held" | "not-running" | "not-in-tmux" | "input-busy" | "no-conversation" | "foreign" | "failed"; detail: string }
+export interface Refusal { ok: false; code: "not-found" | "director" | "busy" | "running" | "working" | "channel-held" | "not-running" | "not-in-tmux" | "input-busy" | "no-conversation" | "foreign" | "fresh-busy" | "unsaved" | "failed"; detail: string }
 export const inTurn = (name: string) => `${name} is in a turn. Wait for its end, or use force: that cuts the turn.`;
 export const no = (code: Refusal["code"], detail: string): Refusal => ({ ok: false, code, detail });
 
@@ -93,12 +65,8 @@ function target(name: string, d: AgentDeps) {
 export async function typeCommand(name: string, command: string, deps: Partial<AgentDeps> = {}): Promise<{ ok: true; session: string } | Refusal> {
   const d: AgentDeps = { ...realDeps, ...deps }, t = target(name, d);
   if (!t.ok) return t;
-  const pane = t.pane, screen = d.tmux.run(["capture-pane", "-p", "-e", "-t", pane]);
-  if (screen.code !== 0 || !inputReady(screen.out)) return no("input-busy", `${name}'s terminal shows a dialog or typed text, so nothing was typed. Open its window.`);
-  const key = (args: string[]) => d.tmux.run(["send-keys", "-t", pane, ...args]).code === 0;
-  const typed = key(["-l", command]);
-  await d.sleep(300); // the command menu opens first
-  if (!typed || !key(["Enter"])) return no("failed", "tmux refused the keys.");
+  const sent = await runtimeFor(t.id).send({ agent: name, session: t.session, pid: t.pid, conversation: null, project: null, terminal: t.pane }, { text: command });
+  if (!sent.ok) return no(sent.code as Refusal["code"], sent.detail);
   logEvent("info", `agentnet: ${command} typed`, { agent: name, session: t.session });
   return { ok: true, session: t.session };
 }
@@ -131,7 +99,8 @@ export async function stopSession(session: string, pid: number, d: AgentDeps): P
 
 /** Wait for an old poller of the agent's channel to end. Answers why the channel is still taken, or null: free, or no channel. */
 export async function channelTaken(name: string, d: AgentDeps): Promise<string | null> {
-  const c = channelOf(byName(name)?.channel); if (!c) return null;
+  const a = byName(name), w = channelWanted(a, true); if (w.problem) return w.problem; // the file of an agent may name another channel than the row (channelFile.ts)
+  const c = w.next ? channelOf(JSON.stringify(w.next)) : channelOf(a?.channel); if (!c) return null;
   for (const until = d.now() + CHANNEL_MS; ; await d.sleep(POLL_MS)) {
     const held = holderOf(c.state); if (!held) return null;
     if (d.now() >= until) return `A live process uses ${c.state} (${held.file}: pid ${held.pid}). Two pollers on one bot lose messages, so ${name} was not started.`;
@@ -155,18 +124,21 @@ export async function startSession(o: { id: string; name: string; session: strin
     return end(detail);
   };
   try {
-    const channel = channelOf(byName(name)?.channel), taken = await channelTaken(name, d); if (taken) return lost(taken);
+    const row = byName(name), channel = channelOf(row?.channel), taken = await channelTaken(name, d); if (taken) return lost(taken);
+    const next = channelWanted(row).next, was = rowChannel(row?.channel); // the channel the agent's file names now (channelFile.ts)
     const dir = join(ROOT, "run", "restart"), script = join(dir, `${name}-${d.now()}.sh`);
     mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
-    const built = startFromDef(byName(name), o.launch), launch = built?.launch ?? o.launch; // an agent with a setup of its own: its folder is made again (agentStart.ts)
+    const from = next ? { ...o.launch, argv: withChannelArgv(o.launch.argv, was, next) } : o.launch;
+    const built = startFromDef(next ? { ...row!, channel: JSON.stringify(next) } : row, from), launch = built?.launch ?? from;
+    if (next) keepChannel(id, was, next); // after the start was made: a refusal above leaves the old record // an agent with a setup of its own: its folder is made again (agentStart.ts)
     if (built?.missing.length) (await import("./sleep")).tellBoss(byName(name)!, `${name} starts with its last good folder, because its setup cannot be used now: ${built.missing.join(", ")}`);
-    const was = channel && !built ? withChannelEnv(channel, launch.env) : launch.env;
-    const env = was.AGENTNET_MOD ? { ...was, AGENTNET_MOD: outOfBundle(was.AGENTNET_MOD) } : was; // the manual is read from there
-    writeFileSync(script, startScript(withStatusLine(resumeArgv(launch.argv, o.conversation, o.model, o.prompt, get(id)?.effort), claudeConfigDir(env)), env), { mode: 0o600 });
+    const had = channel && !built && !next ? withChannelEnv(channel, launch.env) : launch.env;
+    const env = had.AGENTNET_MOD ? { ...had, AGENTNET_MOD: outOfBundle(had.AGENTNET_MOD) } : had; // the manual is read from there
+    const cmd = runtimeFor(id).cmd;
+    writeFileSync(script, cmd.startScript(withStatusLine(cmd.resumeArgv(launch.argv, o.conversation, o.model, o.prompt ?? RESUME_PROMPT, get(id)?.effort ?? null), claudeConfigDir(env)), env), { mode: 0o600 });
     const command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;
     const target = `=${session}:`;
-    const r = d.tmux.run(["new-session", "-d", "-s", session, "-n", name, "-x", "220", "-y", "55", "-c", o.launch.cwd, "sh", "-c", command,
-      ";", "set-option", "-t", target, "remain-on-exit", "on", ";", "set-option", "-t", target, "@agentnet_token", o.tokenFile, ";", "set-option", "-w", "-t", target, "automatic-rename", "off"]);
+    const r = newSession(d.tmux, { session, name, cwd: o.launch.cwd, command, token: o.tokenFile });
     const drop = () => { try { unlinkSync(script); } catch { /* it removed itself */ } };
     if (r.code !== 0) { drop(); return lost("tmux could not start the session."); }
 
@@ -206,6 +178,7 @@ export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> 
   if (!t.ok) return t;
   const { id, pid, session, tokenFile, conversation, launch } = t;
   if (t.snap.turn && !force) return no("working", inTurn(name));
+  const wanted = channelWanted(byName(name), true); if (wanted.problem) return no("channel-held", `${wanted.problem} Nothing was stopped.`);
 
   holdAgent(id, pid);
   logEvent("info", "agentnet: agent restart asked", { by, agent: name, session, pid, conversation });

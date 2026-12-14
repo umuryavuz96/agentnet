@@ -4,21 +4,22 @@
 import { accountFile } from "./accounts";
 import { buildEnv, builtOf, chromeSeat, ownConfigDir, swapEnvArgs, type Built } from "./agent-config";
 import { BASIC_ENV, readDef, resolveDef, startFields } from "./agentEnv";
-import { agentHome, checkAbove, checkPlace, DefError, type Place } from "./agentHome";
+import { agentHome, checkPlace, DefError, isTemporary, typeOfAgent, type Place } from "./agentHome";
 import { channelEnv, channelOf, channelVars, parseChannel, readEnvFile } from "./channels";
 import { db } from "../core/db";
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { brainNames } from "./brains";
-import { argvHead, directorConfig } from "./rootRestart";
+import { directorConfig } from "./rootRestart";
+import { runtimeOfName } from "../runtime";
 import { directorName, directorRow } from "./roles";
 import { inUse } from "./owned";
 import { emit, flush, get } from "./store";
 import { browserNeeds, connectionNeeds, hasSignIn, noSignIn } from "./needs";
 
 /** The `env_def` column. `dir`: the folder it was built in; `work`: the folder it runs in; `from`: the project. */
-export interface EnvDef { def: string; env_file?: string; add_servers?: string[]; add_skills?: string[]; dir?: string; work?: string; from?: string }
+export interface EnvDef { def: string; env_file?: string; add_servers?: string[]; add_skills?: string[]; dir?: string; work?: string; from?: string; /** the folder type of agents/<type>/ (agentHome.ts), kept at the first placement */ type?: string; /** an agent the director spawned on demand: it lives in agents/temp/ */ temporary?: boolean }
 export interface Row { id: string; name: string; env_def?: string | null; channel?: string | null }
 export const envDefOf = (raw: string | null | undefined): EnvDef | null => { try { const e = raw ? JSON.parse(raw) as EnvDef : null; return e?.def ? e : null; } catch { return null; } };
 
@@ -73,10 +74,9 @@ export function prepareEnv(a: Row, project: string, o: { again?: boolean; place?
   const channel = channelOf(a.channel); let seat = e.dir === chromeSeat(); try { const d = readDef(e.def); seat = d.chrome && d.account !== "own"; } catch { /* buildEnv says it */ }
   if (seat) seatFree(a.name);
   signInFirst(a);
-  checkAbove(a.name);
   const work = o.place?.work ?? e.work ?? project, from = o.place ? project : e.from ?? project; inUse(work);
   const b = buildEnv(a.name, { def: e.def, project: from, work, vars: o.vars ?? varsOf(e), addSkills: e.add_skills, addServers: e.add_servers, again: o.again });
-  db().run("UPDATE agents SET env_def = ? WHERE id = ?", [JSON.stringify({ ...e, dir: b.dir, work, from }), a.id]);
+  db().run("UPDATE agents SET env_def = ? WHERE id = ?", [JSON.stringify({ ...e, type: e.type ?? typeOfAgent(a.name, a), temporary: e.temporary ?? isTemporary(a.name, a), dir: b.dir, work, from }), a.id]);
   connectionNeeds(a); browserNeeds(a);
   const not = channel ? channelVars(channel.spec) : [];
   return { ...b, work, env: b.env.filter((n) => !not.includes(n)), fixed: channel ? channelEnv(channel) : {} };
@@ -87,17 +87,16 @@ const OWN_VARS = [...["HOME", "BIN", "MOD", "AGENT", "JOB", "BOSS", "URL", "TOKE
 /** The start of an agent with a setup of its own, made new from its last one; null for an agent without one. */
 export function startFromDef<L extends { argv: string[]; env: Record<string, string>; cwd: string }>(a: Row | null, l: L): { launch: L; missing: string[] } | null {
   if (!a || !envDefOf(a.env_def)) return null;
-  const b = remake(a, l.cwd, l.env), argv = swapEnvArgs(l.argv, argvHead(l.argv), b.last, b.args), f = startFields(envDefOf(a.env_def)!.def);
+  const cmd = runtimeOfName(a.name).cmd, b = remake(a, l.cwd, l.env), argv = swapEnvArgs(l.argv, cmd.argvHead(l.argv), b.last, b.args), f = startFields(envDefOf(a.env_def)!.def);
   if (!f) return { launch: { ...l, env: b.env, argv }, missing: b.missing };
   // a standing agent's file: its model, effort, window and boss count at every start, also when the owner changed them after the last one
-  const set = (x: string[], flag: string, v?: string) => { if (!v) return x; const i = x.indexOf(flag); return i >= 0 ? x.map((y, k) => (k === i + 1 ? v : y)) : [...x.slice(0, argvHead(x)), flag, v, ...x.slice(argvHead(x))]; };
   const env = f.context_window ? { ...b.env, CLAUDE_CODE_AUTO_COMPACT_WINDOW: `${Math.round(f.context_window / 1000)}k` } : b.env;
   const was = db().query("SELECT boss FROM agents WHERE id = ?").get(a.id) as { boss: string | null } | null, now = Date.now();
   db().run("UPDATE agents SET model = COALESCE(?, model), effort = COALESCE(?, effort), compact_window = COALESCE(?, compact_window), boss = COALESCE(?, boss) WHERE id = ?", [f.model ?? null, f.effort ?? null, f.context_window ?? null, f.boss ?? null, a.id]);
   if (f.effort && get(a.id)?.effort !== f.effort) emit({ agent: a.id, type: "EffortMeasured", data: { effort: f.effort }, source: "service", ts: now }); // the restart reads the effort from the fold
   if (f.boss && was && was.boss !== f.boss) emit({ agent: a.id, type: "BossChanged", data: { boss: f.boss, was: was.boss }, source: "service", ts: now });
   flush();
-  return { launch: { ...l, env, argv: set(set(argv, "--model", f.model), "--effort", f.effort) }, missing: b.missing };
+  return { launch: { ...l, env, argv: cmd.setFlag(cmd.setFlag(argv, "--model", f.model), "--effort", f.effort) }, missing: b.missing };
 }
 /** Its folder, its flags (`last`: those of the start before) and only its own variables. `now`: the variables of the start before. */
 function remake(a: Row, project: string, now: Record<string, string | undefined>, own = OWN_VARS): Remade {

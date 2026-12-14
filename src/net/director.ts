@@ -4,7 +4,7 @@
 // The request body carries one thing, the project folder: it must be an existing absolute directory and is quoted
 // for the shell. No command text from a request ever reaches a shell.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { autoPrompt } from "../core/autoPrompts";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -21,14 +21,15 @@ import { directorFromDef, type Remade } from "./agentStart";
 import { directorLauncher, launcherCommand, scriptCommand, tellLastGood, restartRoot, restarting, restartState } from "./rootRestart";
 import { all, flush, forgetByName, get, live } from "./store";
 import { retireAgent, type AgentRow } from "./routes";
-import { director, directorRow, DIRECTOR_NAME, isDirector } from "./roles";
+import { director, directorRow, directorRuntime, DIRECTOR_NAME, isDirector } from "./roles";
+import { newSessionArgs } from "../runtime/terminal";
 import { SCAN_AGENT, SCAN_JOB, scanSession, clearDeath, createdOf, cwdOf, findRootSession, hasSession as tmuxHas, healRootSession, killSession, realTmux, rootSession, type Tmux } from "./windows";
 import { attachCommand, runOn, socketOfSession, targetOf } from "./tmuxBin";
 import { directorPid } from "./paneOf";
 import { installSet, listHooks, readHookLog } from "./hooks";
 import { templates } from "./hook-templates";
 import { precheck } from "./adopt-scan";
-import { answerDialog, clearLaunch, launchView, markLaunch, type Launch } from "./launch";
+import { clearLaunch, launchBusy, launchView, markLaunch, type Launch } from "./launch";
 import { acceptTrust, preAnswerProject } from "./claude-trust";
 import { ACCOUNT_ENV, accountFile, DEFAULT_ACCOUNT } from "./accounts";
 import { agentConfigDir, prepareConfig, shq, usesOwnDir } from "./agent-config";
@@ -60,16 +61,8 @@ export const SCAN_PROMPT = autoPrompt("scan", "Begin the scan.");
 /** The command that makes a Claude Code session the director: join as "root", then start claude with the plugin.
  *  AGENTNET_URL goes inside the substitution (a prefix before eval would apply too late for it) and always, so a scratch instance never points at the real one and the command never guesses a port. */
 export function directorCommand(dir: string, o: CommandOpts = {}): string {
-  const { mode, repo = REPO, port = PORT, host = HOST, resume, promptFile, home = join(ROOT, "director"), roots, rootToken = join(ROOT, "run", "root.token"), args = [] } = o;
-  // The join must carry run/root.token: without it /spawn answers 401 and the pane dies (the Resume / Start fresh buttons did nothing, owner msg 8154).
-  const mod = pluginDir(repo), url = (mod === join(repo, "plugin") ? "" : `AGENTNET_MOD_DIR=${sq(mod)} `) + `AGENTNET_ROOT_TOKEN_FILE=${sq(rootToken)} ` + `AGENTNET_URL=${sq(`http://${host}:${port}/api/v1/agentnet`)} `;
-  // eval of an empty string succeeds, so a refused join used to fall through to claude with an empty --plugin-dir. unset first (a stale tmux env must not pass the test), then require the path join exports.
-  const join_ = (p: string, who = "root Director") => `unset AGENTNET_MOD && eval "$(${url}${sq(join(repo, "scripts", "agentnet-join.sh"))} ${who} ${sq(p)})" && [ -n "$AGENTNET_MOD" ]`;
-  // AskUserQuestion opens a picker only the terminal shows; the chat cannot show or answer it, so the director waited unseen. It asks in plain text instead.
-  const tail = `claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion --settings ${sq(launchSettings())}${args.map((a) => ` ${sq(a)}`).join("")}${promptFile ? ` --append-system-prompt-file ${sq(promptFile)}` : ""}`;
-  if (mode === "clean") return `cd ${sq(home)} && ${join_(home)} && ${tail}${resume ? ` --resume ${sq(resume)}` : ""}${dir !== home ? ` --add-dir ${sq(dir)}` : ""}`;
-  if (mode === "scan") return `cd ${sq(dir)} && export AGENTNET_ADOPT_PHASE=scan AGENTNET_ADOPT_ROOTS=${sq((roots?.length ? roots : [dir]).join(":"))} && ${join_(dir, `${SCAN_AGENT} ${sq(SCAN_JOB)}`)} && ${tail} --setting-sources user --strict-mcp-config -n scan ${sq(SCAN_PROMPT)}`;
-  return `cd ${sq(dir)} && ${join_(dir)} && ${tail}${resume ? ` --resume ${sq(resume)}` : ""}`;
+  const { repo = REPO, port = PORT, host = HOST, home = join(ROOT, "director"), rootToken = join(ROOT, "run", "root.token"), mode } = o;
+  return directorRuntime().cmd.directorCommand(dir, { ...o, repo, port, host, home, rootToken, mod: pluginDir(repo), settings: launchSettings(), ...(mode === "scan" ? { scan: { agent: SCAN_AGENT, job: SCAN_JOB, prompt: SCAN_PROMPT } } : {}) });
 }
 
 /** The manual every agent reads first: it ships in the plugin folder, beside the plugin the director loads. */
@@ -130,19 +123,6 @@ export function killScanSession(session: string = scanSession(), t: Tmux = realT
   return killSession(session, t);
 }
 
-/** claude keeps a conversation at <config>/projects/<cwd with every non-alphanumeric char as "-">/<session>.jsonl. */
-export const transcriptSlug = (dir: string): string => dir.replace(/[^A-Za-z0-9]/g, "-");
-export const transcriptPath = (dir: string, session: string, home = homedir()): string => join(directorOwnDir() ? agentConfigDir(DIRECTOR_DIR) : join(home, ".claude"), "projects", transcriptSlug(dir), `${session}.jsonl`);
-/** Resume needs the transcript where claude will look for it. On its own config dir the director used to run on ~/.claude (the env never reached claude),
- *  so a conversation found only there is copied into the own dir (the original stays). Without an own dir: ~/.claude as before. */
-export function ensureTranscript(dir: string, session: string, own: string | null = directorOwnDir() ? agentConfigDir(DIRECTOR_DIR) : null, home = homedir()): boolean {
-  const name = join("projects", transcriptSlug(dir), `${session}.jsonl`), legacy = join(home, ".claude", name);
-  if (!own) return existsSync(legacy);
-  const mine = join(own, name);
-  if (existsSync(mine)) return true;
-  if (!existsSync(legacy)) return false;
-  try { mkdirSync(dirname(mine), { recursive: true, mode: 0o700 }); copyFileSync(legacy, mine); return true; } catch { return false; }
-}
 /** Give the whole command the config dir and the account secret. A prefix (`VAR=x cd ...`) applies to `cd` only and claude never saw them:
  *  it ran on ~/.claude, sat at the login screen when that was not signed in, and Resume found no transcript. The secret is read by the shell, never put in the text. */
 export const withConfigEnv = (cmd: string, configDir: string, env: string, file: string): string => `export CLAUDE_CONFIG_DIR=${shq(configDir)} ${env}="$(cat ${shq(file)})" && ${cmd}`;
@@ -152,7 +132,7 @@ const directorOwnDir = () => usesOwnDir({ account: DEFAULT_ACCOUNT });
 /** `claude auth status` for the config folder the director will use: its own dir with the account secret (read by the shell,
  *  as at start), else the default folder. `own` is replaceable for tests. */
 export function authCommand(own: { dir: string; env: string; file: string } | null = directorAuthDir()): string {
-  const ask = "claude auth status";
+  const ask = directorRuntime().cmd.authStatus;
   return own ? withConfigEnv(ask, own.dir, own.env, own.file) : ask;
 }
 function directorAuthDir(): { dir: string; env: string; file: string } | null {
@@ -226,11 +206,11 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
   let resume: string | undefined, why: string | undefined;
   if (opts.resume) {
     if (!SESSION_ID.test(opts.resume)) why = "The last session id is not valid.";
-    else if (!(opts.hasTranscript ?? ((dir, id) => ensureTranscript(dir, id, own?.dir ?? (launcher ? null : undefined))))(d.dir, opts.resume)) why = "The last conversation file was not found.";
+    else if (!(opts.hasTranscript ?? ((dir, id) => directorRuntime().cmd.ensureConversation(dir, id, own?.dir ?? (launcher ? null : directorOwnDir() ? agentConfigDir(DIRECTOR_DIR) : null))))(d.dir, opts.resume)) why = "The last conversation file was not found.";
     else resume = opts.resume;
   }
   let cmd: string, cwd = d.dir;
-  const script = join(opts.root ?? ROOT, "director", "handoff", "start.sh"), rest = [...(resume ? ["--resume", resume] : []), "--settings", launchSettings()];
+  const script = join(opts.root ?? ROOT, "director", "handoff", "start.sh"), rest = directorRuntime().cmd.directorFlags(resume, launchSettings());
   if (launcher) cmd = own ? scriptCommand(script, [launcher, ...own.args, ...rest], own.env) : launcherCommand(launcher, rest);
   else {
     const promptFile = writeDirectorPrompt({ mode: "clean", workspace: d.dir, repos: opts.repos, souls: opts.souls }, root);
@@ -253,7 +233,7 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
     if (tr.error) logEvent("warn", "trust not pre-accepted", { error: tr.error });
   }
   // remain-on-exit for this session only (never -g): when claude exits the pane stays, so the server can read why (windows.ts reapDead)
-  const r = run("tmux", ["new-session", "-d", "-s", SES, "-c", cwd, "sh", "-c", cmd, ";", "set-option", "-t", `=${SES}:`, "remain-on-exit", "on"]);
+  const r = run("tmux", newSessionArgs({ session: SES, cwd, command: cmd, size: false }));
   if (r.status !== 0) { const detail = (r.stderr ?? "").trim() || "tmux could not start the session."; markLaunch(SES, Date.now(), detail); return { ok: false, code: "failed", detail }; }
   const row = SES === SESSION ? directorRow<{ id: string; token_file: string | null }>() : null; // no row yet (first start): the boot mark covers it
   if (row && ownsRow(row.id)) markSession(SES, row.token_file!, opts.tmux ?? realTmux);
@@ -352,6 +332,7 @@ export async function resetDirector(d: ResetDeps = realReset, now = Date.now()):
   return { ok: true, stopped, ...(cleaned.length ? { cleaned } : {}) };
 }
 
+const STARTING = "The director is already starting. Wait for it to connect.";
 const RESTARTING = "The director is restarting. Wait about a minute.";
 export function directorRoutes(api: Hono<Env>): void {
   // While a restart runs the page sees no director: nothing else may start, move or reset one then.
@@ -366,7 +347,7 @@ export function directorRoutes(api: Hono<Env>): void {
   api.post("/agent-director/answer", async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as { option?: unknown };
     if (typeof b.option !== "string" || !/^[a-z-]{1,16}$/.test(b.option)) return problem(c, 400, "Bad Request", "option is required");
-    const r = answerDialog(b.option);
+    const r = await directorRuntime().answer?.(b.option) ?? { ok: false as const, reason: "This runtime has no start dialog to answer." };
     return r.ok ? c.json({ ok: true, kind: r.kind }) : problem(c, 409, "Conflict", r.reason);
   });
   api.post("/agent-director/reset", async (c) => {
@@ -400,6 +381,7 @@ export function directorRoutes(api: Hono<Env>): void {
   });
   api.post("/agent-director/start", async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as { dir?: unknown; restart?: boolean; resume?: boolean };
+    if (launchBusy()) return problem(c, 409, "starting", STARTING); // before anything is killed: the first session is still booting
     healRootSession();
     if (b.restart && !hasRoot()) {
       if (hasSession() && ownsDirector()) killSession(SESSION); // Not running card: a leftover shell session of the dead director must not block the start

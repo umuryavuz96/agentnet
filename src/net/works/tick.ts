@@ -3,7 +3,8 @@
 // message is read twice. Messages from before the server started are never read: no backfill (owner answer Q3).
 import { held } from "../../core/slowLog";
 import { db } from "../../core/db";
-import { FeedParser, sent, transcriptFor, type FeedItem } from "../feed";
+import { FeedParser, sent, type FeedItem } from "../feed";
+import { transcriptFileOf } from "../../runtime";
 import { live, onPatch } from "../store";
 import { sourcesFor } from "../sources/index";
 import type { AnchorAgent, AnchorItem, Source } from "../sources/types";
@@ -73,7 +74,7 @@ const asItem = (f: FeedItem): AnchorItem | null =>
 export const liveReader: ChatReader = (agentId) => {
   const s = live().find((x) => x.id === agentId);
   if (!s) return null;
-  const path = transcriptFor(s);
+  const path = transcriptFileOf(s);
   if (!path) return null;
   let h = parsers.get(agentId);
   // a parser that never claims the page's pending sends: the chat's own parser owns those

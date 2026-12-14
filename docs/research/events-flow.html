@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;background:#fff;font:15px/1.35 -apple-system,Helvetica,Arial,sans-serif;color:#111}
+#c{width:1400px;padding:28px;box-sizing:border-box}
+h1{font-size:22px;margin:0 0 18px}
+.row{display:flex;align-items:center;gap:0}
+.col{display:flex;flex-direction:column;gap:14px}
+.b{border:2px solid #333;border-radius:10px;padding:10px 12px;background:#f7f7f7;width:220px}
+.b b{display:block;font-size:15px;margin-bottom:3px}
+.b small{color:#444;font-size:12.5px}
+.src{background:#e8f0ff;border-color:#3b6fd8}
+.h{background:#fff4dc;border-color:#c98a00}
+.st{background:#eaf7ea;border-color:#2e8b2e}
+.cfg{background:#f3e8ff;border-color:#7b3fc4}
+.ar{width:46px;text-align:center;font-size:26px;color:#555}
+.down{text-align:center;font-size:26px;color:#555;width:220px}
+.note{font-size:12.5px;color:#333;margin-top:16px}
+</style></head><body><div id="c">
+<h1>Events: sources → global handler → agents</h1>
+<div class="row">
+  <div class="col">
+    <div class="b src"><b>Plane webhook</b><small>POST /v1/events/plane on the existing port; HMAC check; id = X-Plane-Delivery</small></div>
+    <div class="b src"><b>GitHub poller</b><small>every 60 s, gh api with the user's login, ETag; issues, PR, review, CI</small></div>
+    <div class="b src"><b>Schedule (later)</b><small>a timed source; today it queues its own runs</small></div>
+  </div>
+  <div class="ar">→</div>
+  <div class="col">
+    <div class="b h"><b>1. Normalize</b><small>{source, kind, subject, id, title, url, fields}</small></div>
+    <div class="down">↓</div>
+    <div class="b h"><b>2. Dedupe</b><small>events table, UNIQUE(source, id): a second delivery stops here</small></div>
+  </div>
+  <div class="ar">→</div>
+  <div class="col">
+    <div class="b h"><b>3. Match</b><small>each agent's own rules: source, kind (prefix *), where fields</small></div>
+    <div class="down">↑</div>
+    <div class="b cfg"><b>Per-agent event list</b><small>agents/standing/&lt;name&gt;/setup.json "events"; type setup gives a default</small></div>
+    <div class="down">↑</div>
+    <div class="b cfg"><b>Setup page</b><small>PATCH /v1/panel/standing/{name} {events}; POST /v1/panel/events/test</small></div>
+  </div>
+  <div class="ar">→</div>
+  <div class="col">
+    <div class="b h"><b>4. Route once</b><small>event_routes UNIQUE(event, agent); stopped or gone → skipped; open item same subject → merged</small></div>
+    <div class="down">↓</div>
+    <div class="b st"><b>5. Owner queue</b><small>ownerPush nonce event-&lt;n&gt;-&lt;agent&gt;: wakes a sleeping agent, waits for a turn, hands over once</small></div>
+  </div>
+  <div class="ar">→</div>
+  <div class="col">
+    <div class="b st"><b>6. Agent turn</b><small>prompt "[agentnet:event] Event 412: plane issue.updated AGENT-1141 ..." + rule prompt</small></div>
+    <div class="down">↓</div>
+    <div class="b st"><b>7. Recorded</b><small>route state queued → ran / failed / skipped / merged; agent row lastEvent; GET /v1/panel/events</small></div>
+  </div>
+</div>
+<div class="note">One event never runs twice: UNIQUE(source,id) on events, UNIQUE(event,agent) on routes, and the owner queue's nonce. All three survive a restart.</div>
+</div></body></html>

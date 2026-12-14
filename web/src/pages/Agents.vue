@@ -134,7 +134,7 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
     <template #none="{ q: text }"><p>No identity matches "{{ text }}". Try a kind of work, such as "review" or "design".</p></template>
   </Discover>
   <div class="sx ap">
-    <div class="col">
+    <div class="col sx-page">
       <div class="sx-top">
         <h1>Agents</h1>
         <Seg :model-value="tab" :items="TABS" label="Agents or identities" @update:model-value="setTab" />
@@ -209,8 +209,7 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
 <style scoped>
 /* the owner's page shape for Agents (like the Claude app's connectors): a centred column, not the full width */
 /* the same header place and size as Connections: a switch between the two pages moves nothing */
-.col{display:flex;flex-direction:column;gap:20px;flex:1;min-height:0;width:100%;max-width:960px;margin:0 auto;padding:8px 0 0}
-.col .sx-top{margin:0}
+.col{flex:1;min-height:0}
 .sub{margin:-16px 0 0;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
 .sum{min-width:0;font:var(--an-font-sx-k);font-weight:400;color:var(--an-muted);white-space:nowrap}
 .sum b{font-family:var(--an-mono);font-weight:600;color:var(--an-ink);font-variant-numeric:tabular-nums}
@@ -227,7 +226,9 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
 .act{flex:none;display:flex;justify-content:flex-end;width:150px}
 .mkc{flex:none;display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:var(--an-r-in,6.5px);font:var(--an-font-sx-small);color:var(--an-ink);background:var(--an-sx-fill-2);white-space:nowrap}
 .row:hover .mkc{background:var(--an-sx-fill-hover)}
-.nm{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.row .k{flex-wrap:wrap;row-gap:2px}
+/* the name keeps its width; the identity chip wraps under it when the line is short (it was the name that shrank to an ellipsis) */
+.nm{flex:none;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .of{font:var(--an-font-sx-mono);color:var(--an-sx-soft)}
 .bad{color:var(--an-bad)}.row .s.bad{color:var(--an-bad)}.s :deep(svg){vertical-align:-1px}
 .md{width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}

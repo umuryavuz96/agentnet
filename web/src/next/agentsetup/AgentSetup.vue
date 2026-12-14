@@ -13,11 +13,14 @@ import { api } from "../../ui/api";
 import { lists, takeLists } from "../../lists";
 import OverviewTab from "./OverviewTab.vue";
 import InstructionsTab from "./InstructionsTab.vue";
-import SetupList from "./SetupList.vue";
+import SkillsTab from "./SkillsTab.vue";
 import ConnectionsTab from "./ConnectionsTab.vue";
 import PermissionsTab from "./PermissionsTab.vue";
 import RunTab from "./RunTab.vue";
-import { addTo, agentOfWord, changeCount, changes, countsFor, draftOf, removeFrom, rowsOf, setOn, skillsSub, tabOfField, tabsOf, type Draft, type Level, type SetupView, type Tab } from "../pagekit/standing";
+import EventsTab from "./EventsTab.vue";
+import ProofTab from "./ProofTab.vue";
+import { putProof, readProof, type Proof, type ProofFrom } from "../pagekit/proof";
+import { agentOfWord, changeCount, changes, countsFor, draftOf, tabOfField, tabsOf, type Draft, type Level, type SetupView, type Tab } from "../pagekit/standing";
 import { act, library, loadLibrary, loadStanding, readSetup, refusalOf, saveSetup, standing, type Act, type Refusal } from "../pagekit/standingStore";
 
 const p = defineProps<{
@@ -34,10 +37,23 @@ const first = (): Tab => (p.level === "base" ? "skills" : "overview");
 const tab = ref<Tab>(first());
 const tabs = computed(() => (p.noSetup ? tabsOf(p.level).filter(([t]) => t === "overview") : tabsOf(p.level)));
 const row = computed(() => (p.level === "agent" ? standing.rows.find((r) => r.name === p.id) ?? null : null));
-const count = computed(() => (view.value ? changeCount(view.value, draft) : 0));
+const count = computed(() => (view.value ? changeCount(view.value, draft) + (pfChanged.value ? 1 : 0) : 0));
 const errs = computed<Record<string, string>>(() => (refusal.value?.field && !refusal.value.stale ? { [refusal.value.field]: refusal.value.reason } : {}));
+// An agent's own proof goes by PUT v1/panel/agents/{name}/proof (it comes from the agent row, not its file); an identity's and the base's go in the draft.
+const pf = reactive<{ saved: Proof | null; now: Proof | null; from: ProofFrom | null }>({ saved: null, now: null, from: null });
+const pfChanged = computed(() => p.level === "agent" && JSON.stringify(pf.now) !== JSON.stringify(pf.saved));
+const proofNow = computed<Proof | null>(() => (p.level === "agent" ? pf.now : draft.own.proof ?? null));
+function setProof(v: Proof | null) { if (p.level === "agent") pf.now = v; else if (v) draft.own.proof = v; else delete draft.own.proof; }
+async function loadProof() {
+  pf.from = null;
+  if (p.level !== "agent") return;
+  try { const r = await readProof(p.id); pf.saved = r.proof; pf.now = r.proof ? JSON.parse(JSON.stringify(r.proof)) : null; pf.from = r.from; } catch { /* the tab shows no source */ }
+}
+async function resetProof() {
+  busy.value = "" ; actErr.value = "";
+  try { await putProof(p.id, null); await loadProof(); } catch (e) { actErr.value = (e as Error).message; }
+}
 const lib = computed(() => library.data ?? { skills: [], servers: [], connections: [], browser: [], permissions: [] });
-const skills = computed(() => (view.value ? rowsOf(p.level, view.value.effective.skills, draft, "skills", lib.value.skills) : []));
 
 function take(v: SetupView) {
   view.value = v;
@@ -47,6 +63,7 @@ function take(v: SetupView) {
 async function load() {
   loadErr.value = ""; refusal.value = null; saved.value = false; actErr.value = ""; view.value = null;
   try { take(await readSetup(p.level, p.id)); } catch (e) { loadErr.value = (e as Error).message; }
+  void loadProof();
 }
 watch(() => [p.open, p.level, p.id, p.noSetup] as const, ([o]) => {
   if (!o) return;
@@ -59,10 +76,11 @@ watch(() => [p.open, p.level, p.id, p.noSetup] as const, ([o]) => {
 
 async function save() {
   const v = view.value, c = v && changes(v, draft);
-  if (!v || !c || saving.value) return;
+  if (!v || (!c && !pfChanged.value) || saving.value) return;
   saving.value = true; refusal.value = null; saved.value = false;
   try {
-    take(await saveSetup(p.level, p.id, v.version, c));
+    if (pfChanged.value) { await putProof(p.id, pf.now); await loadProof(); }
+    if (c) take(await saveSetup(p.level, p.id, v.version, c));
     saved.value = true;
     if (p.level === "agent") void loadStanding();
   } catch (e) {
@@ -102,20 +120,21 @@ const icon = computed(() => (p.level === "base" ? "layers" : p.level === "identi
       <button ref="closeBtn" type="button" class="as-x cl" aria-label="Close" @click="requestClose"><Icon name="x" :size="16" /></button>
     </header>
     <Seg v-model="tab" class="tabs" :items="tabs" label="Setup parts" />
-    <div class="bd" :class="{ fill: tab === 'instructions' }">
+    <div class="bd">
       <div v-if="noSetup" class="ns"><p class="as-sub">{{ noSetup }}</p><slot name="about" /></div>
       <p v-else-if="loadErr" class="as-bad" role="alert">{{ loadErr }}</p>
       <p v-else-if="!view" class="as-none">Reading the setup…</p>
       <template v-else>
         <OverviewTab v-if="tab === 'overview'" :level="level" :id="id" :view="view" :draft="draft" :errs="errs" :row="row" :busy="busy"
           @identity="(i) => go(() => emit('go', 'identity', i))" @agent="(a) => go(() => emit('go', 'agent', a))" @new-from="(i) => go(() => emit('newFrom', i))" @act="run"><template #about><slot name="about" /></template></OverviewTab>
-        <InstructionsTab v-else-if="tab === 'instructions'" :level="level" :view="view" :draft="draft" :errs="errs" />
-        <SetupList v-else-if="tab === 'skills'" title="Skills" :level="level" :rows="skills" :lib="lib.skills" noun="skill" :can-off="level === 'agent'" :err="errs.skills"
-          :sub="level === 'agent' ? skillsSub(skills) : undefined" empty="No skill yet." browse
-          @add="addTo(draft, 'skills', $event)" @remove="removeFrom(draft, 'skills', $event)" @on="(n, on) => setOn(draft, 'skills', n, on)" />
+        <InstructionsTab v-else-if="tab === 'instructions'" :level="level" :view="view" :draft="draft" :errs="errs" :identity="level === 'agent' ? draft.own.identity ?? '' : id"
+          @open="(l, i) => go(() => emit('go', l, i))" />
+        <SkillsTab v-else-if="tab === 'skills'" :level="level" :view="view" :draft="draft" :lib="lib.skills" :err="errs.skills" />
         <ConnectionsTab v-else-if="tab === 'connections'" :level="level" :view="view" :draft="draft" :lib="lib" :errs="errs" :readonly="level === 'base'" />
         <PermissionsTab v-else-if="tab === 'permissions'" :level="level" :view="view" :draft="draft" :errs="errs" />
-        <RunTab v-else-if="tab === 'run'" :draft="draft" :errs="errs" />
+        <EventsTab v-else-if="tab === 'events'" :level="level" :id="id" :draft="draft" :errs="errs" :file-error="view.error" :dirty="count > 0" />
+        <ProofTab v-else-if="tab === 'proof'" :level="level" :proof="proofNow" :from="level === 'agent' ? pf.from : null" :err="errs.proof" :busy="saving" @update:proof="setProof" @reset="resetProof" />
+        <RunTab v-else-if="tab === 'run'" :draft="draft" :errs="errs" :memory="view.has.memory" />
       </template>
     </div>
     <Confirm :open="asking" :anchor="closeBtn" :title="`Discard ${count} ${count === 1 ? 'change' : 'changes'}?`" :note="count === 1 ? 'It is not saved.' : 'They are not saved.'" action="Discard" danger @yes="yes" @close="asking = false" />
@@ -148,8 +167,6 @@ const icon = computed(() => (p.level === "base" ? "layers" : p.level === "identi
 .tabs{align-self:flex-start;flex:none}
 .bd{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;margin:0 -20px;padding:2px 20px 8px}
 .ns{display:flex;flex-direction:column;gap:12px}
-.bd.fill{display:flex;flex-direction:column}
-.bd.fill > *{flex:1;min-height:0}
 .ft{display:flex;align-items:center;gap:8px;flex:none;min-height:36px}
 .st{flex:1;min-width:0;display:flex;align-items:center;gap:6px;margin:0;font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
 .st span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -49,9 +49,9 @@ describe("page 10 last differences", () => {
     expect(readFileSync(join(import.meta.dir, "../../../../src/net/works/drafts.ts"), "utf8")).not.toContain("Looks good");
   });
   test("row 5: under All, a search with no match says None match.", () => {
-    expect(src("../../pages/Works.vue")).toContain('<p v-if="!groups.length" class="wk-empty">None match.</p>');
+    expect(src("../../pages/Works.vue")).toContain('<p v-if="!sections.length" class="wk-empty">None match.</p>'); // AGENT-1161: groups became sections (by project or flat)
   });
   test("row 6: the chip line holds its 21 px chip, so a paused row is 62 high", () => {
-    expect(src("../../pages/Works.vue")).toMatch(/\.wk-ln\{[^}]*min-height:21px/);
+    expect(src("./rows.css")).toMatch(/\.wk-ln\{[^}]*min-height:21px/); // AGENT-1161: the row rules moved to rows.css, shared by Row.vue
   });
 });

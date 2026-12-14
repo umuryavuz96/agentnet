@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Tmux } from "./windows";
+import { setTerminal } from "../runtime/terminal";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "keep-agentnet-"));
 const { Database } = await import("bun:sqlite");
@@ -56,7 +57,7 @@ function world(o: { dead?: () => boolean; transcript?: boolean; screen?: () => s
       if (w.scripts.length && w.session && !o.dead?.() && snap().pid !== w.pid) emit("AgentConnected", { session: /'--resume' '([^']+)'/.exec(w.scripts.at(-1)!)?.[1] ?? `new-${w.pid}`, pid: w.pid }), hold.releaseHold(ids.id);
     },
   };
-  sleep.useDeps(deps);
+  sleep.useDeps(deps); setTerminal({ tmux, sleep: deps.sleep });
   return Object.assign(w, { deps });
 }
 const launch = (argv = ["claude", "--model", "sonnet", "-n", N]) => saveLaunch({ agent_id: ids.id, argv, cwd: "/work/bot", env: { AGENTNET_AGENT: N }, first_prompt: "[agentnet:boot] Say ready.", tmux_session: S });

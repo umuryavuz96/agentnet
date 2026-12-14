@@ -72,8 +72,9 @@ const isFile = (p: string) => { try { return statSync(p).isFile(); } catch { ret
 /** The channel an agent polls, or null: none. */
 export const channelOf = (raw: string | null | undefined): Channel | null => { try { const c = raw ? JSON.parse(raw) as Channel : null; return c?.spec === NO_CHANNEL ? null : c; } catch { return null; } };
 
-/** Why an agent may not start with this channel, or null. `others`: the agents that still exist. No answer holds a token. */
-export function channelProblem(c: Channel, others: { name: string; channel: string | null }[], configDir = claudeConfigDir()): string | null {
+/** Why an agent may not start with this channel, or null. `others`: the agents that still exist. No answer holds a token.
+ *  `waiting`: the agent's own old poller may still run; the caller waits for it (agentRestart.ts channelTaken), so the folder's holder is not a reason now. */
+export function channelProblem(c: Channel, others: { name: string; channel: string | null }[], configDir = claudeConfigDir(), waiting = false): string | null {
   if (c.spec === NO_CHANNEL) return null;
   const spec = parseChannel(c.spec);
   if (!spec) return `channel ${c.spec}: give plugin:<name>@<marketplace>, server:<name> or none`;
@@ -83,7 +84,7 @@ export function channelProblem(c: Channel, others: { name: string; channel: stri
   if (c.env_file && (!isAbsolute(c.env_file) || !isFile(c.env_file))) return `no env file ${c.env_file} (give its full path)`;
   const token = tokenOf(c.spec, c.state); if (!token) return `no ${tokenVar(c.spec)} in ${join(c.state, ".env")}`;
   const here = real(c.state), held = holderOf(here);
-  if (held) return `a live process uses ${c.state} (${held.file}: pid ${held.pid}). Stop it first: two pollers on one bot lose messages`;
+  if (held && !waiting) return `a live process uses ${c.state} (${held.file}: pid ${held.pid}). Stop it first: two pollers on one bot lose messages`;
   const taken = others.map((o) => ({ name: o.name, c: channelOf(o.channel) })).filter((o) => o.c);
   const same = taken.find((o) => real(o.c!.state) === here); if (same) return `agent ${same.name} has the channel folder ${c.state}`;
   const beside = (() => { try { return readdirSync(dirname(here)).map((n) => join(dirname(here), n)); } catch { return []; } })();

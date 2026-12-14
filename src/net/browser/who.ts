@@ -105,6 +105,10 @@ export function setWho(type: string, v: WhoChange): TypeChoice {
   return choiceOf(type, next, isTools ? { connection: v.connection as string } : isServer ? { server: v.server as string } : { browser: v.browser as string });
 }
 
+const setupSubs = new Set<(file: string) => void>();
+/** Hear each setup file that this module writes (needs.ts: a server need whose setup got the connection). */
+export function onSetup(fn: (file: string) => void): () => void { setupSubs.add(fn); return () => { setupSubs.delete(fn); }; }
+
 /** Write `next` in place of `text`, unless the file changed meanwhile (409). */
 function writeKept(file: string, text: string, next: string, what: string) {
   if (next === text) return;
@@ -112,6 +116,7 @@ function writeKept(file: string, text: string, next: string, what: string) {
   writeFileSync(tmp, next, { mode: statSync(file).mode & 0o777 });
   if (readFileSync(file, "utf8") !== text) { rmSync(tmp, { force: true }); throw new BrowserError(`${what} changed meanwhile: read it again`, 409); }
   renameSync(tmp, file);
+  for (const f of setupSubs) try { f(file); } catch { /* one listener never stops the write */ }
 }
 
 // ---- a standing agent's own file (agents/<name>/setup.json): a connection's tools, and the move of the connect window ----------------

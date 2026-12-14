@@ -22,6 +22,9 @@ import { costText, marksOf, runText } from "../cardParts";
 import { needKey } from "../needs";
 import { idleEpicMark, needsOwner, stateWordShown } from "../homeTree";
 import { vFit } from "../next/pagekit/fitText";
+import { runsNow } from "../next/agents/agent";
+import { useDirectorLaunch } from "../ui/directorLaunch";
+import { directorRowState, launchErrorLine } from "../ui/launchText";
 
 const props = defineProps<{
   row: AgentRow | null; name: string; detailed: boolean; sel?: boolean; lead?: boolean;
@@ -38,7 +41,8 @@ const emit = defineEmits<{ details: []; open: []; close: []; resume: []; fresh: 
 
 const gone = computed(() => !!props.row && (props.row.life === "gone" || props.row.life === "failed"));
 type St = "setup" | "notrunning" | "starting" | "stopping" | "closed" | "failed" | "working" | "idle" | "waiting" | "blocked";
-const st = computed<St>(() => {
+const st = computed<St>(() => directorRowState(st0.value, !!props.dir, boot.value));
+const st0 = computed<St>(() => {
   const r = props.row;
   if (!r) return props.hadRoot ? "notrunning" : "setup";
   if (props.dir && gone.value) return "notrunning";
@@ -52,7 +56,9 @@ const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
 const word = computed(() => (st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value]));
 const globe = computed<GlobeState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
-const offer = computed(() => !!props.dir && !!props.hadRoot && (!!props.stopped || gone.value || !props.row));
+const launch = useDirectorLaunch(); // one start state for every card: Resume and Start fresh turn off while the director boots
+const boot = computed(() => !!props.dir && launch.busy.value && props.row?.life !== "live");
+const offer = computed(() => !!props.dir && !!props.hadRoot && (!!props.stopped || gone.value || !props.row || boot.value));
 const attention = computed(() => !!props.row && needsOwner(props.row, pendingChecks.value));
 
 // the line it works on: why it is blocked, else the plan step (with its number), else how the job ended, else what it does
@@ -61,6 +67,8 @@ const pl = computed(() => (props.row && st.value !== "notrunning" && !blockedOn.
 const doing = computed(() => { const t = props.row ? humanDoing(props.row.doing) ?? "" : ""; return t && t.toLowerCase() !== word.value.toLowerCase() && t.toLowerCase() !== st.value ? t : ""; });
 const ended = computed(() => { const p = pl.value; return p && !("no" in p) ? endedText(p, short(net.now - p.ended.closedAt!)) : ""; });
 const line = computed<{ no?: string; text: string; bad?: boolean }>(() => {
+  const fail = props.dir ? launchErrorLine(launch.error.value, boot.value) : null;
+  if (fail) return fail;
   if (!props.row) return { text: props.hadRoot ? "The director ran before and is not running now." : "No director connected yet." };
   if (blockedOn.value) return { text: "Blocked: " + blockedOn.value, bad: true };
   const p = pl.value;
@@ -110,10 +118,10 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
       <b class="hr-nm" :title="name">{{ row ? brk(name) : hadRoot ? "Director" : "Set up your director" }}</b>
       <span class="hr-rl"><span v-if="dir" class="hr-chip role">Director</span></span>
       <span class="hr-goal" :title="goalTip || undefined"><template v-if="goalShown.length"><span class="num">G{{ goalShown[0]!.goal }}</span><span v-fit="{ text: goalShown[0]!.title, on: true, room: 'max' }" class="hr-gt" /><span v-if="goalShown.length > 1" class="num">+{{ goalShown.length - 1 }}</span></template></span>
-      <span :class="['hr-ln', { bad: line.bad }]" :title="detailed ? undefined : lineTip"><span v-if="line.no" class="hr-no">{{ line.no }}</span><span v-fit="{ text: line.text, on: !detailed }" class="hr-tx" /></span>
+      <span :class="['hr-ln', { bad: line.bad }]" :title="detailed && !line.bad ? undefined : lineTip"><span v-if="line.no" class="hr-no">{{ line.no }}</span><span v-fit="{ text: line.text, on: !detailed }" class="hr-tx" /></span>
       <span class="hr-need"><span v-if="idleMark" v-fit="{ text: idleMark.text, on: true, room: 'max' }" class="hr-chip warn hr-idle" :title="idleMark.tip" /><span v-if="offer && !detailed" class="hr-offer" @click.stop @keydown.stop>
-          <button type="button" class="hr-btn first sm" @click="emit('resume')">Resume director</button>
-          <button type="button" class="hr-btn sm" @click="emit('fresh')">Start fresh</button>
+          <button type="button" class="hr-btn first sm" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')">{{ boot ? launch.word.value : "Resume director" }}</button>
+          <button type="button" class="hr-btn sm" :disabled="boot" @click="emit('fresh')">Start fresh</button>
         </span><span v-else-if="needChip" class="hr-chip warn" :title="needs.map((n) => n.what).join(', ') || check?.question || word"><Icon name="key-round" v-if="needs.length" :size="11" />{{ needChip }}</span><span v-else-if="under" class="hr-chip warn" title="Fold open to see who">{{ under }} below need{{ under === 1 ? "s" : "" }} you</span></span>
       <span class="hr-md"><ModelLabel v-if="row?.model" :model="row.model" /></span>
       <span class="hr-t num" :title="since != null ? `Running for ${runText(since)}` : undefined">{{ since != null ? short(since) : "" }}</span>
@@ -134,7 +142,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
           <span v-if="wordShown" class="hr-word">{{ word }}</span>
         </span>
         <TrailLine :row="row" class="hr-trail" />
-        <div v-if="needs.length" class="hr-needs" @click.stop @keydown.stop><NeedSignIn v-for="n in needs" :key="needKey(n)" compact :agent="name" :live="row.life === 'live'" :need="n" @token="emit('details')" /></div>
+        <div v-if="needs.length" class="hr-needs" @click.stop @keydown.stop><NeedSignIn v-for="n in needs" :key="needKey(n)" compact :agent="name" :live="row.life === 'live'" :runs="runsNow(row)" :need="n" @token="emit('details')" /></div>
         <span class="hr-r foot">
           <span class="hr-cost num"><RollText v-if="cost" :text="cost" /><template v-if="cost && since != null"> · </template>{{ since != null ? runText(since) : "" }}</span>
           <span class="hr-tools" aria-label="Tools it used"><template v-for="m in marks" :key="m.key"><Logo v-if="'logo' in m" :server="m.logo" :size="14" /><Icon v-else :name="m.icon" :size="14" /></template></span>
@@ -147,8 +155,8 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
       <span v-else-if="hadRoot && folder" class="hr-r do" :title="last?.dir ?? undefined"><span class="num">{{ folder }}</span></span>
       <span class="hr-r acts" @click.stop @keydown.stop>
         <template v-if="offer">
-          <button type="button" class="hr-btn first" @click="emit('resume')">Resume director <Icon name="arrow-up-right" :size="13" /></button>
-          <button type="button" class="hr-btn" @click="emit('fresh')">Start fresh</button>
+          <button type="button" class="hr-btn first" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')"><template v-if="boot">{{ launch.word.value }}</template><template v-else>Resume director <Icon name="arrow-up-right" :size="13" /></template></button>
+          <button type="button" class="hr-btn" :disabled="boot" @click="emit('fresh')">Start fresh</button>
         </template>
         <template v-else-if="row">
           <button type="button" class="hr-btn" :disabled="btnOff" :title="btnTip" :aria-label="`Open ${name} in Terminal`" @click="emit('open')"><Icon name="square-terminal" :size="13" /> Open</button>

@@ -16,6 +16,7 @@ type Env = import("../core/http").Env;
 const st = await import("./store");
 const rt = await import("./routes");
 const dr = await import("./director");
+const cs = await import("../runtime/claudeStart");
 
 const app = new Hono<Env>(); app.use("*", tracing);
 const api = new Hono<Env>(); rt.agentnetRoutes(api); dr.directorRoutes(api); app.route("/api/v1", api);
@@ -51,8 +52,7 @@ describe("B: resume the last session", () => {
     expect(dr.directorCommand("/x", { repo: "/r", port: 3096, host: "127.0.0.1" })).not.toContain("--resume");
   });
   test("transcript path: every non-alphanumeric char becomes a dash", () => {
-    expect(dr.transcriptSlug("/Users/a.b/my_proj")).toBe("-Users-a-b-my-proj");
-    expect(dr.transcriptPath("/Users/you/projects/agentnet", ID, "/H")).toBe(`/H/.claude/projects/-Users-you-projects-agentnet/${ID}.jsonl`);
+    expect(cs.transcriptSlug("/Users/a.b/my_proj")).toBe("-Users-a-b-my-proj");
   });
   test("transcript found: resumed; missing or bad id: fresh with a reason", () => {
     const calls: string[][] = [];
@@ -130,14 +130,14 @@ describe("own config dir: claude gets the dir and the token, Resume finds the tr
   });
   test("ensureTranscript: own dir file wins; a ~/.claude-only file is copied into the own dir; none: false", () => {
     const home = mkdtempSync(join(tmpdir(), "h-")), own = mkdtempSync(join(tmpdir(), "own-")), dir = "/Users/you/proj", ID = "0f1e2d3c-1111-2222-3333-444455556666";
-    expect(dr.ensureTranscript(dir, ID, own, home)).toBe(false);
-    const legacy = join(home, ".claude", "projects", dr.transcriptSlug(dir), `${ID}.jsonl`);
+    expect(cs.ensureConversation(dir, ID, own, home)).toBe(false);
+    const legacy = join(home, ".claude", "projects", cs.transcriptSlug(dir), `${ID}.jsonl`);
     mkdirSync(join(legacy, ".."), { recursive: true }); writeFileSync(legacy, '{"type":"user"}\n');
-    expect(dr.ensureTranscript(dir, ID, own, home)).toBe(true);
-    const mine = join(own, "projects", dr.transcriptSlug(dir), `${ID}.jsonl`);
+    expect(cs.ensureConversation(dir, ID, own, home)).toBe(true);
+    const mine = join(own, "projects", cs.transcriptSlug(dir), `${ID}.jsonl`);
     expect(readFileSync(mine, "utf8")).toBe('{"type":"user"}\n');
     expect(existsSync(legacy)).toBe(true); // copy, the original stays
-    expect(dr.ensureTranscript(dir, ID, null, home)).toBe(true); // no own dir: ~/.claude as before
-    expect(dr.ensureTranscript(dir, "ffffffff-0000-0000-0000-000000000000", null, home)).toBe(false);
+    expect(cs.ensureConversation(dir, ID, null, home)).toBe(true); // no own dir: ~/.claude as before
+    expect(cs.ensureConversation(dir, "ffffffff-0000-0000-0000-000000000000", null, home)).toBe(false);
   });
 });

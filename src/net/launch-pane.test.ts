@@ -69,6 +69,11 @@ describe("the watcher", () => {
     markLaunch(S, T0); const t = term(() => fx("theme"));
     expect(autoAnswer(t.d)).toBe("theme"); expect(t.sent).toEqual([["Enter"]]);
   });
+  test("the development-channels question gets Enter: a director with a channel in its launcher has no row channel to say so", () => {
+    markLaunch(S, T0); const t = term(() => "  WARNING: Loading development channels\n\n  Channels: server:telegram\n\n  ❯ 1. I am using this for local development\n    2. Exit\n\n  Enter to confirm · Esc to cancel");
+    expect(autoAnswer(t.d)).toBe("development"); expect(t.sent).toEqual([["Enter"]]);
+    expect(readPane("  ❯ 1. I am using this for local development\n    2. Exit\n  Enter to confirm").auto).toBeUndefined(); // no warning line: not the question
+  });
   test("trust question for the folder agentnet picked is answered Yes", () => {
     const dir = mkdtempSync(join(tmpdir(), "trust-")); markLaunch(S, T0, undefined, [dir]);
     let at = 0; const sent: string[][] = [];

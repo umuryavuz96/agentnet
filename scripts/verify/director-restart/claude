@@ -1,0 +1,26 @@
+#!/opt/homebrew/bin/node
+// Stand-in for `claude` on a scratch home: shows the banner and an idle prompt, then says hello to agentnet like the plugin does.
+// It records its argv and its own pid. Not a model: it proves the start path (command line, environment, hello). It is a node
+// script on purpose: macOS hides the environment of platform binaries (/bin/sh), and the real claude is not one.
+import { appendFileSync, readFileSync } from "node:fs";
+const log = (s) => appendFileSync(`${process.env.DR_LOG}/claude-argv.log`, `${new Date().toISOString().slice(11, 23)} ${s}\n`);
+const a = process.argv.slice(2);
+if (["plugin", "auth", "mcp"].includes(a[0])) { if (a[0] === "plugin") console.log("[]"); process.exit(0); }
+if (a[0] === "--version" || a[0] === "-v") { console.log("2.9.9 (stand-in)"); process.exit(0); }
+log(`start pid=${process.pid} ${a.map((x) => `[${x.slice(0, 120)}]`).join(" ")}`);
+console.log("Claude Code v2.9.9 (stand-in)\n");
+await new Promise((r) => setTimeout(r, Number(process.env.DR_HELLO_DELAY ?? 1) * 1000));
+// Claude Code asks this at every start with a development channel, and waits for Enter. Nothing loads before the answer: no hello.
+if (a.includes("--dangerously-load-development-channels")) {
+  console.log("  WARNING: Loading development channels\n\n  Channels: server:telegram\n\n  ❯ 1. I am using this for local development\n    2. Exit\n\n  Enter to confirm · Esc to cancel");
+  log("channel dialog shown, waits for Enter");
+  await new Promise((res) => { process.stdin.setRawMode?.(true); process.stdin.resume(); process.stdin.once("data", () => { log("Enter received"); res(); }); });
+}
+const tf = process.env.AGENTNET_TOKEN_FILE;
+if (!tf) { console.log("stand-in: no AGENTNET_TOKEN_FILE, cannot say hello (agentnet not joined)"); log("no AGENTNET_TOKEN_FILE"); }
+else {
+  const r = await fetch(`${process.env.AGENTNET_URL}/hello`, { method: "POST", headers: { authorization: `Bearer ${readFileSync(tf, "utf8").trim()}`, "content-type": "application/json" }, body: JSON.stringify({ session: `dr-${process.pid}`, pid: process.pid, plugin: "0.0.0", client: "claude-code", caps: [] }) }).catch((e) => ({ status: String(e) }));
+  log(`hello http=${r.status}`);
+  console.log("\n──────────\n❯ \n──────────");
+}
+setInterval(() => {}, 1 << 30);

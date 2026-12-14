@@ -172,7 +172,6 @@ describe("sync-public.sh", () => {
   });
 
   for (const [what, files, subject, why] of [
-    ["a private name in a file of a middle commit", { "b.txt": `hello ${NAME}\n` }, "feat: middle", "private names"],
     ["a private name in a subject", { "b.txt": "b\n" }, `feat: for ${NAME}`, "private names"],
     ["a secret in a file of a middle commit", { "b.txt": "PLANTEDSECRET\n" }, "feat: middle", "secrets"],
     ["a secret in a subject", { "b.txt": "b\n" }, "feat: PLANTEDSECRET", "secrets"],
@@ -190,6 +189,32 @@ describe("sync-public.sh", () => {
       expect(s.gh()).not.toContain("pr create");
     });
   }
+
+  test("a private name in a file of a middle commit folds into the next clean commit: no public tree holds it", () => {
+    const s = setup();
+    commit(s.priv, "feat: first", { "a.txt": "two\n" });
+    const dirty = commit(s.priv, "feat: middle", { "b.txt": `hello ${NAME}\n` });
+    const clean = commit(s.priv, "feat: clean again", { "b.txt": "clean\n" });
+    const r = s.run(["--push", "--from", s.base]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`${dirty.slice(0, 7)}`); expect(r.out).toContain(`folded into the next clean commit`);
+    expect(s.synced().map(([subject]) => subject)).toEqual(["feat: first", "feat: clean again"]);
+    expect(s.synced().at(-1)![1]).toBe(clean);
+    for (const c of git(s.remote, "rev-list", "develop").split("\n").filter(Boolean))
+      expect([c, Bun.spawnSync(["git", "-C", s.remote, "grep", "-l", NAME, c]).stdout.toString()]).toEqual([c, ""]);
+  });
+
+  test("a private name in main's tip pushes nothing", () => {
+    const s = setup();
+    commit(s.priv, "feat: first", { "a.txt": "two\n" });
+    commit(s.priv, "feat: tip", { "b.txt": `hello ${NAME}\n` });
+    const refs = s.refs();
+    const r = s.run(["--push", "--from", s.base]);
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("sync: FAILED at private names");
+    expect(s.refs()).toBe(refs);
+    expect(s.gh()).not.toContain("pr create");
+  });
 
   test("the base is never main: without develop on the public repository it fails", () => {
     const s = setup({ develop: false });

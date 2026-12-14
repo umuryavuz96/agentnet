@@ -3,8 +3,10 @@
 // loaded (the agent's plugin posts it with its MCP report, mcpControl.ts). A row with defined and loaded not both true is the one to look at.
 // Names and paths only: no value of a key and no whole command.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { builtOf, configDirOf, projectOf, realPath, workDirOf } from "./agent-config";
+import { agentHome } from "./agentHome";
+import { emit } from "./store";
 import { namesIn, type From, type Named } from "./agentEnv";
 
 /** `from`: see Named, or for a thing that no file of the agent names the level that Claude Code gives (user, claude = its own, managed, session).
@@ -81,6 +83,19 @@ export function joinRows(named: Named[] | null, repo: Named[], report: Report | 
   return [...own.map((n) => { const why = seen.has(n) ? undefined : states.get(n) ?? o.when?.(n) ?? leftOut(n), state = states.get(n) ?? why; return { ...n, defined: true, loaded: seen.has(n) ? true : told[n.kind] && !why ? false : null, ...(state ? { state } : {}) }; }), ...more];
 }
 
+/** Loaded files that lie above the agent's `current/` folder and are not its own rules file: Claude Code reads folders above its start, and nothing there is the setup's. Never stops a start. */
+export function unexpectedAbove(report: Report | undefined, current: string, rulesFile: string): string[] {
+  return (report?.files ?? []).flatMap((x) => (typeof x.path === "string" ? [x.path] : [])).filter((p) => p !== rulesFile && !p.startsWith(current + sep) && current.startsWith(dirname(p) + sep));
+}
+
+const warned = new Map<string, string>();
+/** A session said what it loaded: a file above its folder is one warning event, said again only when the list changes. A start is never stopped by it. */
+export function aboveSaid(a: { id: string; name: string }, report: Report): void {
+  const files = unexpectedAbove(report, agentHome(a.name), join(configDirOf(a.name), "CLAUDE.md")), key = files.join("\n");
+  if ((warned.get(a.name) ?? "") === key) return; warned.set(a.name, key);
+  if (files.length) emit({ agent: a.id, type: "AboveLoaded", data: { files, why: "Claude Code loaded a file above the folder of this agent" }, source: "service" });
+}
+
 const mains = new Map<string, string>(); // folder -> its main checkout: asked of git once, the panel reads this list often
 const mainOf = (work: string) => mains.get(work) ?? mains.set(work, projectOf(work)).get(work)!;
 /** The answer for one agent. `setup`: the file it was built from; null: it has none and runs on the owner's shared setup. */
@@ -91,5 +106,14 @@ export function loadedOf(name: string, project: string, report?: Report) {
     const f = [join(config, "skills", n.name, "SKILL.md"), join(work, ".claude", "skills", n.name, "SKILL.md"), join(work, ".claude", "commands", `${n.name}.md`)].find((x) => existsSync(x));
     return n.kind === "skill" && f && says(f, /^disable-model-invocation:\s*true/m) ? "only when a person asks for it" : undefined;
   };
-  return { setup: mine?.def ?? null, config, work, project: main, rows: joinRows(mine ? mine.named ?? [] : null, work ? repoNames(work, main) : [], report, { rulesFile: join(config, "CLAUDE.md"), when }) };
+  const rows = joinRows(mine ? mine.named ?? [] : null, work ? repoNames(work, main) : [], report, { rulesFile: join(config, "CLAUDE.md"), when });
+  const above = unexpectedAbove(report, agentHome(name), join(config, "CLAUDE.md")), shown = mine ? switchedOff(rows, config) : rows;
+  return { setup: mine?.def ?? null, config, work, project: main, rows: above.length ? shown.map((r) => (above.includes(r.name) ? { ...r, state: "above the agent's folder: Claude Code loaded it, and no setup names it" } : r)) : shown, ...(above.length ? { above } : {}) };
+}
+/** A server of the work folder that the agent's own settings switch off, because a connection of its setup has that name (agent-config.ts offInRepo). */
+function switchedOff(rows: LoadedRow[], config: string): LoadedRow[] {
+  const j = readJson(join(config, "settings.json")) as { disabledMcpjsonServers?: unknown }, off = Array.isArray(j.disabledMcpjsonServers) ? j.disabledMcpjsonServers : [];
+  if (!off.length) return rows;
+  const given = new Set(rows.filter((r) => r.kind === "server" && r.from !== "repo").map((r) => r.name));
+  return rows.map((r) => (r.kind === "server" && r.from === "repo" && off.includes(r.name) ? { ...r, loaded: false, state: given.has(r.name) ? `not used: the connection ${r.name} of its setup is used in its place` : "switched off for this agent" } : r));
 }
