@@ -144,6 +144,8 @@ on every address. The return page on agentnet's own address shows a touch screen
 **Files:** `$AGENTNET_HOME/connections/<name>/` (0700) holds `connection.json` and `secret.json` (0600). No answer, frame or log line carries
 anything of `secret.json`, and the chat's file route refuses the folder. An agent runs as the same user, so its shell can still open the file.
 
+**A program as the service** (`src/net/connections/local.ts`): an own entry with `auth` `key` or `none` and a loopback `url` (127.0.0.1, ::1, localhost) can hold `start: {command, args?, env?}`. `command` is an absolute path; `args` and `env` hold strings only. An entry with `start` and another address, or a bad `start`, is no service. At the first call to `/connections/{name}/mcp`, agentnet starts the program, waits up to 20 s for its port and goes on as for any key service. One process runs for a connection; the next calls reuse it. After a crash the next call starts it again, with a pause that grows while it keeps failing (1 s, 2 s, ... 30 s). Removing the connection or stopping the server stops it. The program gets `PATH`, `HOME` and `start.env` only; the key goes in each request. Its output goes to `logs/local-<name>.log`. The connection row holds `program`: `running`, `starting`, `stopped` or `failed: <reason>`. `GET /v1/panel/connections` never lists `start`.
+
 **For agents:** `/connections/{name}/mcp` (MCP, streamable HTTP), with the agent's own token and a grant in its setup; without one it is 403.
 It puts the service's token in and leaves out the tools that the grant does not allow. While the service needs a sign-in or is down,
 the agent keeps its tools and reads why. It never answers 401.

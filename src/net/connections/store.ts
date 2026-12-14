@@ -11,7 +11,8 @@ import type { BrowserEntry } from "../browser/types";
 import { cards, keyOf } from "../catalog/catalog";
 import type { KeyUse, ServiceCard } from "../catalog/types";
 import { readEnvFile } from "../channels";
-import { ConnectionError, type Connection, type ConnectionEvent, type Rights, type Secret, type Service, type ServiceCopy, type ServiceView } from "./types";
+import { stopProgram } from "./local";
+import { ConnectionError, type Connection, type LocalStart, type ConnectionEvent, type Rights, type Secret, type Service, type ServiceCopy, type ServiceView } from "./types";
 
 /** A name is one folder, never a path. */
 export const CONNECTION_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -49,16 +50,27 @@ function keyHeaderOf(e: Record<string, unknown>): (KeyUse & { name: string }) | 
   const use = m && words(e.keys) && e.keys.includes(m[2]!) ? keyOf({ header: h[0]![0], prefix: m[1] }) : null;
   return use && m ? { header: use.header, prefix: use.prefix, name: m[2]! } : null;
 }
+/** True for a web address on this computer only. */
+export function isLoopback(u: string): boolean { try { const h = new URL(u).hostname; return h === "127.0.0.1" || h === "[::1]" || h === "localhost"; } catch { return false; } }
+/** The `start` field of an own entry, when it is whole: an absolute `command`, `args` and `env` of strings. Null: not whole. */
+function startOf(x: unknown): LocalStart | null {
+  if (!isObj(x) || typeof x.command !== "string" || !x.command.startsWith("/") || (x.args !== undefined && !words(x.args))) return null;
+  if (x.env !== undefined && !(isObj(x.env) && Object.values(x.env).every((v) => typeof v === "string"))) return null;
+  return { command: x.command, args: (x.args as string[] | undefined) ?? [], env: (x.env as Record<string, string> | undefined) ?? {} };
+}
 /** The owner's own services: entries of library/servers.json with a web address, and no `keys` or one key in one header. */
 function ownServices(): Service[] {
   return Object.entries(library()).flatMap(([id, e]) => {
     if (!isObj(e) || !isWeb(e.url)) return [];
     const k = e.keys ? keyHeaderOf(e) : null;
     if (e.keys && !k) return [];
+    const start = e.start === undefined ? null : startOf(e.start);
+    // a program is started for a service of auth `key` or `none` on this computer only; any other entry with `start` is no service
+    if (e.start !== undefined && (!start || !isLoopback(e.url) || (!k && e.auth !== "none"))) return [];
     return [{
       id, label: typeof e.label === "string" ? e.label : id, url: e.url, from: "own" as const, ...(typeof e.label === "string" ? {} : { unnamed: true }),
       ...(isObj(e.scopes) ? { scopes: e.scopes as Service["scopes"] } : {}), ...(isWeb(e.clientHelp) ? { clientHelp: e.clientHelp } : {}),
-      ...(browserOf(e.browser) ? { browser: browserOf(e.browser)! } : {}),
+      ...(start ? { start } : {}), ...(browserOf(e.browser) ? { browser: browserOf(e.browser)! } : {}),
       ...(k ? { auth: "key" as const, key: { header: k.header, prefix: k.prefix }, keyFrom: { name: k.name } } : e.auth === "none" ? { auth: "none" as const } : {}),
     }];
   });
@@ -92,7 +104,7 @@ export function serviceFor(c: Pick<Connection, "service" | "copy">): Service | n
 export function panelServices(): ServiceView[] {
   const list = cards("services"), keys = ownServices().some((s) => s.keyFrom) ? ownKeys() : {};
   // an own entry that the list has takes its card (line, maker, logo; the label when it has none); its address and sign-in stay its own
-  const own = ownServices().map(({ unnamed, ...s }): Service => {
+  const own = ownServices().map(({ unnamed, start: _program, ...s }): Service => {
     const k = cardOf(s, list), found = s.keyFrom ? { keyFrom: { name: s.keyFrom.name, found: !!keys[s.keyFrom.name] } } : {};
     return k ? { ...s, ...found, ...(unnamed ? { label: k.label } : {}), about: k.about, category: k.category, maker: k.maker, ...pictureOf(k), ...(k.home ? { home: k.home } : {}), ...(k.id !== s.id ? { card: k.id } : {}) } : { ...s, ...found };
   });
@@ -193,6 +205,7 @@ export function writeSecret(name: string, s: Secret): void { must(name); write(n
 export function removeConnection(name: string): void {
   if (!CONNECTION_NAME.test(name) || !existsSync(folder(name))) throw new ConnectionError(`no connection ${name}`, 404);
   rmSync(folder(name), { recursive: true, force: true });
+  stopProgram(name);
   logEvent("info", "connection removed", { name });
   tell({ name, state: null });
 }

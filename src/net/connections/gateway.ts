@@ -6,6 +6,7 @@ import { VERSION } from "../../core/config";
 import { bearer, problem, type Env } from "../../core/http";
 import { logEvent } from "../../core/logger";
 import { agentByToken } from "../routes";
+import { Down, ensureUp } from "./local";
 import { accessToken } from "./oauth";
 import { getConnection, readSecret, serviceFor, updateConnection } from "./store";
 import type { KeyUse } from "../catalog/types";
@@ -32,6 +33,7 @@ function change(name: string, p: Parameters<typeof updateConnection>[1]) { try {
 async function reach(name: string, token: typeof accessToken, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }): Promise<Response> {
   const c = getConnection(name), service = c && serviceFor(c), url = service?.url;
   if (!c || !url) throw new Away(`${name} is not connected any more. Go on with other work.`);
+  if (service.start) await ensureUp(name, service.start, url).catch((e) => { throw e instanceof Down ? new Away(e.message) : silent(name); }); // a program on this computer starts at the first call
   if (service.auth === "none") { // a service that needs no sign-in gets no key, and never a redirect
     const r = await fetch(url, { ...init, redirect: "manual", timeout: false } as RequestInit).catch(() => { throw silent(name); });
     if (r.status !== 401 && (r.status < 300 || r.status > 399)) return r;
