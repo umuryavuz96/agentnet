@@ -140,7 +140,9 @@ test("no network: the copy stays and says from when; no copy: the owner's own se
   down = true;
   const kept = await call("POST", `${C}/services/refresh`);
   expect(kept.json).toMatchObject({ source: "copy", fetched: good.json.fetched, items: [{ id: "linear" }], error: expect.any(String) });
-  expect(JSON.stringify(kept.json)).not.toContain("503"); // our own words, not the host's
+  // our own words, not the host's. fetched is a time in ms and may hold the digits 503 by chance: it stays out of this check
+  const { fetched: _at, ...words } = kept.json;
+  expect(JSON.stringify(words)).not.toContain("503");
 });
 
 test("logos: a plain picture is served so that it runs nothing; one with a script is left out", async () => {
