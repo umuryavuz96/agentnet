@@ -21,14 +21,15 @@ import { directorFromDef, type Remade } from "./agentStart";
 import { directorLauncher, launcherCommand, scriptCommand, tellLastGood, restartRoot, restarting, restartState } from "./rootRestart";
 import { all, flush, forgetByName, get, live } from "./store";
 import { retireAgent, type AgentRow } from "./routes";
-import { director, directorRow, DIRECTOR_NAME, isDirector } from "./roles";
+import { director, directorName, directorRow, DIRECTOR_NAME, isDirector } from "./roles";
+import { runtimeOfName } from "../runtime";
 import { SCAN_AGENT, SCAN_JOB, scanSession, clearDeath, createdOf, cwdOf, findRootSession, hasSession as tmuxHas, healRootSession, killSession, realTmux, rootSession, type Tmux } from "./windows";
 import { attachCommand, runOn, socketOfSession, targetOf } from "./tmuxBin";
 import { directorPid } from "./paneOf";
 import { installSet, listHooks, readHookLog } from "./hooks";
 import { templates } from "./hook-templates";
 import { precheck } from "./adopt-scan";
-import { answerDialog, clearLaunch, launchBusy, launchView, markLaunch, type Launch } from "./launch";
+import { clearLaunch, launchBusy, launchView, markLaunch, type Launch } from "./launch";
 import { acceptTrust, preAnswerProject } from "./claude-trust";
 import { ACCOUNT_ENV, accountFile, DEFAULT_ACCOUNT } from "./accounts";
 import { agentConfigDir, prepareConfig, shq, usesOwnDir } from "./agent-config";
@@ -366,7 +367,7 @@ export function directorRoutes(api: Hono<Env>): void {
   api.post("/agent-director/answer", async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as { option?: unknown };
     if (typeof b.option !== "string" || !/^[a-z-]{1,16}$/.test(b.option)) return problem(c, 400, "Bad Request", "option is required");
-    const r = answerDialog(b.option);
+    const r = await runtimeOfName(directorName()).answer?.(b.option) ?? { ok: false as const, reason: "This runtime has no start dialog to answer." };
     return r.ok ? c.json({ ok: true, kind: r.kind }) : problem(c, 409, "Conflict", r.reason);
   });
   api.post("/agent-director/reset", async (c) => {

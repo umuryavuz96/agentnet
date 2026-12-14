@@ -11,6 +11,8 @@ import ChatTabs from "./ChatTabs.vue";
 import { openTabs } from "./openTabs";
 import { addable, backFromTabs, built, closeTab, showTab } from "./tabs";
 import { rowOf } from "./view";
+import { chatOwnerAt } from "./useChat";
+import { startedBy } from "../pagekit/events";
 import { openChatWindow, toggleFull } from "./windows";
 
 const props = withDefaults(defineProps<{ agent: string; place: "main" | "pane" | "window"; full?: boolean }>(), { full: undefined });
@@ -20,6 +22,8 @@ const main = computed(() => props.place !== "window");
 
 watch(() => props.agent, (a) => { if (main.value) openTabs.value = showTab(openTabs.value, a); }, { immediate: true });
 const current = computed(() => (main.value ? openTabs.value.open ?? props.agent : props.agent));
+/** "Started by event 412 (plane AGENT-1141)" while the last event is newer than the owner's last message. */
+const byEvent = computed(() => startedBy(row.value?.lastEvent, chatOwnerAt[current.value]));
 const alive = computed(() => (main.value ? built(openTabs.value) : [props.agent]));
 const row = computed(() => rowOf(net.agents, current.value));
 
@@ -50,6 +54,7 @@ function back() { openTabs.value = backFromTabs(openTabs.value); emit("close"); 
     <ChatTabs v-if="main" :tabs="openTabs.tabs" :current="current" :others="others" :details="details" :full="full" back-title="Agents" @full="toggleFull" @back="back" @show="show" @close="close" @detach="detach" @details="toggleDetails" />
     <ChatHeader v-else :agent="agent" :row="row" :place="place === 'window' ? 'window' : 'pane'" @detach="emit('detach')" @close="emit('close')" />
     <div class="stack">
+      <span v-if="byEvent" class="byev" role="status" :title="row?.lastEvent?.title">{{ byEvent }}</span>
       <div v-for="name in alive" :key="name" class="slot" :class="{ hidden: name !== current }" :inert="name !== current">
         <ChatBody :agent="name" :place="place" :active="name === current" />
       </div>
@@ -67,6 +72,9 @@ function back() { openTabs.value = backFromTabs(openTabs.value); emit("close"); 
 .chat.pane.size-m{--an-font-chat:400 13.5px/1.5 var(--an-sans)}
 .chat.pane.size-l{--an-font-chat:400 15px/1.5 var(--an-sans)}
 .stack{position:relative;flex:1;min-height:0}
+/* floats over the top edge of the thread: it takes no room, so nothing moves when it shows */
+.byev{position:absolute;z-index:2;top:6px;left:50%;transform:translateX(-50%);max-width:calc(100% - 32px);padding:3px 10px;border-radius:8px;background:var(--an-ink-9);font:var(--an-font-chip);color:var(--an-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
+.chat:has(> .tabs) .byev{top:calc(var(--an-space-toolbar) + 6px)}
 .slot{position:absolute;inset:0;display:flex;flex-direction:column}
 /* with the tab header the messages scroll up behind it, under its blurred fade */
 .chat:has(> .tabs) > .stack{margin-top:calc(-1 * var(--an-space-toolbar))}

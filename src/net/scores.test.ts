@@ -12,6 +12,7 @@ type Env = import("../core/http").Env;
 const st = await import("./store");
 const rt = await import("./routes");
 const sc = await import("./scores");
+const { gradeOfPoints } = await import("./rubric");
 
 const api = new Hono<Env>(); rt.agentnetRoutes(api); sc.agentnetScoreRoutes(api);
 const app = new Hono<Env>(); app.use("*", tracing); app.route("/api/v1", api);
@@ -21,8 +22,9 @@ const call = (who: string, method: string, path: string, body?: unknown) =>
 const j = async (r: Response) => ({ status: r.status, body: await r.json().catch(() => null) });
 const panel = (path: string) => app.request(`/api/v1/agentnet${path}`);
 
+const scoreDb = new Database(":memory:");
 beforeAll(() => {
-  useDatabase(new Database(":memory:")); st._reset(); sc.useScoreDb(new Database(":memory:"));
+  useDatabase(new Database(":memory:")); st._reset(); sc.useScoreDb(scoreDb);
   for (const [name, boss] of [["root", null], ["web-dev-1", "root"], ["web-dev-2", "root"]] as const) tok[name] = rt.createAgent({ name, boss: boss ?? undefined, job: "t", by: "test", model: "sonnet", standing: true }).token; // standing: root grades these by hand
 });
 
@@ -137,4 +139,19 @@ test("the scores read runs the same few statements for 2 names and for 60", () =
   expect(count()).toBe(before);
   const row = sc.allScores().agents.find((a) => a.agent === "many-7")!;
   expect(row.discipline).toEqual(sc.agentDiscipline("many-7"));
+});
+
+describe("settle recomputes the rubric (G1043 one source for the cost ratio)", () => {
+  test("a row with a stored estimate: settle sets cost_usd, then points, parts.cost_ratio and auto_grade follow; root's grade stays", async () => {
+    await finish("web-dev-2", 1);
+    const dbq = scoreDb;
+    const parts = { proof: 40, checks: 20, outcome: 10, estimate: 15, rework: 0, verify_pass: 0, verify_fails: 0, cost_ratio: 1 };
+    dbq.run("UPDATE job_scores SET cost_settled = 0, cost_usd = 0.5, est_cost_usd = 2, parts = ?, points = 85, auto_grade = 4, grade = 2, grade_source = 'root', provisional = 0 WHERE agent_id = 'web-dev-2#1' AND job_id = 1", [JSON.stringify(parts)]);
+    sc.settle(Date.now() + 10 * 60_000);
+    const r = sc.jobScoreRow("web-dev-2#1", 1)!, p = JSON.parse(r.parts!);
+    expect(r.cost_usd).toBeGreaterThan(0.5); // settled from the events
+    expect(p.cost_ratio).toBeCloseTo(Math.round((r.cost_usd! / 2) * 1e6) / 1e6, 5); // the row's own cost over the stored estimate
+    expect(r.points).toBe(40 + 20 + 10 + p.estimate); expect(p.estimate).not.toBe(15); // the estimate part follows the new ratio
+    expect(r.auto_grade).toBe(gradeOfPoints(r.points!)); expect(r.grade).toBe(2); // root's grade stays
+  });
 });

@@ -16,8 +16,9 @@ describe("the job card line", () => {
     expect(at(RATIO_OVER + 0.01)).toBe("over"); expect(at(RATIO_OVER)).toBe("on"); expect(at(1)).toBe("on");
     expect(at(RATIO_UNDER)).toBe("on"); expect(at(RATIO_UNDER - 0.01)).toBe("under");
   });
-  test("parts.cost_ratio wins over the columns; wall time is the fallback", () => {
-    expect(gradeLine(row({ parts: { cost_ratio: 3 } })).ratioText).toBe("x3.0");
+  test("the ratio is cost_usd / est_cost_usd of the row, whatever parts.cost_ratio says; wall time is the fallback", () => {
+    expect(gradeLine(row({ parts: { cost_ratio: 3 } })).ratioText).toBe("x1.9"); // 3.9 / 2.1
+    expect(gradeLine(row({ cost_usd: 4.43, est_cost_usd: 0.87, parts: { cost_ratio: 2.4 } })).ratioText).toBe("x5.1");
     expect(gradeLine(row({ cost_usd: null, est_cost_usd: null })).ratio).toBeCloseTo(41 / 25, 5);
   });
   test("a missing value is a dash and never NaN", () => {

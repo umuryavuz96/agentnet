@@ -21,6 +21,9 @@ process.env.AGENTNET_SWEEP = "0"; process.env.AGENTNET_RESTART_STANDING = "0"; p
 for (const k of ["AGENTNET_TOKEN_FILE", "AGENTNET_URL", "AGENTNET_ROOT_TOKEN_FILE"]) delete process.env[k];
 process.env.AGENTNET_TMUX_SOCKET_PREFIX = `scratch-${process.pid}-`; // one tmux server per agent, on a scratch socket: the live ones are not touched
 process.env.AGENTNET_HOMES = join(home, "homes"); // agent homes of its own: the shell of an agent points at the live ones
+// Claude Code state (transcripts, trust, sessions) of every agent it starts goes under the scratch home, never ~/.claude. A scratch config
+// folder has no login, so the agent answers "Not logged in" as it did with the real HOME in earlier proofs; the seam calls that need no model still run.
+process.env.CLAUDE_CONFIG_DIR = join(home, "claude-config"); process.env.AGENTNET_CLAUDE_HOME = process.env.CLAUDE_CONFIG_DIR;
 
 const { buildApp, makeFetch } = await import("../../src/server");
 const { ROOT } = await import("../../src/core/config");
@@ -39,7 +42,7 @@ const idle = () => { const s = row(); return !!s && s.life === "live" && !s.turn
 say("mode", mode); say("home", home); say("port", port);
 const work = mkdtempSync(join(tmpdir(), "an-live-work-"));
 Bun.spawnSync(["git", "init", "-q", work]);
-const env = { PATH: process.env.PATH!, HOME: homedir(), TERM: "xterm-256color", AGENTNET_HOME: home, AGENTNET_PORT: String(port), AGENTNET_SWEEP: "0", AGENTNET_HOMES: process.env.AGENTNET_HOMES!, AGENTNET_TMUX_SOCKET_PREFIX: process.env.AGENTNET_TMUX_SOCKET_PREFIX! };
+const env = { PATH: process.env.PATH!, HOME: homedir(), CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR!, TERM: "xterm-256color", AGENTNET_HOME: home, AGENTNET_PORT: String(port), AGENTNET_SWEEP: "0", AGENTNET_HOMES: process.env.AGENTNET_HOMES!, AGENTNET_TMUX_SOCKET_PREFIX: process.env.AGENTNET_TMUX_SOCKET_PREFIX! };
 const bin = join(import.meta.dir, "..", "..", "bin", "agentnet");
 // async: the scratch server runs in this process, so a blocking spawn would starve it
 const run = async (cmd: string[]) => { const p = Bun.spawn(cmd, { env, stdout: "pipe", stderr: "pipe" }); const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]); return { code: await p.exited, out, err }; };

@@ -8,7 +8,8 @@ import { problem, type Env } from "../core/http";
 import { nextRun } from "./cron";
 import { emit, flush, get, type Snapshot } from "./store";
 import { byName, enqueueMessage, holdForOwner, releaseOwnerHold, PANEL, resolveTo, retireAgent, subjectOf, NAME_RE, type AgentRow } from "./routes";
-import { agentSession, hasSession, interrupt, realTmux, type Tmux } from "./windows";
+import { agentSession, hasSession, realTmux, type Tmux } from "./windows";
+import { runtimeFor } from "../runtime";
 import { homeSession } from "./paneOf";
 import { ownsRow, ownsSession } from "./owns";
 import { sent } from "./feed";
@@ -210,7 +211,7 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     audit(c.get("actor"), "agentnet.mcp", `${t.name}:${b.server}:${b.on ? "on" : "off"}`, "ok", c.get("trace"));
     return c.json({ agent: t.name, ...mcpView(t.name, t.id) });
   });
-  api.post("/agentnet/agents/:name/stop", (c) => {
+  api.post("/agentnet/agents/:name/stop", async (c) => {
     const name = String(c.req.param("name")), t = find(name), no = guardProtected(t, "stopped from the panel");
     if (no) return problem(c, 403, "Forbidden", no);
     if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
@@ -221,7 +222,7 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
       const session = homeSession(t);
       if (!session || !hasSession(session, deps.tmux)) return problem(c, 404, "Not Found", `no tmux session ${session}`);
       if (!ownsRow(t.id) || !ownsSession(t.id, session, deps.tmux ?? realTmux)) return problem(c, 409, "Can't do that", `${t.name} was started by another agentnet home. Nothing was typed.`);
-      if (!interrupt(session, deps.tmux)) return problem(c, 500, "Stop failed", "tmux refused the keys");
+      if (!(await runtimeFor(t.id).interrupt?.({ agent: t.name, session, pid: null, conversation: null, project: null }))) return problem(c, 500, "Stop failed", "tmux refused the keys");
       if (now && now.state !== "idle" && !now.waitingOn) for (const e of sent.pending(t.name)) if (e.nonce) sent.fail(t.name, e.nonce);
     }
     holdForOwner(t); // no new turn from agent or system messages until the owner speaks

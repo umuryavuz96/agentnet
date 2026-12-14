@@ -5,7 +5,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/agent\/(hello|bye|poll|ack|send|inbox|report|status|events|checks|gate|chat-guide|trail\/search)$/, (m) => A + m[1]],
   [/^\/v1\/agent\/(tasks(?:\/\d+\/(?:start|done))?)$/, (m) => A + m[1]],
   [/^\/v1\/agent\/(plan|jobs|steps(?:\/done|\/\d+\/drop)?)$/, (m) => A + m[1]],
-  [/^\/v1\/agent\/(agents(?:\/[a-z0-9-]+)?)$/, (m) => A + m[1]],
+  [/^\/v1\/agent\/(agents(?:\/[a-z0-9-]+(?:\/proof)?)?)$/, (m) => A + m[1]],
   [/^\/v1\/agent\/(refs\/[A-Za-z0-9]{12}|works\/(?:capture|graph|draft)|source-read)$/, (m) => A + m[1]],
   [new RegExp(`^/v1/agent/(${TEAM})$`), (m) => A + m[1]],
   [/^\/v1\/admin\/(spawn|plan-spawn|despawn|trail\/inject|adopt\/(?:facts|report|apply))$/, (m) => A + m[1]],
@@ -16,11 +16,13 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/lines((?:\/[a-z0-9-]+(?:\/[a-z0-9-]+\/[a-z]+|\/[a-z]+)?)?)$/, (m) => "/api/v1/agentnet-panel/lines" + m[1]],
   [/^\/v1\/panel\/(snapshot|stream|watch|usage|scores(?:\/grades)?|discipline|metrics|link|link-sites|avatar|hooks-live|terminal|windows\/close-all|plugin-stale\/reload|plugin-install(?:\/uninstall)?)$/, (m) => A + m[1]],
   [/^\/v1\/panel\/(agents\/[a-z0-9-]+\/(?:score|tasks|message|open|close|schedules|stop|resume|despawn|run-schedule|prompt|send-now|cancel|feed|image|file|ref|history|mcp|loaded|permission|answer|reload|restart|desired))$/, (m) => A + m[1]],
+  [/^\/v1\/panel\/agents\/([a-z0-9-]+)\/proof$/, (m) => `/api/v1/agentnet-panel/agents/${m[1]}/proof`], // the owner's session (proofPanel.ts); the agent path keeps its token rule
   [/^\/v1\/panel\/standing((?:\/[a-z0-9][a-z0-9-]{0,39}(?:\/(?:start|adopt))?)?)$/, (m) => "/api/v1/agentnet-panel/standing" + m[1]], // standing agents made from an identity (standing.ts)
   [/^\/v1\/panel\/identities\/([a-z0-9][a-z0-9-]{0,39})\/setup$/, (m) => `/api/v1/agentnet-panel/identities/${m[1]}/setup`],
   [/^\/v1\/panel\/base\/setup$/, () => "/api/v1/agentnet-panel/base/setup"], // the base: what every agent gets (standing.ts)
   [/^\/v1\/panel\/teams((?:\/[a-z0-9-]+(?:\/(?:archive|members|messages|tasks(?:\/\d+\/(?:start|done|claim))?))?)?)$/, (m) => "/api/v1/agentnet-panel/teams" + m[1]],
   [/^\/v1\/panel\/reviews((?:\/\d+(?:\/(?:verdict|summary|skip|reject|post|undo|finding(?:\/[^/]{1,60}(?:\/comment)?)?))?)?)$/, (m) => "/api/v1/agentnet-panel/reviews" + m[1]],
+  [/^\/v1\/panel\/events((?:\/sources|\/test)?)$/, (m) => "/api/v1/agentnet-panel/events" + m[1]], // the events list and rule test (eventRoutes.ts)
   [/^\/v1\/panel\/schedules((?:\/preview|\/\d{1,15}(?:\/(?:pause|resume|run))?)?)$/, (m) => "/api/v1/agentnet-panel/schedules" + m[1]],
   [/^\/v1\/panel\/(packs(?:\/[a-z0-9][a-z0-9-]{0,39})?|flows(?:\/\d{1,15}(?:\/stop)?)?)$/, (m) => "/api/v1/agentnet-panel/" + m[1]], // team packs (src/packs)
   [/^\/v1\/panel\/checks((?:\/\d+\/resolve)?)$/, (m) => "/api/v1/agentnet-panel/checks" + m[1]],
@@ -75,7 +77,7 @@ export const V1_PATHS: string[] = [
   "/v1/agent/trail/search", "/v1/agent/checks",
   "/v1/agent/tasks", "/v1/agent/tasks/{id}/{op}",
   "/v1/agent/plan", "/v1/agent/steps", "/v1/agent/steps/done", "/v1/agent/steps/{n}/drop", "/v1/agent/jobs",
-  "/v1/agent/agents", "/v1/agent/agents/{name}",
+  "/v1/agent/agents", "/v1/agent/agents/{name}", "/v1/agent/agents/{name}/proof",
   "/v1/agent/teams", "/v1/agent/teams/{id}",
   ...["archive", "members", "messages", "tasks"].map((x) => `/v1/agent/teams/${"{id}"}/${x}`),
   "/v1/agent/teams/{id}/tasks/{tid}/{op}",
@@ -84,7 +86,7 @@ export const V1_PATHS: string[] = [
   "/v1/admin/projects/{ref}/folders", "/v1/admin/projects/{ref}/archive", "/v1/admin/projects/{ref}/epics", "/v1/admin/goals/{id}/assign", "/v1/admin/goals/{id}/project",
   "/v1/panel/lines", "/v1/panel/lines/proposals", "/v1/panel/lines/proposals/{id}/{op}", "/v1/panel/lines/{line}", "/v1/panel/lines/{line}/{op}",
   ...["snapshot", "stream", "watch", "usage", "scores", "scores/grades", "discipline", "metrics", "link", "link-sites", "avatar", "hooks-live"].map((x) => `/v1/panel/${x}`), "/v1/panel/windows/close-all", "/v1/panel/terminal", "/v1/panel/commits/{sha}", "/v1/panel/work-commits/{ref}",
-  ...["score", "tasks", "message", "open", "close", "schedules", "stop", "resume", "despawn", "run-schedule", "prompt", "send-now", "cancel", "feed", "image", "file", "ref", "history", "mcp", "loaded", "permission", "answer", "reload", "restart", "desired"].map((x) => `/v1/panel/agents/{name}/${x}`),
+  ...["score", "tasks", "message", "open", "close", "schedules", "stop", "resume", "despawn", "run-schedule", "prompt", "send-now", "cancel", "feed", "image", "file", "ref", "history", "mcp", "loaded", "permission", "answer", "reload", "restart", "desired", "proof"].map((x) => `/v1/panel/agents/{name}/${x}`),
   "/v1/panel/teams", "/v1/panel/teams/{id}", "/v1/panel/standing", "/v1/panel/standing/{name}", "/v1/panel/standing/{name}/start", "/v1/panel/standing/{name}/adopt", "/v1/panel/identities/{id}/setup", "/v1/panel/base/setup",
   ...["archive", "members", "messages", "tasks"].map((x) => `/v1/panel/teams/${"{id}"}/${x}`),
   "/v1/panel/teams/{id}/tasks/{tid}/{op}",
@@ -97,7 +99,7 @@ export const V1_PATHS: string[] = [
   "/v1/agent/refs/{id}", "/v1/agent/works/capture", "/v1/agent/works/graph", "/v1/agent/works/draft", "/v1/agent/source-read",
   "/v1/panel/reviews", "/v1/panel/reviews/{id}", "/v1/panel/reviews/{id}/{op}", "/v1/panel/reviews/{id}/finding", "/v1/panel/reviews/{id}/finding/{key}", "/v1/panel/reviews/{id}/finding/{key}/comment",
   "/v1/panel/summary", "/v1/panel/bgjobs", "/v1/panel/bgjobs/{id}", "/v1/panel/bgjobs/{id}/file",
-  "/v1/panel/arsenal", "/v1/panel/arsenal/agent", "/v1/panel/arsenal/roles", "/v1/panel/brains", "/v1/panel/brains/import", "/v1/panel/brains/scan", "/v1/panel/brains/accept", "/v1/panel/brains/location", "/v1/panel/brains/location/remove", "/v1/panel/post-update", "/v1/panel/post-update/dismiss", "/v1/panel/post-update/move-director", "/v1/panel/library", "/v1/panel/library/prompts", "/v1/panel/library/prompts/{id}", "/v1/panel/library/prompts/{id}/use", "/v1/panel/library/sources", "/v1/panel/schedules", "/v1/panel/schedules/preview", "/v1/panel/schedules/{id}", "/v1/panel/schedules/{id}/{op}", "/v1/panel/packs", "/v1/panel/packs/check", "/v1/panel/packs/find", "/v1/panel/packs/refresh", "/v1/panel/packs/{name}", "/v1/panel/flows", "/v1/panel/flows/{id}", "/v1/panel/flows/{id}/stop", "/v1/panel/evals", "/v1/panel/routing", "/v1/panel/compact", "/v1/panel/thinking", "/v1/panel/map", "/v1/panel/map/boss", "/v1/panel/map/spawn", "/v1/panel/stop-lines", "/v1/panel/hooks",
+  "/v1/panel/arsenal", "/v1/panel/arsenal/agent", "/v1/panel/arsenal/roles", "/v1/panel/brains", "/v1/panel/brains/import", "/v1/panel/brains/scan", "/v1/panel/brains/accept", "/v1/panel/brains/location", "/v1/panel/brains/location/remove", "/v1/panel/post-update", "/v1/panel/post-update/dismiss", "/v1/panel/post-update/move-director", "/v1/panel/library", "/v1/panel/library/prompts", "/v1/panel/library/prompts/{id}", "/v1/panel/library/prompts/{id}/use", "/v1/panel/library/sources", "/v1/panel/events", "/v1/panel/events/sources", "/v1/panel/events/test", "/v1/events/plane", "/v1/panel/schedules", "/v1/panel/schedules/preview", "/v1/panel/schedules/{id}", "/v1/panel/schedules/{id}/{op}", "/v1/panel/packs", "/v1/panel/packs/check", "/v1/panel/packs/find", "/v1/panel/packs/refresh", "/v1/panel/packs/{name}", "/v1/panel/flows", "/v1/panel/flows/{id}", "/v1/panel/flows/{id}/stop", "/v1/panel/evals", "/v1/panel/routing", "/v1/panel/compact", "/v1/panel/thinking", "/v1/panel/map", "/v1/panel/map/boss", "/v1/panel/map/spawn", "/v1/panel/stop-lines", "/v1/panel/hooks",
   "/v1/panel/hooks/nodes", "/v1/panel/hooks/stream", "/v1/panel/hooks/fires", "/v1/panel/hooks/{id}/enabled", "/v1/panel/hooks/rollback", "/v1/panel/hooks/templates", "/v1/panel/hooks/install", "/v1/panel/hooks/install-set", "/v1/panel/hooks/{id}",
   "/v1/panel/update", "/v1/panel/update/check", "/v1/panel/update/run", "/v1/panel/update/stream",
   "/v1/panel/adopt", "/v1/panel/adopt/scan", "/v1/panel/adopt/cancel", "/v1/panel/adopt/plan", "/v1/panel/adopt/apply", "/v1/panel/adopt/rollback", "/v1/panel/adopt/clean",

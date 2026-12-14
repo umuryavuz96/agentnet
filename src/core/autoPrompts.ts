@@ -18,6 +18,7 @@ export const AUTO_PROMPTS = {
   boot: { label: "Agent started with its brief", show: "note", body: true, legacy: [/^You are [a-z0-9-]+ on the agentnet \(boss: [a-z0-9-]+\)\./] },
   "draft-action": { label: "Button pressed in a work", show: "note", body: true, starts: ["[draft-action] "] },
   schedule: { label: "Scheduled job", show: "note", body: true },
+  event: { label: "Event", show: "note", body: true },
   "design-change": { label: "A design changed", show: "note", body: true, starts: ["[design-change] "] },
 } as const satisfies Record<string, AutoPrompt>;
 

@@ -24,7 +24,7 @@ import { activeAgents, hooksOnce, mapHookOf, onActivity, onAnyActivity, promptTa
 import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { lastSites, linked } from "./linkCards";
 import { JobFeed, LOOK_WAIT_MS, type JobEvent } from "./jobtail";
-import { parsePermission, pressPermission, promptUp } from "./paneDialog";
+import { parsePermission, promptUp } from "./paneDialog";
 import { answerPermit, onAnyPermit, onPermits, permitsOf, showPane, waitingPermits } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
 import { ADMIN, agentByToken, byName, NAME_RE, wakeByName, releaseOwnerHold } from "./routes";
@@ -36,16 +36,17 @@ import { activityOf, paneOf, transcriptOf, whoIs, type Who } from "./paneOf";
 import { isDirector } from "./roles";
 import { topicKind } from "./topics";
 import { realTmux, type Tmux } from "./windows";
+import { runtimeOfName } from "../runtime";
 
 export const PROMPT_MAX = 8 * 1024;
-/** The time Claude Code gets to redraw a dialog after a key. */
-const PRESS_PAUSE_MS = 250;
 export const NO_ABORT = "This agent's plugin cannot stop the turn. The message goes when the turn ends.";
 export const NO_PLUGIN = "Waiting: this agent's agentnet plugin is not connected. It gets the message as soon as it connects.";
 
 export interface ChatDeps { tmux: Tmux; sleep: (ms: number) => Promise<void>; ppid?: (p: number) => number | null; tickMs: number }
 const defaults: ChatDeps = { tmux: realTmux, sleep: (ms) => Bun.sleep(ms), tickMs: 1000 };
 
+/** The agent's terminal as a Runtime handle: only the name and the pane target are known here. */
+const handleOf = (agent: string, terminal: string) => ({ agent, session: "", pid: null, conversation: null, project: null, terminal });
 /** The tmux target of the agent's pane (paneOf.ts), for chatRefs and the terminal notices. Null = no pane agentnet may use. */
 export function terminalOf(name: string, d: Pick<ChatDeps, "tmux" | "ppid">): string | null {
   const w = whoIs(name);
@@ -167,16 +168,16 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
       const pane = terminalOf(name, d), option = String(b.option ?? ""), [, hash, n] = /^pane:(\w+):(\d+)$/.exec(option) ?? [];
       if (!hash) return problem(c, 409, "Not answered", "That choice is not in the dialog. Nothing was pressed.");
       const why = !pane ? "The agent's terminal is not in tmux any more. Nothing was pressed."
-        : pressPermission(hash, Number(n), { capture: () => paneText(pane, d.tmux) ?? "", keys: (k) => { d.tmux.run(["send-keys", "-t", pane, ...k]); }, pause: () => Bun.sleepSync(PRESS_PAUSE_MS) });
+        : (runtimeOfName(name).answerPermission?.(handleOf(name, pane), hash, Number(n)) ?? "This agent's runtime cannot press a choice. Nothing was pressed.");
       lookAtPane(name, d);
       if (why) return problem(c, 409, "Not answered", why);
       audit(c.get("actor"), "agentnet.permission-answer", name, "ok", c.get("trace"), { tool: ask.title, option: ask.options.find((o) => o.id === option)?.label ?? option });
       return c.json({ agent: name, id: ask.id });
     }
     if (ask?.terminal && b.option === "no") {
-      const pane = terminalOf(name, d), shown = pane ? d.tmux.run(["capture-pane", "-p", "-t", pane]) : null;
-      if (!pane || shown?.code !== 0 || !/Esc to cancel/.test(shown.out)) return problem(c, 409, "Can't do that", "The terminal shows no prompt to refuse.");
-      if (d.tmux.run(["send-keys", "-t", pane, "Escape"]).code !== 0) return problem(c, 500, "Not refused", "tmux refused the key");
+      const pane = terminalOf(name, d), refused = pane ? runtimeOfName(name).refusePermission?.(handleOf(name, pane)) : undefined;
+      if (!refused || (!refused.ok && refused.reason === "no-prompt")) return problem(c, 409, "Can't do that", "The terminal shows no prompt to refuse.");
+      if (!refused.ok) return problem(c, 500, "Not refused", "tmux refused the key");
     }
     const done = answerPermit(name, String(b.id ?? ""), String(b.option ?? ""));
     if (!done) return problem(c, 409, "Already answered", "This prompt is not waiting any more.");

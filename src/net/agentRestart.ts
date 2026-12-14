@@ -17,6 +17,7 @@ import { channelOf, holderOf, withChannelEnv } from "./channels";
 import { transcriptSlug } from "./director";
 import { holdUnread } from "./liveness";
 import { ownsRow, ownsSession } from "./owns";
+import { runtimeFor } from "../runtime";
 import { clearPermits } from "./permits";
 import { holdAgent, isHeld, releaseHold } from "./restartHold";
 import { argvHead, keptArgs, readProc, startScript, type Proc } from "./rootRestart";
@@ -26,19 +27,6 @@ import { emit, flush, get } from "./store";
 import { isDirector, stays } from "./roles";
 import { paneByPid, paneOf } from "./paneOf";
 import { cleanOutput, cwdOf, parentOf, realTmux, type Tmux } from "./windows";
-
-const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
-/** Does the pane (`capture-pane -e`) show an empty input box? Keys typed over a dialog would answer it, and over a draft
- *  would send it. Dim text in the box is Claude Code's own hint. */
-export function inputReady(screen: string): boolean {
-  const lines = screen.split("\n"), bare = (l = "") => l.replace(ANSI, "");
-  for (let i = lines.length - 2; i > 0; i--) {
-    if (!bare(lines[i]).startsWith("❯")) continue;
-    const typed = bare(lines[i]!.replace(/\x1b\[2m.*?(\x1b\[(0|22)?m|$)/g, "")).slice(1).trim();
-    return !typed && bare(lines[i - 1]).startsWith("───") && bare(lines[i + 1]).startsWith("───");
-  }
-  return false;
-}
 
 /** The first prompt of a restarted agent. It must be there: resumed without one, Claude Code can stop at a question about
  *  the old, large context, and nobody sits at an agent's terminal. */
@@ -94,12 +82,8 @@ function target(name: string, d: AgentDeps) {
 export async function typeCommand(name: string, command: string, deps: Partial<AgentDeps> = {}): Promise<{ ok: true; session: string } | Refusal> {
   const d: AgentDeps = { ...realDeps, ...deps }, t = target(name, d);
   if (!t.ok) return t;
-  const pane = t.pane, screen = d.tmux.run(["capture-pane", "-p", "-e", "-t", pane]);
-  if (screen.code !== 0 || !inputReady(screen.out)) return no("input-busy", `${name}'s terminal shows a dialog or typed text, so nothing was typed. Open its window.`);
-  const key = (args: string[]) => d.tmux.run(["send-keys", "-t", pane, ...args]).code === 0;
-  const typed = key(["-l", command]);
-  await d.sleep(300); // the command menu opens first
-  if (!typed || !key(["Enter"])) return no("failed", "tmux refused the keys.");
+  const sent = await runtimeFor(t.id).send({ agent: name, session: t.session, pid: t.pid, conversation: null, project: null, terminal: t.pane }, { text: command });
+  if (!sent.ok) return no(sent.code as Refusal["code"], sent.detail);
   logEvent("info", `agentnet: ${command} typed`, { agent: name, session: t.session });
   return { ok: true, session: t.session };
 }

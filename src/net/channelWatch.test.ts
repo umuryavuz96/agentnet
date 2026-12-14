@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Tmux } from "./windows";
+import { setTerminal } from "../runtime/terminal";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "chw-agentnet-"));
 const { Database } = await import("bun:sqlite");
@@ -34,7 +35,7 @@ const tmux: Tmux = { run: (a) => {
   return { code: 0, out: "" };
 } };
 let now = 0;
-const look = async (times = 1) => { for (let i = 0; i < times; i++) { now += cw.EVERY_MS; await cw.watchChannels(now, { tmux, sleep: async () => {} }); } store.flush(); };
+const look = async (times = 1) => { setTerminal({ tmux, sleep: async () => {} }); for (let i = 0; i < times; i++) { now += cw.EVERY_MS; await cw.watchChannels(now, { tmux, sleep: async () => {} }); } store.flush(); };
 const view = () => store.get(id)!.channel;
 const mail = () => (db().query("SELECT body FROM messages WHERE to_agent LIKE 'root#%'").all() as { body: string }[]).map((m) => m.body);
 const connect = (p: number) => { pid = p; store.emit({ agent: id, type: "AgentConnected", data: { session: "sid-1", pid: p }, source: "mod" }); store.flush(); };

@@ -1,5 +1,6 @@
 // G710: an owner's turn stop holds the agent until the owner types to it or presses Resume.
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { setTerminal } from "../runtime/terminal";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +20,7 @@ const oc = await import("./ownerChat");
 const op = await import("./ownerPlugin");
 
 const tmux: import("./windows").Tmux = { run: () => ({ code: 0, out: "" }) };
+setTerminal({ tmux }); afterAll(() => setTerminal(null));
 const app = new Hono<Env>(); app.use("*", tracing);
 const api = new Hono<Env>(); ct.agentControlRoutes(api, { spawn: () => {}, tmux, kill: () => {} }); oc.ownerChatRoutes(api); rt.agentnetRoutes(api);
 app.route("/api/v1", api);

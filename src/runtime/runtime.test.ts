@@ -18,8 +18,7 @@ function fakes() {
   const calls: Record<string, unknown[][]> = {};
   const fn = (name: string, answer: unknown) => (...a: unknown[]) => { (calls[name] ??= []).push(a); return answer; };
   const parts = {
-    agentRestart: async () => ({ startSession: fn("startSession", Promise.resolve({ state: "done" })), stopSession: fn("stopSession", Promise.resolve(true)), restartAgent: fn("restartAgent", { ok: true, session: "agentnet-web-dev-1", done: Promise.resolve({ state: "done" }) }), typeCommand: fn("typeCommand", Promise.resolve({ ok: true, session: "agentnet-web-dev-1" })), realDeps: { tag: "real" } }),
-    windows: async () => ({ interrupt: fn("interrupt", true) }),
+    agentRestart: async () => ({ startSession: fn("startSession", Promise.resolve({ state: "done" })), stopSession: fn("stopSession", Promise.resolve(true)), restartAgent: fn("restartAgent", { ok: true, session: "agentnet-web-dev-1", done: Promise.resolve({ state: "done" }) }), realDeps: { tag: "real" } }),
     launch: async () => ({ answerDialog: fn("answerDialog", { ok: true, kind: "trust" }) }),
     feed: async () => ({ FeedParser: class { } }),
   } as unknown as ClaudeParts;
@@ -51,18 +50,6 @@ test("restart delegates to restartAgent: name, by, deps, host, force", async () 
   expect(calls.restartAgent).toEqual([["web-dev-1", "root", {}, "agentd", true]]);
   await rt.restart("web-dev-1", { by: "root" });
   expect(calls.restartAgent![1]).toEqual(["web-dev-1", "root", {}, undefined, false]);
-});
-
-test("send delegates to typeCommand with the agent name and the text", async () => {
-  const { parts, calls } = fakes(), rt = claudeRuntime(parts);
-  expect(await rt.send(H, { text: "/reload-plugins" })).toEqual({ ok: true, session: "agentnet-web-dev-1" });
-  expect(calls.typeCommand).toEqual([["web-dev-1", "/reload-plugins"]]);
-});
-
-test("interrupt delegates to windows.interrupt with the session", async () => {
-  const { parts, calls } = fakes(), rt = claudeRuntime(parts);
-  expect(await rt.interrupt!(H)).toBe(true);
-  expect(calls.interrupt).toEqual([[H.session]]);
 });
 
 test("answer delegates to answerDialog with the choice", async () => {

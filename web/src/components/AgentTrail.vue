@@ -12,6 +12,7 @@ import Icon from "../ui/Icon.vue";
 import { net, pendingChecks, answerCheck, bgVisible, type AgentRow, type EvidenceKind } from "../net";
 import { phrase } from "../trail";
 import { trailView, dur, short, type TStep } from "../trailView";
+import { kindStates, PROOF_LABEL, readProof, type Proof } from "../next/pagekit/proof";
 import { openAsks, proofs, stepLook, stepNo, stepTime } from "../plan";
 import type { IconName } from "../ui/icons";
 import { snap, settle, runHead, rowsIn, replay, trailChange, type TrailSig } from "../trailMotion";
@@ -22,7 +23,11 @@ const v = computed(() => trailView(props.row, check.value));
 const tasks = computed(() => v.value.steps);
 /** The planned job these rows belong to; null on the plain list (no job, or a job run with the old task tools). */
 const job = computed(() => (v.value.plan ? v.value.job : null));
-const EV: Record<Exclude<EvidenceKind, "none">, IconName> = { commit: "git-commit-horizontal", file: "file-text", check: "circle-check", shot: "image", msg: "message-circle" };
+const EV: Record<Exclude<EvidenceKind, "none">, IconName> = { commit: "git-commit-horizontal", file: "file-text", check: "circle-check", shot: "image", msg: "message-circle", expected: "circle-check", missing: "triangle-alert" };
+// the proof the owner chose for this agent (pagekit/proof.ts), read once per agent; the job header shows each chosen kind as done, said missing, or missing
+const proofSet = ref<Proof | null>(null);
+watch(() => props.row.name, async (n) => { proofSet.value = null; try { const r = await readProof(n); if (n === props.row.name) proofSet.value = r.proof; } catch { /* no header */ } }, { immediate: true });
+const proofKinds = computed(() => (job.value && !props.peek && proofSet.value ? kindStates(proofSet.value, job.value.steps.filter((x) => x.status === "done").flatMap((x) => x.evidence)) : []));
 const c = computed(() => (v.value.cur < 0 ? v.value.n - 1 : v.value.cur));
 const from = computed(() => (props.peek ? Math.max(0, c.value - 1) : 0));
 const to = computed(() => (props.peek ? Math.min(v.value.n, from.value + 4) : v.value.n));
@@ -98,7 +103,13 @@ async function answer(label: string) {
       <div v-else-if="v.mode === 'idle' && v.n && v.done === v.n" class="tr-ban reply clear hair"><Icon name="check" :size="18" /><span><b>All {{ v.n }} steps done</b><small>idle for {{ short(net.now - (v.since ?? net.now)) }}</small></span></div>
     </template>
     <div v-if="!v.n" class="tr-empty"><p class="tr-empty-h">No plan yet</p><p>{{ row.name }} has no plan yet. It shows here when the steps of its brief are read in, or when the agent sets it. The map card shows its status sentence until then.<template v-if="row.lastTool"> Last: {{ phrase(row.lastTool) }}.</template></p></div>
-    <ol v-else :class="['tr-list', { dead: v.mode === 'closed', pk: peek, wide: !!job && job.steps.some((x) => x.n > 9) }]" :aria-label="job ? `Plan of job ${job.id}` : 'Trail'">
+    <div v-if="proofKinds.length" class="tr-proof" role="group" :aria-label="`Proof for job ${job?.id}`">
+      <span class="lb">Proof</span>
+      <span v-for="k in proofKinds" :key="k.kind" :class="['tr-chip', { miss: k.state !== 'done' }]" :title="k.state === 'done' ? 'A closed step gives it' : k.state === 'said' ? `Said missing: ${k.why}` : 'No closed step gives it yet'">
+        <Icon :name="k.state === 'done' ? 'check' : 'triangle-alert'" :size="12" /><b>{{ PROOF_LABEL[k.kind] }}</b>{{ k.state === "done" ? "done" : k.state === "said" ? `missing: ${k.why}` : "missing" }}
+      </span>
+    </div>
+    <ol v-if="v.n" :class="['tr-list', { dead: v.mode === 'closed', pk: peek, wide: !!job && job.steps.some((x) => x.n > 9) }]" :aria-label="job ? `Plan of job ${job.id}` : 'Trail'">
       <i class="tr-head"><i /></i>
       <li v-if="peek && from > 0" class="tr-more">{{ from }} done before</li>
       <li v-for="s in steps" :key="s.t.id" :data-i="s.i" :data-no="s.no || undefined"
@@ -115,6 +126,7 @@ async function answer(label: string) {
             <span v-else-if="s.s?.added" class="tr-chip or">{{ s.s.origin === "self" ? "Self" : s.s.origin === "boss" ? "Boss" : "Brief" }}</span>
             <template v-for="(e, k) in s.proofs" :key="k">
               <span v-if="e.kind === 'none'" class="tr-chip none" title="Closed without proof">No proof · {{ e.value }}</span>
+              <span v-else-if="e.kind === 'missing'" class="tr-chip miss" title="The agent says it cannot make this proof"><Icon name="triangle-alert" :size="12" /><b>missing:</b>{{ e.value }}</span>
               <span v-else :class="['tr-chip', { miss: e.ok === false }]" :title="e.ok ? 'Checked by the service' : e.ok === false ? `The service could not find this ${e.kind}` : 'Not checkable by the service'"><Icon :name="EV[e.kind]" :size="12" /><b>{{ e.value }}</b><template v-if="e.ok === false">not verified</template><Icon v-else-if="e.ok" name="check" :size="12" class="tick" label="verified" /></span>
             </template>
             <span v-if="s.why" class="tr-why">{{ s.why }}</span>
@@ -195,6 +207,8 @@ async function answer(label: string) {
 .tr-chip :deep(.tick){color:var(--on)}
 .tr-chip.miss{color:var(--pend);background:color-mix(in srgb,var(--pend) 12%,transparent)}
 .tr-chip.miss b{color:var(--pend)}
+.tr-proof{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}
+.tr-proof .lb{font-size:12px;font-weight:600;color:var(--muted)}
 .tr-chip.none{background:transparent;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--off) 55%,transparent);font-family:var(--body)}
 .tr-chip.or{font-family:var(--body);font-weight:600}
 button.tr-chip.or{position:relative;color:var(--ink);background:transparent;box-shadow:inset 0 0 0 1px var(--line);cursor:pointer}

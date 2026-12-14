@@ -17,7 +17,7 @@ import { jobCounts, openJob, type Job } from "./jobs";
 import { dailyRows, dayOf, disciplineOf, readSnapshots as readSnaps, type DayRow, type JobFacts, writeSnapshot } from "./discipline";
 import { builderModel } from "./routing";
 import { memberFacts } from "./hierarchy";
-import { gradeOfPoints, outcomePart, pointsOf, type RubricParts } from "./rubric";
+import { estimatePart, gradeOfPoints, outcomePart, pointsOf, roundRatio, type RubricParts } from "./rubric";
 import { computeScore, median, roleMedians, roleOf, scoreConfig, type TaskRecord } from "./score";
 import { RATIO_OVER, ratioOf } from "./gradeRatio";
 
@@ -130,6 +130,7 @@ export function settle(now = Date.now()) {
   for (const r of sdb().query("SELECT * FROM job_scores WHERE cost_settled = 0 AND closed_at + ? <= ?").all(cfg.costGraceMs, now) as JobRow[]) {
     const c = windowCost(r.agent_id, r.job_id === 1 ? 0 : r.opened_at, r.closed_at + cfg.costGraceMs);
     sdb().run("UPDATE job_scores SET tokens = ?, cost_usd = ?, cost_settled = 1 WHERE id = ?", [c.tokens, c.costUsd, r.id]);
+    recomputeRow(r.agent_id, r.job_id); // the cost changed: the ratio, the estimate part and the points follow (a root grade stays)
   }
 }
 
@@ -175,12 +176,17 @@ export function onRegrade(fn: (r: Regrade) => void | Promise<void>): () => void 
 function regraded(r: Regrade) {
   for (const fn of regradeFns) try { void Promise.resolve(fn(r)).catch((e) => logEvent("warn", "onRegrade handler failed", { error: String(e) })); } catch (e) { logEvent("warn", "onRegrade handler failed", { error: String(e) }); }
 }
-export interface AutoGradeInput { grade: number; points?: number | null; parts?: object | null; note: string; report: string; tokensIn: number; tokensOut: number; cacheRead: number; tokens: number; costUsd: number | null; wallMs: number; model: string | null; effort: string | null }
-/** Store the server's provisional grade and the cost record on the closed job. False when the job has no row. */
-export function setAutoGrade(agentId: string, job: number, g: AutoGradeInput, now = Date.now()): boolean {
-  return sdb().run(`UPDATE job_scores SET grade = ?, auto_grade = ?, points = ?, parts = ?, note = ?, graded_at = ?, grade_source = 'auto', provisional = 1, report = ?, tokens_in = ?, tokens_out = ?, cache_read = ?, wall_ms = ?,
-    model = COALESCE(?, model), effort = ?, tokens = ?, cost_usd = ?, cost_settled = 1 WHERE agent_id = ? AND job_id = ?`,
-    [g.grade, g.grade, g.points ?? null, g.parts ? JSON.stringify(g.parts) : null, g.note, now, g.report.slice(0, 300), g.tokensIn, g.tokensOut, g.cacheRead, g.wallMs, g.model, g.effort, g.tokens, g.costUsd, agentId, job]).changes > 0;
+export interface Actuals { tokensIn: number; tokensOut: number; cacheRead: number; tokens: number; costUsd: number | null; wallMs: number; model: string | null; effort: string | null }
+export interface AutoGradeInput extends Actuals { grade: number; points?: number | null; parts?: object | null; note: string; report: string }
+/** Store what the job measured (tokens, cost, wall time, model, effort) on the closed job row. Both finish paths call it, whoever grades. False when the job has no row. */
+export function storeActuals(agentId: string, job: number, g: Actuals): boolean {
+  return sdb().run("UPDATE job_scores SET tokens_in = ?, tokens_out = ?, cache_read = ?, wall_ms = ?, model = COALESCE(?, model), effort = ?, tokens = ?, cost_usd = ?, cost_settled = 1 WHERE agent_id = ? AND job_id = ?",
+    [g.tokensIn, g.tokensOut, g.cacheRead, g.wallMs, g.model, g.effort, g.tokens, g.costUsd, agentId, job]).changes > 0;
+}
+/** Store the server's provisional grade on the closed job. The actuals come from storeActuals. False when the job has no row. */
+export function setAutoGrade(agentId: string, job: number, g: Pick<AutoGradeInput, "grade" | "points" | "parts" | "note" | "report">, now = Date.now()): boolean {
+  return sdb().run("UPDATE job_scores SET grade = ?, auto_grade = ?, points = ?, parts = ?, note = ?, graded_at = ?, grade_source = 'auto', provisional = 1, report = ? WHERE agent_id = ? AND job_id = ?",
+    [g.grade, g.grade, g.points ?? null, g.parts ? JSON.stringify(g.parts) : null, g.note, now, g.report.slice(0, 300), agentId, job]).changes > 0;
 }
 /** Write the rubric of a job row (finish.ts): auto_grade, points, parts. `grade` follows only while it is the server's own; root's grade stays. */
 export const storeRubric = (agentId: string, job: number, r: { points: number; grade: number; parts: object }) =>
@@ -224,12 +230,13 @@ export function verifyOf(agentId: string, job: number): { verifyPass: boolean; v
     return { verifyPass: pass, verifyFails: fails };
   } catch { return { verifyPass: false, verifyFails: 0 }; } // no owner tables: no verdicts
 }
-/** Recompute outcome and rework of one rubric row from today's verdicts; proof, checks and estimate stay as stored. A root grade never changes. */
+/** Recompute outcome, rework and the estimate part of one rubric row from today's verdicts and the row's own cost_usd / est_cost_usd; proof and checks stay as stored. A root grade never changes. */
 export function recomputeRow(agentId: string, job: number): boolean {
   const row = jobScoreRow(agentId, job); if (!row?.parts) return false;
   let p: RubricParts; try { p = JSON.parse(row.parts) as RubricParts; } catch { return false; }
   const v = verifyOf(agentId, job);
-  p = { ...p, outcome: outcomePart({ ...v, verifier: isChecker(row.soul) }), rework: row.rework ? -15 : 0, verify_pass: v.verifyPass ? 1 : 0, verify_fails: v.verifyFails };
+  const ratio = ratioOf(row.cost_usd, (row as { est_cost_usd?: number | null }).est_cost_usd), cost_ratio = roundRatio(ratio);
+  p = { ...p, outcome: outcomePart({ ...v, verifier: isChecker(row.soul) }), rework: row.rework ? -15 : 0, verify_pass: v.verifyPass ? 1 : 0, verify_fails: v.verifyFails, cost_ratio, estimate: estimatePart(ratio) };
   const points = pointsOf(p);
   storeRubric(agentId, job, { points, grade: gradeOfPoints(points), parts: p });
   return true;
@@ -330,9 +337,7 @@ export function gradeStats(days = 30, now = Date.now()) {
     if (rootGraded && r.grade! in spread) spread[r.grade!]!++;
     if (r.auto_grade != null && r.auto_grade in autoSpread) autoSpread[r.auto_grade]!++;
     if (rootGraded && r.auto_grade != null) { agree.n++; if (r.grade === r.auto_grade) agree.exact++; if (Math.abs(r.grade! - r.auto_grade) <= 1) agree.within1++; }
-    let ratio: number | null = null;
-    try { const p = JSON.parse(r.parts ?? "null") as { cost_ratio?: unknown } | null; if (typeof p?.cost_ratio === "number" && Number.isFinite(p.cost_ratio)) ratio = p.cost_ratio; } catch { /* a bad parts text: use the columns */ }
-    ratio ??= ratioOf(r.cost_usd, r.est_cost_usd);
+    const ratio = ratioOf(r.cost_usd, r.est_cost_usd);
     if (ratio != null) (byRole.get(r.role) ?? byRole.set(r.role, []).get(r.role)!).push(ratio);
   }
   const roles = [...byRole].map(([role, v]) => ({ role, median_cost_ratio: median(v)!, over_share: v.filter((x) => x > RATIO_OVER).length / v.length, n: v.length }))

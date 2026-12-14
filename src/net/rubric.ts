@@ -9,6 +9,10 @@ export const gradeOfPoints = (p: number) => (p >= 90 ? 5 : p >= 75 ? 4 : p >= 60
 /** Outcome part: verifier PASS 25 - 10 per fail (min 0); FAIL with no PASS 0; no verifier, or a verifier's own job, 10. */
 export const outcomePart = (s: Pick<RubricSignals, "verifier" | "verifyPass" | "verifyFails">) => (s.verifier ? 10 : s.verifyPass ? Math.max(0, 25 - 10 * (s.verifyFails ?? 0)) : (s.verifyFails ?? 0) > 0 ? 0 : 10);
 export const pointsOf = (p: Pick<RubricParts, "proof" | "checks" | "outcome" | "estimate" | "rework">) => Math.max(0, Math.min(100, p.proof + p.checks + p.outcome + p.estimate + p.rework));
+/** The ratio as stored in parts.cost_ratio: 6 decimals, so a tiny ratio keeps its first digits. */
+export const roundRatio = (r: number | null) => (r == null ? null : Math.round(r * 1e6) / 1e6);
+/** Estimate part: 15 up to x1.25, 10 up to x2, 5 up to x3, else 0; no ratio is 8. */
+export const estimatePart = (r: number | null) => (r == null ? 8 : r <= 1.25 ? 15 : r <= 2 ? 10 : r <= 3 ? 5 : 0);
 /** The measured rubric, 0-100 points in 5 parts (proof 40, checks 20, outcome 25, estimate 15, rework -15). Without a verifier PASS the max is 85, a 4. */
 export function rubric(s: RubricSignals): { points: number; grade: number; parts: RubricParts } {
   const share = s.steps > 0 ? s.verified / s.steps : 0.5, r = s.costRatio ?? null;
@@ -16,9 +20,9 @@ export function rubric(s: RubricSignals): { points: number; grade: number; parts
     proof: Math.round(30 * share) + (s.outcome === "done" ? 10 : 0),
     checks: Math.max(0, 20 - 5 * s.failedChecks - (s.refusals >= 2 ? 5 : 0) - (s.refusals >= 5 ? 5 : 0)),
     outcome: outcomePart(s),
-    estimate: r == null ? 8 : r <= 1.25 ? 15 : r <= 2 ? 10 : r <= 3 ? 5 : 0,
+    estimate: estimatePart(r),
     rework: s.rework ? -15 : 0,
-    verify_pass: s.verifyPass ? 1 : 0, verify_fails: s.verifyFails ?? 0, cost_ratio: r == null ? null : Math.round(r * 100) / 100,
+    verify_pass: s.verifyPass ? 1 : 0, verify_fails: s.verifyFails ?? 0, cost_ratio: roundRatio(r),
   };
   const points = pointsOf(parts);
   return { points, grade: gradeOfPoints(points), parts };

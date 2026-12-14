@@ -31,7 +31,7 @@ export interface GradeLine {
 /** The one line of the card: grade 4 · auto 3 (72 pts) · est 25m $2.10 · actual 41m $3.90 · x1.9 over. Ratio: cost first, else wall time. */
 export function gradeLine(row: JobGradeRow | null, eventGrade: number | null = null): GradeLine {
   const g = row?.grade ?? eventGrade ?? null;
-  const ratio = (typeof row?.parts?.cost_ratio === "number" && Number.isFinite(row.parts.cost_ratio) ? row.parts.cost_ratio : null) ?? ratioOf(row?.cost_usd, row?.est_cost_usd) ?? ratioOf(row?.wall_ms, row?.est_wall_ms);
+  const ratio = ratioOf(row?.cost_usd, row?.est_cost_usd) ?? ratioOf(row?.wall_ms, row?.est_wall_ms); // the row fields only: parts.cost_ratio is a copy
   const est = { dur: fmtDur(row?.est_wall_ms), cost: fmtUsd(row?.est_cost_usd) }, actual = { dur: fmtDur(row?.wall_ms), cost: fmtUsd(row?.cost_usd) };
   return { grade: g, auto: row?.auto_grade ?? null, points: row?.points ?? null, provisional: row?.grade_source === "auto",
     est: { ...est, has: est.dur !== DASH || est.cost !== DASH }, actual: { ...actual, has: actual.dur !== DASH || actual.cost !== DASH },

@@ -25,7 +25,11 @@ export interface Caps {
 }
 
 /** An agent's running session as the adapter knows it. */
-export interface Handle { agent: string; session: string; pid: number | null; conversation: string | null; project: string | null }
+export interface Handle {
+  agent: string; session: string; pid: number | null; conversation: string | null; project: string | null;
+  /** Where the agent's terminal is, when it is not the session's own screen (a tmux pane id). Absent: the session's active pane. */
+  terminal?: string | null;
+}
 
 /** The command to run, as the launcher built it: argument list, environment, working folder. */
 export interface LaunchSpec { argv: string[]; env: Record<string, string>; cwd: string }
@@ -61,6 +65,12 @@ export interface Runtime {
   interrupt?(h: Handle): Promise<boolean>;
   /** Answer the start dialog that is on screen. Only when caps.screen. */
   answer?(choice: string): Promise<AnswerResult>;
+  /** Press choice `n` (from 0) of the permission dialog `hash` names, when the terminal still shows it. "" = pressed; else why not. Only when caps.permissions. */
+  answerPermission?(h: Handle, hash: string, n: number): string;
+  /** Refuse the permission prompt the terminal shows. `no-prompt`: it shows none, nothing was pressed. `refused`: the terminal refused the key. Only when caps.permissions. */
+  refusePermission?(h: Handle): { ok: true } | { ok: false; reason: "no-prompt" | "refused" };
+  /** Confirm the start question the spawn already chose (a development channel), when it is on screen. True: the key was pressed. Only when caps.screen. */
+  confirmStart?(h: Handle): boolean;
   /** What the agent did, oldest first. Empty when the agent has no record yet. */
   history(h: Handle, o?: Page): Promise<HistoryItem[]>;
   /** The file that holds the agent's record, or null while there is none. Only a record of a session the agent owns: never the newest file of a folder. */

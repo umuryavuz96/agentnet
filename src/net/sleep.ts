@@ -20,7 +20,7 @@ import { getLaunch, saveLaunch } from "./launchRecord";
 import { setLinkCapable } from "./linkCards";
 import { setMcpCapable } from "./mcpControl";
 import { ownsRow, ownsSession } from "./owns";
-import { developmentAsk } from "./paneDialog";
+import { runtimeOfName } from "../runtime";
 import { homeSession } from "./paneOf";
 import { guardProtected, stays } from "./roles";
 import { ownerItems } from "./ownerPlugin";
@@ -258,8 +258,7 @@ export function tick(now = Date.now()) {
 /** Claude Code asks at every start with a development channel, and nobody sits at this terminal. The spawn chose the channel: yes. */
 function answerDevelopment(s: Snapshot) {
   const session = homeSession(s); if (!session) return;
-  const screen = deps.tmux.run(["capture-pane", "-p", "-t", `=${session}:`]);
-  if (screen.code === 0 && developmentAsk(screen.out)) deps.tmux.run(["send-keys", "-t", `=${session}:`, "Enter"]);
+  runtimeOfName(s.name).confirmStart?.({ agent: s.name, session, pid: null, conversation: null, project: null });
 }
 let timer: ReturnType<typeof setInterval> | null = null;
 export function startSleep() {

@@ -3,6 +3,7 @@
 import { existsSync, readlinkSync } from "node:fs";
 import type { Row, StartBody } from "./daemon";
 import { agentdSocket } from "./paths";
+import { keyBytes, SEND_KEYS } from "../runtime/terminal";
 
 export type Answer = { code: number; out: string };
 type Ask = { path: string; body?: unknown };
@@ -11,11 +12,6 @@ type Got = { status: number; text: string };
 /** The exit code of a question that agentd did not answer: not a "no". */
 export const NO_ANSWER = 124;
 const NO: Answer = { code: 1, out: "" }, OK: Answer = { code: 0, out: "" };
-
-const KEYS: Record<string, string> = { Enter: "\r", Escape: "\x1b", Space: " ", Tab: "\t", BTab: "\x1b[Z", BSpace: "\x7f" };
-const ARROWS: Record<string, string> = { Up: "A", Down: "B", Right: "C", Left: "D" };
-/** A key name of tmux as bytes; a word that is no key name is typed as it is (tmux does that). */
-const key = (k: string, app: boolean): string => KEYS[k] ?? (ARROWS[k] ? `\x1b${app ? "O" : "["}${ARROWS[k]}` : /^C-[a-z]$/.test(k) ? String.fromCharCode(k.charCodeAt(2) - 96) : k);
 
 function cwdOf(pid: number): string {
   if (process.platform === "linux") { try { return readlinkSync(`/proc/${pid}/cwd`); } catch { return ""; } }
@@ -75,7 +71,7 @@ function* talk(args: string[], env = process.env): Generator<Ask, Answer, Got> {
       const g = yield { path: `/screen?${new URLSearchParams({ id: s.id, history: String(Math.max(0, -Number(r.f.S ?? 0))), codes: r.f.e ?? "" })}` };
       return g.status === 200 ? { code: 0, out: g.text } : failed(g);
     }
-    case "send-keys": { const r = read(a, "t", "l"); if (!r) return NO; const s = yield* find(r.f.t); return "code" in s ? s : yield* post("/input", { id: s.id, data: r.rest.map((k) => (r.f.l ? k : key(k, s.appCursor))).join("") }); }
+    case SEND_KEYS: { const r = read(a, "t", "l"); if (!r) return NO; const s = yield* find(r.f.t); return "code" in s ? s : yield* post("/input", { id: s.id, data: keyBytes(r.rest, !!r.f.l, s.appCursor) }); }
     case "has-session": case "kill-session": case "detach-client": {
       const r = read(a, "ts", ""); if (!r || r.rest.length) return NO; const s = yield* find(r.f.t ?? r.f.s); if ("code" in s) return s;
       return word === "has-session" ? OK : yield* post(word === "kill-session" ? "/stop" : "/detach", { id: s.id });
