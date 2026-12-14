@@ -8,6 +8,7 @@ import { finishSignIn, signInEnd, signInRunning, signOut, startSignIn } from "./
 import { firstOrigin, pageOrigin, returnAt, returnSetting } from "./returnTo";
 import { readTools, takesAnyKey } from "./gateway";
 import { addConnection, getConnection, listConnections, onConnection, ownKeys, panelServices, removeConnection, serviceFor, updateConnection, writeSecret } from "./store";
+import { programState } from "./local";
 import { listPrograms } from "./programs";
 import { ConnectionError, type Client, type Connection, type ConnectionView, type Grants, type Rights } from "./types";
 
@@ -30,7 +31,7 @@ const CUT = "This is only the start of the address. Press Share, then Copy, on t
 
 export function connectionRoutes(api: Hono<Env>, grants: Grants) {
   topicKind("connections", (_arg, ctx) => onConnection((e) => ctx.write("connection", { ...e })));
-  const view = (c: Connection): ConnectionView => ({ ...c, usedBy: grants.usedBy(c.name), signIn: signInEnd(c.name), running: signInRunning(c.name) });
+  const view = (c: Connection): ConnectionView => ({ ...c, ...(serviceFor(c)?.start ? { program: programState(c.name) ?? "stopped" } : {}), usedBy: grants.usedBy(c.name), signIn: signInEnd(c.name), running: signInRunning(c.name) });
   const body = async (c: Context<Env>) => { const j: unknown = await c.req.json().catch(() => null); return (j && typeof j === "object" ? j : {}) as Record<string, unknown>; };
   const guarded = (run: (c: Context<Env>) => Promise<Response>) => async (c: Context<Env>) => {
     try { return await run(c); } catch (e) {
