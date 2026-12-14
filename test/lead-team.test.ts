@@ -85,6 +85,12 @@ describe("a lead has a team", () => {
     expect(tm.getTeam("agentnet")!.members).toContain("backend-75");
     expect(boss("backend-75")).toBe(copy);
   });
+  test("team_name sets the shown name of a lead team; the id is unchanged", async () => {
+    const w3 = goal("a third epic of the same product");
+    const r = await post("root", "/spawn", { name: "lead-w", job: "standing product lead", goal: "each work comes back as one result", goal_id: `G${w3}`, project: product, product, lead: true, lead_type: "product-lead", standing: true, team_name: "Checkout rewrite" });
+    expect(r.status).toBe(201); await hello(r);
+    expect(tm.getTeam("agentnet-lead-w")).toMatchObject({ id: "agentnet-lead-w", name: "Checkout rewrite", lead: "lead-w" });
+  });
   test("a second epic lead of the same product leads a team of its own: it does not take the team of the live lead", async () => {
     const w2 = goal("a second epic of the same product"), t2 = goal("a ticket of the second epic", w2);
     const r = await post("root", "/spawn", { name: "lead-y", job: "standing product lead", goal: "each work comes back as one result", goal_id: `G${w2}`, project: product, product, lead: true, lead_type: "product-lead", standing: true });
@@ -93,6 +99,8 @@ describe("a lead has a team", () => {
     const own = tm.teamsOf("lead-y").find((t) => t.lead === "lead-y");
     expect(own).toMatchObject({ state: "active", parent_id: null });
     expect(own!.id).not.toBe("agentnet");
+    expect(own!.name).toBe("a second epic of the same product"); // G1062: the team shows its epic's title, the id stays <product>-<lead>
+    expect(own!.id).toBe("agentnet-lead-y");
     const flag = (n: string) => (db().query("SELECT lead FROM agents WHERE name = ? AND archived_at IS NULL").get(n) as { lead: number }).lead;
     expect([flag("lead-x"), flag("lead-y")]).toEqual([1, 1]);
     const m = await post("lead-y", "/spawn", { name: "backend-78", job: "build one ticket", goal: "the ticket check passes", goal_id: `G${t2}`, project: product });
