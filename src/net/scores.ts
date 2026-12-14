@@ -18,7 +18,8 @@ import { dailyRows, dayOf, disciplineOf, readSnapshots as readSnaps, type DayRow
 import { builderModel } from "./routing";
 import { memberFacts } from "./hierarchy";
 import { gradeOfPoints, outcomePart, pointsOf, type RubricParts } from "./rubric";
-import { computeScore, roleMedians, roleOf, scoreConfig, type TaskRecord } from "./score";
+import { computeScore, median, roleMedians, roleOf, scoreConfig, type TaskRecord } from "./score";
+import { RATIO_OVER, ratioOf } from "./gradeRatio";
 
 /** The estimate fields of a job: in job_estimates while the job is open, in job_scores after it closed. */
 const EST_COLS = ["est_wall_ms", "est_tokens", "est_cost_usd", "est_n", "est_class", "est_router_min"] as const;
@@ -92,7 +93,7 @@ const rec = (r: Row): TaskRecord => ({ id: r.id, agent: r.agent, role: r.role, m
 
 interface JobRow extends EstCols { id: number; agent: string; agent_id: string; gen: number; role: string; model: string | null; soul: string | null; project: string | null; job_id: number; goal: string | null; opened_at: number; closed_at: number; outcome: string; legacy: number;
   plan: number; steps: number; done: number; added: number; self_added: number; dropped: number; open_at_close: number; no_work: number; verified: number;
-  tokens: number | null; cost_usd: number | null; cost_settled: number; grade: number | null; note: string | null; rework: number; rework_at: number | null; owner_rounds: number | null; graded_at: number | null; auto_grade: number | null; points: number | null; parts: string | null }
+  tokens: number | null; cost_usd: number | null; cost_settled: number; grade: number | null; note: string | null; rework: number; rework_at: number | null; owner_rounds: number | null; graded_at: number | null; wall_ms: number | null; grade_source: string | null; auto_grade: number | null; points: number | null; parts: string | null }
 interface EstCols { est_wall_ms: number | null; est_tokens: number | null; est_cost_usd: number | null; est_n: number | null; est_class: string | null; est_router_min: number | null; goal_id: number | null }
 const factsOf = (r: JobRow): JobFacts => ({ agent: r.agent, closedAt: r.closed_at, steps: r.steps, done: r.done, added: r.added, dropped: r.dropped, openAtClose: r.open_at_close, noWork: r.no_work, verified: r.verified });
 /** A closed job as a score record. A job planned with the old tools has no discipline number: the facts it would need were never taken. */
@@ -259,7 +260,7 @@ const slimJob = (r: JobRow) => ({ id: r.id, agent_id: r.agent_id, gen: r.gen, jo
   plan: r.plan, steps: r.steps, done: r.done, added: r.added, self_added: r.self_added, dropped: r.dropped, open_at_close: r.open_at_close, no_work: r.no_work, verified: r.verified,
   discipline: r.legacy ? null : disciplineOf([factsOf(r)]).score, grade: r.grade, note: r.note, rework: !!r.rework, owner_rounds: r.owner_rounds, graded_at: r.graded_at, cost_usd: r.cost_usd,
   goal_id: r.goal_id, est_wall_ms: r.est_wall_ms, est_tokens: r.est_tokens, est_cost_usd: r.est_cost_usd, est_n: r.est_n, est_class: r.est_class, est_router_min: r.est_router_min,
-  auto_grade: r.auto_grade, points: r.points, parts: partsOf(r.parts) });
+  wall_ms: r.wall_ms, tokens: r.tokens, grade_source: r.grade_source, auto_grade: r.auto_grade, points: r.points, parts: partsOf(r.parts) });
 const partsOf = (x: string | null): Record<string, unknown> | null => { if (!x) return null; try { return JSON.parse(x) as Record<string, unknown>; } catch { return null; } };
 
 /** The estimate of the job an agent has open now (the newest generation of that name), null when no job is open or none was made. */
@@ -315,9 +316,38 @@ export function allScores(now = Date.now()) {
   return { at: now, baseline: builderModel(), minGraded: cfg.minGraded, weights: cfg.weights, agents, byRole: group((r) => r.role), byModel: group((r) => r.model ?? "unknown"), bySoul: group((r) => r.soul ?? "none"), byBrain, discipline: disciplineSummary(now, jobs) };
 }
 
+/** The grade picture of the closed jobs of the last `days` days: how root grades and the rubric's auto grades spread over 1-5, how often they agree,
+ *  and per role the median cost ratio (cost / estimate) with the share of jobs over RATIO_OVER. A column the backend has not added yet reads as empty. */
+export function gradeStats(days = 30, now = Date.now()) {
+  const have = new Set((sdb().query("PRAGMA table_info(job_scores)").all() as { name: string }[]).map((c) => c.name));
+  const col = (c: string) => (have.has(c) ? c : `NULL AS ${c}`);
+  const rows = sdb().query(`SELECT role, grade, grade_source, ${col("auto_grade")}, cost_usd, ${col("est_cost_usd")}, ${col("parts")} FROM job_scores WHERE closed_at >= ?`).all(now - days * 86_400_000) as
+    { role: string; grade: number | null; grade_source: string; auto_grade: number | null; cost_usd: number | null; est_cost_usd: number | null; parts: string | null }[];
+  const zero = () => ({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }) as Record<number, number>;
+  const spread = zero(), autoSpread = zero(), agree = { exact: 0, within1: 0, n: 0 }, byRole = new Map<string, number[]>();
+  for (const r of rows) {
+    const rootGraded = r.grade != null && r.grade_source !== "auto"; // an auto grade waiting for review is not root's word
+    if (rootGraded && r.grade! in spread) spread[r.grade!]!++;
+    if (r.auto_grade != null && r.auto_grade in autoSpread) autoSpread[r.auto_grade]!++;
+    if (rootGraded && r.auto_grade != null) { agree.n++; if (r.grade === r.auto_grade) agree.exact++; if (Math.abs(r.grade! - r.auto_grade) <= 1) agree.within1++; }
+    let ratio: number | null = null;
+    try { const p = JSON.parse(r.parts ?? "null") as { cost_ratio?: unknown } | null; if (typeof p?.cost_ratio === "number" && Number.isFinite(p.cost_ratio)) ratio = p.cost_ratio; } catch { /* a bad parts text: use the columns */ }
+    ratio ??= ratioOf(r.cost_usd, r.est_cost_usd);
+    if (ratio != null) (byRole.get(r.role) ?? byRole.set(r.role, []).get(r.role)!).push(ratio);
+  }
+  const roles = [...byRole].map(([role, v]) => ({ role, median_cost_ratio: median(v)!, over_share: v.filter((x) => x > RATIO_OVER).length / v.length, n: v.length }))
+    .sort((a, b) => b.n - a.n || a.role.localeCompare(b.role));
+  return { days, spread, auto_spread: autoSpread, agree, roles };
+}
+
 /** Panel-auth reads (same auth as /agentnet/usage). The grade POST is root-only and lives in routes.ts with the other admin routes. */
 export function agentnetScoreRoutes(api: Hono<Env>) {
   api.get("/agentnet/scores", (c) => c.json(allScores()));
+  api.get("/agentnet/scores/grades", (c) => {
+    const q = c.req.query("days"), days = q == null ? 30 : Number(q);
+    if (!Number.isInteger(days) || days < 1 || days > 3650) return problem(c, 422, "Can't do that", "days must be an integer from 1 to 3650");
+    return c.json(gradeStats(days));
+  });
   api.get("/agentnet/discipline", (c) => c.json({ ...disciplineSummary(), snapshots: readSnaps() }));
   api.get("/agentnet/agents/:name/score", (c) => {
     const name = String(c.req.param("name"));

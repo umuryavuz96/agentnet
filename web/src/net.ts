@@ -386,12 +386,18 @@ export interface GroupScoreRow extends ScoreBase { key: string }
 export interface ScoresData { discipline: { days: DisciplineDay[]; today: DisciplineDay | null; all: number | null; checks?: DisciplineChecks; jobs?: number; steps?: number }; at: number; minGraded: number; weights: Record<keyof SubScores, number>; agents: AgentScoreRow[]; byRole: GroupScoreRow[]; byModel: GroupScoreRow[]; bySoul: GroupScoreRow[]; byBrain?: (GroupScoreRow & { versions: number[] })[]; /** the model the cost comparison starts from: the routing builder model */ baseline?: string }
 /** A grade of a closed job (unit "job": agent_id is name#generation) or of an old task (unit "task", with the raw grade and the old penalty). */
 export interface ScoreGrade { id: number; unit?: "job" | "task"; agent_id?: string; job?: number; task_id?: number; text: string; grade: number | null; grade_raw?: number | null; penalty?: number; note: string | null; rework: boolean; owner_rounds: number | null; done_at: number; graded_at: number | null; cost_usd: number | null }
-export interface AgentScore extends ScoreBase { discipline: Discipline; agent: string; role: string; minGraded: number; weights: Record<keyof SubScores, number>; last: ScoreGrade[]; lastAvgRounds: number | null }
-export const scores = reactive({ data: null as ScoresData | null, err: "" });
+export type { Estimate } from "./jobGrades";
+/** `estimate`: what the open job is expected to take (reference class median at job open); null when none. */
+export interface AgentScore extends ScoreBase { estimate?: import("./jobGrades").Estimate | null; discipline: Discipline; agent: string; role: string; minGraded: number; weights: Record<keyof SubScores, number>; last: ScoreGrade[]; lastAvgRounds: number | null }
+/** GET v1/panel/scores/grades (src/net/scores.ts gradeStats): root and auto grades of the closed jobs of the last `days` days, how often they agree, cost against estimate per role. */
+export interface GradeStats { days: number; spread: Record<number, number>; auto_spread: Record<number, number>; agree: { exact: number; within1: number; n: number }; roles: { role: string; median_cost_ratio: number; over_share: number; n: number }[] }
+export const scores = reactive({ data: null as ScoresData | null, grades: null as GradeStats | null, err: "" });
 let sTimer: ReturnType<typeof setInterval> | undefined;
 let sUsers = 0;
 async function loadScores() {
   if (document.hidden) return;
+  // the grade picture is its own read: a server without it leaves the page as it was
+  void fetch(url("v1/panel/scores/grades?days=30")).then(async (g) => { if (g.ok) scores.grades = await g.json() as GradeStats; }).catch(() => {});
   try { const r = await fetch(url("v1/panel/scores")); if (!r.ok) throw new Error(`HTTP ${r.status}`); scores.data = await r.json() as ScoresData; scores.err = ""; }
   catch (e) { scores.err = (e as Error).message; }
 }

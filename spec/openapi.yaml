@@ -742,6 +742,14 @@ paths:
       responses:
         "200":
           description: OK
+  /v1/panel/scores/grades:
+    get:
+      summary: "panel grade picture: root and auto grade spread, their agreement, cost against estimate per role (query days, default 30)"
+      responses:
+        "200":
+          description: OK
+        "422":
+          description: days is not an integer from 1 to 3650
   /v1/panel/discipline:
     get:
       summary: "panel discipline: score per day (last 30), today, the stored daily snapshots"
