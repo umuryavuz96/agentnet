@@ -54,7 +54,8 @@ import { freshName, planSpawn, type PlanInput } from "./placement";
 import { fromBody as launchFromBody, saveLaunch, touchSession } from "./launchRecord";
 import { readBrief } from "./briefFacts";
 import { confirmGrade, grade, recordJob, scoreDb } from "./scores";
-import { finishAgent, finishOnGrade, handoverFor, holdFinish, isStanding, reachableMin, reviewList } from "./finish";
+import { saveEstimate } from "./estimate";
+import { finishAgent, finishOnGrade, handoverFor, holdFinish, isStanding, reachableMin, recomputeGoalsOf, reviewList } from "./finish";
 import { ACCOUNT_ID, DEFAULT_ACCOUNT } from "./accounts";
 import { prepareConfig, usesOwnDir } from "./agent-config";
 import { defaultDef, startFields } from "./agentEnv";
@@ -423,6 +424,7 @@ export function startJob(agentId: string, i: { by: string; goal?: string | null;
   else if (steps.length) emit({ agent: agentId, type: "PlanSet", data: { steps, origin: given.length ? "boss" : "brief", by: i.by, ...(pausedId ? { job: pausedId } : {}) }, source: "service", ts: now });
   else if (i.brief) warnings.push("the brief has no `## Steps` section with numbered lines: the agent sets the plan with plan_set");
   flush();
+  if (!i.replace) { const o = get(agentId), j = o ? jobsOf(o).at(-1) : null; if (o && j) saveEstimate(o, j.id, now); } // estimate.ts: the reference class and the router minutes, kept until the job closes
   const n = warnings.length ? 0 : steps.length;
   const og = (() => { try { return linkOpenedJob(agentId, readBrief(i.brief ?? undefined), i.goalId, jobsOf(get(agentId)!).at(-1)!.id, now); } catch (e) { logEvent("warn", "owner goal link failed", { error: String(e) }); return null; } })(); // ownerAsks.ts: the job's plan becomes the goal's items
   if (og) warnings.push(og);
@@ -770,6 +772,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const out = enqueueMessage(a, to, sent, k, Number(b.reply_to) || null, subjectOf(b.subject, text));
     if (closes && out.id != null) { emit({ agent: a.id, type: "JobClosed", data: { outcome: b.state === "failed" ? "failed" : "done", reason: String(b.state), msg_id: out.id, ...(job ? { job: job.id } : {}) }, source: "mcp" }); flush(); scoreJob(a, job?.id); if (job) { jobClosed(a.id, job.id, b.state === "failed" ? "failed" : "done"); if (b.state === "done") { closeBareTickets(a.id, job.id); fillPairs(a.id, job.id, str(b.result) ?? text); } syncLinked(a.id, job.id); } } // the goals this job works on close now, not on the next tick
     if (closes && job && b.state === "failed" && checksResult(a)) ticketVerifyFailed(a.id, job.id, hierarchyConfig().leads.fix_rounds); // a failed verify: a fix round of the ticket, past fix_rounds stuck
+    if (closes && job && checksResult(a)) recomputeGoalsOf(a.id, job.id); // G1043: the builders on the same goal finished first; their rubric reads this verdict
     if (kind === "report" && b.state === "done" && hasNoteFields(b)) noteFor(a, text.split("\n")[0]!.slice(0, 160), b);
     if (kind === "report") { emit({ agent: a.id, type: "Reported", data: { to: to.name, msg_id: out.id }, source: "mcp" }); if (b.state) emit({ agent: a.id, type: "StatusReported", data: { doing: text.slice(0, 120), phase: String(b.state), progress: null, blockedOn: b.state === "blocked" ? text.slice(0, 120) : null }, source: "mcp" }); }
     flush();
