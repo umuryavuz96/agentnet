@@ -211,6 +211,19 @@ test("a popup whose opener is unknown or gone is closed and never runs; a tab wi
   c.close();
 });
 
+test("AGENT-1192: a service worker of an agent's tab whose session is gone is resumed, never left stopped (the browser guard holds it)", async () => {
+  const c = await raw(one.token, FAKE), id = (await c.send("Target.createTarget", { url: "about:blank" })).result!.targetId as string;
+  await until(() => sentOf(0).includes(`Target.attachToTarget ${id}`), 2000, "the agent's session");
+  fake.fail.add("Target.setAutoAttach G-sw").add("Fetch.enable G-shared");
+  const from = fake.sent.length, child = (sid: string, type: string) => fake.tell({ method: "Target.attachedToTarget", sessionId: `G-${id}`, params: { sessionId: sid, targetInfo: { targetId: sid, type, url: "https://amzn.test/sw.js" }, waitingForDebugger: true } });
+  child("G-sw", "service_worker"); child("G-shared", "shared_worker");
+  await Bun.sleep(100);
+  const sent = sentOf(from);
+  expect(sent).toContain("Runtime.runIfWaitingForDebugger G-sw");
+  expect(sent).toContain("Runtime.runIfWaitingForDebugger G-shared");
+  fake.fail.clear(); c.close();
+});
+
 test("a frame whose guard Chrome refuses stays stopped; a dedicated worker runs (its requests stop at its tab's guard)", async () => {
   const c = await raw(one.token, FAKE), id = (await c.send("Target.createTarget", { url: "about:blank" })).result!.targetId as string;
   await until(() => sentOf(0).includes(`Target.attachToTarget ${id}`), 2000, "the agent's session");
