@@ -24,6 +24,13 @@ export function freshView(a: Pick<AgentRow, "fresh"> | null | undefined): { st: 
   return { st: f.state === "rotating" || f.state === "starting" ? "starting" : "stopping", word: FRESH_WORD[f.state] };
 }
 
+/** The wait of a finished agent (src/net/finish.ts) as a card shows it: "finishes in 8:42", ticking from `now`. null: no wait (a standing agent, a graded or a busy one). Minutes are not capped at 59: reachable_min goes to 1440. */
+export function finishLeft(a: Pick<AgentRow, "finishAt"> | null | undefined, now: number): string | null {
+  const t = a?.finishAt; if (!t) return null;
+  const s = Math.max(0, Math.ceil((t - now) / 1000));
+  return `finishes in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
 /** The state word of a card. */
 export function stateWord(a: Pick<AgentRow, "life" | "state" | "waitingOn" | "asleepAt" | "presence" | "fresh">): string {
   const f = freshView(a); if (f) return f.word;

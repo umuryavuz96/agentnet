@@ -68,6 +68,8 @@ export interface AgentRow {
   asleepAt?: number | null;
   /** A fresh restart in progress (src/net/agentFresh.ts): its phase and when the run began. */
   fresh?: { state: "asking" | "stopping" | "rotating" | "starting"; since: number } | null;
+  /** When the server finishes this agent after its done report (src/net/finish.ts), ms. Absent: no wait. */
+  finishAt?: number | null;
   soul?: string | null; audit?: string | null; project?: string | null; spawnedAt?: number; session?: string | null; pid?: number | null; version?: string | null; goneReason?: string | null;
   /** The agentnet plugin version this session loaded; pluginStale: it is not the one the server ships (stream.ts row). */
   plugin?: string | null; pluginStale?: boolean; /** How it gets the new plugin (src/net/pluginStale.ts). */ pluginMove?: "reload" | "restart" | "director" | "terminal";

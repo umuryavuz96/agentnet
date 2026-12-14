@@ -159,3 +159,29 @@ test("a lead boss's follow-up after its member's done report is delivered, insid
   expect(got.status).toBe(200);
   expect(JSON.stringify(got.body)).toContain("one follow-up question");
 });
+
+// The wait is on the agent row (Snapshot.finishAt, FinishAtChanged), so a card shows a countdown from the stream.
+const finishAt = (id: string) => { st.flush(); return st.get(id)?.finishAt ?? null; };
+test("the row carries finishAt while the agent waits, and clears it on a grade", async () => {
+  const a = await agent(); expect(finishAt(a.id)).toBeNull();
+  await report(a.name);
+  const until = fin.reachableList().find((w) => w.name === a.name)!.until;
+  expect(finishAt(a.id)).toBe(until);
+  await j(call("root", "POST", `/agents/${a.name}/grade`, { grade: 4, note: "ok" }));
+  expect(finishAt(a.id)).toBeNull();
+});
+test("finishAt clears when a new job opens, and when the time passes", async () => {
+  const a = await agent(); await report(a.name);
+  expect(finishAt(a.id)).not.toBeNull();
+  rt.startJob(a.id, { by: "root", goal: "next", steps: ["x"] });
+  await fin.reachableTick(Date.now());
+  expect(finishAt(a.id)).toBeNull();
+  const b = await agent(); await report(b.name);
+  const until = fin.reachableList().find((w) => w.name === b.name)!.until;
+  await fin.reachableTick(until);
+  expect(finishAt(b.id)).toBeNull();
+});
+test("a standing agent has no finishAt", async () => {
+  const a = await agent({ standing: true }); await report(a.name);
+  expect(finishAt(a.id)).toBeNull();
+});
