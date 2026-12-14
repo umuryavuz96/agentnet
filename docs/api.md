@@ -224,6 +224,15 @@ Every route is owner only, the read too: an agent token gets 403. The sign-in wi
 until a page opens. `AGENTNET_CHROME` names the program; else agentnet looks in the usual place (macOS) or on the `PATH` (Linux:
 `google-chrome`, `chromium`). No switch hides the automation mark or changes the browser's name.
 
+**Keychain (decision, G940 T2):** a saved login (an account) keeps the login keychain. Chrome encrypts its cookies with the "Chrome
+Safe Storage" key there; Chrome itself is on that key's access list, so agentnet in the owner's login session starts it with no prompt.
+When the login keychain cannot be reached (a service with no login session, "keychain not found"), the start fails with 503 and one
+plain sentence, and Chrome never starts, so nothing prompts (`chrome.ts keychainReachable`; it reads the keychain settings only). A
+folder that is thrown away (the empty-folder check page of a sign-in, every test, a spike) gets `--use-mock-keychain` (`MOCK_KEYCHAIN`:
+the key stays in memory, no keychain access), set by the `throwaway` launch option. Tests never start the real Chrome: they run on
+`test/fixtures/fake-chrome`; a test that needs the real one runs only with `AGENTNET_REAL_CHROME=1`. Measured prompts when the
+running service starts a saved profile: pending (root watches the screen).
+
 **Sleep and wake:** with no agent a browser sleeps after 10 minutes. The next agent wakes it, still signed in (170 ms in our test on a Mac).
 
 **Quit:** always by the process id, never by a name, so the user's own Chrome is never touched. The quit lets Chrome write its files
