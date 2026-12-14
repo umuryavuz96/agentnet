@@ -28,7 +28,7 @@ import { directorPid } from "./paneOf";
 import { installSet, listHooks, readHookLog } from "./hooks";
 import { templates } from "./hook-templates";
 import { precheck } from "./adopt-scan";
-import { answerDialog, clearLaunch, launchView, markLaunch, type Launch } from "./launch";
+import { answerDialog, clearLaunch, launchBusy, launchView, markLaunch, type Launch } from "./launch";
 import { acceptTrust, preAnswerProject } from "./claude-trust";
 import { ACCOUNT_ENV, accountFile, DEFAULT_ACCOUNT } from "./accounts";
 import { agentConfigDir, prepareConfig, shq, usesOwnDir } from "./agent-config";
@@ -352,6 +352,7 @@ export async function resetDirector(d: ResetDeps = realReset, now = Date.now()):
   return { ok: true, stopped, ...(cleaned.length ? { cleaned } : {}) };
 }
 
+const STARTING = "The director is already starting. Wait for it to connect.";
 const RESTARTING = "The director is restarting. Wait about a minute.";
 export function directorRoutes(api: Hono<Env>): void {
   // While a restart runs the page sees no director: nothing else may start, move or reset one then.
@@ -400,6 +401,7 @@ export function directorRoutes(api: Hono<Env>): void {
   });
   api.post("/agent-director/start", async (c) => {
     const b = (await c.req.json().catch(() => ({}))) as { dir?: unknown; restart?: boolean; resume?: boolean };
+    if (launchBusy()) return problem(c, 409, "starting", STARTING); // before anything is killed: the first session is still booting
     healRootSession();
     if (b.restart && !hasRoot()) {
       if (hasSession() && ownsDirector()) killSession(SESSION); // Not running card: a leftover shell session of the dead director must not block the start
