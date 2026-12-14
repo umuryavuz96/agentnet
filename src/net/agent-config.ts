@@ -6,7 +6,7 @@ import { constants, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { join, relative } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
-import { agentRecordsDir } from "../core/layout";
+import { agentRecordsDir, claudeStateFile, providerDir, transcriptsDir } from "../core/layout";
 import { assertInHome } from "../core/paths";
 import { agentHome, homeNames, homesDir, makeHome, DefError } from "./agentHome";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
@@ -17,9 +17,9 @@ import { showThinking, THINKING_KEY } from "./thinking";
 import { agentTextOf } from "./standing";
 
 export const baseDir = () => join(ROOT, "claude", "base");
-export const agentConfigDir = (name: string) => join(ROOT, "agents", name, "claude");
+export const agentConfigDir = (name: string) => providerDir(name, "claude-code");
 /** The same for an agent with a setup of its own: in its own home, outside the owner's (agentHome.ts). */
-export const ownConfigDir = (name: string) => join(agentHome(name), "config");
+export const ownConfigDir = (name: string) => providerDir(name, "claude-code", { home: agentHome(name) });
 /** The import step (or the owner, by hand) writes this marker once the base holds the owner's settings, CLAUDE.md, rules, skills and MCP. */
 export const baseComplete = () => existsSync(join(baseDir(), ".complete"));
 /** The one switch: an agent runs on its own config dir only with an account secret and a complete base. */
@@ -44,9 +44,9 @@ export function configDirOf(a: string | { name: string; account?: string | null 
 export const workDirOf = (name: string): string | undefined => rowOfName(name).work;
 /** Every projects/ folder a whole-history reader scans: ~/.claude/projects plus those of the agents with their own folder. */
 export function allProjectDirs(): string[] {
-  const out = [join(claudeHome(), "projects")], seat = join(chromeSeat(), "projects"); if (existsSync(seat)) out.push(seat);
-  try { for (const n of readdirSync(join(ROOT, "agents"))) { const p = join(agentConfigDir(n), "projects"); if (existsSync(p)) out.push(p); } } catch { /* no agents dir */ }
-  for (const n of homeNames()) { const p = join(ownConfigDir(n), "projects"); if (existsSync(p)) out.push(p); }
+  const out = [transcriptsDir(claudeHome())], seat = transcriptsDir(chromeSeat()); if (existsSync(seat)) out.push(seat);
+  try { for (const n of readdirSync(join(ROOT, "agents"))) { const p = transcriptsDir(agentConfigDir(n)); if (existsSync(p)) out.push(p); } } catch { /* no agents dir */ }
+  for (const n of homeNames()) { const p = transcriptsDir(ownConfigDir(n)); if (existsSync(p)) out.push(p); }
   return out;
 }
 
@@ -69,7 +69,7 @@ export function denyRules(): string[] {
 }
 /** Step 8 proof fix: the agent's file tools may not rewrite its own transcripts (projects/) or session files (sessions/), which
  *  the server reads to check upgrade proofs. A shell command still can (SECURITY.md, the one-OS-user limit). */
-export const ownTranscriptDeny = (name: string, dir = join("agents", name, "claude"), root = ROOT): string[] =>
+export const ownTranscriptDeny = (name: string, dir = relative(ROOT, providerDir(name, "claude-code")), root = ROOT): string[] =>
   ["projects/**", "sessions/**"].flatMap((rel) => absPats(join(dir, rel), root)).flatMap((p) => [`Edit(${p})`, `Write(${p})`]);
 const LINKS = ["CLAUDE.md", "rules", "skills", "agents", "commands"];
 
@@ -105,7 +105,7 @@ export function prepareConfig(name: string, o: { project: string; mcp?: string[]
   if (showThinking()) s[THINKING_KEY] = true; // else the base or the agent's own file decides (thinking.ts)
   writeJson(sf, s);
   // .claude.json: trust + project .mcp.json answers (preAnswerProject merges), user-scope servers from the base, autoUpdates false
-  const cf = join(dir, ".claude.json");
+  const cf = claudeStateFile(dir);
   if (!existsSync(cf)) writeJson(cf, {});
   const tr = preAnswerProject(o.project, { file: cf, enable: o.mcp ?? ["playwright"], backupDir: join(ROOT, "backups") });
   if (tr.error) throw new Error(`could not pre-answer the first-run questions: ${tr.error}`);
@@ -145,7 +145,7 @@ export function projectOf(project: string): string {
 }
 /** `"autoMemoryDirectory": "$PROJECT_MEMORY"` in the settings of a setup: the owner's own memory of the project, which each agent there then reads and
  *  writes. Without that setting an agent has a memory of its own in its home. */
-export const memoryDir = (project: string) => join(claudeHome(), "projects", projectOf(project).replace(/[^a-zA-Z0-9]/g, "-"), "memory");
+export const memoryDir = (project: string) => join(transcriptsDir(claudeHome()), projectOf(project).replace(/[^a-zA-Z0-9]/g, "-"), "memory");
 /** What the folder was built from; names only, no value. Kept beside the agent's records: in the folder is nothing but Claude Code's own files. */
 export interface Built {
   dir: string; def: string; name: string; chrome: boolean; account: string;
@@ -200,7 +200,7 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
     ...offInRepo(Object.keys(d.connections).filter((n) => n in r.mcpServers), work, r.settings.disabledMcpjsonServers),
   };
   writeJson(join(dir, "settings.json"), settings, root);
-  const cf = join(dir, ".claude.json"), { mcpServers: _, ...c } = readJson(cf);
+  const cf = claudeStateFile(dir), { mcpServers: _, ...c } = readJson(cf);
   writeJson(cf, { ...c, mcpServers: r.mcpServers, projects: { ...(c.projects as Record<string, unknown> | undefined), ...Object.fromEntries([work, realPath(work), projectOf(work)].map((p) => [p, { hasTrustDialogAccepted: true }])) }, hasCompletedOnboarding: true, autoUpdates: false }, root);
   // the same list with its sources: what agentnet adds is all that stands in the folder and in no setup
   const add = { servers: (o.addServers ?? []).filter((n) => !d.servers.includes(n)), skills: (o.addSkills ?? []).filter((n) => !d.skills.includes(n)) }, names = namedBy(d, add, work), has = new Set(names.map((n) => `${n.kind} ${n.name}`));

@@ -20,7 +20,7 @@ const act = computed(() => chatActivity[props.agent] ?? null);
 const sending = computed(() => chatSending[props.agent] ?? null);
 const now = useNow(1000, () => props.row?.state === "working" || !!act.value?.hook || sending.value !== null);
 const state = computed(() => stateWord(props.row, now.value, act.value, sending.value));
-const model = computed(() => modelFamily(props.row?.model));
+const model = computed(() => modelFamily(props.row?.model, props.row?.modelInfo));
 const view = computed(() => ctxView(props.row));
 const pct = computed(() => Math.min(100, Math.max(0, view.value?.pct ?? 0)));
 const ctx = computed(() => ctxLabel(view.value));

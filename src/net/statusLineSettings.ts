@@ -4,10 +4,12 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { defaultConfigDir } from "../core/layout";
+import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { statusLine } from "./agent-config";
 import { thinkingSettings } from "./thinking";
 
-export const claudeConfigDir = (env: Record<string, string | undefined> = process.env): string => env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+export const claudeConfigDir = (env: Record<string, string | undefined> = process.env): string => env[CONFIG_DIR_ENV] || defaultConfigDir(homedir());
 
 /** The `statusLine` setting for a session that loads `configDir`. */
 export function statusLineSetting(configDir = claudeConfigDir()): Record<string, unknown> {

@@ -5,9 +5,11 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ROOT } from "../core/config";
+import { claudeStateFile, userStateFile } from "../core/layout";
+import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 
 export const claudeJsonPath = (env: Record<string, string | undefined> = process.env, home = homedir()): string =>
-  env.CLAUDE_CONFIG_DIR ? join(env.CLAUDE_CONFIG_DIR, ".claude.json") : join(home, ".claude.json");
+  env[CONFIG_DIR_ENV] ? claudeStateFile(env[CONFIG_DIR_ENV]!) : userStateFile(home);
 
 /** How many claude.json copies stay in the backup folder. */
 export const BACKUP_KEEP = 10;

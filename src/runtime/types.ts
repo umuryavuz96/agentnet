@@ -16,7 +16,9 @@ export interface Usage { input: number; output: number; cacheRead: number; cache
 export type Tok = [number, number, number, number, number, number];
 
 /** One model of a provider: the text its id contains (first row wins) and its list price in USD per million tokens. */
-export interface ModelInfo { match: string; in: number; out: number; cacheRead?: number; cacheWrite5m?: number; cacheWrite1h?: number; label?: string; family?: string }
+export interface ModelInfo { match: string; in: number; out: number; cacheRead?: number; cacheWrite5m?: number; cacheWrite1h?: number; label?: string; family?: string;
+  /** Who made the model ("anthropic"). The web draws the maker's mark from it, never from the model id. */ vendor?: string;
+  /** The family's place and hue in the usage chart (0 first); a row with none is drawn grey, after the rest. */ slot?: number }
 
 /** What an adapter can do. The UI reads flags, never a provider name. */
 export interface Caps {

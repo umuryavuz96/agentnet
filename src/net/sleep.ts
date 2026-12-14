@@ -21,6 +21,7 @@ import { setLinkCapable } from "./linkCards";
 import { setMcpCapable } from "./mcpControl";
 import { ownsRow, ownsSession } from "./owns";
 import { runtimeFor, runtimeOfName } from "../runtime";
+import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { homeSession } from "./paneOf";
 import { guardProtected, stays } from "./roles";
 import { ownerItems } from "./ownerPlugin";
@@ -126,7 +127,7 @@ function fromRecord(id: string, account: string | null): Launch | null {
   const path = savedPath(id);
   if (path) env.PATH = path;
   else if (inAgentd(r.tmux_session ?? "")) env.PATH = `${join(import.meta.dir, "..", "..", "scripts", "shims")}:${env.PATH ?? ""}`; // its host ended and it never slept: the guard still comes first
-  const acc = r.env.CLAUDE_CONFIG_DIR ? accountFile(account) : null;
+  const acc = r.env[CONFIG_DIR_ENV] ? accountFile(account) : null;
   if (acc) env[ACCOUNT_ENV[acc.kind]] = readFileSync(acc.file, "utf8").trim();
   return { argv, cwd: r.cwd, env };
 }

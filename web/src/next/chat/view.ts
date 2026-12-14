@@ -2,6 +2,7 @@
 import { REVIEW_QID, splitBlocks, type Block } from "../../chatBlocks";
 import type { FeedItem, Row } from "../../chatFeed";
 import type { AgentRow } from "../../net";
+import { modelInfoOf, type ModelInfo } from "../agents/agent";
 import { restWord } from "../../cardline";
 import { aroundTool, hookShort, SHOW_MS, type HookLive } from "./hooks";
 import { isDirectorName } from "../../director";
@@ -32,8 +33,8 @@ export function stateWord(a: AgentRow | undefined, now: number, act?: Activity |
 }
 export const toneColor = (t: Tone): string => `var(--an-${t})`;
 
-/** The model's family, as the header chip says it: "claude-sonnet-5" is "sonnet". */
-export const modelFamily = (model: string | null | undefined): string => (model ?? "").replace(/^claude-/, "").split(/[-[]/)[0] ?? "";
+/** The model's family, as the header chip says it (one lowercase word). */
+export const modelFamily = (model: string | null | undefined, info?: ModelInfo | null): string => modelInfoOf(model, info)?.family ?? "";
 
 /** The agent's row for a name: net.agents is keyed by id, so the live one of that name wins. */
 export function rowOf(agents: Record<string, AgentRow>, name: string): AgentRow | undefined {

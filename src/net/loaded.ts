@@ -4,6 +4,7 @@
 // Names and paths only: no value of a key and no whole command.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
+import { projectClaudeDir } from "../core/layout";
 import { builtOf, configDirOf, projectOf, realPath, workDirOf } from "./agent-config";
 import { agentHome } from "./agentHome";
 import { emit } from "./store";
@@ -18,7 +19,7 @@ export interface Report { servers?: Json[]; plugins?: Json[]; rules?: Json[]; fi
 const isObj = (x: unknown): x is Json => !!x && typeof x === "object" && !Array.isArray(x);
 const readJson = (f: string): Json => { try { const j: unknown = JSON.parse(readFileSync(f, "utf8")); return isObj(j) ? j : {}; } catch { return {}; } };
 const text = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
-const ls = (d: string) => { try { return readdirSync(d); } catch { return []; } };
+const ls = (d: string) => { try { return readdirSync(d).sort(); } catch { return []; } };
 const says = (f: string, key: RegExp) => key.test(/^---\n([\s\S]*?)\n---/.exec(text(f))?.[1] ?? "");
 /** The plugin's post, cut to the five lists of plain objects. */
 export function readReport(x: unknown): Report | undefined {
@@ -29,13 +30,13 @@ export function readReport(x: unknown): Report | undefined {
 
 /** What the files of the repo name. In a worktree Claude Code takes settings.local.json from the main checkout, all else from the folder itself. */
 export function repoNames(work: string, project: string): Named[] {
-  const at = (...p: string[]) => join(work, ...p), there = (l: string[]) => l.filter((f) => existsSync(f));
+  const at = (...p: string[]) => join(work, ...p), dot = (...p: string[]) => projectClaudeDir(work, ...p), there = (l: string[]) => l.filter((f) => existsSync(f));
   const set = (f: string) => { const j = readJson(f); return { hooks: j.hooks, permissions: j.permissions, plugins: j.enabledPlugins }; };
   const rules = (d: string): string[] => ls(d).flatMap((n) => (n.endsWith(".md") ? [join(d, n)] : n.includes(".") ? [] : rules(join(d, n))));
-  const skills = [...ls(at(".claude", "skills")).filter((n) => existsSync(at(".claude", "skills", n, "SKILL.md"))), ...ls(at(".claude", "commands")).filter((n) => n.endsWith(".md")).map((n) => n.slice(0, -3))];
-  const local = [...new Set([work, project])].map((d) => join(d, ".claude", "settings.local.json"));
+  const skills = [...ls(dot("skills")).filter((n) => existsSync(dot("skills", n, "SKILL.md"))), ...ls(dot("commands")).filter((n) => n.endsWith(".md")).map((n) => n.slice(0, -3))];
+  const local = [...new Set([work, project])].map((d) => projectClaudeDir(d, "settings.local.json"));
   return [
-    ...namesIn({ ...set(at(".claude", "settings.json")), servers: Object.keys(isObj(readJson(at(".mcp.json")).mcpServers) ? readJson(at(".mcp.json")).mcpServers as Json : {}), skills, rules: [...there([at("CLAUDE.md"), at(".claude", "CLAUDE.md")]), ...rules(at(".claude", "rules"))] }, "repo", work),
+    ...namesIn({ ...set(dot("settings.json")), servers: Object.keys(isObj(readJson(at(".mcp.json")).mcpServers) ? readJson(at(".mcp.json")).mcpServers as Json : {}), skills, rules: [...there([at("CLAUDE.md"), dot("CLAUDE.md")]), ...rules(dot("rules"))] }, "repo", work),
     ...local.flatMap((f) => namesIn(set(f), "own", work)), ...namesIn({ rules: there([at("CLAUDE.local.md")]) }, "own", work),
   ];
 }
@@ -103,7 +104,7 @@ export function loadedOf(name: string, project: string, report?: Report) {
   const b = builtOf(name), config = configDirOf(name), work = workDirOf(name) ?? project, mine = b && b.dir === config ? b : null, main = work ? mainOf(work) : "";
   const when = (n: Named) => {
     if (n.kind === "rule" && says(n.name, /^paths:/m)) return "when a file it is for is read";
-    const f = [join(config, "skills", n.name, "SKILL.md"), join(work, ".claude", "skills", n.name, "SKILL.md"), join(work, ".claude", "commands", `${n.name}.md`)].find((x) => existsSync(x));
+    const f = [join(config, "skills", n.name, "SKILL.md"), projectClaudeDir(work, "skills", n.name, "SKILL.md"), projectClaudeDir(work, "commands", `${n.name}.md`)].find((x) => existsSync(x));
     return n.kind === "skill" && f && says(f, /^disable-model-invocation:\s*true/m) ? "only when a person asks for it" : undefined;
   };
   const rows = joinRows(mine ? mine.named ?? [] : null, work ? repoNames(work, main) : [], report, { rulesFile: join(config, "CLAUDE.md"), when });

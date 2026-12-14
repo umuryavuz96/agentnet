@@ -166,8 +166,8 @@
   --an-font-sx-stat:700 18px/1.1 var(--an-sans);
   --an-font-pair-title:700 20px/1.2 var(--an-sans);    --an-font-pair-code:700 26px/1 var(--an-mono);
   /* model hues of the Usage cost breakdown (board UsageBreakdown): one hue per family, 3 steps, lightest at the bottom in dark */
-  --an-model-opus0:#5da0eb; --an-model-opus1:#2b82e5; --an-model-opus2:#1868c3; --an-model-fable0:#cd9117; --an-model-fable1:#aa7813; --an-model-fable2:#8b610f;
-  --an-model-sonnet0:#ad8be7; --an-model-sonnet1:#956ae0; --an-model-sonnet2:#7d48d9; --an-model-haiku0:#1fafa5; --an-model-haiku1:#1a9189; --an-model-haiku2:#15756e;
+  --an-model-s0-0:#5da0eb; --an-model-s0-1:#2b82e5; --an-model-s0-2:#1868c3; --an-model-s1-0:#cd9117; --an-model-s1-1:#aa7813; --an-model-s1-2:#8b610f;
+  --an-model-s2-0:#ad8be7; --an-model-s2-1:#956ae0; --an-model-s2-2:#7d48d9; --an-model-s3-0:#1fafa5; --an-model-s3-1:#1a9189; --an-model-s3-2:#15756e;
   /* the breakdown card's type (board UsageBreakdown) */
   --an-font-bd-total:700 30px/1.05 var(--an-sans); --an-font-bd-tip:700 21px/1.1 var(--an-sans); --an-font-bd-fig:600 13px/1 var(--an-mono);
   --an-font-bd-label:600 12.5px/1.3 var(--an-sans); --an-font-bd-chip:600 12px/1 var(--an-sans); --an-font-bd-small:400 12px/1.35 var(--an-sans);
@@ -177,8 +177,8 @@
 }
 
 :root[data-theme="light"]{
-  --an-model-opus0:#155cac; --an-model-opus1:#1b73d8; --an-model-opus2:#4290e8; --an-model-fable0:#7a560e; --an-model-fable1:#996c11; --an-model-fable2:#ba8315;
-  --an-model-sonnet0:#7034d6; --an-model-sonnet1:#8857dd; --an-model-sonnet2:#a079e4; --an-model-haiku0:#126762; --an-model-haiku1:#17827a; --an-model-haiku2:#1c9e95;
+  --an-model-s0-0:#155cac; --an-model-s0-1:#1b73d8; --an-model-s0-2:#4290e8; --an-model-s1-0:#7a560e; --an-model-s1-1:#996c11; --an-model-s1-2:#ba8315;
+  --an-model-s2-0:#7034d6; --an-model-s2-1:#8857dd; --an-model-s2-2:#a079e4; --an-model-s3-0:#126762; --an-model-s3-1:#17827a; --an-model-s3-2:#1c9e95;
   --an-k-sys:#64646d; --an-k-tools:#53617c; --an-k-mem:#7a6a4f; --an-k-skill:#857344; --an-k-res:#a8521a; --an-k-msg:#8a3fa3;
   --an-bg:#f4f4f6; --an-panel2:#eeeef1; --an-panel:#ffffff; --an-card:#fbfbfc; --an-track:#e3e3e8; --an-line:#d9d9de;
   --an-ink:#16161a; --an-muted:#62626b; --an-on:#0e7550; --an-pend:#9a5b00; --an-bad:#c8202b; --an-need-ink:#ffffff;

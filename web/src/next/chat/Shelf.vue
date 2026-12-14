@@ -16,19 +16,21 @@ import RunningPin from "./RunningPin.vue";
 import { depth, foldPins, jobPin, moreLine, shelfPins } from "./shelf";
 import { reduced, timing } from "./motion";
 import type { ChatData } from "./useChat";
-import { runsNow } from "../agents/agent";
+import { can, runsNow } from "../agents/agent";
 
 const props = defineProps<{ chat: ChatData }>();
 const c = props.chat;
+// a runtime with no permission dialog has no permit pins to show
+const permits = computed(() => (can(c.agent.value, "permissions") ? c.permits.value : []));
 const pins = computed(() => {
   if (!c.loaded.value) return []; // the shelf draws with the message list (useChat: the first draw)
   const checks = Object.values(net.checks);
-  const asks = checks.filter((k) => k.agent === c.name && k.state === "pending").length + c.permits.value.length;
+  const asks = checks.filter((k) => k.agent === c.name && k.state === "pending").length + permits.value.length;
   const shells = { jobs: c.jobs.value, ownerAt: c.loaded.value ? c.ownerAt.value : undefined };
   // a gone agent has no asks to answer and no plan in work; what became of its shell jobs is still worth
   // saying, and so is the sign-in that a refused start waits for
   if (c.gone.value) return shelfPins(c.name, [], [], null, shells, [], waitsToStart(c.agent.value) ? c.agent.value!.needs : []);
-  return shelfPins(c.name, checks, c.agent.value?.bg ?? [], jobPin(c.job.value, asks, c.working.value || !!c.agent.value?.waitingOn, c.ownerAt.value), shells, c.permits.value, c.agent.value?.needs ?? []);
+  return shelfPins(c.name, checks, c.agent.value?.bg ?? [], jobPin(c.job.value, asks, c.working.value || !!c.agent.value?.waitingOn, c.ownerAt.value), shells, permits.value, c.agent.value?.needs ?? []);
 });
 const open = shallowRef(new Set<string>()), all = ref(false);
 const split = computed(() => foldPins(pins.value, all.value));
@@ -59,7 +61,7 @@ defineExpose({ openPlan() { if (!open.value.has("job") && pins.value.some((p) =>
   <div class="shelf">
     <TransitionGroup name="pin" :css="false" @enter="(el: Element, done: () => void) => travel(el, done, true)" @leave="(el: Element, done: () => void) => travel(el, done, false)">
       <PinSheet v-for="(p, i) in split.shown" :key="p.key" :depth="depth(i, count, open.has(p.key))" :tint="p.kind === 'ask' || p.kind === 'permit'" :last="i === count - 1" :data-pin="p.key">
-        <PermitPin v-if="p.kind === 'permit'" :permit="p.permit" :answer="(option: string) => c.permit(p.permit.id, option)" :open-terminal="() => void openTerminal(c.name)" />
+        <PermitPin v-if="p.kind === 'permit'" :permit="p.permit" :answer="(option: string) => c.permit(p.permit.id, option)" :open-terminal="can(c.agent.value, 'screen') ? () => void openTerminal(c.name) : null" />
         <AskPin v-else-if="p.kind === 'ask'" :ask="p.ask" :open="open.has(p.key)" @toggle="toggle(p.key)" />
         <NeedSignIn v-else-if="p.kind === 'need'" class="need" :agent="c.name" :live="c.agent.value?.life === 'live'" :runs="runsNow(c.agent.value)" :need="p.need" />
         <RunningPin v-else-if="p.kind === 'run'" :row="p.row" :job="p.job" :open="open.has(p.key)" @toggle="toggle(p.key)" />

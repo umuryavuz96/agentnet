@@ -12,7 +12,7 @@ import Logo from "./Logos/Logo.vue";
 import { choicesUnread, type Permit } from "./shelf";
 import { connectorOf, permitCall, permitSummary, rowName, toolIcon } from "./toolText";
 
-const props = defineProps<{ permit: Permit; /** resolves to why it did not go through, "" when it did */ answer: (option: string) => Promise<string>; openTerminal: () => void }>();
+const props = defineProps<{ permit: Permit; /** resolves to why it did not go through, "" when it did */ answer: (option: string) => Promise<string>; openTerminal: (() => void) | null }>();
 const unread = computed(() => choicesUnread(props.permit));
 const sent = ref(""), error = ref("");
 async function tap(option: string) {
@@ -57,7 +57,7 @@ watch(() => props.permit.options.map((o) => o.id).join(" "), () => (sent.value =
     <p v-else-if="permit.pane" class="why">Read from this session's terminal. A tap presses that choice there.</p>
     <div class="all" role="group" :aria-label="question">
       <span class="ask">{{ question }}</span>
-      <button v-if="unread" type="button" class="opt first" @click="openTerminal">Open terminal</button>
+      <button v-if="unread && openTerminal" type="button" class="opt first" @click="openTerminal">Open terminal</button>
       <button v-for="(o, n) in permit.options" :key="o.id" type="button" class="opt" :class="{ first: n === 0 && !unread }" :disabled="!!sent" :aria-busy="sent === o.id" :title="o.label" @click="tap(o.id)">{{ o.label }}</button>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>

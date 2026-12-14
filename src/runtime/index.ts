@@ -2,7 +2,8 @@
 // value gets the default. The core asks here and never names a provider.
 import { db } from "../core/db";
 import { claudeRuntime, CLAUDE_KIND } from "./claude";
-import type { ModelInfo, Runtime } from "./types";
+import { modelCatalog, modelViewOf, type CatalogRow, type ModelView } from "./modelInfo";
+import type { Caps, ModelInfo, Runtime } from "./types";
 
 export * from "./types";
 export const DEFAULT_PROVIDER = CLAUDE_KIND;
@@ -47,3 +48,12 @@ export function runtimeOfName(name: string): Runtime {
 
 /** The models of every adapter, one list. The first row that matches a model id wins, so an earlier adapter's rows come first. */
 export const allModels = (): ModelInfo[] => runtimes().flatMap((r) => r.models());
+/** What the web reads to place a model id that has no row of its own (usage feed `catalog`): who made it, its family, its hue slot. */
+export const allCatalog = (): CatalogRow[] => runtimes().flatMap(modelCatalog);
+
+/** What a snapshot row adds for the UI: the caps of the row's adapter and its model as the adapter labels it (null when unknown).
+ *  An unknown provider gives the default adapter's answer, so a row never fails to render. */
+export function rowCaps(id: string, model: string | null): { caps: Caps; modelInfo: ModelView | null } {
+  let rt: Runtime; try { rt = runtimeFor(id); } catch { rt = resolveRuntime({}); }
+  return { caps: rt.caps, modelInfo: modelViewOf(rt, model) };
+}

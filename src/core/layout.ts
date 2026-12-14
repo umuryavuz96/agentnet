@@ -16,3 +16,28 @@ export const legacyTokenFile = (name: string, root: string = ROOT): string => jo
 export const legacyRecordsDir = (name: string, root: string = ROOT): string => join(root, "records", name); // one-folder fallback: remove after 0.7
 /** souls/ once the migration made it, otherwise run/souls/, so an unmigrated store keeps working. */
 export const soulsDir = (root: string = ROOT): string => existsSync(join(root, "souls")) ? join(root, "souls") : join(root, "run", "souls"); // one-folder fallback: remove after 0.7
+
+// Move 7 (docs/research/provider-agnostic.md §3, migration step 1): one source for the folders of an agent. Each function returns the path
+// used today; nothing moves. The core reads an agent's folders only through these, so a later move changes this file and no caller.
+/** The kinds of provider folder an agent can have. Only Claude Code has one today. */
+export type ProviderKind = "claude-code";
+/** `home`: the session folder of an agent with a setup of its own (agentHome.ts: layout B, <homes>/agents/<type>/<name>/current). Without it the agent is layout A or the director. */
+export interface Place { home?: string }
+/** agents/<name>/agentnet: the core's own files of an agent (token, records). Today they sit in agents/<name> itself, for every layout. */
+export const agentnetDir = (name: string, root: string = ROOT): string => agentDir(name, root);
+/** The provider's folder (for claude-code: its CLAUDE_CONFIG_DIR). Layout B: <home>/config. Layout A and the director: agents/<name>/claude. */
+export const providerDir = (name: string, _kind: ProviderKind, o: Place & { root?: string } = {}): string => o.home ? join(o.home, "config") : join(agentDir(name, o.root ?? ROOT), "claude");
+/** The folder the agent starts in: <home>/repo (a git worktree) when it exists, else <home>/work. Null for layout A and the director: they start in their project. */
+export const workDir = (_name: string, o: Place = {}): string | null => o.home ? (existsSync(join(o.home, "repo")) ? join(o.home, "repo") : join(o.home, "work")) : null;
+/** <config dir>/projects: Claude Code's transcripts, one folder per start folder. */
+export const transcriptsDir = (configDir: string): string => join(configDir, "projects");
+/** <config dir>/sessions: Claude Code's live session files. */
+export const sessionsDir = (configDir: string): string => join(configDir, "sessions");
+/** <config dir>/.claude.json: Claude Code's state (trust answers, MCP servers). */
+export const claudeStateFile = (configDir: string): string => join(configDir, ".claude.json");
+/** <home>/.claude.json: the same file when Claude Code has no config dir of its own (it sits beside the default config dir, not in it). */
+export const userStateFile = (home: string): string => join(home, ".claude.json");
+/** <home>/.claude: the config dir Claude Code uses when CLAUDE_CONFIG_DIR is not set. */
+export const defaultConfigDir = (home: string): string => join(home, ".claude");
+/** <folder>/.claude/<rest>: what a project or work folder keeps for Claude Code (settings, skills, commands, rules). */
+export const projectClaudeDir = (dir: string, ...rest: string[]): string => join(dir, ".claude", ...rest);
