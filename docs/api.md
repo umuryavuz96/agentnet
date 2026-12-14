@@ -431,6 +431,9 @@ which account, ask your boss. An agent reads them at its next start.
   makes the agent its own cookie-less context (`Target.createBrowserContext`, one per line, disposed when the line closes) and opens the page there.
   A granted site stays in the shared profile. A tab never moves between the shared profile and an open page: `Page.navigate` across the line refuses.
   Still refused: private, local and `.local`/`.home`/`.lan` addresses, localhost, `user:pass`, non-https, and every host of the browser's list that the agent is not granted.
+  A blank start tab of the shared profile may open one off-list page (only when the profile holds no cookie for that address). Cookies that such a page
+  leaves in the shared profile go when its tab leaves that host or closes. Until then they can sit in the shared profile, and other agents' tabs see them only for that open host.
+  While a tab holds an open page, the way out passes public hosts too (never a listed host, never a private address).
 - the browser's whole list (the way out): the `sites` of every service of that browser (`services` and `addresses` in `browser.json`),
   plus the hosts of each service's `start`, `check` and `signedOutAt` (agentnet opens the check page through the way out). Those extra
   hosts never become sites of an agent. Helpers: the registry's and the learned and allowed hosts below. Asks: the `asks` of each service.

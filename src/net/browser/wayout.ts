@@ -70,6 +70,14 @@ export function configureWayOut(o: { resolve?: Resolve }): void { if (o.resolve)
 
 const HOP = /^(connection|keep-alive|proxy-connection|proxy-authorization|proxy-authenticate|te|trailer|transfer-encoding|upgrade)$/i;
 const servers = new Map<string, Server>();
+/** Root (msg 18924): the tabs of a browser that hold an open page (gate.ts). While one does, the way out passes public hosts too; the
+ *  address check (publicAddress) still applies, and a listed host still needs the list. */
+const openTabs = new Map<string, Set<string>>();
+export function markOpenPage(browser: string, tab: string, on: boolean): void {
+  const set = openTabs.get(browser) ?? new Set<string>();
+  if (on) set.add(tab); else set.delete(tab);
+  if (set.size) openTabs.set(browser, set); else openTabs.delete(browser);
+}
 
 /** The proxy of one browser. Every request asks the list again, so a change of the list counts at once. `open`: the box's way out during a
  *  sign-in (openWayOut): every host whose address is public, no list, no host in a log line, and no port of its own. */
@@ -78,7 +86,7 @@ function serve(browser: string, open?: { closed: () => boolean }): Server {
   const pass = async (host: string, port: number): Promise<Goal | null | "error"> => {
     const h = host.replace(/^\[|\]$/g, "").toLowerCase(), r = reachOf(browser);
     if (open ? open.closed() : servers.get(browser) !== srv) return null; // closed: a line that Chrome kept open reaches nothing either
-    if (!h || (!open && !hostIn([...r.sites, ...r.helpers], h))) { logEvent("info", "browser way out refused a host", { browser, host: h.slice(0, 120) }); return null; }
+    if (!h || (!open && !hostIn([...r.sites, ...r.helpers], h) && !(!!openTabs.get(browser)?.size && (isIP(h) === 0 || isPublic(h))))) { logEvent("info", "browser way out refused a host", { browser, host: h.slice(0, 120) }); return null; }
     try { const to = await resolve(h, port); if (!to) logEvent("info", "browser way out refused an address", { browser, ...(open ? {} : { host: h.slice(0, 120) }) }); return to; } catch { return "error"; }
   };
   const srv = createServer(async (q, r) => {
