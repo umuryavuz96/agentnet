@@ -3566,6 +3566,14 @@ paths:
           description: An PNG image
         "404":
           description: No such icon
+  /v1/panel/catalog/site-icons/{host}:
+    get:
+      summary: panel the icon of a site in its own colours (SVG or PNG), found on its home page and kept 30 days; owner only
+      responses:
+        "200":
+          description: An SVG or PNG image
+        "404":
+          description: The site has no icon that passes the check
   /v1/panel/catalog/identities/{id}/text:
     get:
       summary: panel the whole text of an identity of the catalog, checked against its sha256; owner only

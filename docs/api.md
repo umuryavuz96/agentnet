@@ -175,6 +175,7 @@ Every agentnet reads one public list of things that the owner can add: **service
 | `POST /v1/panel/catalog/{kind}/refresh` | Reads the list now. The same answer. With no network the copy stays, and `error` says why |
 | `GET /v1/panel/catalog/services/logos/{id}.svg` | The logo of a service, one colour, as a plain picture: `image/svg+xml` with a policy that runs nothing. 404 without one |
 | `GET /v1/panel/catalog/services/icons/{id}.svg` and `{id}.png` | The maker's own icon of a service in its own colours, with the same policy: `image/svg+xml` or `image/png`. The card's `icon` names the file. 404 without one |
+| `GET /v1/panel/catalog/site-icons/{host}` | The icon of a site in its own colours, for a row with no icon in the list. agentnet reads the home page's icon links (svg, apple-touch, png), then `/apple-touch-icon.png` and `/favicon.png`, and keeps a file only when it passes the icon check. Kept 30 days, a miss 1 day. 404 without one |
 | `GET /v1/panel/catalog/identities/{id}/text` | `{identity, text}`: the whole text, read from the list's address and checked against its `sha256`. 422 when the text is not the one that the list names |
 | `POST /v1/panel/catalog/identities/{id}/add {name}` | Adds the identity as a new brain with that name (version 1): 201 `{name, file, committed}`. 409 when the name is taken: it never writes over a brain. 422 for a bad name or a text that does not match |
 

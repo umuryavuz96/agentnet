@@ -5,6 +5,7 @@ import { rootOnly } from "../../core/access";
 import { problem, type Env } from "../../core/http";
 import { audit, logEvent } from "../../core/logger";
 import { writeBrain } from "../brainsPanel";
+import { siteIcon } from "../siteIcon";
 import { CatalogError, iconFile, identityText, isKind, logoFile, readCatalog } from "./catalog";
 
 const TITLE = { 400: "Bad Request", 404: "Not Found", 409: "Conflict", 422: "Can't do that", 502: "Bad Gateway" } as const;
@@ -33,6 +34,11 @@ export function catalogRoutes(api: Hono<Env>) {
     const file = c.req.param("file") ?? "", m = ICON.exec(file), f = m && iconFile(file);
     if (!f || !existsSync(f)) return problem(c, 404, "Not Found", "no icon");
     return c.body(readFileSync(f), 200, { ...LOGO_HEADERS, "Content-Type": ICON_TYPE[m[1] as "svg" | "png"] });
+  });
+  // a site's own icon, found on its home page (siteIcon.ts); the page asks only for the hosts of the owner's own rows
+  api.get("/catalog/site-icons/:host", rootOnly, async (c) => {
+    const r = await siteIcon((c.req.param("host") ?? "").toLowerCase());
+    return r ? c.body(new Uint8Array(r.body), 200, { ...LOGO_HEADERS, "Content-Type": ICON_TYPE[r.type] }) : problem(c, 404, "Not Found", "no icon");
   });
   api.get("/catalog/:kind", rootOnly, guarded(async (c) => c.json(await readCatalog(kindOf(c)))));
   api.post("/catalog/:kind/refresh", rootOnly, guarded(async (c) => c.json(await readCatalog(kindOf(c), true))));

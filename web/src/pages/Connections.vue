@@ -223,7 +223,7 @@ async function remove() {
             <TransitionGroup v-else tag="div" name="cn-row" class="sx-card" role="list">
               <div v-for="a in accounts" :key="a.key" class="sx-r row" role="listitem" :aria-label="a.account ? `${a.label}, ${a.account}` : a.label">
                 <div class="who">
-                  <Logo v-if="!a.typed" :server="a.service" :size="32" v-bind="logoOf(conn.services.find((s) => s.id === a.service))" /><span v-else class="site"><Icon name="globe" :size="18" /></span>
+                  <Logo v-if="!a.typed" :server="a.service" :size="32" v-bind="logoOf(conn.services.find((s) => s.id === a.service))" /><Logo v-else :server="a.label" :size="32" v-bind="logoOf({ id: a.label, host: a.label })"><span class="site"><Icon name="globe" :size="18" /></span></Logo>
                   <div>
                     <b>{{ a.label }}<span v-if="a.account" class="acc"> · {{ a.account }}</span></b>
                     <span v-if="a.purpose" class="s">{{ a.purpose }}</span>
