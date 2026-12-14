@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.21
+## Unreleased
 
 **Connections**
 
@@ -51,12 +51,6 @@
 **Director**
 
 - The director row shows Starting with the seconds while the director boots. Resume and Start fresh wait until it is up.
-
-**Providers**
-
-- A runtime seam sits between agentnet and the model provider, so a provider is one entry and not a code branch.
-- Agent controls and model labels in the UI come from what the runtime reports.
-- A new api agent type exists. It works only against a local stub in this release.
 
 **Fixes**
 

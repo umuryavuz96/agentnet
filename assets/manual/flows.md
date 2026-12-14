@@ -91,6 +91,14 @@ worker blocked -> report state=blocked -> boss: job_open, step_add (because: mes
 | You do not know which tool fits | `capabilities` |
 | You must show text, a table or a status in chat | a `ui` block or marker from the chat section |
 
+## Naming: teams and agents
+
+- **Team name** is the title of the epic or project the team works on, in plain words, at most 40 characters, cut at a word. The server sets it when a lead starts. A lead team shows `Task-time estimator`, never `agentnet-product-lead-1`.
+- **Agent name** is the role and a counter (`backend-dev-3`), or a fixed identity name the owner chose. The agent name stays on the agent. It is never the team name.
+- **The id never changes.** A team id and an agent name are stable keys: routes, members and goals use them. A rename changes the shown name only.
+- **Set a name yourself.** Spawn with `name` for the agent. Spawn a lead with `team_name` for its team: it replaces the epic title. Do not use an agent name as a team name.
+- **Where each shows.** The map, the teams list and the chat show the team name. A team id shows in links, API paths and `team` fields. An agent name shows on its card and in `@name` chips.
+
 ## Sidekick: showing your work
 
 Your job belongs to a work G<n>. The Sidekick panel of that work shows what you make, in tabs: Screens, Code, Files, Design, Objects, Tests, Reviews, Drafts, Notes. Most of it binds by itself. Some needs a cite. The long form is `docs/sidekick-standard.md`.

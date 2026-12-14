@@ -33,6 +33,7 @@ import { agentnetTeamPanelRoutes } from "./net/teamRoutes";
 import { agentnetRoutes, agentnetPanelSendRoute, agentPath, trailsPanelRoute, resolveTo } from "./net/routes";
 import { isDirector } from "./net/roles";
 import { closeStaleTeams, migrateLeads } from "./net/teams";
+import { nameLeadTeams } from "./net/teamNames";
 import { trailStatsRoute } from "./net/trailStats";
 import { agentnetStreamRoutes } from "./net/stream";
 import { worksRoutes } from "./net/works/routes";
@@ -147,6 +148,7 @@ if (import.meta.main) {
   try { recordLaunch(ROOT, { version: VERSION }); } catch (e) { logEvent("warn", "server-launch.json not written", { error: String(e) }); }
   try { const n = closeStaleTeams((x) => isDirector(resolveTo(x))).length; if (n) logEvent("info", "boot: stale team members moved to past", { teams: n }); } catch (e) { logEvent("warn", "stale team sweep failed", { error: String(e) }); } // data from before members left on despawn
   try { migrateLeads(); } catch (e) { logEvent("warn", "lead flag migration failed", { error: String(e) }); } // after the sweep: agents.lead follows teams.lead
+  try { const n = nameLeadTeams(); if (n) logEvent("info", "boot: lead teams named after their epic", { teams: n }); } catch (e) { logEvent("warn", "lead team naming failed", { error: String(e) }); } // names only, never ids
   try { markOwnSessions(); } catch (e) { logEvent("warn", "boot session mark failed", { error: String(e) }); } // sessions from before the mark: before any stop path
   try { bootSweep(); } catch (e) { logEvent("warn", "boot sweep failed", { error: String(e) }); } // retired agents' leftover sessions
   try { const { DEFAULT_PROVIDER, runtimeFor } = await import("./runtime"), { db } = await import("./core/db"); for (const r of db().query("SELECT id, name FROM agents WHERE provider != ? AND archived_at IS NULL").all(DEFAULT_PROVIDER) as { id: string; name: string }[]) void runtimeFor(r.id).restart(r.name, { by: "boot" }); } catch (e) { logEvent("warn", "boot start of in-server agents failed", { error: String(e) }); } // an adapter with no process (api) runs inside this server: its loops start again
