@@ -1,7 +1,8 @@
 // Built-in tool sets (docs/research/agentnet-builtin-toolsets.md, AGENT-1193). One entry per set: its tools and who is offered them,
 // both read from the agent id at each call. hello and /poll carry the sets (routes.ts); the plugin registers each tool as
 // mcp__agentnet__<name> and sends each call to POST /toolsets/call. Nothing here branches on a set's name.
-// The switch: `"builtin_toolsets": true` in base/setup.json. Off (the default): no set is offered and every call is refused.
+// The switch: `builtin_toolsets` in base/setup.json, per set. A list of set names turns those on; `true` turns all on; `false` or `[]` turns
+// all off. Absent: the sets in DEFAULT_ON (the browser). A set that is off is not offered and every call of it is refused.
 import { readFileSync } from "node:fs";
 import { ALL_CAPABILITIES } from "../../core/capabilities";
 import { baseFile } from "../agentEnv";
@@ -42,16 +43,26 @@ export function addToolset(set: Toolset): void {
 /** Tests: take a set away again. */
 export const removeToolset = (name: string) => { const i = SETS.findIndex((s) => s.name === name); if (i >= 0) SETS.splice(i, 1); };
 
-/** The switch, read at each call: a change of base/setup.json counts at once. */
-export function toolsetsOn(): boolean {
-  try { return (JSON.parse(readFileSync(baseFile(), "utf8")) as Json)?.builtin_toolsets === true; } catch { return false; }
+/** The sets on when base/setup.json says nothing. */
+export const DEFAULT_ON: readonly string[] = ["browser"];
+/** The setting, read at each call: a change of base/setup.json counts at once. true = every set; a list = those sets. */
+function setting(): true | readonly string[] {
+  let v: unknown; try { v = (JSON.parse(readFileSync(baseFile(), "utf8")) as Json)?.builtin_toolsets; } catch { return []; }
+  if (v === true) return true;
+  if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string");
+  return v === undefined ? DEFAULT_ON : [];
 }
+/** Whether one set is on now. */
+export function setOn(name: string): boolean { const s = setting(); return s === true || s.includes(name); }
+/** Whether any set is on now. */
+export function toolsetsOn(): boolean { const s = setting(); return s === true || s.length > 0; }
 /** The sets of this agent now, with their tools. A tool whose name an agentnet tool has is left out. Empty with the switch off. */
 export function toolsetsOf(agent: Caller): ToolsetView[] {
   if (!toolsetsOn()) return [];
   const out: ToolsetView[] = [];
   for (const s of SETS) {
     let tools: ToolDef[] = [];
+    if (!setOn(s.name)) continue;
     try { if (s.offered(agent)) tools = s.tools(agent).filter((t) => !TAKEN.has(t.name)); } catch { tools = []; }
     if (tools.length) out.push({ name: s.name, tools });
   }
@@ -63,6 +74,7 @@ export async function callTool(agent: Caller, tool: string, args: Json): Promise
   if (!toolsetsOn()) throw new ToolsetError("built-in tool sets are off on this service", 404);
   for (const s of SETS) {
     let has = false;
+    if (!setOn(s.name)) { if (s.names?.includes(tool)) throw new ToolsetError(`the ${s.name} tool set is off on this service`, 404); continue; }
     try { has = s.offered(agent) && s.tools(agent).some((t) => t.name === tool); } catch { has = false; }
     if (has) return s.call(agent, tool, args);
   }
@@ -79,7 +91,6 @@ export const markToolsets = (agentId: string) => { MARKED.add(agentId); };
 export function sentToolsets(agentId: string, sets: ToolsetView[]): void { MARKED.delete(agentId); SENT.set(agentId, JSON.stringify(sets)); }
 /** poll: the sets when marked or changed since the last send, else null. A change lets every set free what the agent no longer has. */
 export function changedToolsets(agent: Caller): ToolsetView[] | null {
-  if (!toolsetsOn()) { MARKED.delete(agent.id); return null; }
   const now = toolsetsOf(agent), key = JSON.stringify(now), was = SENT.get(agent.id);
   if (!MARKED.delete(agent.id) && (was === undefined || was === key)) { if (was === undefined) SENT.set(agent.id, key); return null; }
   SENT.set(agent.id, key);
