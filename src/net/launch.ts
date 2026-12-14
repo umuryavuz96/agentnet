@@ -27,6 +27,12 @@ export function markLaunch(session: string, now = Date.now(), failed?: string, t
   watcher.unref?.();
 }
 export const clearLaunch = (): void => { cur = null; clearInterval(watcher); };
+/** A start is in progress: the director boots, has not said hello, and the deadline has not passed. A start that waits for the owner at a dialog is not busy: Retry stays possible. */
+export function launchBusy(d: LaunchDeps = real): boolean {
+  if (!cur || cur.failed || d.now() > cur.deadlineAt) return false;
+  const v = launchView(d);
+  return v.state === "starting" || (v.state === "waiting" && v.stage === "hello");
+}
 /** The one line the director says to the owner after a start that trusted the folder they picked in setup. Given once per start, only for a fresh one. */
 let trustTold = 0;
 export function takeTrustNote(now = Date.now()): string | null {
