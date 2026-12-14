@@ -73,8 +73,7 @@ export const isWeb = (url: string) => URL.canParse(url) && /^https?:$/.test(new 
 export const MAIN = "main";
 /** The connection name of a service's first account. */
 export const firstName = (service: string) => freeName({ id: service }, []);
-/** A shared browser holds the first account of each service in it: main, and the browsers that the choice of kind adds (`page`,
- *  `window`). A next account's own browser has the account's name as its label. */
+/** A shared browser holds the first account of each service in it: main, and the browsers that a first account adds (`window`). A next account's own browser has the account's name as its label. */
 export const isShared = (b: Pick<BrowserView, "name" | "label">) => b.name === MAIN || !b.label;
 /** Other sites let you sign in with this account: the service's entry names their pages (`asks`). */
 export const hasOwnBrowser = (s: Pick<ServiceView, "browser"> | undefined) => !!s?.browser?.asks?.length;
@@ -89,24 +88,19 @@ export function connectionFor(browser: string, service: string, browsers: readon
   return browser === MAIN || (b && isShared(b)) ? firstName(service) : browser;
 }
 
-/** Where a browser signs in (docs/api.md "Browser in a box"): a window on agentnet's computer, or a box whose screen shows in this page.
- *  A browser's kind never changes. */
-export type Kind = "window" | "box";
-export const kindOf = (b: Pick<BrowserView, "kind">): Kind => b.kind ?? "window";
-/** The browser of a service's first account, of the given kind. A website: main when it has that kind or does not exist yet, else the first
- *  other shared browser of that kind without this service, else a new one, `page` for a box and `window` for a window. An account of
- *  `hasOwnBrowser`: the browser with its name, never a shared one, and no website goes there. A taken name gets a number. `add`: the kind
- *  to send when the sign-in adds the browser. */
-export function browserForKind(kind: Kind, service: string, browsers: readonly BrowserView[], services: readonly ServiceView[]): { name: string; add: Kind | null } {
-  const free = (base: string) => { let name = base; for (let n = 2; browsers.some((x) => x.name === name); n++) name = `${base}-${n}`; return { name, add: kind }; };
-  const own = firstName(service), at = browsers.find((b) => b.name === own);
-  if (hasOwnBrowser(services.find((s) => s.id === service))) return at && kindOf(at) === kind ? { name: own, add: null } : free(own);
+/** The browser of a service's first account. A service that other sites sign in with (`hasOwnBrowser`): the browser with its name. A website:
+ *  main, or when main is a leftover record that needs a sign-in again, the first other shared browser that is native and has no such
+ *  account, else a new `window`. A taken name gets a number. */
+export function browserForService(service: string, browsers: readonly BrowserView[], services: readonly ServiceView[]): string {
+  const own = firstName(service);
+  if (hasOwnBrowser(services.find((s) => s.id === service))) return own;
   const main = browsers.find((b) => b.name === MAIN);
-  if (!main) return { name: MAIN, add: kind };
-  if (kindOf(main) === kind) return { name: MAIN, add: null };
+  if (!main || !main.signInAgain) return MAIN;
   const kept = services.filter(hasOwnBrowser).map((s) => firstName(s.id));
-  const b = browsers.find((x) => x.name !== MAIN && isShared(x) && !kept.some((k) => x.name === k || x.name.startsWith(`${k}-`)) && kindOf(x) === kind && !holds(x, service));
-  return b ? { name: b.name, add: null } : free(kind === "box" ? "page" : "window");
+  const b = browsers.find((x) => x.name !== MAIN && isShared(x) && !kept.some((k) => x.name === k || x.name.startsWith(`${k}-`)) && !x.signInAgain && !holds(x, service));
+  if (b) return b.name;
+  let name = "window"; for (let n = 2; browsers.some((x) => x.name === name); n++) name = `window-${n}`;
+  return name;
 }
 /** A free name for a next account: `<service>-<label>`, never one that a browser or a connection has. */
 export function nextName(service: string, label: string, taken: readonly string[]): string {
@@ -139,8 +133,8 @@ export interface Account {
   /** what the service offers: tools (an API address) and a browser (a `browser` field or a typed site) */
   hasTools: boolean;
   hasBrowser: boolean;
-  /** the browser record is a box (its profile is a container volume): it offers "Sign in again on this computer" (G940 spec 8) */
-  box: boolean;
+  /** the browser record is a leftover of the removed sealed box: it offers "Sign in again on this computer" (G940 spec 8) */
+  signInAgain: boolean;
 }
 
 /** The service of a browser that `nextName` named: the longest service id that the name starts with. */
@@ -157,7 +151,7 @@ export function accountsOf(list: readonly ConnectionView[], services: readonly S
     if (!out.has(key)) out.set(key, {
       key, service, label: s?.label ?? service, account: browser === MAIN ? null : b?.label ?? null, purpose: browser === MAIN ? null : b?.purpose ?? null,
       browser, tools: null, web: b?.services?.[service] ?? null, inBrowser: !!b, typed, signIn: null,
-      hasTools: !!s?.url, hasBrowser: !!s?.browser || typed, box: b?.kind === "box",
+      hasTools: !!s?.url, hasBrowser: !!s?.browser || typed, signInAgain: !!b?.signInAgain,
     });
     return out.get(key)!;
   };
@@ -229,7 +223,7 @@ export const isThisComputer = (host: string) => ["localhost", "127.0.0.1", "::1"
 
 /** Why the Connect sheet opens. `new`: a service chosen on the discovery page. `site`: another site, with the text the owner typed. `another`: a next account of a service. `tools`: the tools of a connection
  *  sign in (again). `add-tools`: an account with a browser gets its tools. `browser`: the browser part of an account signs in (again, or
- *  for the first time). `resignin`: a box account signs in again on this computer (POST resignin: a native profile replaces the box). `show`: the open window of a browser. */
+ *  for the first time). `resignin`: a leftover account of the removed box signs in again on this computer (POST resignin: a native profile replaces it). `show`: the open window of a browser. */
 export type Intent =
   | { kind: "new"; service: string }
   | { kind: "site"; address?: string }

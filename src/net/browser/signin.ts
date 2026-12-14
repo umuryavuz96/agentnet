@@ -12,8 +12,8 @@ import { signInEnd, startSignIn } from "../connections/oauth";
 import { browserService, getConnection, onConnection } from "../connections/store";
 import { siteRule } from "../publicHost";
 export { siteRule };
-import { holderOf, startChrome, startNative, stagingWindow } from "./holder";
-import { addBrowser, browsersDir, dropStaging, getBrowser, mustBrowser, profileDir, quietFolder, stagingDir, swapStaging, updateBrowser } from "./store";
+import { holderOf, startChrome, stagingWindow } from "./holder";
+import { addBrowser, browsersDir, dropStaging, getBrowser, hasLeftover, mustBrowser, profileDir, quietFolder, stagingDir, swapStaging, updateBrowser } from "./store";
 import { CHAIN_END } from "./nativeSignin";
 import { hostIn } from "./wayout";
 import { BrowserError, type BrowserEntry, type BrowserRecord, type Cdp, type Launched, type LaunchOptions, type Screen, type ServiceSignIn, type SignInState, type SignInView } from "./types";
@@ -132,11 +132,11 @@ async function endAddress(cdp: Cdp, url: string, o: { ms?: number; hosts?: Set<s
  *  The messages name no page text or address; the stack shows where it failed. */
 const why = (e: unknown) => ({ error: (e as Error).name, message: (e as Error).message, stack: (e as Error).stack?.split("\n").slice(1, 6).map((l) => l.trim()).join(" | ") });
 /** The check page in a new empty folder, never kept: where it ends with no sign-in. */
-async function emptyEnd(browser: string, url: string, native = false): Promise<string> {
+async function emptyEnd(url: string): Promise<string> {
   const dir = join(browsersDir(), `.check-${randomBytes(6).toString("hex")}`), profile = join(dir, "profile");
   mkdirSync(profile, { recursive: true, mode: 0o700 }); quietFolder(profile);
   let run: Launched | null = null;
-  try { run = await (native ? startNative : (o: LaunchOptions) => startChrome(o, browser))({ profile, control: true, args: [], open: true, throwaway: true }); return await endAddress(run.cdp!, url); }
+  try { run = await startChrome({ profile, control: true, args: [], throwaway: true }); return await endAddress(run.cdp!, url); }
   finally { await run?.quit().catch(() => {}); rmSync(dir, { recursive: true, force: true }); }
 }
 /** The first page of each exact host of the service's sites, at most FIRST_PAGES, on the scheme and port of its start page. */
@@ -155,9 +155,9 @@ async function ownEnd(browser: string, url: string): Promise<string> {
  *  the hosts that the service's pages load from: the check page's, and when signed in the first pages of its sites. A first page that
  *  does not load changes nothing. No page of an agent is ever read for this. */
 async function twoPages(browser: string, entry: BrowserEntry, staged = false): Promise<{ alike: boolean; signedOutAt: string; hosts: string[] }> {
-  const empty = await emptyEnd(browser, entry.check, staged), hosts = new Set<string>();
-  const o = { profile: staged ? stagingDir(browser) : profileDir(browser), control: true, args: [], open: true };
-  const run = await (staged ? startNative(o) : startChrome(o, browser));
+  const empty = await emptyEnd(entry.check), hosts = new Set<string>();
+  const o = { profile: staged ? stagingDir(browser) : profileDir(browser), control: true, args: [] };
+  const run = await startChrome(o);
   try {
     const alike = key(await endAddress(run.cdp!, entry.check, { hosts })) === key(empty);
     if (!alike) for (const u of firstPages(entry)) await endAddress(run.cdp!, u, { ms: FIRST_MS, hosts }).catch(() => "");
@@ -180,7 +180,7 @@ function learn(browser: string, service: string, entry: BrowserEntry, hosts: str
 
 /** How the window ended. */
 type End = "consent" | "history" | "refused" | "closed" | "done" | "cancelled" | "timeout";
-interface Run { /** a re-sign-in into `profile.next/` of a box record */ staging?: boolean; view: SignInView; target: Target; win: Launched | null; /** settles when the window is open, or will not open */ opened: Promise<void>; ending: End | null; finished: Promise<void>; end(how: End): void }
+interface Run { /** a re-sign-in into `profile.next/` of a leftover record */ staging?: boolean; view: SignInView; target: Target; win: Launched | null; /** settles when the window is open, or will not open */ opened: Promise<void>; ending: End | null; finished: Promise<void>; end(how: End): void }
 /** The open or the last sign-in of each browser. */
 const runs = new Map<string, Run>();
 /** The one open sign-in: the owner has one pair of hands. */
@@ -191,7 +191,7 @@ export function onSignIn(fn: (v: SignInView) => void): () => void { subs.add(fn)
 const emit = (r: Run) => { for (const f of subs) try { f({ ...r.view }); } catch { /* one listener never stops the others */ } };
 
 export function signInOf(browser: string): SignInView | null { const r = runs.get(browser); return r ? { ...r.view } : null; }
-/** The screen of the sign-in that is open in this browser now (a hidden page of native Chrome, or a box's screen); null with none. */
+/** The screen of the sign-in that is open in this browser now (a hidden page of native Chrome); null with none. */
 export function signInScreen(browser: string): Screen | null { return open?.view.browser === browser && !open.ending ? open.win?.screen ?? null : null; }
 
 /** Open the sign-in page. Answers at once with the state `open`. */
@@ -199,7 +199,7 @@ export async function openSignIn(browser: string, body: Record<string, unknown>,
   if (open) throw new BrowserError(`a sign-in is open already in the browser ${open.view.browser}: finish or cancel it first`, 409);
   const target = targetOf(body);
   if (staging && !getBrowser(browser)) throw new BrowserError(`no browser ${browser}`, 404);
-  if (!getBrowser(browser)) addBrowser({ name: browser, kind: body.kind });
+  if (!getBrowser(browser)) addBrowser({ name: browser });
   let isOpen = () => {}; const opened = new Promise<void>((r) => { isOpen = r; });
   let settle = () => {}; const finished = new Promise<void>((r) => { settle = r; });
   const run: Run = {
@@ -228,7 +228,7 @@ export async function openSignIn(browser: string, body: Record<string, unknown>,
  *  service has nothing to sign in again: it converts at once on an empty folder (`converted`). The service comes from the body, else the record's first signed-in one. */
 export async function resignIn(browser: string, body: Record<string, unknown>): Promise<{ converted: true; browser: BrowserRecord } | { converted: false; signIn: SignInView }> {
   const b = mustBrowser(browser);
-  if (b.kind !== "box") throw new BrowserError(`the browser ${browser} runs on this computer already`, 409);
+  if (!hasLeftover(b)) throw new BrowserError(`the browser ${browser} runs on this computer already`, 409);
   if (open?.view.browser === browser) throw new BrowserError(`a sign-in is open already in the browser ${browser}: finish or cancel it first`, 409);
   const signedIn = Object.entries(b.services ?? {}).filter(([, v]) => v.state === "signed-in").map(([k]) => k);
   const given = ["service", "connection", "address"].some((k) => body[k] !== undefined);
@@ -290,7 +290,7 @@ async function close(run: Run): Promise<void> {
     logEvent("warn", "browser sign-in check failed", { browser: view.browser, ...why(e) });
   }
   if (run.staging) {
-    // Signed in: the box ends, the staged folder becomes the profile, the record loses kind and volume. Any other end: the staged folder goes, nothing else changes.
+    // Signed in: the old profile ends, the staged folder becomes the profile, the record loses kind and volume. Any other end: the staged folder goes, nothing else changes.
     try {
       if (state === "signed-in") {
         if (target.typed) { const b = mustBrowser(view.browser); updateBrowser(view.browser, { addresses: { ...b.addresses, [target.service]: target.entry } }); }

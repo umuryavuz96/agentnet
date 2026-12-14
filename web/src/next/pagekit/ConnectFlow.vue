@@ -3,7 +3,7 @@
 // page, the discovery window). The host gives the size; the steps fill it, or take the height that they need when the host has none.
 // In: `intent` (which service and why), `active` (the host shows it: each time it turns on, the steps start again from the intent).
 // Out: `close` (Cancel, Close or Done), `title` (for the host's header), `connected` (the service id, once the connection is made),
-// `big` (a sign-in in a box shows its own large sheet: the host hides meanwhile and keeps this mounted), `keep` (a sign-in runs on the
+// `big` (an open sign-in shows its own large sheet: the host hides meanwhile and keeps this mounted), `keep` (a sign-in runs on the
 // service's page: a click beside the host does not close it; Esc, X and Cancel do). Slot `done`: the host's words under
 // the done step (NeedConnect.vue: what the agent gets).
 // A service can give tools (an API sign-in on its own page), a browser (a window on the
@@ -21,7 +21,7 @@ import Loading from "../ui/Loading.vue";
 import Seg from "../ui/Seg.vue";
 import SignInPicture from "./SignInPicture.vue";
 import SignInWindow from "./SignInWindow.vue";
-import { browserForKind, connectionFor, firstName, homeOf, isThisComputer, isWeb, MAIN, nextName, noneReads, RIGHTS, roomLine, sentence, siteAddress, statusOf, toolsText, whatComes, type Intent, type Kind } from "./connections";
+import { browserForService, connectionFor, firstName, homeOf, isThisComputer, isWeb, MAIN, nextName, noneReads, RIGHTS, roomLine, sentence, siteAddress, statusOf, toolsText, whatComes, type Intent } from "./connections";
 import { conn, loadConnections, noteSignIn } from "./connectionsStore";
 
 const props = defineProps<{ active: boolean; intent: Intent | null }>();
@@ -62,16 +62,14 @@ const title = computed(() => {
 });
 const status = computed(() => (row.value ? statusOf(row.value, service.value?.auth, label.value) : null));
 const view = computed<SignInView | null>(() => (win.browser ? conn.signIns[win.browser] ?? null : null));
-/** An open sign-in in a box shows in the large sheet with its picture; its end comes back to this sheet. */
+/** An open sign-in shows in the large sheet with its picture; its end comes back to this sheet. */
 const big = computed(() => step.value === "window" && view.value?.state === "open");
 watch(big, (b) => emit("big", b), { immediate: true });
 watch(title, (x) => emit("title", x), { immediate: true });
 watch(step, (s) => { if (s === "done" && serviceId.value) emit("connected", serviceId.value); });
-/** A sign-in always shows the page in the large sheet: a new browser is the native kind, never a box (G940 spec 7.2). */
-const kind: Kind = "window";
-/** The browser of a first account (also of another site): the one of the chosen kind (connections.ts browserForKind). */
+/** The browser of a first account (also of another site): connections.ts browserForService. */
 const siteHost = computed(() => { const a = siteAddress(site.value); return a ? new URL(a).hostname : ""; });
-const target = computed(() => browserForKind(kind, other.value ? siteHost.value : picked.value, conn.browsers, conn.services));
+const target = computed(() => browserForService(other.value ? siteHost.value : picked.value, conn.browsers, conn.services));
 const openRun = computed(() => Object.values(conn.signIns).find((v) => v.state === "open" || v.state === "checking") ?? null);
 function pick(id: string) {
   picked.value = id; err.value = "";
@@ -96,7 +94,7 @@ watch(() => props.active, async (open) => {
     picked.value = i.service; step.value = "start";
     const b = conn.browsers.find((x) => x.name === i.browser);
     // an account that has only tools yet: its browser is chosen as for a new one
-    if (!i.typed && i.browser === MAIN && !b?.services?.[i.service]) { const t = browserForKind(kind, i.service, conn.browsers, conn.services); return void openWindow(t.name, i.service, false, { service: i.service, ...withKind(t.add) }); }
+    if (!i.typed && i.browser === MAIN && !b?.services?.[i.service]) { return void openWindow(browserForService(i.service, conn.browsers, conn.services), i.service, false, { service: i.service }); }
     return void openWindow(i.browser, i.service, i.typed, i.typed ? { address: conn.browsers.find((b) => b.name === i.browser)?.addresses?.[i.service]?.start ?? `https://${i.service}/` } : { service: i.service });
   }
   if (i.kind === "resignin") { picked.value = i.service; step.value = "start"; return void openWindow(i.browser, i.service, i.typed, i.typed ? { address: conn.browsers.find((b) => b.name === i.browser)?.addresses?.[i.service]?.start ?? `https://${i.service}/` } : { service: i.service }, true); }
@@ -108,26 +106,25 @@ watch(() => props.active, async (open) => {
   await nextTick(); focusFirst();
 }, { immediate: true }); // the steps mount with their frame, already open
 
-/** The names of this account: the connection's and the browser's, and the kind to send when the sign-in adds the browser. */
-function names(): { name: string; browser: string; add: Kind | null } {
-  if (!next.value) return { name: firstName(picked.value), browser: target.value.name, add: target.value.add };
+/** The names of this account: the connection's and the browser's. */
+function names(): { name: string; browser: string } {
+  if (!next.value) return { name: firstName(picked.value), browser: target.value };
   const n = nextName(picked.value, account.value, [...conn.list.map((c) => c.name), ...conn.browsers.map((b) => b.name)]);
-  return { name: n, browser: n, add: null };
+  return { name: n, browser: n };
 }
-const withKind = (add: Kind | null): Record<string, string> => (add ? { kind: add } : {});
 /** The room line under the name field (connections.ts roomLine): only an account with a browser takes disk and an open browser. */
 const room = computed(() => (withWeb.value ? roomLine(conn.room) : null));
 const ready = computed(() => !busy.value && !room.value?.wait && (other.value ? !!siteAddress(site.value) : !!service.value) && (!next.value || !!account.value.trim()));
 
 async function connect() {
   if (!ready.value) return;
-  if (other.value) { const a = siteAddress(site.value)!, t = target.value; return void openWindow(t.name, new URL(a).hostname, true, { address: a, ...withKind(t.add) }); }
+  if (other.value) { const a = siteAddress(site.value)!; return void openWindow(target.value, new URL(a).hostname, true, { address: a }); }
   const n = names();
   busy.value = true; err.value = "";
   try {
     // a next account keeps its name and purpose in its own browser, also when it has only tools for now
     if (next.value && !conn.browsers.some((b) => b.name === n.browser))
-      await api("v1/panel/browsers", { method: "POST", body: { name: n.browser, label: account.value.trim(), ...(purpose.value.trim() ? { purpose: purpose.value.trim() } : {}), ...withKind(withWeb.value ? kind : null) } });
+      await api("v1/panel/browsers", { method: "POST", body: { name: n.browser, label: account.value.trim(), ...(purpose.value.trim() ? { purpose: purpose.value.trim() } : {}) } });
     if (withTools.value && !conn.list.some((c) => c.name === n.name))
       await api("v1/panel/connections", { method: "POST", body: { service: picked.value, name: n.name, rights: rights.value } });
     name.value = n.name;
@@ -136,7 +133,7 @@ async function connect() {
   if (!withWeb.value && service.value?.auth === "none") { step.value = "done"; return; } // no sign-in: its tools are read already
   if (!withWeb.value && service.value?.auth === "key") { step.value = "key"; return; } // the owner pastes the key next
   if (!withWeb.value) { step.value = "start"; return void start(); }
-  await openWindow(n.browser, picked.value, false, { ...(withTools.value ? { connection: n.name } : { service: picked.value }), ...withKind(n.add) });
+  await openWindow(n.browser, picked.value, false, { ...(withTools.value ? { connection: n.name } : { service: picked.value }) });
 }
 /** An account with a browser gets its tools: the connection is added, then its sign-in page opens. */
 async function add() {

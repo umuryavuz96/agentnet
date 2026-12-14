@@ -27,10 +27,6 @@ export interface BrowserRecord {
   blocked?: Record<string, string[]>;
   /** one open question per service: an agent's page loaded from these hosts, which are on no list (join.ts) */
   missing?: Record<string, MissingHosts>;
-  /** "box": Chrome in a closed container box, its profile a volume of its own (box.ts); absent: Chrome on this computer. Never changes. */
-  kind?: "box";
-  /** the box's container volume, by its exact name */
-  volume?: string;
 }
 /** Hosts that a service's pages need and that are on no list: the owner answers Allow or No for all of them at once. */
 export interface MissingHosts { hosts: string[]; /** the agent whose page asked first */ agent: string; /** epoch ms */ at: number }
@@ -69,6 +65,8 @@ export interface SignInView {
 /** A browser as the owner's routes answer it (routes.ts, the pages of job 4). */
 export interface BrowserView extends BrowserRecord {
   state: BrowserState;
+  /** true only for a record that an earlier version made for a sealed box: it needs "Sign in again on this computer" (signin.ts resignIn) */
+  signInAgain?: true;
   /** the agents that use it now (job 2 adds and removes them with `use`) */
   agents: string[];
   /** epoch ms when it goes to sleep with no agent; null while an agent uses it or while it sleeps */
@@ -97,15 +95,15 @@ export interface Launched {
   /** resolves when the process has ended, for any reason */
   exited: Promise<void>;
   quit(): Promise<void>;
-  /** a box: its screen for the owner, while it runs with no control line */
+  /** the sign-in page's picture and input for the owner (nativeSignin.ts) */
   screen?: Screen;
-  /** a box: the visits of its history file since `since` (epoch ms), with Chrome's transition marks (the window reads the file itself) */
+  /** the page's visits since `since` (epoch ms), with Chrome's transition marks (nativeSignin.ts) */
   visits?(since: number): Promise<{ url: string; t: number }[]>;
 }
 /** A screen that the owner sees and uses: a picture route reads `watch`, an input route calls `input` (watch.ts pictureResponse). */
 export interface Screen { watch(frame: (jpeg: Uint8Array) => void, end: () => void): () => void; input(events: OwnerEvent[]): Promise<void> }
-/** How a browser starts. chrome.ts starts Chrome on this computer; job 7's closed box (box.ts) gives another launcher with the same edge. */
-export interface Launcher { start(o: LaunchOptions): Promise<Launched>; /** the system its Chrome runs on, when not this computer's (a box: "linux") */ platform?: NodeJS.Platform; /** a box: with no control line it gives its own screen (`Launched.screen`); another launcher gets a hidden page of its Chrome (nativeSignin.ts) */ ownScreen?: boolean }
+/** How a browser starts. chrome.ts starts Chrome on this computer; a test gives another launcher with the same edge. */
+export interface Launcher { start(o: LaunchOptions): Promise<Launched> }
 
 /** An agent's use of a browser: it keeps the browser awake. Job 2 takes one per agent connection and releases it when that closes.
  *  `ended` resolves when this run of the browser ends (sleep, crash, removal): job 2 then closes the agent's connection. */

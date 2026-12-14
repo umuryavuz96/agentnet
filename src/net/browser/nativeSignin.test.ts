@@ -13,7 +13,7 @@ const runs: { quit(): Promise<void> }[] = [];
 afterAll(async () => { for (const r of runs) await r.quit().catch(() => {}); rmSync(s.browsersDir(), { recursive: true, force: true }); });
 async function start(name: string, shotMs = 30) {
   if (!s.getBrowser(name)) s.addBrowser({ name }); s.ensureFolders(name);
-  const raw = await chromeLauncher.start({ profile: s.profileDir(name), control: true, args: [], open: true });
+  const raw = await chromeLauncher.start({ profile: s.profileDir(name), control: true, args: [] });
   const run = await nativeSignIn(raw, "http://shop.test/login", false, shotMs); runs.push(run);
   return { run, cdp: raw.cdp! };
 }
