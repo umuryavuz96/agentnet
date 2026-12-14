@@ -77,7 +77,7 @@ test("the memory folder is a row: its own one from agentnet, or the one that the
 test("loaded and named by nobody, or named and not loaded: both are marked", () => {
   build(); const g = good(); g.servers = [{ name: "stray", scope: "user", state: "connected" }]; g.skills = [{ name: "stray", source: "userSettings" }]; g.files = [{ path: join(t, "CLAUDE.md"), type: "User" }];
   const l = loadedOf(N, app, g);
-  expect(row(l, "server", "stray")).toEqual({ from: "user", defined: false, loaded: true, state: "connected" }); expect(row(l, "skill", "stray")).toEqual({ from: "user", defined: false, loaded: true }); expect(row(l, "rule", join(t, "CLAUDE.md"))).toEqual({ from: "user", defined: false, loaded: true });
+  expect(row(l, "server", "stray")).toEqual({ from: "user", defined: false, loaded: true, state: "connected" }); expect(row(l, "skill", "stray")).toEqual({ from: "user", defined: false, loaded: true }); expect(row(l, "rule", join(t, "CLAUDE.md"))).toEqual({ from: "user", defined: false, loaded: true, state: "above the agent's folder: Claude Code loaded it, and no setup names it" }); // a file above the agent folder is named (unexpectedAbove)
   expect(row(l, "server", "docs")).toEqual({ from: "type", defined: true, loaded: false }); expect(row(l, "skill", "tdd")).toEqual({ from: "type", defined: true, loaded: false });
 });
 

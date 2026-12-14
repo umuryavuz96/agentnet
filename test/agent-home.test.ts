@@ -9,12 +9,13 @@ const h = await import("../src/net/agentHome");
 const owned = await import("../src/net/owned"), { db } = await import("../src/core/db"); const { createAgent } = await import("../src/net/routes");
 
 const was = process.env.AGENTNET_HOMES, ID = { GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: "a@b", GIT_COMMITTER_NAME: "a", GIT_COMMITTER_EMAIL: "a@b" };
+const cur = (n: string) => join(process.env.AGENTNET_HOMES!, "agents", n.replace(/-\d+$/, ""), n, "current"); // a new agent: agents/<type>/<name>/current (agentHome.ts)
 let t = "", repo = "", work = "", at = "";
 const git = (cwd: string, ...a: string[]) => { const r = Bun.spawnSync(["git", ...a], { cwd, env: { ...process.env, ...ID }, stderr: "pipe" }); return { ok: r.success, out: r.stdout.toString().trim(), err: r.stderr.toString() }; };
 const commit = (cwd: string, f: string) => { writeFileSync(join(cwd, f), f); git(cwd, "add", "-A"); git(cwd, "commit", "-qm", f); return git(cwd, "rev-parse", "HEAD").out; };
 const put = (f: string, x = "x") => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, x); };
 beforeEach(() => {
-  t = realpathSync(mkdtempSync(join(tmpdir(), "an-home-m-"))); repo = join(t, "owner", "app"); process.env.AGENTNET_HOMES = join(t, "homes"); work = join(t, "homes", "be-1", "work"); at = join(t, "homes", "be-1", "repo");
+  t = realpathSync(mkdtempSync(join(tmpdir(), "an-home-m-"))); repo = join(t, "owner", "app"); process.env.AGENTNET_HOMES = join(t, "homes"); work = join(cur("be-1"), "work"); at = join(cur("be-1"), "repo");
   mkdirSync(repo, { recursive: true }); git(repo, "init", "-q", "-b", "main"); commit(repo, "one");
 });
 afterAll(() => { if (was === undefined) delete process.env.AGENTNET_HOMES; else process.env.AGENTNET_HOMES = was; });
@@ -27,11 +28,10 @@ test("the agent starts in a worktree of the repo, on its own branch", async () =
 });
 test("a project without git gives only the folder; a folder in the homes (a bot) is used as it is", async () => {
   mkdirSync(join(t, "plain")); expect(await h.makePlace("be-1", join(t, "plain"))).toEqual({ work });
-  const bot = join(t, "homes", "bot-1", "work"); mkdirSync(bot, { recursive: true }); put(join(bot, "CLAUDE.md")); expect(await h.makePlace("bot-1", bot)).toEqual({ work: bot }); expect(existsSync(join(bot, "CLAUDE.md"))).toBe(true);
+  const bot = join(cur("bot-1"), "work"); mkdirSync(bot, { recursive: true }); put(join(bot, "CLAUDE.md")); expect(await h.makePlace("bot-1", bot)).toEqual({ work: bot }); expect(existsSync(join(bot, "CLAUDE.md"))).toBe(true);
 });
-test("a start is refused when Claude Code would read something above the home", async () => {
-  for (const n of ["CLAUDE.md", "CLAUDE.local.md", ".claude/rules/x.md", ".mcp.json"]) { const f = join(t, "homes", n); put(f); expect(() => h.checkPlace("be-1", repo)).toThrow(join(t, "homes", n.split("/")[0]!)); rmSync(join(t, "homes"), { recursive: true }); }
-  put(join(t, "CLAUDE.md")); expect(() => h.checkPlace("be-1", repo)).toThrow(join(t, "CLAUDE.md")); rmSync(join(t, "CLAUDE.md")); h.checkPlace("be-1", repo);
+test("a home is refused once, at its making, when Claude Code would read something above it (checkRoot.test.ts has the rest)", async () => {
+  put(join(t, "CLAUDE.md")); await expect(h.makePlace("be-1", repo)).rejects.toThrow(join(t, "CLAUDE.md")); rmSync(join(t, "CLAUDE.md")); await h.makePlace("be-1", repo);
 });
 test("homes of another agentnet are not used", async () => {
   await h.makePlace("be-1", repo); put(join(t, "homes", ".agentnet"), "/other/home\n"); await expect(h.makePlace("be-2", repo)).rejects.toThrow("AGENTNET_HOMES"); expect(h.homeNames()).toEqual([]);
@@ -54,7 +54,7 @@ test("the cleanup removes the worktree of a finished agent, never unsaved work; 
   owned.recordOwned(a, null); expect(owned.gcOwned(gcDeps).removed.map((r) => r.kind)).toEqual(["home"]); expect(existsSync(at)).toBe(false); expect(git(repo, "rev-parse", "agent/be-1").out).toBe(sha);
 });
 test("it removes an empty work folder, lists one with files, and never touches a bot's folder", async () => {
-  db().run("DELETE FROM owned"); const plain = join(t, "plain"); mkdirSync(plain); await h.makePlace("be-2", plain); const w = join(t, "homes", "be-2", "work"), a = gone("be-2", w, plain); put(join(w, "note"));
+  db().run("DELETE FROM owned"); const plain = join(t, "plain"); mkdirSync(plain); await h.makePlace("be-2", plain); const w = join(cur("be-2"), "work"), a = gone("be-2", w, plain); put(join(w, "note"));
   owned.recordOwned(a, null); expect(owned.gcOwned(gcDeps, late()).listed.map((x) => x.why)).toEqual(["note"]); rmSync(join(w, "note")); expect(owned.gcOwned(gcDeps).removed.map((r) => r.kind)).toEqual(["home"]);
-  const bot = join(t, "homes", "bot-1", "work"); mkdirSync(bot, { recursive: true }); expect(owned.recordOwned(gone("bot-1", bot, bot), null)).toEqual([]);
+  const bot = join(cur("bot-1"), "work"); mkdirSync(bot, { recursive: true }); expect(owned.recordOwned(gone("bot-1", bot, bot), null)).toEqual([]);
 });
