@@ -15,7 +15,8 @@ watch(inner, (el) => {
   seen?.disconnect(); seen = null; fitH.value = 0; moving.value = false;
   if (!el || !p.fit) return;
   seen = new ResizeObserver(() => {
-    const h = Math.ceil(el.getBoundingClientRect().height);
+    // offsetHeight, not the bounding box: the sheet opens scaled to .97, and a scaled box measures 3 % too short, so the last line lost its padding
+    const h = el.offsetHeight;
     if (h === fitH.value) return;
     // the first height is set at once; each later one moves, from the frame after the first
     if (fitH.value) moving.value = true;
