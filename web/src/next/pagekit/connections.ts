@@ -139,6 +139,8 @@ export interface Account {
   /** what the service offers: tools (an API address) and a browser (a `browser` field or a typed site) */
   hasTools: boolean;
   hasBrowser: boolean;
+  /** the browser record is a box (its profile is a container volume): it offers "Sign in again on this computer" (G940 spec 8) */
+  box: boolean;
 }
 
 /** The service of a browser that `nextName` named: the longest service id that the name starts with. */
@@ -155,7 +157,7 @@ export function accountsOf(list: readonly ConnectionView[], services: readonly S
     if (!out.has(key)) out.set(key, {
       key, service, label: s?.label ?? service, account: browser === MAIN ? null : b?.label ?? null, purpose: browser === MAIN ? null : b?.purpose ?? null,
       browser, tools: null, web: b?.services?.[service] ?? null, inBrowser: !!b, typed, signIn: null,
-      hasTools: !!s?.url, hasBrowser: !!s?.browser || typed,
+      hasTools: !!s?.url, hasBrowser: !!s?.browser || typed, box: b?.kind === "box",
     });
     return out.get(key)!;
   };
@@ -227,7 +229,7 @@ export const isThisComputer = (host: string) => ["localhost", "127.0.0.1", "::1"
 
 /** Why the Connect sheet opens. `new`: a service chosen on the discovery page. `site`: another site, with the text the owner typed. `another`: a next account of a service. `tools`: the tools of a connection
  *  sign in (again). `add-tools`: an account with a browser gets its tools. `browser`: the browser part of an account signs in (again, or
- *  for the first time). `show`: the open window of a browser. */
+ *  for the first time). `resignin`: a box account signs in again on this computer (POST resignin: a native profile replaces the box). `show`: the open window of a browser. */
 export type Intent =
   | { kind: "new"; service: string }
   | { kind: "site"; address?: string }
@@ -235,6 +237,7 @@ export type Intent =
   | { kind: "tools"; name: string }
   | { kind: "add-tools"; service: string; name: string }
   | { kind: "browser"; browser: string; service: string; typed: boolean }
+  | { kind: "resignin"; browser: string; service: string; typed: boolean }
   | { kind: "show"; browser: string };
 
 /** An address that the owner typed for another site: https is added when no scheme is given. null when it is no web address. */

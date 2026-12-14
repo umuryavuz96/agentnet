@@ -10,7 +10,7 @@ import { topicKind } from "../topics";
 import { room } from "./room";
 import { boxStatus, ensureBoxImage, mustBox, removeBoxVolume } from "./box";
 import { forgetBrowser, holderOf } from "./holder";
-import { cancelSignIn, doneSignIn, endSignIns, onSignIn, openSignIn, signInOf, signInScreen, signOutService } from "./signin";
+import { cancelSignIn, doneSignIn, endSignIns, onSignIn, openSignIn, resignIn, signInOf, signInScreen, signOutService } from "./signin";
 import { addBrowser, getBrowser, listBrowsers, mustBrowser, onBrowser, removeBrowser } from "./store";
 import { BrowserError } from "./types";
 import { gateControl, onTab, ownerEvents, pictureResponse, tabOf, tabsOf } from "./watch";
@@ -66,6 +66,8 @@ export function browserRoutes(api: Hono<Env>) {
   }));
   // The sign-in window (signin.ts): start, its state, Done and Cancel.
   api.post("/browsers/:name/sign-in", rootOnly, guarded(async (c) => { const b = await body(c); await boxFirst(b, c.req.param("name")); return c.json({ signIn: await openSignIn(c.req.param("name")!, b) }, 202); }));
+  // Sign in again on this computer (signin.ts resignIn): a box record moves to a native profile. Picture, input, Done and Cancel are the sign-in routes above.
+  api.post("/browsers/:name/resignin", rootOnly, guarded(async (c) => { const r = await resignIn(c.req.param("name")!, await body(c)); return c.json(r.converted ? { browser: view(r.browser.name) } : { signIn: r.signIn }, r.converted ? 200 : 202); }));
   // The box's screen during a sign-in (box.ts): its picture and the owner's input, the owner only. What the owner types goes to the box only.
   const screen = (c: Context<Env>) => { const name = c.req.param("name")!; mustBrowser(name); const s = signInScreen(name); if (!s) throw new BrowserError("no sign-in in a box is open in this browser", 409); return s; };
   api.get("/browsers/:name/sign-in/picture", ownerOnly, guarded(async (c) => pictureResponse(screen(c), c.req.raw.signal)));

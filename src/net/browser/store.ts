@@ -15,6 +15,8 @@ export const browsersDir = () => join(ROOT, "browsers");
 const folder = (name: string) => join(browsersDir(), name);
 /** Chrome's folder of this browser. */
 export const profileDir = (name: string) => join(folder(name), "profile");
+/** The staging folder of a re-sign-in (signin.ts resign): it becomes `profile/` only when the sign-in is checked. */
+export const stagingDir = (name: string) => join(folder(name), "profile.next");
 const readJson = (f: string): unknown => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 
@@ -90,6 +92,29 @@ export function updateBrowser(name: string, p: Partial<Pick<BrowserRecord, "last
   if (b.purpose === "") delete b.purpose;
   write(b);
   return b;
+}
+
+/** Make `profile.next/` the profile of a box record and drop `kind` and `volume` from browser.json (spec §8). The old `profile/` is moved to
+ *  `profile.box-old[-n]/`, never deleted; the box's volume stays. The record name and every other key stay. */
+export function swapStaging(name: string): BrowserRecord {
+  const b = mustBrowser(name), next = stagingDir(name), cur = profileDir(name);
+  assertInHome(next, "browser"); assertInHome(cur, "browser");
+  if (!existsSync(next)) throw new BrowserError(`no staging folder for ${name}`, 409);
+  if (existsSync(cur)) {
+    let old = join(folder(name), "profile.box-old");
+    for (let i = 2; existsSync(old); i++) old = join(folder(name), `profile.box-old-${i}`);
+    renameSync(cur, old);
+  }
+  renameSync(next, cur); chmodSync(cur, 0o700);
+  const { kind: _k, volume: _v, ...rest } = b as BrowserRecord & { kind?: string; volume?: string };
+  write(rest as BrowserRecord);
+  logEvent("info", "browser converted to native", { name });
+  return rest as BrowserRecord;
+}
+/** Delete the staging folder of a failed re-sign-in: only this folder, by its exact name. */
+export function dropStaging(name: string): void {
+  const next = stagingDir(name); assertInHome(next, "browser");
+  rmSync(next, { recursive: true, force: true });
 }
 
 /** Delete the folder. The browser ends before this (holder.ts forget). A link in place of the folder: only the link goes. */

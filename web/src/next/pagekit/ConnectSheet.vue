@@ -16,7 +16,7 @@ const emit = defineEmits<{ close: []; connected: [string] }>();
 const title = ref(""), big = ref(false), keep = ref(false);
 /** The service whose logo the header shows: the one that the intent names. Another site, or a typed one, shows a globe. */
 const service = computed(() => {
-  const i = p.intent, id = !i ? null : i.kind === "new" || i.kind === "another" || i.kind === "add-tools" ? i.service : i.kind === "browser" ? (i.typed ? null : i.service)
+  const i = p.intent, id = !i ? null : i.kind === "new" || i.kind === "another" || i.kind === "add-tools" ? i.service : i.kind === "browser" || i.kind === "resignin" ? (i.typed ? null : i.service)
     : i.kind === "tools" ? conn.list.find((c) => c.name === i.name)?.service : i.kind === "show" ? conn.signIns[i.browser]?.service : null;
   return id ? conn.services.find((s) => s.id === id) ?? null : null;
 });
