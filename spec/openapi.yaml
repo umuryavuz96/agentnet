@@ -3741,6 +3741,18 @@ paths:
           description: An agent token
         "404":
           description: No such browser
+  /v1/panel/browsers/{name}/resignin:
+    post:
+      summary: panel sign in again on this computer, for a record that an earlier version made for a sealed box; owner only
+      responses:
+        "200":
+          description: "{browser}, the record now holds a native profile"
+        "202":
+          description: "{signIn: SignInView} (src/net/browser/types.ts), the sign-in window is open"
+        "403":
+          description: An agent token
+        "404":
+          description: No such browser
   /v1/panel/browsers/{name}/sign-in:
     post:
       summary: "panel open the sign-in window, a Chrome with no control line, for {service}, {connection} (one press with its API consent) or a typed https {address}; owner only"
