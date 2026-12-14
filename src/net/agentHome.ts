@@ -9,8 +9,7 @@ import { dirname, join, sep } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
 import { runLater } from "../core/run";
-import { NAME_RE, roleOfName } from "./agentName";
-import { typeOf } from "./copies";
+import { NAME_RE, roleOfName, typeOf } from "./agentName";
 
 /** A setup that cannot be used, or no place to run it: the start is refused with this text. */
 export class DefError extends Error {}
