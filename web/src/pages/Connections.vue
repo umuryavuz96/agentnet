@@ -356,7 +356,7 @@ a.sd:hover{text-decoration:underline}
 .used{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;min-width:0}
 .used .lnk,.used > .s{flex:none}
 .used .chip{display:inline-flex;align-items:center;gap:5px}
-.do{display:flex;justify-content:flex-end;gap:8px}
+.do{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;min-width:0}
 .rm{min-width:84px}
 .msg{padding:16px;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
 .empty{align-items:center;justify-content:center;gap:8px;padding:28px 16px;text-align:center}
