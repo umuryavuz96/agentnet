@@ -80,6 +80,8 @@ interface Conn { agentId: string; name: string; sites: string[]; ws: ServerWebSo
   /** the cookie-less context of this agent, made on its first off-list page (root, msg 18908); disposed with the line */ ctx?: string; ctxMaking?: Promise<string> }
 export interface GateData { browser: string; agentId: string; name: string; sites: string[]; lease: Lease; run: Run; conn?: Conn }
 
+/** A tab that holds an open page (an off-list host, root msgs 18922 and 18924): its own cookie-less context or the blank shared start tab's page. */
+const openTab = (t: Tab) => t.ctx !== undefined || t.openHost !== undefined;
 const pageUrl = (u: unknown): URL | null => { try { const x = new URL(String(u ?? "")); return /^https?:$/.test(x.protocol) ? x : null; } catch { return null; } };
 /** While the owner holds a tab (watch.ts), the agent still hears that its frames load, land and close, so its tool keeps track; nothing
  *  else: no picture, no console, no binding, no network event, no dialog. An address keeps no query: it can hold what the owner typed. */
@@ -289,7 +291,7 @@ class Run {
   drop(c: Conn) {
     if (c.closed) return;
     c.closed = true; this.conns.delete(c);
-    for (const t of this.tabs.values()) if (t.owner === c) { t.watch?.close(); void this.cdp.send("Target.closeTarget", { targetId: t.id }).catch(() => {}); } // its pictures end at once
+    for (const t of this.tabs.values()) if (t.owner === c) { t.watch?.close(); void this.cleanOpen(t); void this.cdp.send("Target.closeTarget", { targetId: t.id }).catch(() => {}); } // its pictures end at once; its off-list cookies go
     for (const [k, s] of this.sessions) if (s.kind === "agent" && s.conn === c) this.sessions.delete(k);
     if (c.ctx) void this.cdp.send("Target.disposeBrowserContext", { browserContextId: c.ctx }).catch(() => {}); // its cookies end with its line
     c.lease.release();
@@ -342,7 +344,7 @@ class Run {
           throw new Refused("a tab with an open page does not move to a listed site; open a new tab");
         } else if (kind !== "blank" && (kind === "open") !== (s.tab.ctx !== undefined)) throw new Refused("a tab does not move between the shared profile and a site outside the list; open a new tab");
       }
-      if (method === "Page.addScriptToEvaluateOnNewDocument" && typeof params.source === "string") params.source = onlyOnSites(c.sites) + params.source;
+      if (method === "Page.addScriptToEvaluateOnNewDocument" && typeof params.source === "string") params.source = openTab(s.tab) ? params.source : onlyOnSites(c.sites) + params.source; // an open page is no owner sign-in page: its script runs
       if (method === "Fetch.continueRequest" && params.url !== undefined) throw new Refused("a paused request keeps its address");
       if (method === "Runtime.runIfWaitingForDebugger" && s.tab.agentSession === sessionId) s.tab.go?.();
       const held = method === "Runtime.runIfWaitingForDebugger" ? null : s.tab.watch?.wait(); // a new frame never stays stopped while the owner holds the tab
@@ -397,7 +399,7 @@ class Run {
     throw new Refused("no such tab");
   }
   /** Job 5: the tab's main page is on the agent's own sites (or on no web page). Elsewhere it only passes: no input. */
-  private onSite(c: Conn, tab: Tab): boolean { const u = pageUrl(tab.at); return !u || hostIn(c.sites, u.hostname); }
+  private onSite(c: Conn, tab: Tab): boolean { const u = pageUrl(tab.at); return !u || hostIn(c.sites, u.hostname) || openTab(tab); }
   /** Job 5: the tab landed on a page that it may only pass. HOP_MS after it left the agent's sites, when it has not come back (the steps of
    *  a sign-in do not count again), the tab goes blank, and so does each next page off its sites (a page's own script can win against one
    *  blank). The grants hear of it once. Only its own sites or a page that is not on the web (about:blank, not agentnet's blank) end it. */
@@ -413,6 +415,8 @@ class Run {
     if (tab.openHost && pageUrl(url)?.hostname !== tab.openHost) void this.cleanOpen(tab, tab.guard);
     tab.at = url;
     const o = tab.owner;
+    // root (msg 18927): a tab that holds an open page is not off the agent's sites: no away timer, no blank for it
+    if (tab.ctx !== undefined || tab.openHost !== undefined) { clearTimeout(tab.away?.timer); tab.away = undefined; return; }
     // the blank that agentnet itself made does not end it: the sign-in page's own script can still win the race with it
     if (tab.away?.told && url === "about:blank") return;
     if (!o || this.onSite(o, tab)) { clearTimeout(tab.away?.timer); tab.away = undefined; return; }
