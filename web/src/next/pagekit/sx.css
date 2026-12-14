@@ -38,6 +38,9 @@
 .sx-ban>.icon{flex:none;color:var(--an-pend)}
 
 /* columns, sections, cards, rows */
+/* the page column (G969): a page that is one list of rows reads in 960 px in the middle, not across the whole window (G969 principle.md) */
+.sx-page{display:flex;flex-direction:column;gap:20px;width:100%;max-width:960px;margin:0 auto;padding:8px 0 0}
+.sx-page .sx-top{margin:0}
 .sx-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:24px;align-items:start;min-width:0}
 .sx-col{display:flex;flex-direction:column;gap:16px;min-width:0;min-height:0}
 .sx-sec{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;margin:0}

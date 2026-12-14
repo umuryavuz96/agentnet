@@ -196,7 +196,7 @@ async function remove() {
   </Discover>
   <div class="sx cn">
     <div v-more class="hub sx-fill">
-      <div class="col">
+      <div class="col sx-page">
         <div class="sx-top">
           <h1>Connections</h1>
           <div class="acts"><button type="button" class="sx-b pri" @click="discover"><Icon name="plus" :size="14" />Connect new</button></div>
@@ -307,8 +307,6 @@ async function remove() {
 <style scoped>
 /* one centred column, like a settings hub: it scrolls as a whole inside the page, the page never scrolls */
 .hub{flex:1;min-height:0}
-.col{display:flex;flex-direction:column;gap:20px;width:100%;max-width:960px;margin:0 auto;padding:8px 0 0}
-.col .sx-top{margin:0}
 .sub{margin:-16px 0 0;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
 /* room for two lines in every part: a new state never changes the row's height */
 .row{display:grid;grid-template-columns:minmax(0,1fr) 400px 200px;gap:20px;align-items:center;min-height:96px;padding:12px 14px 12px 16px;font:var(--an-font-sx-v)}
