@@ -3,6 +3,7 @@
 // clear ground, else the server's first letter on a small tile. 16 in a row, 17 side by side, 18 alone in a capsule.
 // `icon`: the maker's own icon of a service of the public catalog, drawn as a picture in its own colours. It wins over the rest. In
 // the dark theme it sits on a light plate, so that a black mark shows. A picture that does not load gives way to the logo, then the letter.
+// The default slot replaces the letter: a host that has one neutral mark for a thing with no logo (RowLogo.vue).
 import { computed, ref, watch } from "vue";
 import { connectorName, logoKey } from "../toolText";
 import { brandOf } from "../../../../../plugin/hooks/providers";
@@ -22,7 +23,7 @@ const mask = computed(() => ({ maskImage: `url("${src.value}")`, WebkitMaskImage
   <span class="logo" :class="{ pic }" :style="{ width: size + 'px', height: size + 'px', '--logo-r0': size / 4 + 'px' }" :title="connectorName(server)" aria-hidden="true">
     <img v-if="pic" class="icon" :src="pic" alt="" draggable="false" decoding="async" @error="broken = true">
     <i v-else-if="src" class="mark" :style="mask" />
-    <b v-else class="letter">{{ connectorName(server).slice(0, 1).toUpperCase() }}</b>
+    <slot v-else><b class="letter">{{ connectorName(server).slice(0, 1).toUpperCase() }}</b></slot>
   </span>
 </template>
 
