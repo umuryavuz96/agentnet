@@ -13,11 +13,11 @@ import { api } from "../../ui/api";
 import { lists, takeLists } from "../../lists";
 import OverviewTab from "./OverviewTab.vue";
 import InstructionsTab from "./InstructionsTab.vue";
-import SetupList from "./SetupList.vue";
+import SkillsTab from "./SkillsTab.vue";
 import ConnectionsTab from "./ConnectionsTab.vue";
 import PermissionsTab from "./PermissionsTab.vue";
 import RunTab from "./RunTab.vue";
-import { addTo, agentOfWord, changeCount, changes, countsFor, draftOf, removeFrom, rowsOf, setOn, skillsSub, tabOfField, tabsOf, type Draft, type Level, type SetupView, type Tab } from "../pagekit/standing";
+import { agentOfWord, changeCount, changes, countsFor, draftOf, tabOfField, tabsOf, type Draft, type Level, type SetupView, type Tab } from "../pagekit/standing";
 import { act, library, loadLibrary, loadStanding, readSetup, refusalOf, saveSetup, standing, type Act, type Refusal } from "../pagekit/standingStore";
 
 const p = defineProps<{
@@ -37,7 +37,6 @@ const row = computed(() => (p.level === "agent" ? standing.rows.find((r) => r.na
 const count = computed(() => (view.value ? changeCount(view.value, draft) : 0));
 const errs = computed<Record<string, string>>(() => (refusal.value?.field && !refusal.value.stale ? { [refusal.value.field]: refusal.value.reason } : {}));
 const lib = computed(() => library.data ?? { skills: [], servers: [], connections: [], browser: [], permissions: [] });
-const skills = computed(() => (view.value ? rowsOf(p.level, view.value.effective.skills, draft, "skills", lib.value.skills) : []));
 
 function take(v: SetupView) {
   view.value = v;
@@ -102,20 +101,19 @@ const icon = computed(() => (p.level === "base" ? "layers" : p.level === "identi
       <button ref="closeBtn" type="button" class="as-x cl" aria-label="Close" @click="requestClose"><Icon name="x" :size="16" /></button>
     </header>
     <Seg v-model="tab" class="tabs" :items="tabs" label="Setup parts" />
-    <div class="bd" :class="{ fill: tab === 'instructions' }">
+    <div class="bd">
       <div v-if="noSetup" class="ns"><p class="as-sub">{{ noSetup }}</p><slot name="about" /></div>
       <p v-else-if="loadErr" class="as-bad" role="alert">{{ loadErr }}</p>
       <p v-else-if="!view" class="as-none">Reading the setup…</p>
       <template v-else>
         <OverviewTab v-if="tab === 'overview'" :level="level" :id="id" :view="view" :draft="draft" :errs="errs" :row="row" :busy="busy"
           @identity="(i) => go(() => emit('go', 'identity', i))" @agent="(a) => go(() => emit('go', 'agent', a))" @new-from="(i) => go(() => emit('newFrom', i))" @act="run"><template #about><slot name="about" /></template></OverviewTab>
-        <InstructionsTab v-else-if="tab === 'instructions'" :level="level" :view="view" :draft="draft" :errs="errs" />
-        <SetupList v-else-if="tab === 'skills'" title="Skills" :level="level" :rows="skills" :lib="lib.skills" noun="skill" :can-off="level === 'agent'" :err="errs.skills"
-          :sub="level === 'agent' ? skillsSub(skills) : undefined" empty="No skill yet." browse
-          @add="addTo(draft, 'skills', $event)" @remove="removeFrom(draft, 'skills', $event)" @on="(n, on) => setOn(draft, 'skills', n, on)" />
+        <InstructionsTab v-else-if="tab === 'instructions'" :level="level" :view="view" :draft="draft" :errs="errs" :identity="level === 'agent' ? draft.own.identity ?? '' : id"
+          @open="(l, i) => go(() => emit('go', l, i))" />
+        <SkillsTab v-else-if="tab === 'skills'" :level="level" :view="view" :draft="draft" :lib="lib.skills" :err="errs.skills" />
         <ConnectionsTab v-else-if="tab === 'connections'" :level="level" :view="view" :draft="draft" :lib="lib" :errs="errs" :readonly="level === 'base'" />
         <PermissionsTab v-else-if="tab === 'permissions'" :level="level" :view="view" :draft="draft" :errs="errs" />
-        <RunTab v-else-if="tab === 'run'" :draft="draft" :errs="errs" />
+        <RunTab v-else-if="tab === 'run'" :draft="draft" :errs="errs" :memory="view.has.memory" />
       </template>
     </div>
     <Confirm :open="asking" :anchor="closeBtn" :title="`Discard ${count} ${count === 1 ? 'change' : 'changes'}?`" :note="count === 1 ? 'It is not saved.' : 'They are not saved.'" action="Discard" danger @yes="yes" @close="asking = false" />
@@ -148,8 +146,6 @@ const icon = computed(() => (p.level === "base" ? "layers" : p.level === "identi
 .tabs{align-self:flex-start;flex:none}
 .bd{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;margin:0 -20px;padding:2px 20px 8px}
 .ns{display:flex;flex-direction:column;gap:12px}
-.bd.fill{display:flex;flex-direction:column}
-.bd.fill > *{flex:1;min-height:0}
 .ft{display:flex;align-items:center;gap:8px;flex:none;min-height:36px}
 .st{flex:1;min-width:0;display:flex;align-items:center;gap:6px;margin:0;font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
 .st span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

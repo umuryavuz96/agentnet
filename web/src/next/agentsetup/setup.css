@@ -19,6 +19,9 @@ textarea.as-in.mono{font:var(--an-font-sx-mono);line-height:1.5}
 .as-row .nm{font:var(--an-font-sx-k);color:var(--an-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .as-row .ab{font:var(--an-font-sx-sub);color:var(--an-sx-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .as-row.off .nm,.as-row.off .ab{color:var(--an-muted);text-decoration:line-through}
+/* a row that loses to another of the same name: muted, its reason in place of its line */
+.as-row.lost .nm{color:var(--an-muted)}
+.as-row.lost .ab{color:var(--an-ink)}
 .as-tag{flex:none;display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:6px;font:var(--an-font-chip);white-space:nowrap;background:var(--an-sx-fill);color:var(--an-sx-soft2)}
 .as-tag.own{background:color-mix(in srgb,var(--an-sel) 14%,transparent);color:var(--an-ink)}
 .as-tag.new{background:color-mix(in srgb,var(--an-on) 16%,transparent);color:var(--an-ink)}
