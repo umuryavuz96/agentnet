@@ -1,11 +1,10 @@
-// The sign-in window (AGENT-1113 job 3): the owner signs in once in a normal Chrome window on the agents' browser folder. The window has
-// no control line: nothing of agentnet looks into the page. agentnet knows the end in three ways, with no product name in the code:
-// the API consent returns (one press), Chrome's history file shows the service's check page or a refused address, or the owner presses
-// Done or Cancel or closes the window. Then the window quits by its process id, and the check page opens in this folder and in an empty
+// The sign-in (AGENT-1113 job 3, G940 T2): the owner signs in once, through the picture of a hidden page of native Chrome on the agents'
+// browser folder (nativeSignin.ts). agentnet knows the end in three ways, with no product name in the code: the API consent returns
+// (one press), the page's own visits show the service's check page or a refused address, or the owner presses Done or Cancel (or
+// Chrome ends). Then Chrome quits by its process id, and the check page opens in this folder and in an empty
 // one: different end addresses mean signed in. The empty one's end address also shows a lost sign-in later (noticeAddress).
-import { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { logEvent } from "../../core/logger";
@@ -15,25 +14,19 @@ import { siteRule } from "../publicHost";
 export { siteRule };
 import { holderOf, startChrome } from "./holder";
 import { addBrowser, browsersDir, getBrowser, mustBrowser, profileDir, quietFolder, updateBrowser } from "./store";
+import { CHAIN_END } from "./nativeSignin";
 import { hostIn } from "./wayout";
 import { BrowserError, type BrowserEntry, type BrowserRecord, type Cdp, type Launched, type Screen, type ServiceSignIn, type SignInState, type SignInView } from "./types";
 
 const OPEN_MS = 15 * 60_000, POLL_MS = 1000, PAGE_MS = 20_000, STILL_MS = 1000;
 /** After a sign-in agentnet also opens the first page of the service's exact site hosts, to learn the hosts that its pages load from. */
 const FIRST_PAGES = 8, FIRST_MS = 8000;
-/** Chrome's mark of the last visit of a navigation (ui::PAGE_TRANSITION_CHAIN_END): a page that redirected on is not one. */
-const CHAIN_END = 0x20000000;
 /** The core type of a reload (ui::PAGE_TRANSITION_RELOAD, the low byte). Chrome gives it to each tab that `--restore-last-session` brings
  *  back, so the last window's page is no new step of the owner. */
 const RELOAD = 8;
 
 // ---- this computer ------------------------------------------------------------------------------------------------------------
 
-/** A screen for a window: a desktop session on macOS, a display on the others. */
-function screenHere(): boolean {
-  if (process.platform === "darwin") return Bun.spawnSync(["/bin/launchctl", "managername"]).stdout.toString().trim() === "Aqua";
-  return !!(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
-}
 let computerName: string | null = null;
 /** The name that the owner knows the computer by. */
 function computer(): string {
@@ -43,18 +36,6 @@ function computer(): string {
   }
   return computerName;
 }
-/** macOS keeps Chrome running when its last window closes: count the normal windows of this one process (no screen recording right is
- *  needed for the count). null elsewhere, where Chrome ends with its last window, and when the count fails. */
-export async function windowCount(pid: number): Promise<number | null> {
-  if (process.platform !== "darwin") return null;
-  const p = Bun.spawn(["/usr/bin/osascript", "-l", "JavaScript", "-e",
-    `ObjC.import('CoreGraphics'); const a = ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionAll, 0)); let n = 0;
-     for (let i = 0; i < a.count; i++) { const w = a.objectAtIndex(i); if (w.objectForKey('kCGWindowOwnerPID').intValue === ${pid} && w.objectForKey('kCGWindowLayer').intValue === 0
-       && w.objectForKey('kCGWindowBounds').objectForKey('Height').intValue > 100) n++; } n`], { stdout: "pipe", stderr: "ignore", timeout: 5000 });
-  const n = Number((await new Response(p.stdout).text()).trim() || NaN);
-  return (await p.exited) === 0 && Number.isInteger(n) ? n : null;
-}
-
 // ---- addresses ----------------------------------------------------------------------------------------------------------------
 
 /** Scheme, host and path: what two end addresses are compared by. A query differs from one visit to the next. */
@@ -70,14 +51,11 @@ const atCheck = (entry: BrowserEntry, url: string) => { const c = new URL(entry.
 
 // ---- configuration ------------------------------------------------------------------------------------------------------------
 
-type WindowCount = (pid: number) => number | null | Promise<number | null>;
-let hasScreen = screenHere, openMs = OPEN_MS, pollMs = POLL_MS, windowsOf: WindowCount = windowCount, addressRule = siteRule;
-/** Tests: a computer with or without a screen, a shorter time, a window count, a rule for typed addresses. A key with undefined puts back the default. */
-export function configureSignIn(o: { hasScreen?: () => boolean; openMs?: number; pollMs?: number; windows?: WindowCount; addressRule?: (u: URL) => string | null }): void {
-  if ("hasScreen" in o) hasScreen = o.hasScreen ?? screenHere;
+let openMs = OPEN_MS, pollMs = POLL_MS, addressRule = siteRule;
+/** Tests: a shorter time, a rule for typed addresses. A key with undefined puts back the default. */
+export function configureSignIn(o: { openMs?: number; pollMs?: number; addressRule?: (u: URL) => string | null }): void {
   if ("openMs" in o) openMs = o.openMs ?? OPEN_MS;
   if ("pollMs" in o) pollMs = o.pollMs ?? POLL_MS;
-  if ("windows" in o) windowsOf = o.windows ?? windowCount;
   if ("addressRule" in o) addressRule = o.addressRule ?? siteRule;
 }
 
@@ -197,25 +175,6 @@ function learn(browser: string, service: string, entry: BrowserEntry, hosts: str
   logEvent("info", "browser helper hosts learned", { browser, service, hosts: add.length });
 }
 
-// ---- Chrome's history file ----------------------------------------------------------------------------------------------------
-
-/** The visits since `since` (epoch ms), with Chrome's transition marks. Chrome holds its file open, so a copy is read, in the browser's
- *  own folder (0700). Chrome writes it 4 to 10 s late. */
-function visitsSince(browser: string, since: number): { url: string; t: number }[] {
-  const from = join(profileDir(browser), "Default", "History");
-  if (!existsSync(from)) return [];
-  const dir = join(browsersDir(), browser, `.history-${randomBytes(4).toString("hex")}`), to = join(dir, "History");
-  try {
-    mkdirSync(dir, { mode: 0o700 });
-    copyFileSync(from, to);
-    for (const x of ["-wal", "-journal"]) if (existsSync(from + x)) copyFileSync(from + x, to + x);
-    const db = new Database(to);
-    try { return db.query("select u.url as url, v.transition as t from visits v join urls u on u.id = v.url where v.visit_time >= ?").all((since + 11_644_473_600_000) * 1000) as { url: string; t: number }[]; }
-    finally { db.close(); }
-  } catch (e) { logEvent("info", "browser history not read", { browser, error: (e as Error).name }); return []; }
-  finally { rmSync(dir, { recursive: true, force: true }); }
-}
-
 // ---- one sign-in --------------------------------------------------------------------------------------------------------------
 
 /** How the window ended. */
@@ -231,26 +190,20 @@ export function onSignIn(fn: (v: SignInView) => void): () => void { subs.add(fn)
 const emit = (r: Run) => { for (const f of subs) try { f({ ...r.view }); } catch { /* one listener never stops the others */ } };
 
 export function signInOf(browser: string): SignInView | null { const r = runs.get(browser); return r ? { ...r.view } : null; }
-/** The box's screen of the sign-in that is open in this browser now; null with none, or for a window. */
+/** The screen of the sign-in that is open in this browser now (a hidden page of native Chrome, or a box's screen); null with none. */
 export function signInScreen(browser: string): Screen | null { return open?.view.browser === browser && !open.ending ? open.win?.screen ?? null : null; }
 
-/** Open the window. Answers at once with the state `open`, or `no-screen`. */
+/** Open the sign-in page. Answers at once with the state `open`. */
 export async function openSignIn(browser: string, body: Record<string, unknown>): Promise<SignInView> {
   if (open) throw new BrowserError(`a sign-in is open already in the browser ${open.view.browser}: finish or cancel it first`, 409);
   const target = targetOf(body);
   if (!getBrowser(browser)) addBrowser({ name: browser, kind: body.kind });
-  const picture = getBrowser(browser)?.kind === "box"; // a box shows its screen as a picture in agentnet: it needs no screen here
   let isOpen = () => {}; const opened = new Promise<void>((r) => { isOpen = r; });
   let settle = () => {}; const finished = new Promise<void>((r) => { settle = r; });
   const run: Run = {
-    view: { browser, service: target.service, connection: target.connection, onePress: false, state: "open", reason: null, started: Date.now(), ended: null, computer: computer(), picture },
+    view: { browser, service: target.service, connection: target.connection, onePress: false, state: "open", reason: null, started: Date.now(), ended: null, computer: computer() },
     target, win: null, opened, ending: null, finished, end: (how) => { if (run.ending) return; run.ending = how; void close(run).finally(settle); },
   };
-  if (!picture && !hasScreen()) {
-    Object.assign(run.view, { state: "no-screen", ended: Date.now(), reason: `${computer()} has no screen for the sign-in window. Sign in where agentnet runs on a desktop` });
-    runs.set(browser, run); settle(); emit(run);
-    return { ...run.view };
-  }
   open = run; runs.set(browser, run);
   try {
     let first = target.at ?? target.entry.start;
@@ -274,16 +227,12 @@ function watch(run: Run) {
   const stop = target.connection ? onConnection((e) => { if (e.name === target.connection && signInEnd(e.name)) run.end("consent"); }) : () => {};
   void run.finished.then(stop);
   const startIsCheck = key(target.entry.start) === key(target.entry.check); // a typed site: its first page is no end
-  let seen = false, none = 0;
   void (async () => {
     while (!run.ending) {
       await Bun.sleep(pollMs);
       if (run.ending) return;
       if (Date.now() - view.started >= openMs) return run.end("timeout");
-      const n = win!.screen ? null : await windowsOf(win!.pid); // a box: Chrome ends with its last window, and the box with it
-      if (run.ending) return;
-      if (n) { seen = true; none = 0; } else if (n === 0 && seen && ++none >= 2) return run.end("closed");
-      for (const v of win!.visits ? await win!.visits(view.started) : visitsSince(view.browser, view.started)) {
+      for (const v of await win!.visits!(view.started)) {
         if (!isWeb(v.url) || (v.t & 0xff) === RELOAD) continue;
         if (target.entry.refused?.some((p) => matches(p, v.url))) return run.end("refused");
         if (!startIsCheck && v.t & CHAIN_END && atCheck(target.entry, v.url)) return run.end("history");

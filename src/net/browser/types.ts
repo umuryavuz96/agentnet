@@ -37,7 +37,7 @@ export interface MissingHosts { hosts: string[]; /** the agent whose page asked 
 
 /** How a sign-in in the window ended (signin.ts). `open` and `checking` come before the end. `cannot-tell`: a typed site looks the same
  *  signed in and not, and the owner did not press Done. docs/api.md "Sign-in window". */
-export type SignInState = "open" | "checking" | "signed-in" | "refused" | "closed" | "cancelled" | "timeout" | "no-screen" | "failed" | "cannot-tell";
+export type SignInState = "open" | "checking" | "signed-in" | "refused" | "closed" | "cancelled" | "timeout" | "failed" | "cannot-tell";
 /** The last known truth of a service in a browser, from the last check: a try that is cancelled, refused or fails changes nothing here. */
 export interface ServiceSignIn {
   state: "signed-in" | "needs-sign-in";
@@ -64,8 +64,6 @@ export interface SignInView {
   ended: number | null;
   /** the computer that shows the window */
   computer: string;
-  /** true for a browser in a box: the sign-in shows as a picture inside agentnet (box.ts), not as a window on `computer` */
-  picture: boolean;
 }
 
 /** A browser as the owner's routes answer it (routes.ts, the pages of job 4). */
@@ -107,7 +105,7 @@ export interface Launched {
 /** A screen that the owner sees and uses: a picture route reads `watch`, an input route calls `input` (watch.ts pictureResponse). */
 export interface Screen { watch(frame: (jpeg: Uint8Array) => void, end: () => void): () => void; input(events: OwnerEvent[]): Promise<void> }
 /** How a browser starts. chrome.ts starts Chrome on this computer; job 7's closed box (box.ts) gives another launcher with the same edge. */
-export interface Launcher { start(o: LaunchOptions): Promise<Launched>; /** the system its Chrome runs on, when not this computer's (a box: "linux") */ platform?: NodeJS.Platform }
+export interface Launcher { start(o: LaunchOptions): Promise<Launched>; /** the system its Chrome runs on, when not this computer's (a box: "linux") */ platform?: NodeJS.Platform; /** a box: with no control line it gives its own screen (`Launched.screen`); another launcher gets a hidden page of its Chrome (nativeSignin.ts) */ ownScreen?: boolean }
 
 /** An agent's use of a browser: it keeps the browser awake. Job 2 takes one per agent connection and releases it when that closes.
  *  `ended` resolves when this run of the browser ends (sleep, crash, removal): job 2 then closes the agent's connection. */

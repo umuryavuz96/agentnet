@@ -251,7 +251,7 @@ agentnet looks into the page. Code: `src/net/browser/signin.ts`. Every route is 
 
 | Route | Does |
 |---|---|
-| `POST /v1/panel/browsers/{name}/sign-in {service}`, `{connection}` or `{address}` | Opens the window: 202 `{signIn}`. Adds the browser when it is not there yet. `service`: an entry of `library/servers.json` with a `browser` field. `connection`: a connection whose service has a `browser` field; when its API sign-in can start, the window's first page is the API consent page (one sign-in, one Allow: `onePress: true`). `address`: any other site, typed by the owner (see below). 409 when a sign-in is open already, in any browser. 404 for an unknown service or connection. 422 when the service has no `browser` field, or the address is not allowed. 501 when this computer has no Chrome |
+| `POST /v1/panel/browsers/{name}/sign-in {service \| connection \| address, kind?}` | As above. `kind` counts only when the call adds the browser. Every sign-in is a picture inside agentnet: no window opens on this computer, and `no-screen` and `signIn.picture` are gone |
 | `GET /v1/panel/browsers/{name}/sign-in` | `{signIn}`: the open sign-in of this browser, else its last one since agentnet started, else null |
 | `POST /v1/panel/browsers/{name}/sign-in/done` | The owner says that the sign-in is done: the window closes and the check runs. `{signIn}`. 409 when no sign-in is open in this browser |
 | `POST /v1/panel/browsers/{name}/sign-in/cancel` | The window closes, no check: `{signIn}` with the state `cancelled`. 409 when no sign-in is open in this browser |
@@ -270,7 +270,6 @@ computer that shows the window: from another computer the page says "The window 
 | `closed` | The window closed, or the owner pressed Done, and the check finds no sign-in |
 | `cancelled` | The owner pressed Cancel |
 | `timeout` | No end after 15 minutes: agentnet closed the window. The check found no sign-in |
-| `no-screen` | This computer has no screen for a window (Linux without `DISPLAY` or `WAYLAND_DISPLAY`, macOS outside a desktop session). No window opened |
 | `failed` | The check could not run: `reason` says why |
 | `cannot-tell` | A typed site looks the same signed in and not, and the owner closed the window with no Done |
 
@@ -359,8 +358,8 @@ through the picture of that screen inside agentnet, so the sign-in works from an
 |---|---|
 | `POST /v1/panel/browsers {name, kind: "box"}` | Adds a browser in a box. `kind` is `window` (the default: Chrome on this computer) or `box`, and it never changes: a sign-in is tied to the machine it was made on. 501 with one sentence when no container service runs here |
 | `GET /v1/panel/browsers` | Also `box: {ready, reason}`: `ready` is true when a container service runs; `reason` is one sentence for the owner when not. Each browser has `kind` |
-| `POST /v1/panel/browsers/{name}/sign-in {service \| connection \| address, kind?}` | As above. `kind` counts only when the call adds the browser. In a box the window has no screen of this computer: `signIn.picture` is true and `no-screen` never comes |
-| `GET /v1/panel/browsers/{name}/sign-in/picture` | The box's screen while a sign-in is open: `multipart/x-mixed-replace; boundary=frame`, one `image/jpeg` part per change, the same form as a tab's picture. It ends when the sign-in ends. 409 when no sign-in in a box is open in this browser |
+| `POST /v1/panel/browsers/{name}/sign-in {service \| connection \| address, kind?}` | As above. `kind` counts only when the call adds the browser. Every sign-in is a picture inside agentnet: no window opens on this computer, and `no-screen` and `signIn.picture` are gone |
+| `GET /v1/panel/browsers/{name}/sign-in/picture` | The page of the sign-in while it is open: `multipart/x-mixed-replace; boundary=frame`, one `image/jpeg` part per change, the same form as a tab's picture. For a native browser it is a hidden page of Chrome (`Target.createTarget {hidden: true}`: no window), a `Page.captureScreenshot` loop every 500 ms while somebody watches (a screencast gives no frame on a hidden page). It ends when the sign-in ends. 409 when no sign-in is open in this browser |
 | `POST /v1/panel/browsers/{name}/sign-in/input {events}` | The owner's clicks and keys into the box's screen: 204. The events of `tabs/{tab}/input`, at most 100. 409 when no sign-in in a box is open in this browser |
 
 **Which kind, for the owner** (the page says it before the sign-in starts):
@@ -370,7 +369,9 @@ through the picture of that screen inside agentnet, so the sign-in works from an
 **The states** of the sign-in are those of the window: `open`, `checking`, `signed-in`, `refused`, `closed` (the owner closed the box's
 window, or pressed Done with no sign-in), `cancelled`, `timeout`, `failed`, `cannot-tell`.
 
-**No control line during the sign-in:** the picture and the input go through the box's virtual screen, never through the browser's
+**Native sign-in (G940 T2):** Chrome runs with the control pipe on the saved folder, the page is hidden (1280x900), the owner's input is `Input.*` on it, and the end check reads the page's own visits (every committed navigation), not Chrome's history file. A page that opens another page gets no window: it is closed and its address loads in the hidden page. The box keeps its own screen below.
+
+**No control line during the sign-in (box only):** the picture and the input go through the box's virtual screen, never through the browser's
 debug protocol. After the sign-in the box starts the browser with its control pipe, and the rest is the code of a window browser:
 the check, the gate, the way out, sleep, watch and stop.
 

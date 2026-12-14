@@ -50,9 +50,9 @@ async function answer(how: "allow" | "no") {
     const { asks } = await api<{ asks: { id: string; agent: string; address: string }[] }>("v1/panel/browser-asks");
     const a = asks.find((x) => x.agent === props.agent && x.address === props.need.what);
     if (!a) throw new Error("This question is gone: it was answered, or agentnet started again and the agent asks again");
-    const r = await api<{ signIn?: { browser: string; picture: boolean } }>(`v1/panel/browser-asks/${a.id}/${how}`, { method: "POST" });
+    const r = await api<{ signIn?: { browser: string } }>(`v1/panel/browser-asks/${a.id}/${how}`, { method: "POST" });
     // a box browser signs in in the page: the Connections page shows its picture, the same as its own Sign in
-    if (how === "allow" && r.signIn?.picture) { conn.show = r.signIn.browser; toConnections(); return; }
+    if (how === "allow" && r.signIn) { conn.show = r.signIn.browser; toConnections(); return; }
     toast(how === "allow" ? "A sign-in window opens. Press the button there yourself" : `${props.agent} does not sign in there`);
   } catch (e) { askErr.value = (e as Error).message; } finally { answering.value = ""; }
 }
