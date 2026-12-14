@@ -361,7 +361,9 @@ case "$CHANNEL" in plugin:*) CHANNEL_FLAG=--channels ;; server:*) CHANNEL_FLAG=-
 if [ "$STRICT" = 1 ]; then LEAN_FILE="$LEAN_DIR/$NAME.mcp.json"; mv -f "$LEAN_TMP" "$LEAN_FILE"; echo "spawn-agent: lean: skills=${SKILLS:-none} plugins=${PLUGINS:-none} mcp=${LEAN_MCP:-none}" >&2; fi
 # Boot script (private tmp dir; removes itself)
 BOOT_DIR="${TMPDIR:-/tmp}/agentnet-spawn"; mkdir -p "$BOOT_DIR"; chmod 700 "$BOOT_DIR"
-SHIM_DIR="$BOOT_DIR/bin"; mkdir -p "$SHIM_DIR"; ln -sf "$SHIM_SRC" "$SHIM_DIR/tmux"
+SHIM_DIR="$BOOT_DIR/bin"; mkdir -p "$SHIM_DIR"
+# starts run at once and share this link: a private link, then an atomic rename (ln -sf alone fails "Already exists" in a race)
+SHIM_TMP="$SHIM_DIR/tmux.$$"; ln -sf "$SHIM_SRC" "$SHIM_TMP" && mv -f "$SHIM_TMP" "$SHIM_DIR/tmux"
 find "$BOOT_DIR" -name 'boot-*' -type f -mtime +1 -delete 2>/dev/null || true
 BOOT="$(mktemp "$BOOT_DIR/boot-XXXXXX")"
 {
