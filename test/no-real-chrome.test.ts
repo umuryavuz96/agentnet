@@ -58,7 +58,7 @@ test("the fake Chrome starts through the launcher, speaks the protocol and gets 
   s.ensureFolders("fk");
   for (const throwaway of [false, true]) {
     const profile = s.profileDir("fk");
-    const run = await chromeLauncher.start({ profile, control: true, args: [], throwaway });
+    const run = await chromeLauncher.start({ profile, control: true, args: [], throwaway, window: true }); // a window: the fake refuses a hidden page on a used profile without one (G1097)
     try {
       const cdp = run.cdp!;
       expect(String((await cdp.send("Browser.getVersion")).product)).toContain("FakeChrome");
