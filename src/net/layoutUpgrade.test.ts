@@ -41,7 +41,7 @@ test("a home with no account secret: no type setup, safe defaults on the shared 
   expect(upgradeLayout().ran).toBe(true);
   const m = JSON.parse(readFileSync(join(ROOT, "data", "layout-v2.json"), "utf8"));
   expect(m.signin).toBe(false);
-  expect(layoutNotice()).toBe(`2 agents move to the new layout after you sign in (Settings, Accounts). Until then they use the shared setup with safe defaults. Backup: ${m.backup}. Your old claude/base/settings.json is kept and not used for new agents.`);
+  expect(layoutNotice()).toBe(`2 agents move to the new layout after you sign in (Settings, Accounts). Until then they use the shared setup with safe defaults. Backup: ${m.backup}. Your old shared settings file is kept and not used for new agents.`);
   rmSync(join(ROOT, "data", "layout-v2.json")); rmSync(join(ROOT, "backups"), { recursive: true }); for (const d of ["base", "types", "library"]) rmSync(join(agents, d), { recursive: true }); // the later tests run the step again, with an account
   put(join(ROOT, "accounts", "main", "oauth-token"), "made-up\n");
 });
@@ -71,7 +71,7 @@ test("upgradeLayout: backup first, folders, marker, notice; tokens untouched", (
   for (const f of readdirSync(m.backup)) { const buf = readFileSync(join(m.backup, f)); for (const v of TOKENS) expect(buf.includes(v)).toBe(false); }
   expect(JSON.parse(readFileSync(join(m.backup, "manifest.json"), "utf8")).agents.map((a: { name: string; sha256: string }) => [a.name, a.sha256])).toEqual([["a1", before[0]], ["a2", before[1]]]);
   runPostUpdate({ deps: { director: () => null } });
-  expect(postUpdateNotice({ director: () => null })!.changes).toContain(`Migrated 2 agents to the new layout. Backup: ${m.backup}. Your old claude/base/settings.json is kept and not used for new agents.`);
+  expect(postUpdateNotice({ director: () => null })!.changes).toContain(`Migrated 2 agents to the new layout. Backup: ${m.backup}. Your old shared settings file is kept and not used for new agents.`);
 });
 
 test("a second run changes nothing", () => {

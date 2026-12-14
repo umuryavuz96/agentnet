@@ -1,6 +1,6 @@
 // G1087: the one-time boot step that takes an old install to the new layout. The defaults for every agent ship with agentnet
 // (config/setup/base.json, agentEnv.ts baseSetup), so this step writes no setup file. It does four things, in this order:
-//  1. A backup in $AGENTNET_HOME/backups/layout-<stamp>/: the database (VACUUM INTO), claude/base/settings.json, and manifest.json with each
+//  1. A backup in $AGENTNET_HOME/backups/layout-<stamp>/: the database (VACUUM INTO), the old shared settings file (baseDir()), and manifest.json with each
 //     agent's name and the sha256 and mode of its token file. Never a token value.
 //  2. The data folders (mode 0700): <agentsDir>/{base,types,library} and the homes folder.
 //  3. The marker $AGENTNET_HOME/data/layout-v2.json {at, version, migrated, backup}. A second call sees it and changes nothing.
@@ -16,6 +16,7 @@ import { agentTokenFile } from "../core/layout";
 import { agentsDir as agentsDirOf } from "./agentEnv";
 import { homesDir } from "./agentHome";
 import { accountFile, DEFAULT_ACCOUNT } from "./accounts";
+import { baseDir } from "./agent-config";
 
 interface Marker { at: number; version: string; migrated: number; backup: string; signin?: false; dismissed?: boolean }
 export interface LayoutResult { ran: boolean; migrated: number; backup: string | null }
@@ -38,7 +39,7 @@ export function upgradeLayout(): LayoutResult {
   const backup = join(ROOT, "backups", `layout-${new Date().toISOString().replace(/[:.]/g, "-")}`);
   dir0700(join(ROOT, "backups")); dir0700(backup); // 1. before any other folder
   db().run("VACUUM INTO ?", [join(backup, "agentnet.db")]); chmodSync(join(backup, "agentnet.db"), 0o600);
-  const old = join(ROOT, "claude", "base", "settings.json");
+  const old = join(baseDir(), "settings.json");
   if (existsSync(old)) { copyFileSync(old, join(backup, "settings.json")); chmodSync(join(backup, "settings.json"), 0o600); }
   const manifest = agents.map((a) => ({ name: a.name, sha256: createHash("sha256").update(readFileSync(agentTokenFile(a.name))).digest("hex"), mode: statSync(agentTokenFile(a.name)).mode & 0o777 }));
   writeFileSync(join(backup, "manifest.json"), JSON.stringify({ at: Date.now(), version: VERSION, agents: manifest }, null, 2) + "\n", { mode: 0o600 });
@@ -53,7 +54,7 @@ export function upgradeLayout(): LayoutResult {
 /** The notice line of the step (postUpdate.ts shows it). Null before the step ran, after a dismiss, or when no agent moves. */
 export function layoutNotice(): string | null {
   const m = readMarker(); if (!m || m.dismissed || !m.migrated) return null;
-  if (m.signin === false && !accountFile(DEFAULT_ACCOUNT)) return `${m.migrated} agents move to the new layout after you sign in (Settings, Accounts). Until then they use the shared setup with safe defaults. Backup: ${m.backup}. Your old claude/base/settings.json is kept and not used for new agents.`;
-  return `Migrated ${m.migrated} agents to the new layout. Backup: ${m.backup}. Your old claude/base/settings.json is kept and not used for new agents.`;
+  if (m.signin === false && !accountFile(DEFAULT_ACCOUNT)) return `${m.migrated} agents move to the new layout after you sign in (Settings, Accounts). Until then they use the shared setup with safe defaults. Backup: ${m.backup}. Your old shared settings file is kept and not used for new agents.`;
+  return `Migrated ${m.migrated} agents to the new layout. Backup: ${m.backup}. Your old shared settings file is kept and not used for new agents.`;
 }
 export function dismissLayoutNotice(): void { const m = readMarker(); if (m && !m.dismissed) writeMarker({ ...m, dismissed: true }); }
