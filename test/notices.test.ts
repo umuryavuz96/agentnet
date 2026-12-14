@@ -18,7 +18,8 @@ const of = (kind: string, deps: Partial<Parameters<typeof notices>[1]> = {}) => 
 const goal = (id: number, status: string, source = "chat", extra: { done_at?: number; parent_id?: number } = {}) =>
   db().run("INSERT INTO owner_goals (id, source, msg_id, text, title, status, created_at, updated_at, done_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?)", [id, source, `m${id}`, `ask ${id}`, `goal ${id}`, status, extra.done_at ?? null, extra.parent_id ?? null]);
 
-beforeAll(() => { ensureSchema(); works.ensureSchema(); });
+// AGENTNET_HOME is shared with the files that ran before this one (??=): start from no goals, so the fixed ids below never collide
+beforeAll(() => { ensureSchema(); works.ensureSchema(); db().run("DELETE FROM owner_links"); db().run("DELETE FROM owner_goals"); });
 
 test("a waiting permission prompt, with only the yes and no it can take", () => {
   permitsReset();

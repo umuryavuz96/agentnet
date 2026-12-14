@@ -19,7 +19,7 @@ export interface Report { servers?: Json[]; plugins?: Json[]; rules?: Json[]; fi
 const isObj = (x: unknown): x is Json => !!x && typeof x === "object" && !Array.isArray(x);
 const readJson = (f: string): Json => { try { const j: unknown = JSON.parse(readFileSync(f, "utf8")); return isObj(j) ? j : {}; } catch { return {}; } };
 const text = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
-const ls = (d: string) => { try { return readdirSync(d); } catch { return []; } };
+const ls = (d: string) => { try { return readdirSync(d).sort(); } catch { return []; } };
 const says = (f: string, key: RegExp) => key.test(/^---\n([\s\S]*?)\n---/.exec(text(f))?.[1] ?? "");
 /** The plugin's post, cut to the five lists of plain objects. */
 export function readReport(x: unknown): Report | undefined {
