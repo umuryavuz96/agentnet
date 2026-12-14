@@ -30,7 +30,9 @@ export class StdioMcp {
   private async read() {
     const dec = new TextDecoder(); let buf = "";
     try {
-      for await (const chunk of this.proc.stdout) {
+      const reader = this.proc.stdout.getReader();
+      for (let r = await reader.read(); !r.done; r = await reader.read()) {
+        const chunk = r.value;
         buf += dec.decode(chunk, { stream: true });
         let i; while ((i = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line) continue;
