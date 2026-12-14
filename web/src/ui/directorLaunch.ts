@@ -35,11 +35,13 @@ export function trackLaunch(): void {
 }
 /** The server owns the launch state, so a page reads it even when no click on it started the start (auto-start, Telegram, a root restart). */
 export const pollMs = { slow: 3000 };
-let slow: ReturnType<typeof setInterval> | undefined;
+let slow: ReturnType<typeof setTimeout> | undefined;
+// one timer for the page, and each wait reads pollMs.slow again: a change of it holds from the next poll on
 function watchServer(): void {
   if (slow) return;
+  const tick = () => { if (!polling) void refreshLaunch().then(() => { if (busy.value) trackLaunch(); }); slow = setTimeout(tick, pollMs.slow); };
   void refreshLaunch().then(() => { if (busy.value) trackLaunch(); });
-  slow = setInterval(() => { if (!polling) void refreshLaunch().then(() => { if (busy.value) trackLaunch(); }); }, pollMs.slow);
+  slow = setTimeout(tick, pollMs.slow);
 }
 const busy = computed(() => bootBusy(st.launch, now.value) || restartBusy(st.restart) || director.restarting);
 const kind = computed<"start" | "restart" | null>(() => (restartBusy(st.restart) || director.restarting ? "restart" : bootBusy(st.launch, now.value) ? "start" : null));
