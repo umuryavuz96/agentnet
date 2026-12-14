@@ -3,7 +3,7 @@
 // No disguise: no switch here changes the automation mark or the browser's name.
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readlinkSync, realpathSync, rmSync } from "node:fs";
-import { hostname } from "node:os";
+import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { logEvent } from "../../core/logger";
@@ -101,15 +101,26 @@ export function forgetTabs(profile: string): void {
  *  A saved login (an account) never gets it: its cookies stay readable after a restart. */
 export const MOCK_KEYCHAIN = "--use-mock-keychain";
 
+/** A saved login (an account) keeps its cookie key in the login keychain. Where that keychain cannot be reached (a service with no login
+ *  session: "keychain not found"), Chrome would ask for a password on a screen. So the start fails first, with one plain sentence.
+ *  `security show-keychain-info` reads the settings only: it never prompts. Only macOS has the keychain. `run` is a stand-in for tests. */
+export function keychainReachable(run: (cmd: string[]) => number = (cmd) => Bun.spawnSync(cmd, { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 5000 }).exitCode ?? 1): boolean {
+  if (process.platform !== "darwin") return true;
+  return run(["/usr/bin/security", "show-keychain-info", join(homedir(), "Library", "Keychains", "login.keychain-db")]) === 0;
+}
+export const KEYCHAIN_SAID = "the login keychain of this computer is not reachable from agentnet: start agentnet in the owner's login session, then try again";
+
 export const chromeLauncher: Launcher = {
   async start({ profile, control, args, throwaway }) {
     checkProfile(profile);
     const bin = findChrome();
     if (!bin) throw new BrowserError("no Chrome found on this computer: install Chrome or Chromium, or set AGENTNET_CHROME to its program", 501);
+    const mock = throwaway || process.env.AGENTNET_MOCK_KEYCHAIN === "1";
+    if (!mock && !keychainReachable()) throw new BrowserError(KEYCHAIN_SAID, 503);
     await waitForFolder(profile, HELD_MS);
     if (!control) forgetTabs(profile);
     const p = spawn(bin, [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
-      ...(throwaway || process.env.AGENTNET_MOCK_KEYCHAIN === "1" ? [MOCK_KEYCHAIN] : []),
+      ...(mock ? [MOCK_KEYCHAIN] : []),
       ...(control ? ["--remote-debugging-pipe", ...CONTROL_SWITCHES] : []),
       "--restore-last-session", // keeps the cookies that have no end date (findings.md 5)
       ...args], { stdio: ["ignore", "ignore", "ignore", ...(control ? ["pipe", "pipe"] as const : [])] });

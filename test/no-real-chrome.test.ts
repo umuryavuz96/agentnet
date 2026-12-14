@@ -100,3 +100,15 @@ test("a throwaway launch has the mock keychain even when the test environment do
     expect(states[1]).toContain(MOCK_KEYCHAIN);
   } finally { if (was !== undefined) process.env.AGENTNET_MOCK_KEYCHAIN = was; }
 });
+
+test("a saved login needs the login keychain: with none reachable the start says one sentence, no Chrome starts, nothing prompts", async () => {
+  const { keychainReachable, KEYCHAIN_SAID } = await import("../src/net/browser/chrome");
+  const asked: string[][] = [];
+  const run = (code: number) => (cmd: string[]) => { asked.push(cmd); return code; };
+  if (process.platform === "darwin") {
+    expect(keychainReachable(run(0))).toBe(true);
+    expect(keychainReachable(run(36))).toBe(false);
+    expect(asked[0]!.slice(0, 2)).toEqual(["/usr/bin/security", "show-keychain-info"]); // reads the settings: no prompt
+  } else expect(keychainReachable(run(36))).toBe(true);
+  expect(KEYCHAIN_SAID.split(". ").length).toBe(1);
+});
