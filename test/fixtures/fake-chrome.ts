@@ -1,7 +1,7 @@
 // A fake Chrome for tests. It speaks the part of the DevTools protocol that agentnet's browser code uses, over the control pipe
 // (fd 3 reads, fd 4 writes, one JSON message per NUL byte). No window, no network, no keychain. It also writes the switches it got
 // to `<profile>/fake-chrome-args.json`, and answers the made-up method `FakeChrome.state` with the switches and the recorded input.
-import { mkdirSync, writeFileSync, createReadStream, writeSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, createReadStream, writeSync } from "node:fs";
 import { join } from "node:path";
 
 const argv = process.argv.slice(2);
@@ -21,6 +21,8 @@ if (argv.includes("--remote-debugging-pipe")) {
   const info = (t: Target) => ({ targetId: t.targetId, type: t.type, title: t.title, url: t.url, attached: false, canAccessOpener: false, ...(t.browserContextId ? { browserContextId: t.browserContextId } : {}) });
   const titleOf = (url: string) => (url === "about:blank" ? "" : "Fake page");
   const navigate = (t: Target, url: string, sessionId?: string) => {
+    // A made-up site for the sign-in check: /account stays when the profile folder holds the file `fake-signed-in`, else it goes to /login.
+    if (/^https?:\/\/[^/]+\/account(\?|$)/.test(url) && !(profile && existsSync(join(profile, "fake-signed-in")))) url = url.replace(/\/account.*$/, "/login?from=account");
     t.url = url; t.title = titleOf(url);
     const frameId = `F-${t.targetId}`, loaderId = `L${++n}`;
     queueMicrotask(() => {
@@ -60,9 +62,11 @@ if (argv.includes("--remote-debugging-pipe")) {
       case "Page.captureScreenshot": return { data: FAKE_JPEG.toString("base64") };
       case "Runtime.evaluate": {
         const t = targetOf(sessionId), e = String(p.expression ?? "").trim();
+        if (e.startsWith("({ ready:")) return { result: { type: "object", value: { ready: t ? "complete" : "loading", at: t?.url ?? "about:blank", status: 200 } } };
         const value = e === "location.href" || e === "document.location.href" ? t?.url : e === "document.title" ? t?.title : undefined;
         return value === undefined ? { result: { type: "undefined" } } : { result: { type: "string", value } };
       }
+      case "Target.getTargetInfo": { const t = targets.get(p.targetId); if (!t) throw { code: -32602, message: "No target with given id found" }; return { targetInfo: info(t) }; }
       case "Browser.close": setTimeout(() => process.exit(0), 5); return {};
       case "FakeChrome.state": return { args: argv, inputs, targets: [...targets.values()].map(info) };
       default:

@@ -27,6 +27,14 @@ export const chromePlatform = (browser: string): NodeJS.Platform => launcherOf(b
 /** A Chrome with the launcher of now, outside any holder: the check pages of the sign-in (signin.ts), with the launcher of `browser`'s kind. */
 export const startChrome = (o: LaunchOptions, browser?: string): Promise<Launched> => launcherOf(browser).start(o);
 
+/** Native Chrome on a folder outside any holder, whatever kind the record has: the staging folder of a re-sign-in (signin.ts). It opens a
+ *  hidden page with a picture and input (nativeSignin.ts). The record's own browser stays as it is. */
+export const startNative = (o: LaunchOptions): Promise<Launched> => launcher.start(o);
+export async function stagingWindow(profile: string, url: string): Promise<Launched> {
+  const run = await launcher.start({ profile, control: true, args: [], open: true });
+  try { return await nativeSignIn(run, url, (launcher.platform ?? process.platform) === "darwin"); } catch (e) { await run.quit().catch(() => {}); throw e; }
+}
+
 let useTick = 0;
 class Holder {
   private state: BrowserState = "asleep";

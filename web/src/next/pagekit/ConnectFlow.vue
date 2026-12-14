@@ -39,7 +39,7 @@ const apiKey = ref(""), client = reactive({ id: "", secret: "" }), page = ref(""
 const refused = ref("");
 const body = ref<HTMLElement | null>(null);
 /** The sign-in step: which browser and service, a typed site, and whether the service was signed in before this try. */
-const win = reactive({ browser: "", service: "", typed: false, kept: false });
+const win = reactive({ browser: "", service: "", typed: false, kept: false, resign: false });
 const here = isThisComputer(location.hostname);
 
 const other = computed(() => picked.value === OTHER);
@@ -84,7 +84,7 @@ watch(() => props.active, async (open) => {
   Object.assign(client, { id: "", secret: "" }); apiKey.value = ""; // a typed secret or key does not outlive the sheet
   if (!open) return;
   busy.value = false; err.value = ""; address.value = ""; page.value = ""; rights.value = "read"; site.value = ""; account.value = ""; purpose.value = "";
-  Object.assign(win, { browser: "", service: "", typed: false, kept: false });
+  Object.assign(win, { browser: "", service: "", typed: false, kept: false, resign: false });
   const i: Intent = props.intent ?? { kind: "site" };
   if (i.kind === "tools") {
     name.value = i.name; step.value = "start"; // the service comes from the row only after the step is set
@@ -99,6 +99,7 @@ watch(() => props.active, async (open) => {
     if (!i.typed && i.browser === MAIN && !b?.services?.[i.service]) { const t = browserForKind(kind, i.service, conn.browsers, conn.services); return void openWindow(t.name, i.service, false, { service: i.service, ...withKind(t.add) }); }
     return void openWindow(i.browser, i.service, i.typed, i.typed ? { address: conn.browsers.find((b) => b.name === i.browser)?.addresses?.[i.service]?.start ?? `https://${i.service}/` } : { service: i.service });
   }
+  if (i.kind === "resignin") { picked.value = i.service; step.value = "start"; return void openWindow(i.browser, i.service, i.typed, i.typed ? { address: conn.browsers.find((b) => b.name === i.browser)?.addresses?.[i.service]?.start ?? `https://${i.service}/` } : { service: i.service }, true); }
   if (i.kind === "show") { const v = conn.signIns[i.browser]; if (v) { Object.assign(win, { browser: v.browser, service: v.service, typed: !conn.services.some((s) => s.id === v.service) }); step.value = "window"; } return; }
   if (i.kind === "add-tools") { pick(i.service); use.value = "tools"; name.value = i.name; return void add(); }
   step.value = "form";
@@ -146,14 +147,14 @@ async function add() {
 }
 
 /** Open the sign-in window of a browser (docs/api.md "Sign-in window"). One window at a time in all of agentnet. */
-async function openWindow(browser: string, svc: string, typed: boolean, req: Record<string, string>) {
+async function openWindow(browser: string, svc: string, typed: boolean, req: Record<string, string>, resign = false) {
   if (busy.value) return;
   const rec = conn.browsers.find((b) => b.name === browser);
-  Object.assign(win, { browser, service: svc, typed, kept: rec?.services?.[svc]?.state === "signed-in" });
+  Object.assign(win, { browser, service: svc, typed, kept: rec?.services?.[svc]?.state === "signed-in", resign });
   if (openRun.value) { step.value = "taken"; return; }
   busy.value = true; err.value = "";
   try {
-    const r = await api<{ signIn: SignInView }>(`v1/panel/browsers/${browser}/sign-in`, { method: "POST", body: req });
+    const r = await api<{ signIn: SignInView }>(`v1/panel/browsers/${browser}/${resign ? "resignin" : "sign-in"}`, { method: "POST", body: req });
     noteSignIn(r.signIn);
     if (win.browser !== browser) return; // the sheet shows another sign-in now
     win.service = r.signIn.service; step.value = "window";
@@ -175,7 +176,7 @@ async function windowCall(op: "done" | "cancel") {
   try { const r = await api<{ signIn: SignInView }>(`v1/panel/browsers/${win.browser}/sign-in/${op}`, { method: "POST" }); noteSignIn(r.signIn); }
   catch (e) { err.value = sentence((e as Error).message); await loadConnections(); } finally { busy.value = false; }
 }
-const again = () => void openWindow(win.browser, win.service, win.typed, win.typed ? { address: conn.browsers.find((b) => b.name === win.browser)?.addresses?.[win.service]?.start ?? `https://${win.service}/` } : { service: win.service });
+const again = () => void openWindow(win.browser, win.service, win.typed, win.typed ? { address: conn.browsers.find((b) => b.name === win.browser)?.addresses?.[win.service]?.start ?? `https://${win.service}/` } : { service: win.service }, win.resign);
 /** The site did not take the browser: its tools are the other way in, signed in on the service's own page. */
 function useTools() { picked.value = win.service; use.value = "tools"; name.value = connectionFor(win.browser, win.service, conn.browsers); void add(); }
 function showOpen() { const v = openRun.value; if (!v) return; Object.assign(win, { browser: v.browser, service: v.service, typed: !conn.services.some((s) => s.id === v.service), kept: false }); step.value = "window"; }

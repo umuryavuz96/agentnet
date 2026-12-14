@@ -183,3 +183,8 @@ test("the row of an account says asleep, open for its agents, or waiting for roo
   expect(awakeWord(b("stopping"), room())).toBeNull();
   expect(awakeWord(b("sign-in"), room())).toBeNull();
 });
+
+test("only an account of a box browser offers Sign in again on this computer (account.box)", () => {
+  const rows = accountsOf([], services, [br("main", { services: { shop: ok } }), br("old", { kind: "box", services: { mail: ok } })], {});
+  expect(rows.map((r) => [r.key, r.box])).toEqual([["old/mail", true], ["main/shop", false]]);
+});
