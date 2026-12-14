@@ -6,7 +6,7 @@ import Ring from "./Ring.vue";
 import Icon from "../../ui/Icon.vue";
 import { lastWord } from "../../works/view";
 import { shortPath } from "../../works/projects";
-import type { GoalRow } from "../../works/goals";
+import { costLabel, type GoalRow } from "../../works/goals";
 
 const props = defineProps<{ p: GoalRow; folders: readonly string[]; epics: number; last: number; open: boolean; cur?: boolean }>();
 defineEmits<{ pick: []; fold: [] }>();
@@ -23,6 +23,7 @@ const pct = () => (props.p.leaves.total ? (props.p.leaves.done / props.p.leaves.
     <span v-if="folders.length > FOLDERS" :title="folders.slice(FOLDERS).join('\n')">+{{ folders.length - FOLDERS }} folders</span>
     <span>{{ epics }} {{ epics === 1 ? "epic" : "epics" }}</span>
     <span>{{ WORDS[p.status] ?? p.status }}</span>
+    <span v-if="costLabel(p.cost_total_usd)" class="wk-un wk-cost" title="Summed job cost (USD): all goals in this project">{{ costLabel(p.cost_total_usd) }}</span>
     <template #p><Ring :value="pct()" />{{ p.leaves.done }}/{{ p.leaves.total }}</template>
   </Row>
 </template>

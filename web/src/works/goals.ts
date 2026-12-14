@@ -23,6 +23,8 @@ export const goals = reactive({
 });
 
 /** The panel's address value for goal `id`: `g12`. A work id stays a plain number. */
+/** The cost of a goal as the rows show it: dollars, 2 places ("<$0.01" under a cent), null with no linked job cost. */
+export const costLabel = (usd: number | null | undefined): string | null => usd == null ? null : usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
 export const goalKey = (id: number): string => `g${id}`;
 export const goalOfKey = (key: string | null): number | null => { const m = /^g(\d+)$/.exec(key ?? ""); return m ? Number(m[1]) : null; };
 /** A goal sits in the Works page's state groups: open, doing and stuck are active; done and dropped are done. */
