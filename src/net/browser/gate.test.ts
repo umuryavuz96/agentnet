@@ -270,6 +270,14 @@ test("a page on a host that no list names opens in the agent's cookie-less conte
   c.close();
 });
 
+test("a tab that holds an open page loads the public hosts of its page; a listed host, a helper or a private address never", () => {
+  const table: [string, boolean][] = [
+    ["https://cdn.media-amazon.com/images/a.jpg", true], ["https://www.amazon.nl/x.js", true], ["https://id.test/x", false], ["https://me.test/x", false],
+    ["https://pics.test/a.svg", false], ["https://192.168.1.1/", false], ["https://localhost/", false], ["http://cdn.example.com/a.jpg", false], ["https://u:p@x.example/", false],
+  ];
+  for (const [url, want] of table) expect([url, g.openAllowed(url, LIST)]).toEqual([url, want]);
+});
+
 // ======================= before any browser =======================
 
 test.skipIf(!chrome)("no token, a wrong token, the owner's token, an agent with no grant and an unknown browser get no line", async () => {
