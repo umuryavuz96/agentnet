@@ -32,6 +32,7 @@ import { directorName, rootOpenAction } from "../director";
 import { isGone, liveCount as countLive } from "../next/agents/agent";
 import { ringedId } from "../mapSelect";
 import { api, toast } from "../ui/api";
+import { useDirectorLaunch } from "../ui/directorLaunch";
 import { route, toHash } from "../router";
 import { vModal } from "../ui/modal";
 
@@ -227,10 +228,12 @@ const loadHad = async () => { try { const d = await api<{ hadRoot?: boolean; las
 watch(() => !!rootRow.value, () => void loadHad(), { immediate: true });
 /** Not running card: start the director where it last ran (tmux session agentnet-root), then open its window.
  *  resume = continue the last conversation (Resume director); false = a new conversation in the same folder (Start fresh). */
+const launch = useDirectorLaunch();
 async function startRoot(resume = true) {
+  if (launch.busy.value) return; // a second click is also refused by the server (409 starting)
   try {
     const r = await api<{ resumed?: boolean }>("v1/panel/director/start", { method: "POST", body: { restart: true, resume } });
-    rootStopped.value = false;
+    rootStopped.value = false; launch.track(); // Resume and Start fresh turn off, "Starting… N s" shows, until it connects
     toast(!resume ? "Started a new conversation" : r.resumed ? "Resumed the last conversation" : "Started a new conversation (the old one was not found)"); await win("/agents/root/open", "Opening the director in Terminal on the server Mac");
   } catch (e) { toast((e as Error).message || "Could not start the director"); void openSetup(); } // no tmux, claude or login: the setup window explains
 }
