@@ -586,7 +586,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     touchSession(a.id, session);
     emit({ agent: a.id, type: "AgentConnected", data: { session, pid: goodPid(b.pid), ...(pane ? { pane } : {}), version: b.version ?? null, plugin, model: b.model ?? null, client: b.client ?? "claude-code" }, source: "mod", ts: now, dedup: session && same ? `hello:${a.id}:${session}:${b.pid ?? ""}:${prev?.life === "gone" ? prev.lifeSince : 0}` : undefined });
     releaseHeld(a.id, now);
-    restarted(a.id); // needs.ts: a sign-in that was saved since gets its chance
+    restarted(a.id, prev?.pid !== goodPid(b.pid)); // needs.ts: a sign-in that was saved since gets its chance; a new process has the connection
     // One notice per version change: the row now holds the new version, so the next hello is no change. Only the version
     // this service ships, because only its manual path is known.
     if (prev?.plugin && plugin === VERSION && prev.plugin !== plugin)

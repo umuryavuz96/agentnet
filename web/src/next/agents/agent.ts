@@ -6,6 +6,10 @@ import { ctxView } from "../../ctx";
 import { restWord } from "../../cardline";
 
 export const isGone = (a: Pick<AgentRow, "life">) => a.life === "gone" || a.life === "failed";
+/** Does its process run now? A live row that sleeps or that the owner stopped has none (src/net/sleep.ts), so nothing of it is cut off. */
+export const runsNow = (a: { life: string; asleepAt?: number | null } | undefined): boolean => !!a && (a.life === "live" || a.life === "starting") && !a.asleepAt;
+/** The word of the button that starts its process again: Restart when it runs, Start when it does not. */
+export const startWord = (runs: boolean): "Restart" | "Start" => (runs ? "Restart" : "Start");
 
 /** The live chip: rows that run. A closed or failed row is on the board but does not count. */
 export const liveCount = (rows: Record<string, Pick<AgentRow, "life">>) => Object.values(rows).filter((a) => !isGone(a)).length;

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { computed, reactive } from "vue";
 import type { AgentRow, Job } from "../../net";
-import { activeStep, contextLine, elapsed, family, liveCount, modelText, planOf, runningBg, stateColor, stateWord, stepMinutes, stepWindow, tokensText, usd } from "./agent";
+import { activeStep, contextLine, runsNow, startWord, elapsed, family, liveCount, modelText, planOf, runningBg, stateColor, stateWord, stepMinutes, stepWindow, tokensText, usd } from "./agent";
 
 const job = (steps: [number, string, string][]) => ({ id: 3, goal: "", brief: null, openedAt: 0, closedAt: null, outcome: null, plan: null, steps: steps.map(([n, text, status]) => ({ n, text, status, evidence: [] })) }) as unknown as Job;
 
@@ -77,4 +77,13 @@ test("a sleeping agent reads Asleep, in the idle colour", () => {
   expect(stateWord({ life: "live", state: "idle", asleepAt: 1, presence: { state: "stopped" } as AgentRow["presence"] })).toBe("Stopped"); // no message wakes it
   expect(stateWord({ life: "gone", state: "idle", asleepAt: 1 })).toBe("Closed");
   expect(stateColor({ life: "live", state: "idle" })).toBe("var(--an-muted)");
+});
+
+test("AGENT-1176: a live row that sleeps or that the owner stopped does not run: its button is Start, not Restart", () => {
+  expect(runsNow({ life: "live", asleepAt: null })).toBe(true);
+  expect(runsNow({ life: "starting" })).toBe(true);
+  expect(runsNow({ life: "live", asleepAt: 5 })).toBe(false);
+  expect(runsNow({ life: "gone" })).toBe(false);
+  expect(runsNow(undefined)).toBe(false);
+  expect(startWord(true)).toBe("Restart"); expect(startWord(false)).toBe("Start");
 });

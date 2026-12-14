@@ -346,6 +346,42 @@ describe("Restart and Reload on a sleeper", () => {
       expect(snap().asleepAt ?? null).toBeNull();
     });
   }
+  // AGENT-1176: the owner stopped it, then pressed Restart after a sign-in: the button starts it, as Start does
+  const panelOf = async (deps: Parameters<typeof sleep.useDeps>[0]) => { const p = new Hono<Env>(); p.use("*", tracing); (await import("./controls")).agentRestartRoutes(p, deps); return p; };
+  const desired = () => (db().query("SELECT desired FROM agents WHERE id = ?").get(ids.id) as { desired: string }).desired;
+  test("restart of a stopped agent starts it in its conversation, and it then wants to run", async () => {
+    const x = world(); sleep.useDeps(x.deps);
+    expect(await sleep.stopAgent("builder-one")).toEqual({ ok: true });
+    expect(desired()).toBe("stopped");
+    const r = await (await panelOf(x.deps)).request("/agentnet/agents/builder-one/restart", { method: "POST", body: JSON.stringify({ force: true }) });
+    expect(r.status).toBe(202);
+    expect(await r.json()).toMatchObject({ agent: "builder-one", session: "agentnet-builder-one" });
+    await sleep.settled();
+    expect(x.w.starts).toBe(1);
+    expect(x.w.script).toContain("'--resume' 'sid-1'");
+    expect(desired()).toBe("running");
+    expect(snap().asleepAt ?? null).toBeNull();
+  });
+  test("restart of a stopped agent keeps the real refusals: no conversation", async () => {
+    const x = world(); sleep.useDeps(x.deps);
+    await sleep.stopAgent("builder-one");
+    sleep.useDeps({ ...x.deps, transcript: () => false });
+    const r = await (await panelOf(x.deps)).request("/agentnet/agents/builder-one/restart", { method: "POST" });
+    expect(r.status).toBe(409);
+    expect(await r.json()).toMatchObject({ code: "no-conversation" });
+    expect(x.w.starts).toBe(0);
+    expect(desired()).toBe("stopped");
+  });
+  test("a move of the terminal host does not start a stopped agent", async () => {
+    const x = world(); sleep.useDeps(x.deps);
+    await sleep.stopAgent("builder-one");
+    const r = await (await panelOf(x.deps)).request("/agentnet/agents/builder-one/restart", { method: "POST", body: JSON.stringify({ host: "tmux" }) });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ asleep: true });
+    await sleep.settled();
+    expect(x.w.starts).toBe(0);
+    expect(desired()).toBe("stopped");
+  });
 });
 
 // ---------- the terminal host (src/agentd) ended, and the agent's process with it ----------
