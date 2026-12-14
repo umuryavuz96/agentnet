@@ -2,9 +2,9 @@
 // types keys, reads the screen and answers what it shows through these. They are no part of the Runtime interface: the core never
 // builds a tmux argument. This file names no provider. tmuxBin.ts is read at call time: agentd/words.ts imports this file for the key
 // names, and tmuxBin.ts imports words.ts, so a static import here would make a cycle.
-import type { Tmux } from "../net/tmuxBin";
+import type { Tmux } from "./tmuxBin";
 
-const realTmux = (): Tmux => (require("../net/tmuxBin") as typeof import("../net/tmuxBin")).realTmux;
+const realTmux = (): Tmux => (require("./tmuxBin") as typeof import("./tmuxBin")).realTmux;
 let host: Tmux | null = null;
 let nap: (ms: number) => Promise<unknown> = (ms) => Bun.sleep(ms);
 /** Test seam: the tmux and the wait the helpers use; null puts the real ones back. */

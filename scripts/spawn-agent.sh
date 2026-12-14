@@ -134,7 +134,7 @@ fi
 
 URL="${AGENTNET_URL:-http://127.0.0.1:${AGENTNET_PORT:-3096}/api/v1/agentnet}"
 MOD="${AGENTNET_MOD_DIR:-$(cd "$(dirname "$0")/../plugin" && pwd)}"
-# Claude Code writes into --plugin-dir: never hand it a folder inside a signed app (src/core/pluginDir.ts)
+# Claude Code writes into --plugin-dir: never hand it a folder inside a signed app (src/runtime/pluginDir.ts)
 case "$MOD" in *.app/Contents/*) MOD="$(env -u AGENTNET_MOD_DIR "$(dirname "$0")/../bin/agentnet" plugin-dir)" ;; esac
 [ -f "$MOD/.claude-plugin/plugin.json" ] || die "agentnet mod not found at $MOD"
 KEYF="${AGENTNET_ROOT_TOKEN_FILE:-${AGENTNET_TOKEN_FILE:-}}"
@@ -176,7 +176,7 @@ OWN_CONFIG="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(
 CONFIRMED_MODE="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("permissionMode") or "")' 2>/dev/null || true)"
 [ -z "$PERM_MODE" ] || [ "$CONFIRMED_MODE" = "$PERM_MODE" ] || die "the service did not confirm --permission-mode $PERM_MODE for '$NAME' (an older agentnet service? restart it, then despawn '$NAME' and spawn again)"
 PERM_MODE="$CONFIRMED_MODE"
-# "Show thinking in chats" (Settings): without showThinkingSummaries Claude Code keeps no thinking text (src/net/thinking.ts). An older service sends no field: on.
+# "Show thinking in chats" (Settings): without showThinkingSummaries Claude Code keeps no thinking text (src/runtime/thinking.ts). An older service sends no field: on.
 THINK_ARG="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print("" if json.load(sys.stdin).get("show_thinking") is False else "1")' 2>/dev/null || echo 1)"
 [ -z "$PERM_MODE" ] || echo "spawn-agent: permission mode $PERM_MODE" >&2
 echo "spawn-agent: name=$NAME brain=${BRAIN:-none}" >&2

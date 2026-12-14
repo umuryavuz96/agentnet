@@ -19,7 +19,7 @@ process.env.CLAUDE_CONFIG_DIR = join(home, "claude-config"); process.env.AGENTNE
 
 const at = (p: string) => import(join(repo, p));
 const { buildApp, makeFetch } = await at("src/server"), { ROOT } = await at("src/core/config"), { ensureSecrets } = await at("src/core/auth");
-const store = await at("src/net/store"), { agentSession } = await at("src/net/tmuxBin"), rtm = await at("src/runtime");
+const store = await at("src/net/store"), { agentSession } = await at("src/runtime/tmuxBin"), rtm = await at("src/runtime");
 ensureSecrets(); store.ensureSchema();
 const server = Bun.serve({ hostname: "127.0.0.1", port, fetch: makeFetch(buildApp()), idleTimeout: 0 });
 const until = async (what: string, f: () => boolean, ms = 90_000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(500)) if (f()) return; throw new Error(`timeout: ${what}`); };

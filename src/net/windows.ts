@@ -17,7 +17,7 @@ import { isDirector, SCAN_AGENT } from "./roles";
 import { homeSession, paneOf, whoIs, type Who } from "./paneOf";
 
 import { leaveAgentd } from "../agentd/host";
-import { agentSession, attachCommand, realTmux, rootSession, underTest, type Tmux } from "./tmuxBin";
+import { agentSession, attachCommand, realTmux, rootSession, underTest, type Tmux } from "../runtime/tmuxBin";
 export { agentSession, realTmux, rootSession, underTest, type Tmux };
 /** The read-only setup scan (adopt) is its own agent, never the director: its name and roles live in roles.ts. */
 export { SCAN_AGENT };

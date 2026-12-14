@@ -6,7 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { channelEnv, type Channel } from "./channels";
+import { channelEnv, type Channel } from "../net/channels";
 import { THINKING_KEY } from "./thinking";
 import { claudeConfigDir, statusLineSetting } from "./statusLineSettings";
 

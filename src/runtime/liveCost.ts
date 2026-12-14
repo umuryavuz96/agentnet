@@ -4,9 +4,9 @@
 // session.measure figure arrives only at the end of a turn: the store keeps it as `ccCost`, a check, never the shown number.
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { costUsd, priceFor, type ModelPrice, type Tok } from "../core/prices";
-import { allModels, resolveRuntime, transcriptFileOf, type Runtime } from "../runtime";
-import { EFFORTS } from "./routing";
-import { emit, live, type Snapshot } from "./store";
+import { allModels, resolveRuntime, transcriptFileOf, type Runtime } from ".";
+import { EFFORTS } from "../net/routing";
+import { emit, live, type Snapshot } from "../net/store";
 
 /** A model call: what it read and wrote, and which model ran it. */
 interface Call { model: string; tok: Tok; side: boolean }

@@ -9,7 +9,7 @@ import { dirname } from "node:path";
 import type { Hono } from "hono";
 import { rootOnly } from "../core/access";
 import { problem, type Env } from "../core/http";
-import { SPAWN_FILE } from "./compact";
+import { SPAWN_FILE } from "../net/compact";
 
 export const THINKING_KEY = "showThinkingSummaries";
 

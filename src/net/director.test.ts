@@ -7,7 +7,7 @@ const { directorRoutes } = await import("./director");
 const { Hono } = await import("hono");
 const { isPanelWrite, toLegacy } = await import("./mount");
 const { ROOT } = await import("../core/config");
-const { launchSettings } = await import("./statusLineSettings");
+const { launchSettings } = await import("../runtime/statusLineSettings");
 
 const all = { bun: true, claude: true, tmux: true, python3: true };
 describe("director setup", () => {

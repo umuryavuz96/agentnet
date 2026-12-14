@@ -3,7 +3,7 @@
 // out its own folder: it hands out a copy under AGENTNET_HOME, one per version. A checkout keeps its own folder.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { ROOT } from "./config";
+import { ROOT } from "../core/config";
 
 const REPO = join(import.meta.dir, "..", "..");
 const IN_BUNDLE = /\.app\/Contents(\/|$)/;

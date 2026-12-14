@@ -25,7 +25,7 @@ const { Database } = await import("bun:sqlite");
 const { useDatabase } = await import("../../src/core/db");
 const store = await import("../../src/net/store");
 const routes = await import("../../src/net/routes"); // before the rest: windows.ts and routes.ts import each other
-const { agentSession, realTmux } = await import("../../src/net/tmuxBin");
+const { agentSession, realTmux } = await import("../../src/runtime/tmuxBin");
 useDatabase(new Database(":memory:")); store._reset();
 say("tree", head ? "head (seam)" : "base (old functions)");
 const work = mkdtempSync(join(tmpdir(), "an-send-work-"));
@@ -62,7 +62,7 @@ try {
   const dialog = join(work, "dialog.txt"); writeFileSync(dialog, await Bun.file(join(import.meta.dir, "..", "..", "test", "fixtures", "dialogs", "bash-always.txt")).text());
   realTmux.run(["new-session", "-d", "-s", permSession, "-x", "120", "-y", "40", `sh -c 'cat ${dialog}; exec sleep 120'`]);
   await Bun.sleep(1000);
-  const pane = `=${permSession}:`, { parsePermission, pressPermission } = await import("../../src/net/paneDialog");
+  const pane = `=${permSession}:`, { parsePermission, pressPermission } = await import("../../src/runtime/paneDialog");
   const shown = realTmux.run(["capture-pane", "-p", "-S", "-2000", "-t", pane]).out, parsed = parsePermission(shown);
   say("dialog", parsed ? { options: parsed.options.map((o) => o.label), hash: parsed.hash } : "not read");
   mark("answer");

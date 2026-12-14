@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 await import("./director"); // load order: director first (windows <-> director cycle)
 const { autoAnswer, answerDialog, clearLaunch, isReadyPrompt, launchView, markLaunch, readPane } = await import("./launch");
-const { acceptTrust, claudeJsonPath } = await import("./claude-trust");
+const { acceptTrust, claudeJsonPath } = await import("../runtime/claude-trust");
 import type { AnswerDeps, LaunchDeps } from "./launch";
 
 const fx = (n: string) => readFileSync(join(import.meta.dir, "../../test/fixtures/panes", n + ".txt"), "utf8");

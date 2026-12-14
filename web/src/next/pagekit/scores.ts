@@ -17,7 +17,7 @@ export function average(d: ScoresData): number | null {
 }
 const family = (key: string) => modelInfoOf(key)?.family ?? key;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-/** "Fable: 5.8× Sonnet per task": the dearest model per task against the baseline the server names (the routing builder model). */
+/** "<Family>: 5.8× <baseline> per task": the dearest model per task against the baseline the server names (the routing builder model). */
 export function costNote(d: ScoresData): string | null {
   const m = byModel(d).filter((x) => x.costPerTask != null), b = d.baseline;
   if (!b) return null;

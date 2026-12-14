@@ -17,7 +17,7 @@ import { isDirector } from "./roles";
 import { cleanOutput } from "./windows";
 import { hasRoot, refreshDirectorAuth } from "./director";
 import { launchView } from "./launch";
-import { lastSignIn, type SignIn } from "./signin";
+import { lastSignIn, type SignIn } from "../runtime/signin";
 import { shq } from "./agent-config";
 
 export const ROW_IDS = ["clt", "brew", "tmux", "claude", "signin"] as const;

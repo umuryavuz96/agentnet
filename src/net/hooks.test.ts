@@ -264,7 +264,7 @@ test("a hook with no log file shows the runs the transcripts reported (silent ho
   process.env.AGENTNET_HOOK_CATALOG = join(d, "none.json");
   const home0 = process.env.AGENTNET_HOME; process.env.AGENTNET_HOME = d;
   writeFileSync(process.env.CLAUDE_SETTINGS_FILE!, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "/x/quiet-hook.sh", timeout: 5 }] }] } }));
-  const { hookRecord } = await import("./hookRuns");
+  const { hookRecord } = await import("../runtime/hookRuns");
   const { listHooks } = await import("./hooks");
   hookRecord({ type: "hook_success", hookEvent: "SessionStart", command: "/x/quiet-hook.sh", durationMs: 40, stdout: "" }, "u-1");
   hookRecord({ type: "hook_success", hookEvent: "SessionStart", command: "/x/quiet-hook.sh", durationMs: 60, stdout: "" }, "u-2");

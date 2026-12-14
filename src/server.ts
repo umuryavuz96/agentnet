@@ -51,7 +51,7 @@ import { standingRoutes } from "./net/standingPanel";
 import { evalsRoutes } from "./net/evals";
 import { routingRoutes } from "./net/routing";
 import { compactRoutes } from "./net/compact";
-import { thinkingRoutes } from "./net/thinking";
+import { thinkingRoutes } from "./runtime/thinking";
 import { hooksRoutes } from "./net/hooks";
 import { webRoutes } from "./net/web";
 import { ownerChatRoutes } from "./net/ownerChat";
@@ -62,7 +62,7 @@ import { commitRoutes } from "./net/commits";
 import { linkRoutes } from "./net/linkMeta";
 import { avatarRoutes } from "./net/avatars";
 import { agentnetWindowRoutes, healRootSession, startSessionReaper } from "./net/windows";
-import { sweepStaleSockets } from "./net/tmuxBin";
+import { sweepStaleSockets } from "./runtime/tmuxBin";
 import { agentControlRoutes } from "./net/controls";
 import { scheduleRoutes } from "./net/scheduleRoutes";
 import { startSchedules } from "./net/schedules";
@@ -162,7 +162,7 @@ if (import.meta.main) {
   const snap = () => { try { held("tick discipline", () => snapshotDiscipline()); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);
   // A terminal plugin the owner installed from Settings follows the app (new version, moved folder); it never installs one by itself.
-  if (process.env.AGENTNET_PLUGIN_SYNC !== "0") setTimeout(() => { void import("./net/pluginInstall").then((m) => m.syncPluginInstall()).catch((e) => logEvent("warn", "terminal plugin sync failed", { error: String(e) })); }, 30_000).unref?.();
+  if (process.env.AGENTNET_PLUGIN_SYNC !== "0") setTimeout(() => { void import("./runtime/pluginInstall").then((m) => m.syncPluginInstall()).catch((e) => logEvent("warn", "terminal plugin sync failed", { error: String(e) })); }, 30_000).unref?.();
   logEvent("info", "agentnet listening", { host: HOST, port: PORT, version: VERSION });
   console.log(`agentnet ${VERSION} on http://${HOST}:${PORT}`);
   const owned = ownerPaths(); // writes outside the home happen only where the owner pointed an env var

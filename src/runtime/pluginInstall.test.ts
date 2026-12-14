@@ -10,7 +10,7 @@ const { Hono } = await import("hono");
 const { tracing } = await import("../core/http");
 type Env = import("../core/http").Env;
 const pi = await import("./pluginInstall");
-const { isPanelWrite, toLegacy } = await import("./mount");
+const { isPanelWrite, toLegacy } = await import("../net/mount");
 
 const APP = "/fixture/app/server";
 /** A repo folder with the marketplace file and a plugin of the given version. */

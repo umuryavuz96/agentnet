@@ -12,8 +12,8 @@ process.env.AGENTNET_HOME = join(tmp, "agentnet"); process.env.HOME = join(tmp, 
 mkdirSync(join(process.env.HOME, ".claude"), { recursive: true });
 writeFileSync(join(process.env.HOME, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "/opt/hooks/guard-bash.py" }] }], PostToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "/opt/hooks/note-run.sh" }] }] } }));
 process.env.CLAUDE_SETTINGS_FILE = join(tmp, "base.json"); writeFileSync(process.env.CLAUDE_SETTINGS_FILE, "{}");
-const { setActivity, clearActivity } = await import("./activity");
-const { FeedParser } = await import("./feed");
+const { setActivity, clearActivity } = await import("../net/activity");
+const { FeedParser } = await import("../net/feed");
 const { spanRunsOf, _forget } = await import("./hookSpans");
 const { dir } = await import("../core/config"); // the data dir the module really writes to: config reads AGENTNET_HOME once per test process
 const none = () => null;

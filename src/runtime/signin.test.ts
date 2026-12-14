@@ -13,10 +13,10 @@ const { useDatabase } = await import("../core/db");
 const { tracing } = await import("../core/http");
 type Env = import("../core/http").Env;
 const si = await import("./signin");
-const st = await import("./store");
-const rt = await import("./routes");
-const dr = await import("./director");
-const { clearLaunch, markLaunch } = await import("./launch");
+const st = await import("../net/store");
+const rt = await import("../net/routes");
+const dr = await import("../net/director");
+const { clearLaunch, markLaunch } = await import("../net/launch");
 
 /** A folder holding a stub `claude` that prints `out` and exits with `code`. */
 function stub(out: string, code: number): string {

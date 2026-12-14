@@ -28,7 +28,7 @@ import { gitLater, worktreesAfter } from "./owned";
 import { trailsDir } from "./trails";
 import { realTmux, underTest, type Tmux } from "./windows";
 import { ownsRow, ownsSession } from "./owns";
-import { readSession } from "./tmuxBin";
+import { readSession } from "../runtime/tmuxBin";
 import { directorPid, homeSession } from "./paneOf";
 
 // ---------- the grade ----------

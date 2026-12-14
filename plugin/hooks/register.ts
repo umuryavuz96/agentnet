@@ -17,7 +17,7 @@ type $ = EngineInterface;
 type Json = Record<string, unknown>;
 const DEFAULT_URL = "http://127.0.0.1:3096/api/v1/agentnet";
 const BACKOFF_MIN = 250, BACKOFF_MAX = 2000, POLL_WAIT = 25, LOOP_GRACE_MS = 1500, DOWN_AFTER_MS = 10_000, REHELLO_MS = 500;
-/** Claude Code 2.1.293 added $.tool.register with isDeferred and $.session.append; 2.1.318+ keeps prompt.submit attachments in the user turn. Same numbers as src/core/claudeMin.ts (a test keeps them equal). */
+/** Claude Code 2.1.293 added $.tool.register with isDeferred and $.session.append; 2.1.318+ keeps prompt.submit attachments in the user turn. Same numbers as src/runtime/claudeMin.ts (a test keeps them equal). */
 const MIN_VERSION = "2.1.293", RECOMMENDED_VERSION = "2.1.318";
 // Caps come from what the host offers (capsOf), never from a version number: versions only drive the "older than recommended" line.
 /** This plugin's own version (plugin.json, package.json): hello reports it so the server can say which sessions run an old one. A test keeps it equal. */

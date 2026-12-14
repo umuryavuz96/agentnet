@@ -6,9 +6,9 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { redactText } from "./feed";
-import { transcriptFileOf } from "../runtime";
-import { all, type BgRow, type Snapshot } from "./store";
+import { redactText } from "../net/feed";
+import { transcriptFileOf } from ".";
+import { all, type BgRow, type Snapshot } from "../net/store";
 
 export const TAIL_LINES = 200, LINE_MAX = 2_000;
 /** The most one look reads: on open, and per later look. More than that appended in between is skipped, newest kept. */

@@ -6,7 +6,7 @@
 // until the session's tmux pane shows a dialog that can be read (paneDialog.ts): then it holds that dialog's choices, and
 // a tap presses the choice in the pane (ownerChat.ts).
 import { redactText, stepTitle } from "./feed";
-import { switchesMode, type PaneAsk } from "./paneDialog";
+import { switchesMode, type PaneAsk } from "../runtime/paneDialog";
 
 export interface PermitOption { id: "yes" | "always" | "no" | `pane:${string}`; label: string }
 /** What the chat shows. `detail` is what the call was given; `clipped` says the chat does not hold all of it. */

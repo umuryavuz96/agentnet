@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "sd-agentnet-"));
 delete process.env.TMUX;
-const { launchSettings } = await import("./statusLineSettings");
+const { launchSettings } = await import("../runtime/statusLineSettings");
 const { sq } = await import("./director");
 const { Database } = await import("bun:sqlite");
 const { Hono } = await import("hono");
