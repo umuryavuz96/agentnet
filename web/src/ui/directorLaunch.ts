@@ -33,6 +33,14 @@ export function trackLaunch(): void {
     if (!busy.value && !director.restarting) { clearInterval(timer); polling = false; }
   }, 1000);
 }
+/** The server owns the launch state, so a page reads it even when no click on it started the start (auto-start, Telegram, a root restart). */
+export const pollMs = { slow: 3000 };
+let slow: ReturnType<typeof setInterval> | undefined;
+function watchServer(): void {
+  if (slow) return;
+  void refreshLaunch().then(() => { if (busy.value) trackLaunch(); });
+  slow = setInterval(() => { if (!polling) void refreshLaunch().then(() => { if (busy.value) trackLaunch(); }); }, pollMs.slow);
+}
 const busy = computed(() => bootBusy(st.launch, now.value) || restartBusy(st.restart) || director.restarting);
 const kind = computed<"start" | "restart" | null>(() => (restartBusy(st.restart) || director.restarting ? "restart" : bootBusy(st.launch, now.value) ? "start" : null));
 const seconds = computed(() => {
@@ -42,7 +50,7 @@ const seconds = computed(() => {
 
 /** `word` is "Starting… 12 s" or "Restarting… 12 s"; `error` is why a start ended without the director (after its deadline). */
 export function useDirectorLaunch() {
-  if (!polling && !st.launch) { void refreshLaunch().then(() => { if (busy.value) trackLaunch(); }); }
+  watchServer();
   return {
     busy,
     word: computed(() => (kind.value ? `${kind.value === "restart" ? "Restarting" : "Starting"}… ${seconds.value} s` : null)),

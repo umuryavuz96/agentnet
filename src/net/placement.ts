@@ -126,8 +126,10 @@ function leadTeam(i: PlanInput, name: string, project: string | null, reasons: s
   if (i.lead) {
     const level = (i.leadType && hierarchyConfig().lead_types[i.leadType]?.level) || "top"; // a lead row without a type acts as a top lead
     if (level === "top") {
-      const id = productTeam(i.product ?? project); if (!id) return null;
-      reasons.push(`team ${id}: a lead leads its product team`);
+      const base = productTeam(i.product ?? project); if (!base) return null;
+      // One team has one lead, and a product can have many epic leads: a lead that finds the product team led by another live agent leads a team of its own.
+      const held = getTeam(base), id = held?.state === "active" && held.lead && held.lead !== name && liveAgent(held.lead) ? slug(`${base}-${name}`) : base;
+      reasons.push(id === base ? `team ${id}: a lead leads its product team` : `team ${id}: ${held!.lead} leads ${base}, so this lead leads a team of its own`);
       return { team: joinOrCreate(id, name, name), keepBoss: true };
     }
     const up = i.boss ? teamsOf(i.boss).find((t) => t.lead === i.boss) : undefined;

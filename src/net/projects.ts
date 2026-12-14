@@ -4,7 +4,7 @@
 // project_moves row: by 'sort', or by the person who moved it (the sort never moves that goal again). Nothing is deleted.
 import { existsSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
 import { workEvent } from "./artifacts/bind";
@@ -23,6 +23,15 @@ export const normPath = (p: string) => resolve(p.trim()).replace(/(.)\/+$/, "$1"
 export const realPath = (p: string): string => { const n = normPath(p); try { return realpathSync(n); } catch { return n; } };
 export const isProject = (id: number) => goalById(id)?.kind === "project";
 export const foldersOf = (project: number): string[] => (ensureSchema(), (db().query("SELECT path FROM project_folders WHERE project_id = ? ORDER BY path").all(project) as { path: string }[]).map((r) => r.path));
+/** The folder a lead of project `project` starts in: its repo. A folder that is a git root and has the project's name wins, then a folder
+ *  with the project's name, then the first git root, else the first folder (by path). Gone folders come last. Nothing is unmapped. */
+export function repoFolderOf(project: number): string | null {
+  const folders = foldersOf(project), g = goalById(project), name = (g?.title || g?.text.split("\n")[0] || "").trim().toLowerCase();
+  const isRoot = (f: string) => { const top = projectDeps.top(f); return !!top && realPath(top) === realPath(f); };
+  const named = (f: string) => !!name && basename(f).toLowerCase() === name;
+  const here = folders.filter((f) => projectDeps.exists(f)), rest = folders.filter((f) => !here.includes(f));
+  return here.filter(named).find(isRoot) ?? here.find(named) ?? here.find(isRoot) ?? here[0] ?? rest[0] ?? null;
+}
 
 // ---------- the tree index: one read of every goal, for a list that asks per row ----------
 interface Node { id: number; parent: number | null; status: string; kind: string | null; kids: number[]; updated: number }

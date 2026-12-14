@@ -178,8 +178,9 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 
     <template v-if="row">
       <GoalLine :held="row.held" />
-      <span v-if="hook !== undefined || blockedOn || pl || doing" :class="['fact', { hooked, stepped: !blockedOn && pl && 'no' in pl }]" :data-map="hook !== undefined ? '' : undefined">
-        <span v-if="blockedOn" :key="'b' + blockedOn" class="fline bad fx" :title="blockedOn">Blocked: {{ shortenAt(blockedOn, STEP_MAX - 9) }}</span>
+      <span v-if="hook !== undefined || failText || blockedOn || pl || doing" :class="['fact', { hooked, stepped: !blockedOn && pl && 'no' in pl }]" :data-map="hook !== undefined ? '' : undefined">
+        <span v-if="failText" :key="'f' + failText" class="fline bad fx" :title="failText">{{ shortenAt(failText, STEP_MAX) }}</span>
+        <span v-else-if="blockedOn" :key="'b' + blockedOn" class="fline bad fx" :title="blockedOn">Blocked: {{ shortenAt(blockedOn, STEP_MAX - 9) }}</span>
         <span v-else-if="pl && 'no' in pl" :key="pl.no" class="fline fstep fx" :title="pl.text"><span class="fno">{{ pl.no }}</span>{{ pl.text }}</span>
         <span v-else-if="pl" :key="'job' + pl.ended.id" class="fline fx" :title="ended">{{ shortenAt(ended, STEP_MAX) }}</span>
         <span v-else-if="doing" :key="doing" class="fline fx" :title="doing">{{ shortenAt(doing, STEP_MAX) }}</span>

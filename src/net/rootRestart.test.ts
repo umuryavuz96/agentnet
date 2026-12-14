@@ -83,7 +83,7 @@ test("fallback handoff names live agents, their steps, open asks, owner checks a
 
 let worlds = 0;
 /** A fake world: one tmux server with named sessions and pane pids, a root process, a clock that the sleeps advance. */
-function world(o: { mark?: string; session?: string; inTmux?: boolean; writes?: string | null; dies?: boolean; paneDead?: boolean; gone?: boolean; startCode?: number } = {}) {
+function world(o: { mark?: string; session?: string; inTmux?: boolean; writes?: string | null; dies?: boolean; silent?: boolean; paneDead?: boolean; gone?: boolean; startCode?: number } = {}) {
   const log: string[] = [], sessions = new Map<string, number>([[o.session ?? "agentnet-root", 500]]);
   let now = 1_000_000 + ++worlds * 10_000_000, alive = true, file = "";
   const tmux: Tmux = { run: (args) => {
@@ -104,7 +104,7 @@ function world(o: { mark?: string; session?: string; inTmux?: boolean; writes?: 
     proc: () => ({ argv: ["claude", "--resume", "old-session", "--model", "fable"], env: { AGENTNET_AGENT: "root" } }), cwd: () => "/tmp",
     ask: (f) => { file = f; log.push("ask"); return true; },
     sleep: async (ms) => { now += ms; if (o.writes && file) writeFileSync(file, o.writes); }, now: () => now,
-    force: () => { log.push("force"); }, launcher: () => null,
+    force: () => { log.push("force"); }, launcher: () => null, hello: () => !o.silent,
   };
   const w = { log, sessions, deps, started: null as string[] | null, marks: [] as string[][], clock: () => now };
   return w;
@@ -189,6 +189,20 @@ describe("restartRoot", () => {
     const end = await r.done;
     expect(end.state).toBe("failed");
     expect(end.detail).toContain("not joined");
+  });
+  // G1016: the log said "restarted fresh" while the new session sat at a question and never said hello
+  test("the new session runs but says no hello: failed with what its screen shows, not done", async () => {
+    const w = world({ writes: "h", silent: true });
+    const r = rr.restartRoot("root", w.deps); if (!r.ok) throw new Error(r.detail);
+    const end = await r.done;
+    expect(end.state).toBe("failed");
+    expect(end.detail).toContain("did not say hello");
+    expect(end.detail).toContain("not joined"); // the capture-pane text of the stand-in tmux
+  });
+  test("it says hello late: done", async () => {
+    const w = world({ writes: "h" }); let n = 0;
+    const r = rr.restartRoot("root", { ...w.deps, hello: () => ++n > 5 }); if (!r.ok) throw new Error(r.detail);
+    expect((await r.done).state).toBe("done");
   });
   // tmux answers a question about a session that is not there with empty fields and exit 0
   test("the new session is gone before the check: failed, not done", async () => {

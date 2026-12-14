@@ -11,7 +11,7 @@ import { ROOT } from "../core/config";
 import { logEvent } from "../core/logger";
 import { listChecks } from "./checks";
 import { openAsks, currentJob } from "./jobs";
-import { markLaunch } from "./launch";
+import { launchView, markLaunch } from "./launch";
 import { claudeJsonPath, preAnswerProject } from "./claude-trust";
 import { goalsView } from "./ownerAsks";
 import { ownsRow, ownsSession } from "./owns";
@@ -29,6 +29,8 @@ import { claudeConfigDir, launchSettings, withStatusLine } from "./statusLineSet
 
 export const HANDOFF_WAIT_MS = 90_000;
 const POLL_MS = 1_000, STOP_MS = 15_000, FORCED_MS = 3_000, SETTLE_MS = 3_000;
+/** How long the new session has to say hello (the same as an agent restart, agentRestart.ts). */
+export const HELLO_WAIT_MS = 120_000;
 export const PROMPT_MARK = "agentnet restarted you fresh.";
 export const handoffPrompt = (file: string): string => autoPrompt("handoff", `${PROMPT_MARK} Read the handoff file ${file} before anything else, then carry on the work it lists.`);
 
@@ -151,11 +153,13 @@ export interface RestartDeps {
   ask: (file: string) => boolean;
   sleep: (ms: number) => Promise<unknown>; now: () => number; force: (pid: number) => void;
   launcher: () => string | null;
+  /** The new director has said hello since the start. */
+  hello: () => boolean;
   /** The setup it starts from, made new; null for none. Throws when it cannot be used. */
   setup: (env: Record<string, string>) => Remade | null;
 }
 const real: RestartDeps = {
-  tmux: realTmux, pid: directorPid, ppid: (p) => parentOf(p), proc: readProc, cwd: (p) => cwdOf(p), ask, sleep: (ms) => Bun.sleep(ms), now: Date.now, launcher: () => directorLauncher(), setup: (env) => directorFromDef(env),
+  tmux: realTmux, pid: directorPid, ppid: (p) => parentOf(p), proc: readProc, cwd: (p) => cwdOf(p), ask, sleep: (ms) => Bun.sleep(ms), now: Date.now, launcher: () => directorLauncher(), hello: () => launchView().state === "connected", setup: (env) => directorFromDef(env),
   alive: (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } },
   force: (pid) => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } },
 };
@@ -243,6 +247,14 @@ export function restartRoot(by: string, deps: Partial<RestartDeps> = {}): Restar
       d.tmux.run(["kill-session", "-t", `=${session}`]); drop();
       markLaunch(session, d.now(), out || "The director exited at once.");
       return end({ state: "failed", detail: `The new director exited at once: ${out || "no output"}. The handoff is in ${handoff}.` });
+    }
+    // Started is not connected: a session that waits at a question never says hello. Wait for it, and say what the screen shows if it does not.
+    for (const until = d.now() + HELLO_WAIT_MS; !d.hello(); ) {
+      if (d.now() >= until) {
+        const out = cleanOutput(d.tmux.run(["capture-pane", "-p", "-S", "-40", "-t", `=${session}:`]).out, 600);
+        return end({ state: "failed", detail: `The new director did not say hello within ${HELLO_WAIT_MS / 1000} s. Its screen shows: ${out || "nothing"}. The handoff is in ${handoff}.` });
+      }
+      await d.sleep(POLL_MS);
     }
     tellLastGood(own?.missing ?? []);
     return end({ state: "done" });

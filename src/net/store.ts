@@ -81,6 +81,7 @@ export function ensureSchema() {
     db().run("ALTER TABLE agents ADD COLUMN restart TEXT NOT NULL DEFAULT 'auto'");
     db().run("UPDATE agents SET restart = 'never' WHERE kind = 'member' OR scan = 1");
   } catch { /* fresh or already added */ }
+  try { db().run("ALTER TABLE agents ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude-code'"); } catch { /* fresh or already added */ } // which runtime adapter runs it (src/runtime/index.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN channel TEXT"); } catch { /* fresh or already added */ } // an agent with its own channel: JSON {spec, state, env_file?} (channels.ts)
   try { db().run("ALTER TABLE agents ADD COLUMN env_def TEXT"); } catch { /* fresh or already added */ } // what an agent with a setup of its own starts from: JSON EnvDef (agentStart.ts); {"shared": reason} for a start that keeps the shared setup
   // The launch record: how an agent was started, rewritten on every start (launchRecord.ts). One row per agent id.

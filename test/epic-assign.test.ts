@@ -20,6 +20,7 @@ const sc = await import("../src/net/scores");
 const oa = await import("../src/net/ownerAsks");
 const { jobsOf } = await import("../src/net/jobs");
 const { projectPanelRoutes } = await import("../src/net/works/projectPanel");
+const { projectDeps } = await import("../src/net/projects");
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); projectPanelRoutes(api); app.route("/api/v1", api);
 const tok: Record<string, string> = {};
@@ -62,6 +63,36 @@ beforeAll(async () => {
   ticket = goal("a ticket of the plain epic", plainEpic);
   await join_("root", { director: true, boss: undefined });
   await join_("builder-1", {});
+});
+
+describe("assign: the lead starts in the project's repo folder", () => {
+  test("a project with many folders: the repo that has the project's name, not the first folder by path", async () => {
+    const base = mkdtempSync(join(tmpdir(), "an-epic-assign-multi-")), first = join(base, "a-brains"), repo = join(base, "orchardhq"), wt = join(base, "orchardhq-wt");
+    for (const d of [first, repo, wt]) mkdirSync(d);
+    const p = project("Orchardhq", first);
+    db().run("UPDATE owner_goals SET title = 'orchardhq' WHERE id = ?", [p]);
+    for (const d of [repo, wt]) db().run("INSERT INTO project_folders (project_id, path) VALUES (?, ?)", [p, d]);
+    const was = projectDeps.top; projectDeps.top = (x: string) => (x === repo ? repo : null); // only the repo is a git root
+    try {
+      const e = goal("an epic of the many-folder project", p);
+      const r = await post("root", `/goals/G${e}/assign`, {});
+      expect(r.status).toBe(200);
+      expect(flag(calls[0]!, "--product")).toBe(repo);
+      expect(flag(calls[0]!, "--project")).toBe(repo);
+    } finally { projectDeps.top = was; }
+    expect(db().query("SELECT 1 FROM project_folders WHERE path = ?").get(first)).not.toBeNull(); // the first folder stays mapped
+  });
+  test("no folder is named like the project: the first folder that is a git root", async () => {
+    const base = mkdtempSync(join(tmpdir(), "an-epic-assign-multi2-")), a = join(base, "notes"), b = join(base, "tools");
+    for (const d of [a, b]) mkdirSync(d);
+    const p = project("Misc", a); db().run("INSERT INTO project_folders (project_id, path) VALUES (?, ?)", [p, b]);
+    const was = projectDeps.top; projectDeps.top = (x: string) => (x === b ? b : null);
+    try {
+      const e = goal("an epic of the misc project", p);
+      expect((await post("root", `/goals/G${e}/assign`, {})).status).toBe(200);
+      expect(flag(calls[0]!, "--product")).toBe(b);
+    } finally { projectDeps.top = was; }
+  });
 });
 
 describe("assign: refusals", () => {
