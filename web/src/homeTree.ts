@@ -1,20 +1,36 @@
 // The Home tree. Default: the org chart drawn like a folder tree. The director is the top row, its reports under it, a
 // lead opens like a folder with its own people, at any depth. An agent whose boss is gone hangs under the next living
-// boss above, else under the director. A grouping (GROUPINGS: today Goal) puts the agents into groups by a value of
-// their row; a group sits under the group of its top agents' boss, and inside a group the reporting lines stay. Agents
-// without the value sit in one last group; closed agents fold into one group at the end. Pure (rows in, tree out), so
-// a test pins it down. Order is by name and number, never by state: a status patch moves no row.
+// boss above, else under the director. A grouping (GROUPINGS: Goal, Project, Epic) puts the agents into groups by a
+// value of their row. A Goal group sits under the group of its top agents' boss; a Project group holds its epic groups.
+// Inside a group the reporting lines stay. Agents without the value sit in one last group; closed agents fold into one
+// group at the end. Pure (rows in, tree out), so a test pins it down. Order is by name and number, never by state: a
+// status patch moves no row.
 import type { AgentRow } from "./net";
 import { waitsToStart } from "./director";
 
 /** What the tree reads from a row. A change of anything else (state, doing, cost) never regroups. */
 export type TreeRow = Pick<AgentRow, "id" | "name" | "boss" | "life"> & Partial<Pick<AgentRow, "held" | "director" | "needs" | "project">>;
 
-/** One grouping choice: the group of a row, or null for the last group ("No goal"). Project or Epic is one more entry here. */
-export interface Grouping { id: string; label: string; of: ((r: TreeRow) => { key: string; title: string; num?: number } | null) | null; rest: string }
+/** One level of a group: its key, title, goal number and icon (none: the default group icon). */
+export interface GroupLevel { key: string; title: string; num?: number; icon?: "folder" | "target" }
+/** One grouping choice: the group path of a row, outer level first (Project: project, then epic), or null for the last
+ *  group (`rest`). `byBoss`: a top-level group sits under the group of its top agents' boss (Goal); else the groups
+ *  nest by their path only, so a project never sits inside another project. */
+export interface Grouping { id: string; label: string; of: ((r: TreeRow) => GroupLevel[] | null) | null; rest: string; byBoss: boolean }
+type Held = NonNullable<TreeRow["held"]>[number];
+const projectLevel = (h: Held): GroupLevel | null => (h.project ? { key: "p:" + h.project.goal, title: h.project.title, num: h.project.goal, icon: "folder" } : null);
+/** An agent's epic: its held goal when that goal is an epic, else the held goal's epic (the server's `placeOf` gives both). */
+const epicLevel = (h: Held, inside = ""): GroupLevel | null => (h.epic ? { key: inside + "e:" + h.epic.goal, title: h.epic.title, num: h.epic.goal, icon: "target" } : null);
 export const GROUPINGS: readonly Grouping[] = [
-  { id: "none", label: "None", of: null, rest: "" },
-  { id: "goal", label: "Goal", of: (r) => { const g = r.held?.[0]; return g ? { key: "g:" + g.goal, title: g.title, num: g.goal } : null; }, rest: "No goal" },
+  { id: "none", label: "None", of: null, rest: "", byBoss: false },
+  { id: "goal", label: "Goal", of: (r) => { const g = r.held?.[0]; return g ? [{ key: "g:" + g.goal, title: g.title, num: g.goal }] : null; }, rest: "No goal", byBoss: true },
+  { id: "project", label: "Project", of: (r) => {
+    const h = r.held?.[0], p = h && projectLevel(h);
+    if (!h || !p) return null;
+    const e = epicLevel(h, p.key + "/");
+    return e ? [p, e] : [p];
+  }, rest: "No project", byBoss: false },
+  { id: "epic", label: "Epic", of: (r) => { const h = r.held?.[0], e = h && epicLevel(h); return e ? [e] : null; }, rest: "No epic", byBoss: false },
 ];
 export const groupingOf = (id: string | null | undefined): Grouping => GROUPINGS.find((g) => g.id === id) ?? GROUPINGS[0]!;
 
@@ -22,7 +38,7 @@ export interface AgentNode { kind: "agent"; key: string; id: string; kids: TreeN
 /** The director's row: there even when it has no row (not set up, not running). */
 export interface DirNode { kind: "dir"; key: typeof DIRECTOR_KEY; id: string | null; kids: TreeNode[] }
 /** A group: a value of the grouping ("group"), the agents without one ("rest"), or the closed agents ("closed"). */
-export interface GroupNode { kind: "group" | "rest" | "closed"; key: string; title: string; num?: number; kids: TreeNode[] }
+export interface GroupNode { kind: "group" | "rest" | "closed"; key: string; title: string; num?: number; icon?: GroupLevel["icon"]; kids: TreeNode[] }
 export type TreeNode = AgentNode | DirNode | GroupNode;
 export const DIRECTOR_KEY = "dir";
 
@@ -31,7 +47,7 @@ const isClosed = (r: Pick<TreeRow, "life" | "needs">) => (r.life === "gone" || r
 
 /** The grouping key: the fields the tree reads, per row. The page regroups only when this string changes. */
 export const treeKey = (rows: Record<string, TreeRow | undefined>): string =>
-  Object.values(rows).filter((r): r is TreeRow => !!r).map((r) => [r.id, r.name, r.boss ?? "", r.held?.[0]?.goal ?? "", r.held?.[0]?.title ?? "", r.project ?? "", isClosed(r) ? 1 : 0, r.director ? 1 : 0].join(":")).sort().join("|");
+  Object.values(rows).filter((r): r is TreeRow => !!r).map((r) => [r.id, r.name, r.boss ?? "", r.held?.[0]?.goal ?? "", r.held?.[0]?.title ?? "", r.held?.[0]?.epic?.goal ?? "", r.held?.[0]?.epic?.title ?? "", r.held?.[0]?.project?.goal ?? "", r.held?.[0]?.project?.title ?? "", r.project ?? "", isClosed(r) ? 1 : 0, r.director ? 1 : 0].join(":")).sort().join("|");
 
 /** The roots of the tree, in order: the director, then the groups. */
 export type HomeTree = TreeNode[];
@@ -76,18 +92,25 @@ export function buildHomeTree(rows: Record<string, TreeRow | undefined>, dir: st
   }
   const REST = "rest";
   const value = new Map(live.map((r) => [r.id, grouping.of!(r)] as const));
-  const gk = (r: TreeRow) => value.get(r.id)?.key ?? REST;
+  const gk = (r: TreeRow) => value.get(r.id)?.at(-1)?.key ?? REST;
   const groups = new Map<string, GroupNode>();
+  const fixed = new Map<string, string>(); // an inner level of a path: its outer level is its parent
   for (const r of live) {
-    const k = gk(r), v = value.get(r.id);
-    if (!groups.has(k)) groups.set(k, v ? { kind: "group", key: k, title: v.title, num: v.num, kids: [] } : { kind: "rest", key: k, title: grouping.rest, kids: [] });
+    const path = value.get(r.id);
+    if (!path?.length) { if (!groups.has(REST)) groups.set(REST, { kind: "rest", key: REST, title: grouping.rest, kids: [] }); continue; }
+    path.forEach((v, i) => {
+      if (!groups.has(v.key)) groups.set(v.key, { kind: "group", key: v.key, title: v.title, num: v.num, ...(v.icon ? { icon: v.icon } : {}), kids: [] });
+      if (i > 0) fixed.set(v.key, path[i - 1]!.key);
+    });
   }
   // inside a group the reporting lines stay: a row's top is the first one whose boss is not in its group
   const tops = (k: string) => live.filter((r) => gk(r) === k && !(up.get(r.id) && gk(up.get(r.id)!) === k));
-  // a group sits under the group of its top agents' boss (the first by name that has one), never in a loop
+  // a group sits under its outer level; with byBoss a top-level group sits under the group of its top agents' boss
+  // (the first by name that has one), never in a loop
   const parent = new Map<string, string | null>();
   for (const k of groups.keys()) {
-    const b = k === REST ? null : tops(k).map((r) => up.get(r.id)).find((x): x is TreeRow => !!x) ?? null;
+    if (fixed.has(k)) { parent.set(k, fixed.get(k)!); continue; }
+    const b = k === REST || !grouping.byBoss ? null : tops(k).map((r) => up.get(r.id)).find((x): x is TreeRow => !!x) ?? null;
     parent.set(k, b && gk(b) !== REST && gk(b) !== k ? gk(b) : null);
   }
   for (const k of groups.keys()) {

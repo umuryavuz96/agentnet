@@ -17,6 +17,7 @@ const st = await import("../src/net/store");
 const rt = await import("../src/net/routes");
 const sc = await import("../src/net/scores");
 const oa = await import("../src/net/ownerAsks");
+const pj = await import("../src/net/projects");
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); app.route("/api/v1", api);
 const tok: Record<string, string> = {};
@@ -534,4 +535,63 @@ test("owner-asks: a parent with an open ticket and no open job leaves doing (mem
   expect(ao.closeGoneJobs(goneAt + ao.GONE_JOB_MS)).toContain(lead.name);
   expect(oa.goalById(g)!.status).toBe("open");
   expect(oa.goalById(t)!.status).toBe("open");
+});
+
+// ---------- one owner-goal helper (works-projects go-live): a goal under a project is the owner's own goal; a project row is not ----------
+const mkProject = (title: string, status = "open") => Number(db().run("INSERT INTO owner_goals (source, msg_id, text, title, status, created_at, updated_at, kind) VALUES ('root', ?, ?, ?, ?, 1, 1, 'project')", [`proj-${title}`, `the ${title} project`, title, status]).lastInsertRowid);
+
+test("owner-goal: the helper says yes on top and under a project, no for a project and a ticket", async () => {
+  const p = mkProject("Orchard");
+  const g = (await oa.ingest(msg("og1", "plant the apple trees in the orchard rows"), T0))!, h = (await oa.ingest(msg("og2", "paint the orchard fence white"), T0))!;
+  oa.goalParent(g, p, "root");
+  const t = ticket(h, "buy the paint");
+  expect([g, h, p, t].map((x) => oa.isOwnerGoal(oa.goalById(x)!))).toEqual([true, true, false, false]);
+  const sql = (db().query(`SELECT id FROM owner_goals WHERE ${oa.ownerGoalSql()} ORDER BY id`).all() as { id: number }[]).map((r) => r.id);
+  expect(sql).toEqual([g, h]); // the SQL and the JS say the same
+});
+
+test("owner-goal: coverage checks a goal under a project, never the project row", async () => {
+  const p = mkProject("Beehive");
+  const g = (await oa.ingest(msg("og3", "build the hive stand and also the smoker and the veil"), T0))!;
+  oa.goalParent(g, p, "root");
+  const a = await agent(["stand", "smoker"], `Goal: G${g}\n`);
+  const end = await finish(a.name, 2);
+  db().run("UPDATE owner_goals SET status = 'open' WHERE id = ?", [g]);
+  uncovered("the veil");
+  await oa.coverageTick(end + 11 * MIN);
+  expect(coverCalls).toBe(1);
+  expect(pings().length).toBe(1);
+  expect(oa.goalById(p)!.coverage_at).toBeNull();
+});
+
+test("owner-goal: a project with an open epic is not dropped or archived; a closed project takes no new epic", async () => {
+  const p = mkProject("Kitchen"), e = (await oa.ingest(msg("og4", "replace the kitchen tap in the sink"), T0))!;
+  oa.goalParent(e, p, "root");
+  const drop = oa.rootDrop(p, "not wanted") as { error: string; status: number };
+  expect(drop.status).toBe(409); expect(drop.error).toContain(`G${e}`);
+  expect(oa.goalById(p)!.status).toBe("open");
+  const arch = pj.archiveProject(p, "drop", "", "root") as { error: string; status: number };
+  expect(arch.status).toBe(409); expect(oa.goalById(p)!.status).toBe("open");
+  const closed = mkProject("Attic", "done");
+  const ne = pj.newEpic(closed, "insulate the attic roof beams", "root") as { error: string; status: number };
+  expect(ne.status).toBe(409); expect(ne.error).toContain("refused");
+  expect(db().query("SELECT COUNT(*) AS n FROM owner_goals WHERE parent_id = ?").get(closed)).toEqual({ n: 0 });
+  oa.rootDrop(e, "not wanted"); // with no open epic the project drops
+  expect((oa.rootDrop(p, "not wanted") as { status: string }).status).toBe("dropped");
+});
+
+test("owner-goal: digest, cleanup and merge plan leave project rows out", async () => {
+  const p = mkProject("Greenhouse");
+  db().run("UPDATE owner_goals SET created_at = ?, updated_at = ? WHERE id = ?", [T0 - 3 * 86_400_000, T0, p]);
+  const g = (await oa.ingest(msg("og5", "water the seedlings every morning"), T0))!;
+  oa.goalParent(g, p, "root");
+  const d = new Date(2026, 10, 25, 10, 0).getTime();
+  db().run("UPDATE owner_goals SET updated_at = ? WHERE id IN (?, ?)", [d, p, g]);
+  const sent = oa.ownerDeps.send; oa.ownerDeps.send = () => true;
+  try { const md = oa.digestTick(d + 12 * 3_600_000, "21:30")!; expect(md).toContain("1 without a job"); expect(md).not.toContain("Greenhouse"); expect(md).not.toContain("greenhouse project"); }
+  finally { oa.ownerDeps.send = sent; }
+  const c = oa.goalCleanup(false, T0 + 3 * 86_400_000);
+  expect(c.noJob.map((x) => x.id)).toEqual([g]); expect(c.scanned).toBe(1);
+  calls = []; await oa.mergePlan(T0 + 1000);
+  expect(calls.join("\n")).not.toContain("Greenhouse");
 });

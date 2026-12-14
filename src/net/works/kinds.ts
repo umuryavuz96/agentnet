@@ -56,8 +56,10 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 export const KINDS: KindDef[] = [
   { id: "tracked", label: "Work", icon: "target", opens: "owner", content: null, states: ["open", "done", "closed"], labels: { closed: "Paused" }, example: null },
   { id: "tickets", label: "Tickets", icon: "ticket", opens: "agent", states: DRAFT_STATES, labels: { done: "Created" },
-    content: obj({ items: list(obj({ id, title: text1("ticket title", 200), description: s("ticket text"), type: s("story, bug, task, ..."), points: { type: "number" }, parent: s("parent key") }, ["title"])),
-      meta: obj({ project: s("tracker project key"), tool: tool() }) }, ["items"]),
+    content: obj({ items: list(obj({ id, title: text1("ticket title", 200), description: s("ticket text"), type: s("story, bug, task, ..."), points: { type: "number" }, parent: s("parent key"),
+      check: s("with meta.parent: the ticket's checkable check line"), key: s("the tracker key, set with op result"), url: s("the tracker url, set with op result") }, ["title"])),
+      meta: obj({ project: s("tracker project key"), tool: tool(), parent: s("the epic G<n>: the create action splits it into these tickets (ticket_split)") }) }, ["items"]),
+    check: (c) => (c.meta.parent === undefined || /^G[1-9]\d*$/.test(String(c.meta.parent)) ? [] : [{ path: "meta.parent", rule: "pattern", message: "meta.parent: the epic's id, like G12" }]),
     example: { op: "open", kind: "tickets", title: "Sign-in tickets", items: [{ id: "t1", title: "Add the sign-in page" }] },
     actions: (c) => acts(`Create ${plural(c.items.length, "ticket")}`, ["change", "Change…"]) },
   { id: "checklist", label: "Checklist", icon: "check", opens: "agent", states: DRAFT_STATES,
