@@ -21,7 +21,7 @@ export function startArgs(fn: (browser: string) => string[]): () => void { argFn
 /** A Chrome with the launcher of now, outside any holder: the check pages of the sign-in (signin.ts). */
 export const startChrome = (o: LaunchOptions): Promise<Launched> => launcher.start(o);
 export async function stagingWindow(profile: string, url: string): Promise<Launched> {
-  const run = await launcher.start({ profile, control: true, args: [] });
+  const run = await launcher.start({ profile, control: true, args: [], window: true });
   try { return await nativeSignIn(run, url, process.platform === "darwin"); } catch (e) { await run.quit().catch(() => {}); throw e; }
 }
 
@@ -119,7 +119,7 @@ class Holder {
       mustBrowser(this.name); ensureFolders(this.name);
       this.state = "sign-in";
       // Native Chrome: the control pipe and a hidden page, the picture by screenshots (nativeSignin.ts). The one place that differs by method.
-      const run = await launcher.start({ profile: profileDir(this.name), control: true, args: [] });
+      const run = await launcher.start({ profile: profileDir(this.name), control: true, args: [], window: true });
       try { return await nativeSignIn(run, args.at(-1)!, process.platform === "darwin"); } catch (e) {
         await run.quit().catch(() => {});
         // A Chrome that refuses a call (CdpError) or ends at once is a plain Error: the owner gets the reason, not a 500.

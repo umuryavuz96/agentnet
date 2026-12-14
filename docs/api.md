@@ -393,7 +393,7 @@ Every route is owner only: an agent's token gets 403, also the director's.
 **The window's tabs:** a sign-in page shows only its own first page. Chrome starts with
 `--restore-last-session`, because only that keeps the cookies with no end date of a signed-in account. That switch also brings back the
 tabs of the last window, so each window start first removes Chrome's saved tabs (`Default/Sessions*` in the profile). The cookies stay:
-they are in Chrome's cookie file. The agents' browser opens no window of the last session (`--no-startup-window`).
+they are in Chrome's cookie file. The agents' browser opens no window of the last session (`--no-startup-window`). A sign-in start leaves that switch out: Chrome 158 refuses a hidden page for ever on a profile that ran before when it has no window (G1097). The sign-in closes the startup page after it makes its hidden page.
 
 ### Agents in the browser
 

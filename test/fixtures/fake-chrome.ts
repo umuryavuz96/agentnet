@@ -6,6 +6,10 @@ import { join } from "node:path";
 
 const argv = process.argv.slice(2);
 const profile = argv.find((a) => a.startsWith("--user-data-dir="))?.slice("--user-data-dir=".length);
+// Like Chrome 158 (G1097): with --no-startup-window a profile that ran before has no window, and a hidden page is refused for ever.
+// A new profile works, because the first run opens a window by itself. A window is a page target (startup page) in this fake.
+const usedBefore = !!profile && existsSync(join(profile, "fake-chrome-args.json"));
+const noWindow = argv.includes("--no-startup-window") && usedBefore;
 if (profile) { try { mkdirSync(profile, { recursive: true }); writeFileSync(join(profile, "fake-chrome-args.json"), JSON.stringify(argv)); } catch { /* a folder that cannot be written */ } }
 process.on("SIGTERM", () => process.exit(0));
 process.on("SIGINT", () => process.exit(0));
@@ -18,6 +22,8 @@ if (argv.includes("--remote-debugging-pipe")) {
   type Target = { targetId: string; type: string; url: string; title: string; browserContextId?: string; hidden: boolean };
   const targets = new Map<string, Target>(), inputs: { method: string; params: unknown; sessionId?: string }[] = [], sessions = new Map<string, string>();
   let n = 0;
+  // A start with no --no-startup-window opens a window: its startup page is a visible target (nativeSignIn closes it).
+  if (!argv.includes("--no-startup-window")) targets.set("T0", { targetId: "T0", type: "page", url: "chrome://newtab/", title: "New Tab", hidden: false });
   const out = (m: unknown) => { try { writeSync(4, JSON.stringify(m) + "\0"); } catch { process.exit(0); } };
   const info = (t: Target) => ({ targetId: t.targetId, type: t.type, title: t.title, url: t.url, attached: false, canAccessOpener: false, ...(t.browserContextId ? { browserContextId: t.browserContextId } : {}) });
   const titleOf = (url: string) => (url === "about:blank" ? "" : "Fake page");
@@ -43,6 +49,7 @@ if (argv.includes("--remote-debugging-pipe")) {
       case "Target.createBrowserContext": return { browserContextId: `CTX-${++n}` };
       case "Target.createTarget": {
         // Like Chrome 158: a hidden page is refused until the browser's remote debugging has started (AGENTNET_FAKE_HIDDEN_AFTER_MS after the start).
+        if (p.hidden && noWindow) throw { code: -32000, message: "Hidden target can be created only when remote debugging is enabled" };
         if (p.hidden && Date.now() - STARTED < Number(process.env.AGENTNET_FAKE_HIDDEN_AFTER_MS ?? 0)) throw { code: -32000, message: "Hidden target can be created only when remote debugging is enabled" };
         const t: Target = { targetId: `T${++n}`, type: "page", url: "about:blank", title: "", hidden: !!p.hidden, ...(p.browserContextId ? { browserContextId: p.browserContextId } : {}) };
         targets.set(t.targetId, t);
