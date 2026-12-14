@@ -28,6 +28,7 @@ import { needKey } from "../needs";
 import { hookCard, type MapHook } from "../next/chat/hooks";
 import { useNow } from "../next/chat/useNow";
 import { same } from "../mapCtx";
+import { useDirectorLaunch } from "../ui/directorLaunch";
 import { restWord } from "../cardline";
 import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
 import { runsNow } from "../next/agents/agent";
@@ -51,7 +52,9 @@ const now = () => net.now || Date.now();
 const gone = computed(() => !!props.row && (props.row.life === "gone" || props.row.life === "failed"));
 const isRoot = computed(() => props.dir || !!props.row?.director);
 /** A director that is not running (its row is gone, or Open found no session): the card offers Resume and Start fresh, never Open. */
-const offer = computed(() => isRoot.value && !!props.hadRoot && (!!props.stopped || gone.value));
+const launch = useDirectorLaunch(); // one start state for every card: Resume and Start fresh turn off while the director boots
+const boot = computed(() => isRoot.value && launch.busy.value && props.row?.life !== "live");
+const offer = computed(() => isRoot.value && !!props.hadRoot && (!!props.stopped || gone.value || boot.value));
 type St = "setup" | "notrunning" | "starting" | "stopping" | "closed" | "failed" | "working" | "idle" | "waiting" | "blocked";
 const st = computed<St>(() => {
   const r = props.row;
@@ -189,8 +192,8 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
         <FoldKey v-if="kids" :n="kids" :folded="!!folded" noun="report" @fold="emit('fold')" />
       </span>
       <span v-if="offer" class="acts" @click.stop @keydown.stop>
-        <button type="button" class="cta" @click="emit('resume')">Resume director <Icon name="arrow-up-right" :size="14" /></button>
-        <button type="button" class="fresh" @click="emit('fresh')">Start fresh</button>
+        <button type="button" class="cta" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')"><template v-if="boot">{{ launch.word.value }}</template><template v-else>Resume director <Icon name="arrow-up-right" :size="14" /></template></button>
+        <button type="button" class="fresh" :disabled="boot" @click="emit('fresh')">Start fresh</button>
       </span>
       <span v-else-if="acts" class="acts" @click.stop @keydown.stop>
         <button type="button" class="btn sm" :disabled="btnOff" :title="btnTip" :aria-label="`Open ${name} in Terminal`" @click="emit('open')"><Icon name="square-terminal" :size="14" /> Open</button>
@@ -346,7 +349,8 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .acts .btn.ghost{background:transparent}
 .cta{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 13px;border:0;border-radius:8px;background:var(--ink);color:var(--bg);font:600 13px/32px var(--body);cursor:pointer}
 .fresh{border:0;border-radius:8px;background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink);font:550 13px var(--body);min-height:32px;padding:0 13px;cursor:pointer;transition:background-color var(--hd) var(--he)}
-.fresh:hover{background:color-mix(in srgb,var(--ink) 12%,transparent)}
+.cta:disabled,.fresh:disabled{opacity:.45;cursor:default}
+.fresh:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 12%,transparent)}
 .acts button:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
 .flast{display:grid;gap:2px;min-width:0;color:var(--muted);font-size:12px;line-height:1.35}
 .flast .mono{font-family:var(--mono);overflow-wrap:anywhere}
