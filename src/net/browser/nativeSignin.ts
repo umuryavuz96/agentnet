@@ -12,8 +12,20 @@ export const CHAIN_END = 0x20000000;
 export const SIGNIN_SIZE = { width: 1280, height: 900 };
 export const SHOT_MS = 500;
 
+/** Chrome answers on its control line before its remote debugging has started, and until then it refuses a hidden page with this text
+ *  (the T1 spike waited 1.5 s before its first call). The call goes again until Chrome accepts it or `ms` have passed; any other error stops at once. */
+export const HIDDEN_REFUSED = /Hidden target can be created only when remote debugging is enabled/;
+export const HIDDEN_WAIT_MS = 10_000, HIDDEN_AGAIN_MS = 200;
+async function createHiddenTarget(cdp: Cdp, ms: number): Promise<string> {
+  const end = Date.now() + ms;
+  for (;;) {
+    try { return String(((await cdp.send("Target.createTarget", { url: "about:blank", hidden: true, ...SIGNIN_SIZE })) as { targetId: string }).targetId); }
+    catch (e) { if (!HIDDEN_REFUSED.test((e as Error).message) || Date.now() >= end) throw e; await Bun.sleep(HIDDEN_AGAIN_MS); }
+  }
+}
+
 /** Chrome (started with the control pipe, on the saved folder) turned into a sign-in browser: `screen` and `visits` are the seam that signin.ts reads. */
-export async function nativeSignIn(run: Launched, startUrl: string, mac: boolean, shotMs = SHOT_MS): Promise<Launched> {
+export async function nativeSignIn(run: Launched, startUrl: string, mac: boolean, shotMs = SHOT_MS, hiddenWaitMs = HIDDEN_WAIT_MS): Promise<Launched> {
   const cdp = run.cdp!;
   const visits: { url: string; t: number; at: number }[] = [];
   const viewers = new Set<{ frame: (jpeg: Uint8Array) => void; end: () => void }>();
@@ -34,7 +46,7 @@ export async function nativeSignIn(run: Launched, startUrl: string, mac: boolean
   void run.exited.then(end);
 
   await cdp.send("Target.setDiscoverTargets", { discover: true });
-  main = String(((await cdp.send("Target.createTarget", { url: "about:blank", hidden: true, ...SIGNIN_SIZE })) as { targetId: string }).targetId);
+  main = await createHiddenTarget(cdp, hiddenWaitMs);
   session = String(((await cdp.send("Target.attachToTarget", { targetId: main, flatten: true })) as { sessionId: string }).sessionId);
   await cdp.send("Page.enable", {}, session);
   await cdp.send("Emulation.setDeviceMetricsOverride", { ...SIGNIN_SIZE, deviceScaleFactor: 1, mobile: false }, session);
