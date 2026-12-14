@@ -37,7 +37,11 @@ export const moveDirectorHome = (poll?: number) => { askMoveDirector.value = fal
 const restarting = () => director.restarting || ["stopping", "starting"].includes(Object.values(net.agents).find((a) => a.name === directorName())?.life ?? "");
 
 export function useBanners(hide: () => readonly BannerKind[] = () => []) {
-  const down = ref(false), back = ref(false);
+  const down = ref(false), back = ref(false), tick = ref(Date.now());
+  let clock: ReturnType<typeof setInterval> | undefined; // the elapsed seconds of a restart
+  // when this restart began: the click of this window, else the moment the banner first showed
+  const restartSince = ref(0);
+  watch(restarting, (r) => { restartSince.value = r ? (director.restartingSince || Date.now()) : 0; tick.value = Date.now(); }, { immediate: true });
   let grace: ReturnType<typeof setTimeout> | undefined, backTimer: ReturnType<typeof setTimeout> | undefined;
   const appUpdate = ref<AppUpdateState | null>(null);
   let off: (() => void) | undefined;
@@ -53,16 +57,17 @@ export function useBanners(hide: () => readonly BannerKind[] = () => []) {
   watch(() => Object.values(net.agents).find((a) => a.name === directorName())?.life, (l) => { if (l === "live") void lookPost(); });
 
   onMounted(() => {
+    clock = setInterval(() => { if (restartSince.value) tick.value = Date.now(); }, 1000);
     void lookPost();
     const u = bridge()?.update;
     if (!u) return;
     off = u.onChange((s) => { appUpdate.value = s; });
     void u.state().then((s) => { if (s) appUpdate.value = s; });
   });
-  onBeforeUnmount(() => { clearTimeout(grace); clearTimeout(backTimer); off?.(); });
+  onBeforeUnmount(() => { clearInterval(clock); clearTimeout(grace); clearTimeout(backTimer); off?.(); });
 
   const banners = computed<Banner[]>(() => bannerList({
-    down: down.value, back: back.value, lastFrameAt: net.lastFrameAt, restarting: restarting(),
+    down: down.value, back: back.value, lastFrameAt: net.lastFrameAt, restarting: restarting(), restartingFor: restartSince.value ? Math.max(0, Math.floor((Math.max(tick.value, restartSince.value) - restartSince.value) / 1000)) : undefined,
     stale: { count: stale.value.length, reachable: reachable(stale.value), lines: stale.value.map((s) => `${s.name}: ${rowText(s)}`), busy: reloading.busy, words: actionWords(stale.value) },
     appUpdate: appUpdate.value?.phase === "ready" && appUpdate.value.version ? { version: appUpdate.value.version } : null,
     postUpdate: postUpdate.value, dismissed, hide: hide(),

@@ -14,7 +14,7 @@ process.env.AGENTNET_PLUGIN_DIR = ""; delete process.env.CLAUDE_CONFIG_DIR;
 const at = (p: string) => import(join(repo, p));
 const { Database: Db } = await import("bun:sqlite");
 const { useDatabase } = await at("src/core/db"), store = await at("src/net/store"), routes = await at("src/net/routes"), ar = await at("src/net/agentRestart");
-const rr = await at("src/net/rootRestart"), dr = await at("src/net/director"), { saveLaunch } = await at("src/net/launchRecord");
+const rr = await at("src/net/directorFresh"), dr = await at("src/net/director"), { saveLaunch } = await at("src/net/launchRecord");
 useDatabase(new Db(":memory:")); store._reset();
 routes.createAgent({ name: "root", job: "Director", by: "test" });
 const made = routes.createAgent({ name: "bot-a", job: "bot", boss: "root", by: "t", standing: true });

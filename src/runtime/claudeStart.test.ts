@@ -13,7 +13,7 @@ describe("newSessionArgs: the arguments the three callers built by hand", () => 
       ["new-session", "-d", "-s", "agentnet-a", "-n", "a", "-x", "220", "-y", "55", "-c", "/w", "sh", "-c", "cmd",
         ";", "set-option", "-t", "=agentnet-a:", "remain-on-exit", "on", ";", "set-option", "-t", "=agentnet-a:", "@agentnet_token", "/h/token", ";", "set-option", "-w", "-t", "=agentnet-a:", "automatic-rename", "off"]);
   });
-  test("a director restart (rootRestart.ts): size, no window name, no token", () => {
+  test("a director restart (directorFresh.ts): size, no window name, no token", () => {
     expect(newSessionArgs({ session: "agentnet-root", cwd: "/d", command: "cmd" })).toEqual(
       ["new-session", "-d", "-s", "agentnet-root", "-x", "220", "-y", "55", "-c", "/d", "sh", "-c", "cmd", ";", "set-option", "-t", "=agentnet-root:", "remain-on-exit", "on"]);
   });

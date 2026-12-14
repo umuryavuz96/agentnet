@@ -312,7 +312,7 @@ describe("automatic prompts are never the owner", () => {
   test("marked and old texts: no owner row; a note or nothing", async () => {
     const { autoPrompt } = await import("../core/autoPrompts");
     const { RESUME_PROMPT, WAKE_PROMPT } = await import("./agentRestart");
-    const { handoffPrompt } = await import("./rootRestart");
+    const { freshPrompt: handoffPrompt } = await import("./agentFresh");
     const { SCAN_PROMPT } = await import("./director");
     const lines = [RESUME_PROMPT, WAKE_PROMPT, handoffPrompt("/h.md"), SCAN_PROMPT, autoPrompt("boot", "You are a-1 on the agentnet (boss: root)."), '[draft-action] {"draft":3}\nCreate tickets'];
     const old = ["agentnet restarted your session: same conversation, same agent. If you were in the middle of something, carry on; else say ready and wait.", "You are a-1 on the agentnet (boss: root). Read it."];
@@ -320,7 +320,7 @@ describe("automatic prompts are never the owner", () => {
     writeFileSync(join(home, "own.jsonl"), mk("own", "please restart", 9) + "\n");
     const p = new FeedParser(f, "a", none, 0); p.update();
     expect(p.items.filter((i) => i.kind === "owner")).toEqual([]);
-    expect(p.items.filter((i) => i.kind === "event").map((i) => i.text)).toEqual(["Session restarted", "Woke from sleep", "Director restarted with a handoff", "Agent started with its brief", "Button pressed in a work", "Session restarted", "Agent started with its brief"]);
+    expect(p.items.filter((i) => i.kind === "event").map((i) => i.text)).toEqual(["Session restarted", "Woke from sleep", "Started fresh with a handoff", "Agent started with its brief", "Button pressed in a work", "Session restarted", "Agent started with its brief"]);
     expect(p.get("auto-4")?.body).toContain("You are a-1");
     expect(p.get("auto-3")).toBeUndefined(); // the scan prompt is hidden
     expect(texts.length).toBe(6);

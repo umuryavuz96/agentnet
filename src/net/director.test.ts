@@ -252,7 +252,7 @@ describe("director command in a real shell", () => {
 });
 
 describe("a launcher in config/director.json starts the director its owner's way", () => {
-  const { directorLauncher } = require("./rootRestart") as typeof import("./rootRestart");
+  const { directorLauncher } = require("./directorFresh") as typeof import("./directorFresh");
   const home = mkdtempSync(join(tmpdir(), "launch-")), bin = join(home, "my launch.command"), cfg = (v: unknown) => { mkdirSync(join(home, "config"), { recursive: true }); writeFileSync(join(home, "config", "director.json"), JSON.stringify(v)); };
   writeFileSync(bin, "#!/bin/sh\n", { mode: 0o755 });
   const start = (opts: Parameters<typeof startDirector>[4]) => { const calls: string[][] = []; const r = startDirector(home, (c, a) => { calls.push([c, ...a]); return { status: 0 }; }, all, () => false, { root: home, hasTranscript: () => true, ...opts }); return { r, cmd: calls[0]?.[calls[0].indexOf("-c", calls[0].indexOf("sh")) + 1] ?? "" }; };
