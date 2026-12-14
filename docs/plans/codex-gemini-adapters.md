@@ -1,0 +1,431 @@
+# Plan: full Codex and Gemini runtime adapters
+
+Goal G1101. Owner ask (owner message): "full adapter compatibility on codex and gemini now". Plan only: no product code.
+Read 2026-12-14. Spike S0 part 1 ran the same day (job G1027/1): both CLIs are installed signed out in `~/projects/provider-spike/{codex,gemini}` (npm `--prefix`, not global; `source ~/projects/provider-spike/env.sh` sets `PATH`, `CODEX_HOME`, `GEMINI_CLI_HOME`). Facts it checked are marked **verified S0** with the command in §12. No model call was made, so hook payloads, transcripts and TUI frames after login stay **not verified**.
+Every fact below has a source. A claim with no source is marked **not verified**. Prices and flags come from docs, not from a live run.
+
+## 0. Summary (for Telegram)
+
+- Both CLIs have what a full adapter needs: hooks, MCP, resume by id, instruction files, token usage. Codex also has rate-limit windows in its rollout file.
+- Plan: one shared "bridge" first (stdio MCP server for the agentnet tools, a hook script that posts neutral events, a transcript tailer). Then Codex, then Gemini, each as a tmux TUI agent like Claude.
+- The biggest core change: `scripts/spawn-agent.sh` builds a `claude` command line. That moves behind `Runtime` first.
+- Better control (approvals, interrupt) is possible with Codex `app-server` and Gemini `--acp` (both JSON-RPC, Apache-2.0 SDK exists). Track B, after a 2-day spike on real CLIs.
+- Total: 23 tickets, each 1 day or less. Critical path about 11 days. Two builders can run in parallel after ticket C3.
+- Risk to decide: Google moved free Gemini CLI access to "Antigravity CLI" on 2026-06-18, and the brew formula is flagged for disable on 2026-12-18. Which Google CLI do you pay for?
+- Not tested: everything. No real CLI ran. A 1-day spike (S0) comes first and can change this plan.
+
+## 1. Capability matrix
+
+`Caps` flags from `src/runtime/types.ts`. "Claude" is today's adapter. Cell text: yes (real), gap (missing), work (workaround).
+
+| Cap / member | Claude (today) | Codex (0.177.4) | Gemini CLI (0.73.0) |
+|---|---|---|---|
+| process | tmux window, pid | yes, same host (tmux) | yes, same host |
+| resume | `--resume <id>`, caller sets id with `--session-id` | yes: `codex resume [SESSION_ID] [PROMPT]` takes flags (`-m`, `--no-alt-screen`) in one line (**verified S0**, `codex resume --help`). Id is made by Codex; read it from the SessionStart hook or `thread.started`. | yes: `--resume` takes `latest`, an index or an id; `--session-id <uuid>` starts a new session with our id (**verified S0**, `gemini --help`) |
+| interrupt | Esc | yes: `Esc` is the default `chat.interrupt_turn` (keymap, rebindable) | work: `Ctrl+C` cancels the request, quits when input is empty (keyboard-shortcuts.md). Hook `Interrupt` does not exist. Esc only dismisses. |
+| screen | pane scrape | yes (same tmux). First-run frame seen (**verified S0**, §12); permission dialog not verified. | yes. First-run frame seen (**verified S0**, §12); permission dialog not verified. |
+| permissions | pane scrape + plugin `permit` | work: `PermissionRequest` hook (long-poll the owner, as the plugin does). Fallback keys `y/a/p/d/Esc` (default keymap). | work: no permission hook. Use policy engine `allow` for all plus a `BeforeTool` hook as the one gate. **Not verified** that a hook deny beats a policy allow. Fallback: arrows + Enter in the dialog. |
+| mcp | `.mcp.json`, `--mcp-config` | yes: `[mcp_servers.<id>]` in `config.toml`, `codex mcp add` | yes: `mcpServers` in `settings.json`, `gemini mcp add`. Tool name `mcp_<server>_<tool>`. |
+| plugin | Claude module (in-process) | gap: no module API. Replace with MCP server + hooks (the bridge). `codex plugin` exists but is a Codex plugin bundle: not checked. | gap: same. `gemini hooks migrate` converts Claude Code hooks to Gemini hooks (**verified S0** in `--help`): a shortcut for B2. Extensions (`gemini-extension.json`) can bundle mcpServers, hooks, skills: a good packaging unit. |
+| channels | `--channels` pushes owner chat | gap: no channel (S0 found `codex queue`: "Queue a message for an existing session": a candidate delivery route, see §12). `codex app-server --remote` is the only push route (not verified for a TUI in tmux). Work: `send()` types into the TUI. | gap. ACP is the only programmatic route. Work: `send()` types. |
+| sleep | stop process, `--resume` later | yes, via resume | yes, via resume |
+| ownDir | `CLAUDE_CONFIG_DIR` per agent | yes: `CODEX_HOME` per agent (**verified S0**: sqlite state, `config.toml`, `skills/` appear there, no `auth.json` while signed out) | yes: `GEMINI_CLI_HOME` (**verified S0**: it holds `.gemini/` with `projects.json`, `state.json`, `history/`) |
+| transcript | `projects/<slug>/<id>.jsonl` | yes: `$CODEX_HOME/sessions/.../rollout-<ts>-<id>.jsonl`. Line types **not verified**. | yes: `~/.gemini/tmp/<project_hash>/chats/session-<ts>-<id8>.jsonl` (main branch; older `.json`). Hash algorithm not verified. |
+| accountWindows | status line `rate_limits` | yes: rollout `token_count.rate_limits` (`primary`, `secondary`: `used_percent`, `window_minutes`, `resets_at`). `app-server` type `RateLimitWindow {usedPercent, windowDurationMins, resetsAt}` and `GetAccountRateLimitsResponse` (`account/rateLimits/read`) match these fields (camelCase; **verified S0** from `generate-ts`). 5h/weekly mapping **not verified**. | gap: only a daily request quota in docs (1,000/day with a Google account; 250/day with a free API key); no file or API found. Work: count requests locally. |
+| auth status | `claude auth status` | yes: `codex login status` prints `Not logged in`, exit 1 when signed out (**verified S0**); signed-in text not seen | gap: no status command (**verified S0**: `gemini --help` lists none). Work: `oauth_creds.json` exists in `GEMINI_CLI_HOME/.gemini` or an API key env is set (inference). |
+| model + effort flag | `--model`, `--effort` | `-m`; effort only as `-c model_reasoning_effort=<v>` | `-m` (aliases auto/pro/flash/flash-lite); effort has no flag, only `thinkingBudget` in settings `modelConfigs` |
+| instruction file | `CLAUDE.md` + `--append-system-prompt-file` | `AGENTS.md` (32 KiB cap), `AGENTS.override.md`, `model_instructions_file` replaces built-ins | `GEMINI.md`, `context.fileName` can add `AGENTS.md` |
+| skills | `.claude/skills` | `.agents/skills/<n>/SKILL.md` (sources conflict on `~/.codex/skills`) | `.gemini/skills` or `.agents/skills` |
+| events in | plugin module hooks | hooks (`features.hooks` is `stable true` in 0.177.4, **verified S0**): preModelRequest, postModelRequest, preToolUse, permissionRequest, postToolUse, preCompact, postCompact, sessionStart, sessionEnd, userPromptSubmit, subagentStart, subagentStop, stop, interrupt (`HookEventName.ts`, **verified S0**). Handler types: `command`, `mcp_tool` (a hook can call an MCP tool directly), `prompt`, `agent`; trust status `managed|untrusted|trusted|modified`. Stdin schema still **not verified** (needs a model turn). Also `notify` (only `agent-turn-complete`). | hooks: SessionStart/End, BeforeAgent, AfterAgent, BeforeTool, AfterTool, Notification, PreCompress, model hooks. Stdin schema documented (see §4.3). |
+| usage in event | TurnEnded usage | not in hooks (**not verified**); read from rollout `token_count` | not in hooks; read from chat file `tokens{input,output,cached,thoughts,tool,total}` |
+| cost | `CostMeasured` from engine | work: price math from `models()` (adapter table) | work: same |
+| non-ChatGPT billing | Claude subscription | ChatGPT plan has no per-token price; API key does | free tier / Pro plan / API key |
+
+Gaps with no good workaround: Gemini account windows, Gemini auth status command, channels for both. The UI reads flags, so these show as off, not broken.
+
+### Prices (sources: developers.openai.com/api/docs/pricing, aistudio.google.com/docs/pricing; USD per 1M tokens, standard, short context)
+
+| Model | In | Cached in | Out |
+|---|---|---|---|
+| gpt-5.3-codex | 1.75 | 0.175 | 14.00 |
+| gpt-5.6-sol | 5.00 | 0.50 | 30.00 |
+| gpt-5.6-terra | 2.00 | 0.20 | 12.00 |
+| gpt-5.6-luna | 0.20 | 0.02 | 1.20 |
+| gpt-5.5 | 5.00 | 0.50 | 30.00 |
+| gpt-5.4 | 2.50 | 0.25 | 15.00 |
+| Gemini 3.1 Pro Preview | 2.00 (<=200k) / 4.00 | not read | 12.00 / 18.00 |
+| Gemini 3 Flash Preview | 0.50 | not read | 3.00 |
+| Gemini 3.5 Flash-Lite | 0.30 | not read | 2.50 |
+
+The Codex CLI default model: not verified. Gemini 2.5 prices and Gemini cache prices: not verified. The adapter reads prices from a JSON table (like `src/core/modelPrices.json`), filled in ticket X1 from the live pages.
+
+## 2. Core changes needed first
+
+The seam moved callers for start, stop, send and history (G1029, G1033). What still names Claude, in the order to fix it. Counts: 72 files under `src/` outside `src/runtime` still match `claude|.claude|CLAUDE_|.jsonl` (grep run in this job).
+
+| # | Place | What assumes Claude | Change |
+|---|---|---|---|
+| C1 | `scripts/spawn-agent.sh` (491 lines): `argv = ["claude"]`, `--plugin-dir`, `--append-system-prompt-file`, `-n`, `CLAUDE_CONFIG_DIR`, `AGENTNET_CLAUDE_BIN`, tmux boot, trust pre-answer | The one spawn path of every agent builds a Claude command | Add `Runtime.launch(plan): { argv, env, files }` (pure). The script keeps tmux, the token file and the launch record; it calls `agentnet launch-plan --provider <kind> ...` for argv and env. `agents.provider` is chosen at spawn (`POST /spawn` field `provider`, default `claude-code`). |
+| C2 | `src/net/agent-config.ts`, `agentEnv.ts`, `agentHome.ts`, `core/layout.ts` (`providerDir(name, _kind)` ignores kind), `runtime/claudeEnv.ts` | The per-agent config folder is a Claude config dir: `settings.json`, `.claude.json`, `CLAUDE.md`, links into `base/` | Add `Runtime.prepareConfig(agent, setup)`: writes the provider's own files (§4). `providerDir` returns a folder per kind. `ownTranscriptDeny` (agent-config.ts:73) takes the kind. |
+| C3 | `src/net/agentRestart.ts` `startSession`: `preAnswerProject`, `claudeJsonPath`, `claudeConfigDir`, `withStatusLine`, `RESUME_PROMPT`, `launchSettings`; `agentStart.ts:100` `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | Start steps that only make sense for Claude | Move to `Runtime.beforeStart(spec)` and `Runtime.env(spec)`. The Claude adapter keeps them. |
+| C4 | `plugin/hooks/register.ts` (1101 lines), `plugin/hooks/hooks.json` | The agentnet tools, hello, event posts, work gate, permit cards and message delivery live in one Claude-engine module | Split out the neutral parts: `SCHEMAS` and `ROUTES` are already exported and `src/runtime/api.ts` already imports them. Build `plugin/bridge/` (§3). The module stays for Claude. |
+| C5 | `src/net/feed.ts` (`FeedParser`), `runtime/liveCost.ts`, `jobtail.ts`, `net/trailSearch.ts:105`, `net/lines.ts:280`, `net/director.ts:133` | Transcript = Claude record shape | `Runtime.history` is already in the seam. Add `Runtime.parseTranscript(line)` giving neutral `HistoryItem` and `Tok`; move the readers to call it. |
+| C6 | `net/accounts.ts` (`ACCOUNT_ENV = {oauth: "CLAUDE_CODE_OAUTH_TOKEN"}`, "API keys are not supported"), `agent-config.ts:116`, `agentEnv.ts:86` `OURS` regex | One account kind: the Claude token | Account kinds per provider: `codex-chatgpt` (an `auth.json` file), `codex-key` (`CODEX_API_KEY`), `gemini-oauth`, `gemini-key` (`GEMINI_API_KEY`). A secret is a file, as now. |
+| C7 | `net/routing.ts` (`readUsage` from `claudeUsage`, `~/.claude/hooks/state/usage-limit.json`), `autoroute.ts`, `scripts/pick-model.sh`, `agentEnv.ts:109` model validator `^claude-` | Model routing has Claude tiers; usage guard reads Claude windows only | Routing picks `provider + model` per role from `allModels()` by `family` tier. The 90 % guard runs per provider on `account()` windows. Provider without windows: guard off for it, a dollar or request cap instead (open question Q3). |
+| C8 | `net/launch.ts` `LaunchStage` "claude", login regexes (`Not logged in`, `Credit balance`), `net/sleep.ts:262`, `runtime/claude-trust.ts` | Start-dialog scraper knows Claude's texts | `Runtime.startAsk(screen)` returns a typed ask (trust, login, update). Each adapter has its own regexes. The generic stage names stay. |
+| C9 | `net/hooks.ts`, `loaded.ts`, `lean.ts`, `net/setup.ts`: the Hooks and Loaded pages read Claude `settings.json` | UI pages are Claude settings views | Gate by `caps.plugin`/`caps.mcp`; adapter supplies "loaded" data (`Runtime.loaded(agent)`). First version: pages show "not available" for the new kinds. |
+| C10 | `web/src` (43 files name claude, 65 touch hooks; provider-agnostic.md §1) | Provider names in UI branches | Out of scope here except the spawn dialog (provider + model picker from `allModels()`/`rowCaps`). Rest is migration step 3 of provider-agnostic.md. |
+
+Not changed: adopt scan/plan/apply (Claude folder import), channel agents (Telegram bots): they stay Claude only. A spawn with `provider != claude-code` and `channel` is refused with a clear text.
+
+Rule check (CLAUDE.md "general mechanisms"): a provider is a registry entry (`registerRuntime`); no `=== "codex"` branch in the core; capabilities come from `caps`.
+
+## 3. The shared bridge (one design, used by both adapters)
+
+Claude gets tools, events, gate and delivery from the in-process plugin. Codex and Gemini have no module API, so the same jobs go to three small pieces. All three use the agent token file (`AGENTNET_TOKEN_FILE`) and `AGENTNET_URL`, as the plugin and `api.ts` do.
+
+1. **`agentnet-mcp` (stdio MCP server)**, `plugin/bridge/mcp.ts`. Lists tools from `SCHEMAS`, runs each through `ROUTES[name](args)` and the HTTP API, answers with the text. Same list as `API_TOOLS` plus the role tools by `capabilities`. Deferred tools and `toolsets` (`/toolsets/call`) follow in a later ticket. Reuses `toolData()` from `runtime/api.ts`. Registered in `config.toml` (`[mcp_servers.agentnet]`) or `settings.json` (`mcpServers.agentnet`, `trust: true`). Tool name seen by the model: `mcp__agentnet__x` in Claude; `agentnet`/`x` in Codex; `mcp_agentnet_x` in Gemini. The manual says `mcp__agentnet__<name>`: the instruction file text must be generated per provider (ticket B5).
+2. **`agentnet-hook` (command hook)**, `plugin/bridge/hook.ts`, run by the CLI's own hook system. Reads the hook JSON on stdin, maps it to neutral events, POSTs `/events` with the dedup key, prints the JSON the CLI expects. Jobs:
+   - SessionStart: `hello` (session id, model, cwd, pid) so the card goes live.
+   - UserPromptSubmit / BeforeAgent: `TurnStarted`.
+   - PreToolUse / BeforeTool: the **work gate** (`GET /gate`; deny with the plan text), `ToolStarted`.
+   - PostToolUse / AfterTool: `ToolFinished`.
+   - Stop / AfterAgent: `TurnEnded`.
+   - PermissionRequest (Codex) or BeforeTool (Gemini): ask the owner through the existing permit route and wait (long-poll, as `register.ts` `permit` does); answer allow or deny. Emit `AwaitingInput`.
+   - SessionEnd: `bye`.
+3. **`TranscriptTailer`** (server side, extends `jobtail.ts`/`liveCost.ts`). Follows the provider's transcript file through `Runtime.parseTranscript`; emits `CostMeasured` (price math with `models()`), `ContextMeasured` (Codex `model_context_window`), `RateWindow` (Codex). Hooks carry no usage (Codex: not verified; Gemini: documented payloads have none), so cost comes from the file. The adapter's `usage()` and `tokens()` map the keys: Codex `input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens, reasoning_output_tokens`; Gemini `input, output, cached, thoughts, tool, total`. Reasoning/thought tokens are billed as output: **not verified** for each provider; ticket S0 checks it against the price page.
+
+Delivery of a message from agentnet: `Runtime.send` types into the TUI, only when the server knows the agent is idle (last event `TurnEnded` or `AwaitingInput` cleared) and the pane shows the input box. Codex also has `Tab` to queue a message during a turn (default keymap `composer.queue`). Each adapter has `inputReady(screen)` like `claude.ts`; the box shape is **not verified** for either TUI: fixed in spike S0 and stored as pane fixtures in `test/fixtures/panes`.
+
+## 4. Per-adapter design
+
+Kinds: `codex` and `gemini-cli` (values of `agents.provider`). Files: `src/runtime/codex.ts`, `codexStart.ts`, `codexUsage.ts`, `codexTranscript.ts`; `src/runtime/gemini.ts`, `geminiStart.ts`, `geminiTranscript.ts`. They reuse `terminal.ts` (tmux helpers) and the Claude adapter's pattern (`claudeStart.ts` for `Command`).
+
+### 4.1 Codex adapter (Track A: tmux TUI)
+
+| Runtime member | Design | Source |
+|---|---|---|
+| `kind` | `"codex"` | |
+| `cmd.argvHead` | `codex` (1 word) | |
+| `cmd.keptArgs` | keep `-m`, `-C`, `--add-dir`, `-s`, `-a`, `-c k=v`, `-p`, `--search`, `--no-alt-screen`; drop `resume ...` subcommand and the positional prompt | REF flag table |
+| `cmd.freshArgv`, `resumeArgv` | fresh: `codex [flags] "<prompt>"`. Resume: `codex resume <id> [flags] "<prompt>"`. Model: `-m`; effort: `-c model_reasoning_effort=<v>`. Whether `resume` accepts flags and a prompt in one line: **not verified** (S0). | REF |
+| `cmd.setFlag`, `launcherArgs`, `directorFlags`, `directorCommand` | set flag in argv. Director on Codex: **out of scope** (the director stays Claude). `directorCommand` throws "unsupported". | |
+| `cmd.startScript` | same one-shot sh script as Claude (shared helper; move `startScript` to a neutral file). `OWN_ENV` also drops Codex's own vars. | |
+| `cmd.authStatus` | `codex login status` | REF |
+| `cmd.hasConversation`, `ensureConversation` | search `$CODEX_HOME/sessions/**/rollout-*-<id>.jsonl` | recorder.rs |
+| `start` | tmux `new-session` through `terminal.ts` with `CODEX_HOME=<agent dir>`; flags: `-C <work>`, `-a on-request` + `-s workspace-write` (default) or the bypass flags when the spawn's `permissionMode` is bypass (root token only, as now); `--no-alt-screen` (flag exists on `codex` and `codex resume`, **verified S0**; the first-run screen drew inline in tmux without the alt screen). | REF |
+| `prepareConfig` | writes `$CODEX_HOME/config.toml`: `model`, `approval_policy`, `sandbox_mode`, `[mcp_servers.agentnet]` (command = bun script, env = token file path), `features.hooks = true`, `[hooks.*]` entries for the events in §3, `notify` as a backup turn-end signal, `history.persistence`, `project_doc_max_bytes`. Instruction file: soul + rules go to `$CODEX_HOME/AGENTS.md` (32 KiB cap: the soul must be trimmed; the house rules are long). Hook trust: persisted per hook; use `--dangerously-bypass-hook-trust` only if the trust prompt cannot be pre-answered (S0). | CFG |
+| `stop`, `restart` | stop = tmux `kill-session` (same as Claude); restart reuses `agentRestart.ts` after C3. | |
+| `send` | `inputReady` + `typeText` + `Enter`. During a turn: `Tab` queues. | keymap.rs |
+| `interrupt` | `press(["Escape"])` | keymap.rs:2120 |
+| `answer`, `confirmStart` | start asks: sign-in menu (frame in §12: `Sign in with ChatGPT` / `Sign in with Device Code` / `Sign in another way`), trust-folder question (Codex asks per directory; pre-write the trust entry in `config.toml`, **key not verified**), update notice. Regexes from S0 frames. | |
+| `answerPermission(h, hash, n)` | Primary path is the hook, not the pane: no keys. Fallback: map n to `y`, `a`, `p`, `d` and press. `refusePermission`: `Esc`. | keymap.rs |
+| `history` | parse the rollout with `parseTranscript` into `HistoryItem` (user message, assistant message, command, file change, MCP call). Line types **not verified**: ticket S0 reads a real rollout first. | |
+| `transcriptPath`, `transcriptDir`, `transcriptFile`, `transcriptFiles` | `$CODEX_HOME/sessions/**` (day folders: **not verified**; the code walks recursively and matches the id in the file name, so it works for both layouts). | recorder.rs |
+| `usage`, `tokens` | map as in §3. `Tok` cache-write 5m/1h: Codex has one `cache_write_input_tokens`: put it in the 5m slot. | protocol.rs |
+| `models()` | table `codexModels.json`; `vendor: "openai"`, `family` by tier (light/builder/max). | pricing page |
+| `account()` | newest `token_count.rate_limits` from the agent's rollout files: windows `primary`/`secondary` → `AccountWindow{key, pct: used_percent, resetsAt: resets_at*1000, hours: window_minutes/60}`; `plan: plan_type`. If a window shows over 100 %, clamp for display only. | protocol.rs |
+| caps | `resume, interrupt, screen, permissions, mcp, ownDir, transcript, accountWindows, process, sleep`: true. `plugin, channels`: false. | |
+
+Auth: ChatGPT login writes `$CODEX_HOME/auth.json` (fields `auth_mode`, `tokens`, `last_refresh`). One file per agent folder risks refresh-token rotation fights between agents: **not verified**. Two safe routes: (a) `CODEX_API_KEY` in env from `accounts/<id>/` (billed per token), (b) a symlink from each agent's `auth.json` to one shared file (S0 tests whether two live sessions survive a refresh). Open question Q2.
+
+### 4.2 Codex Track B (optional): `app-server` driver
+
+`codex app-server --listen stdio://` speaks JSON-RPC 2.0 (README, SRC). Threads: `thread/start|resume|fork|list`; turns: `turn/start`, `turn/steer`, `turn/interrupt` (the last two named by the Reuse research, not on the README page I read: not verified); approvals: server request `item/commandExecution/requestApproval` answered `accept|decline|cancel`; notifications `item/started|completed`, `turn/completed`; `account/rateLimits/read`. Types: `codex app-server generate-ts --out DIR` (version-matched). `codex-acp` (Apache-2.0, `agentclientprotocol/codex-acp`) wraps it as ACP. A driver gives exact permissions, interrupt and steer with no screen scraping, and no tmux. Cost: no terminal view (`caps.screen` false), the server owns a child process (like `api.ts` but with a pid), and the types pin to the Codex version. `codex mcp-server` was removed (REF), so app-server is the only supported control route.
+
+### 4.3 Gemini adapter (Track A: tmux TUI)
+
+| Runtime member | Design | Source |
+|---|---|---|
+| `kind` | `"gemini-cli"` | |
+| `cmd.argvHead` | `gemini` | |
+| `keptArgs` | keep `-m`, `--include-directories`, `--approval-mode`, `-s`, `--allowed-mcp-server-names`, `-e`; drop `-r/--resume`, `--session-id`, `-i/-p` and the prompt | cli-reference.md |
+| `freshArgv`, `resumeArgv` | fresh: `gemini --session-id <uuid we choose> -i "<prompt>" [flags]`. Resume: `gemini --resume <uuid> -i "<prompt>"`. The adapter picks the id itself, so the server knows the conversation before the first turn. `--session-id` is in `--help` of 0.73.0 (**verified S0**); `--resume` takes `latest`, an index or an id: that an id works is not tried. Effort: no flag; written to `settings.json` `modelConfigs`. | config.ts |
+| `authStatus` | no command. Use a small script `gemini-auth-status`: exit 0 when `oauth_creds.json` exists under `GEMINI_CLI_HOME/.gemini` or `GEMINI_API_KEY` is set. Inference, not a documented API. | storage.ts |
+| `hasConversation`, `ensureConversation` | search `chats/session-*-<id8>.jsonl` under `GEMINI_CLI_HOME/.gemini/tmp/*/chats/` | chatRecordingService.ts |
+| `start` | tmux; flag `--skip-trust` trusts the workspace for the session (**verified S0**, `--help`; replaces the env guess); env `GEMINI_CLI_HOME=<agent dir>`, `GEMINI_API_KEY` from the account file when used, `NO_BROWSER=true`, `GEMINI_CLI_TRUST_WORKSPACE=true`, `GEMINI_TELEMETRY_*` off. Approval mode `default` (the gate is the hook, see below). | configuration.md |
+| `prepareConfig` | `<GEMINI_CLI_HOME>/.gemini/settings.json`: `mcpServers.agentnet` (`trust: true`), `hooks` (§3), `context.fileName: ["GEMINI.md"]`, `security.auth.selectedType`, `general.checkpointing` off, `general.sessionRetention.enabled: false` (an agent's transcript must not be deleted at 30 days: `maxAge` default "30d"), `model.name`. Policy file `~/.gemini/policies/agentnet.toml`: `decision = "allow"` for all tools at a priority below the hook. Instruction file `GEMINI.md` = soul + rules. Skills in `.gemini/skills`. | docs |
+| `stop`, `restart`, `send` | as Codex. Multi-line: `C-j`; submit `Enter`. Paste behaviour **not verified** (S0). | keyboard-shortcuts.md |
+| `interrupt` | `Ctrl+C` once. Twice or on an empty box it quits: `inputReady` is not enough, so the adapter checks the server's busy state first and presses once only while a turn runs. | keyboard-shortcuts.md |
+| `answerPermission` / `refusePermission` | Hook-first (BeforeTool decision). Fallback: arrows and Enter, with option labels from S0 frames; `Esc` cancels. | |
+| `history` / transcript | `chats/session-*.jsonl`: metadata record, message records (`user`, `gemini` with `toolCalls`, `thoughts`, `tokens`), control records `$set`, `$patch`, `$rewindTo` that the parser must apply (a rewind removes later messages). Legacy `.json` read as well. | chatRecordingTypes.ts |
+| `usage`, `tokens` | `tokens{input, output, cached, thoughts, tool, total}`; `cacheWrite` 0 (Gemini has no write price in the pages read). | |
+| `models()` | table `geminiModels.json`; `vendor: "google"`; aliases `auto/pro/flash/flash-lite` resolve to a concrete id at run time, so cost uses the `model` field of each `gemini` record. | |
+| `account()` | not provided (`accountWindows: false`). A local counter of requests per day from the transcript gives a "requests today" number only. | quota-and-pricing.md |
+| caps | `resume, interrupt, screen, permissions (via hook, not verified), mcp, ownDir, transcript, process, sleep`: true. `plugin, channels, accountWindows`: false. | |
+
+Gemini caveat (source: Reuse research of the README, **not read by me first-hand**): free individual and Google AI Pro/Ultra access moved to "Antigravity CLI" on 2026-06-18. Gemini CLI stays for enterprise Code Assist. The brew formula `gemini-cli` shows "Deprecated ... disabled on 2026-12-18" (brew info, replacement text not read). npm `@google/gemini-cli` is 0.73.0. If the owner's account is on Antigravity, the Gemini adapter must target that CLI, whose hooks and ACP are **not verified**. This is the first question to settle (Q1).
+
+### 4.4 Gemini Track B (optional): `--acp`
+
+`gemini --acp` (older flag `--experimental-acp` is deprecated) speaks ndjson JSON-RPC over stdio: `initialize` (returns authMethods and capabilities), `authenticate`, `session/new` (cwd, mcpServers; id is a random UUID), `session/load`, `session/prompt`, `session/cancel`, `session/set_mode`, `unstable_setSessionModel`; client side `session/request_permission` (`allow_once`, `reject_once`, an always variant) and fs proxy; updates `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `usage_update`. Sources: docs/cli/acp-mode.md and `packages/cli/src/acp/*`. One generic `acp` adapter built on `@agentclientprotocol/sdk` (Apache-2.0, v2.15.0) could drive Gemini now, and Codex through `codex-acp`. It gives exact permissions, cancel and usage with no screen scraping.
+
+### 4.5 Decision: Track A first, B after a spike
+
+| Option | For | Against |
+|---|---|---|
+| A. tmux TUI + hooks + MCP + file tail (chosen first) | Same host as Claude: terminal view, `screen`, existing start/stop/sleep/restart code, "real terminal agent" as the owner said. Hooks give permission gating without keys. | Depends on hook payloads **not yet verified** (Codex) and on TUI frames for `inputReady`. Typing into a TUI is the fragile part (AgentAPI, a tool that did only this, is archived and deprecated). |
+| B. ACP / app-server driver | Structured approvals, cancel, steer, usage; no scraping. SDK exists. | No terminal view; adapters are young (the first `codex-acp` was archived 2026-07-22 and replaced); Claude through ACP uses the Agent SDK, not the TUI; the plugin gate and delivery must be rebuilt in the server. |
+| C. `exec --json` / `-p stream-json` per turn | Cheapest; clean usage. | No live session, no approvals, no interrupt. Use only for batch helpers. |
+
+Chosen: A for both, because it reuses the most of the seam and gives the owner the same screen. B is ticket group D, started only if S0 shows that hooks cannot gate permissions or that typing is unreliable. The `Runtime` interface already allows both under one kind.
+
+## 5. Work breakdown
+
+Each ticket is 1 day or less. IDs: S spike, C core, B bridge, X codex, G gemini, T tests, D track B. "Par" = can run in parallel with the listed ones.
+
+| ID | Ticket | Depends | Par | Done when (check) |
+|---|---|---|---|---|
+| S0 | Spike: install both CLIs in a scratch prefix (`npm i --prefix <tmp>`; state it in the report), run in tmux with a throw-away `CODEX_HOME`/`GEMINI_CLI_HOME`. Capture: TUI idle frame, permission dialog, trust dialog, hook stdin JSON for each event, a rollout and a chat file, `--session-id`, `resume` flags, bracketed paste, whether a hook deny beats a policy allow (Gemini), whether two sessions share one `auth.json`. Output `docs/research/codex-gemini-spike.md` + frames in `test/fixtures/panes`. No paid prompt beyond ~3 short turns each. | none | – | the file lists every "not verified" item of this plan as verified or false |
+| C1 | `Runtime.launch(plan)` + `agentnet launch-plan`; `POST /spawn` field `provider`; spawn-agent.sh calls it | none | C2 | `bun test` spawn tests; a spawn with no provider gives the same argv as before (golden test) |
+| C2 | `prepareConfig`, `providerDir` per kind, `ownTranscriptDeny(kind)` | none | C1 | layout test: two kinds give two folders |
+| C3 | `beforeStart`/`env` hooks in `agentRestart.ts`/`agentStart.ts` (move trust pre-answer, status line, auto-compact env) into the Claude adapter | C1 | C4 | restart tests unchanged and green |
+| C4 | `parseTranscript` in the seam; move `feed.ts`, `liveCost.ts`, `jobtail.ts`, `trailSearch`, `lines.ts` readers to it | none | C3 | Claude feed/cost tests unchanged and green; reader count outside `runtime/` falls |
+| C5 | Typed start asks (`startAsk`) and per-adapter `inputReady` registry in `launch.ts` | C3 | – | launch tests with Claude frames unchanged |
+| C6 | Account kinds per provider in `accounts.ts`; secret file → env var map from the adapter | C2 | C7 | account tests; a Codex key account stores a 0600 file |
+| C7 | Routing by `provider+model`, per-provider usage guard (`routing.ts`, `autoroute.ts`, model validator) | C2 | C6 | routing tests: a codex family row can be picked; guard skips a provider with no windows |
+| B1 | `plugin/bridge/mcp.ts` stdio MCP server from `SCHEMAS`/`ROUTES` | none | C* | test: spawn it, list tools, call `report` against a test server |
+| B2 | `plugin/bridge/hook.ts`: hook JSON → neutral events, hello/bye, work gate, dedup keys | S0 | B1 | table-driven test per event, per provider |
+| B3 | Permit route in the hook (long-poll owner answer; timeout = deny with text) | B2 | – | test with a fake owner answer: allow and deny |
+| B4 | `TranscriptTailer` → `CostMeasured`, `ContextMeasured`, `RateWindow` | C4 | B2 | fixture rollout and chat file give the expected USD (hand-checked sum) |
+| B5 | Instruction file generator: soul + rules + manual, per-provider tool names (`mcp__agentnet__x` vs `mcp_agentnet_x`), size trim for the 32 KiB Codex cap | C2 | B1 | test: the output has no Claude-only tool name; size under cap |
+| X1 | Codex adapter skeleton: `kind`, `caps`, `cmd.*`, `models()` table, `usage/tokens`, registered in `index.ts` | C1, C2, S0 | G1 | `runtime.test.ts` pattern: argv round trips |
+| X2 | Codex `prepareConfig` (config.toml, hooks, MCP, AGENTS.md) | X1, B1, B2, B5 | – | golden `config.toml` test |
+| X3 | Codex start/stop/restart/send/interrupt/permission/start-asks on tmux | X2, C3, C5 | – | fake-codex test (see §6) |
+| X4 | Codex transcript parser, `history`, `account()` windows | X1, C4 | X2 | fixture test; windows match the fixture's numbers |
+| G1 | Gemini adapter skeleton as X1 | C1, C2, S0 | X1 | same |
+| G2 | Gemini `prepareConfig` (settings.json, policy, hooks, MCP, GEMINI.md, retention off) | G1, B1, B2, B5 | – | golden `settings.json` test |
+| G3 | Gemini start/stop/restart/send/interrupt/permission/start-asks | G2, C3, C5 | – | fake-gemini test |
+| G4 | Gemini transcript parser (control records), `history`, usage | G1, C4 | G2 | fixture with a `$rewindTo` record |
+| U1 | UI: spawn dialog provider + model picker from `allModels()`; hide unsupported caps | X1, G1 | – | 1920 screenshot of the dialog; `bun run web:build` |
+| P1 | Live proofs (§7) | all above | – | proof tables in the report |
+
+Critical path: S0 → C1/C2 → X1 → X2 → X3 → P1. About 8 serial days for Codex, Gemini 2 days behind in parallel. Two builders: one on Core+Bridge (C*, B*), one on adapters (X*, G*) from X1 on. These day counts are estimates, not measured; run `~/scripts/lib/eta.py suggest` before the owner is given a date.
+
+Order of release: (1) C1–C4 alone, no visible change (golden tests); (2) bridge B1–B5; (3) Codex end to end; (4) Gemini; (5) UI. Each step ships alone and tests stay green, as in provider-agnostic.md.
+
+## 6. Test plan (no real paid calls in tests)
+
+- **Fake CLIs**, like `test/fixtures/fake-chrome.ts`: `test/fixtures/fake-codex.ts` and `fake-gemini.ts` (bun scripts, run as the `codex`/`gemini` binary through an env var like `AGENTNET_CLAUDE_BIN`). Each one: prints the idle frame captured in S0; reads typed lines from stdin; on a line runs the configured hooks (`config.toml`/`settings.json`) as child commands with S0-shaped JSON; writes a rollout / chat file with fixture token numbers; shows the permission dialog frame when a line says `/ask`; exits on Esc/Ctrl+C rules of its TUI. Writes the args and env it got to a file (as fake-chrome does) so tests assert the command line.
+- **Golden files**: generated `config.toml`, `settings.json`, policy file, instruction file.
+- **Unit**: `cmd.*` round trips (keptArgs/freshArgv/resumeArgv), parsers on fixture files (including a Gemini `$rewindTo` and a truncated last line), price math with a hand-added sum, `account()` windows.
+- **Seam**: extend `runtime.test.ts` with an "every kind satisfies `Runtime`" table test; the reader count check (`claude`/`tmux` outside `runtime/` may only fall).
+- **Bridge**: hook mapper per event; the MCP server answers `tools/list` and one call against a stub server.
+- **UI**: `caps.test.ts` rows for the new kinds; ui-check at 1920 for the spawn dialog.
+- Targeted tests only on this machine (memory: no full `bun test`). Before done: typecheck, `bun run web:build` for the UI ticket, `claude plugin validate plugin` if `plugin/` changes (bridge lives in `plugin/`: run it).
+
+## 7. Live proof plan (the only paid calls; short prompts; scratch agent names)
+
+Same script for each provider (`scripts/verify/provider-live.ts`, new, ticket P1). Pass lines go into the report.
+
+| Step | Codex | Gemini |
+|---|---|---|
+| 1 login | `codex login status` exit 0 | `gemini-auth-status` exit 0 |
+| 2 spawn | spawn a scratch agent with `provider`; card goes live (hello from hook) | same |
+| 3 turn | first prompt makes it call `report`, `set_status` (MCP bridge) | same |
+| 4 edit + run | create a file, run `ls`; `ToolStarted`/`ToolFinished` seen in `/events` | same |
+| 5 permission | ask for a write outside the sandbox; owner card appears; allow, then deny | same |
+| 6 interrupt | long turn; interrupt key; `TurnEnded` arrives | same |
+| 7 message | `send` from another agent while idle and while busy | same |
+| 8 resume | stop, restart with the id; the model quotes a word from before | same |
+| 9 cost | `CostMeasured` USD equals hand sum of the transcript tokens × price table | same |
+| 10 windows | `account()` shows `used_percent` equal to the rollout's last value | n/a (flag off) |
+| 11 sleep/wake | sleep, wake by message | same |
+
+Screenshots at 1920 of the agent card, the permission sheet and the terminal view for each provider.
+
+## 8. Risks and open questions
+
+Risks:
+1. **Hook schemas** for Codex are not verified; hooks are behind `features.hooks` and need per-hook trust. If the stdin shape differs, B2 changes. S0 closes this.
+2. **TUI typing** (bracketed paste, `inputReady`, multi-line) is not verified for either CLI. Fallback is Track B.
+3. **Gemini policy vs hook order** not verified. If a policy allow beats a hook deny, the gate fails open: block the start (the adapter refuses to start until S0's check passes in a boot self-test).
+4. **Gemini product change** (Antigravity, brew disable on 2026-12-18) can make the target CLI move under us. Pin the npm version per agent.
+5. **Version drift**: Codex ships often (0.177.4 today). Pin the version in the launch record; `generate-ts` types in Track B pin to it.
+6. **Auth sharing** for Codex (refresh token rotation across agents), see Q2.
+7. **Instruction size**: Codex stops reading at 32 KiB; the house rules plus soul may exceed it. B5 trims and logs what it cut.
+8. **Cost accounting**: reasoning/thought tokens billing is not verified; a wrong rule changes every USD number. S0 compares to a real invoice line or the provider's usage page.
+9. **Safety**: a Codex/Gemini agent in `danger-full-access`/`yolo` has no Claude-style plugin gates for Edit/Bash (`checkoutGate`, `killGate`, `shellWrites` in `register.ts`). The hook gate must port them (B2 includes the checkout gate and kill gate; ticket sized to fit, split if not). Until then new kinds run in `workspace-write` only.
+10. Licences: do not copy AGPL code (claude-squad). tokscale's licence is unclear (MIT vs AGPL): do not copy.
+
+Open questions for the owner (each with my proposal):
+- **Q1 DECIDED (owner, owner message): Gemini CLI.** Installed as `@google/gemini-cli@0.73.0`. The first-run menu offers Google sign-in, Gemini API key and Vertex AI (**verified S0**). Antigravity is not used.
+- **Q2 DECIDED (owner, owner message): ChatGPT login; the owner logs in alone.** Codex is ready and signed out. Command: see §11.1. The one-shared-`auth.json` question stays open until a login exists (§11.5).
+- **Q3** Cap for providers with no usage window (Gemini): a daily request cap or a dollar cap? Proposal: request cap per day from the local counter, default 200, owner-editable.
+- **Q4 DONE.** Both CLIs are installed under `~/projects/provider-spike` with `npm --prefix`. No turn was spent: Codex waits for the owner's login, Gemini has no key in `~/.env` and no login.
+- **Q5** Should a Codex or Gemini agent be allowed to lead a team (spawn)? Proposal: no in v1; the spawn tool needs the full plugin gate.
+
+## 9. Reuse
+
+Checked 2026-12-14 by web research (WebFetch of GitHub and docs pages; the pages show no commit dates, so "last commit" is **not verified** for all). Licences from repo pages or npm registry.
+
+| Resource | URL | Licence | Maturity | We reuse | Effect on design |
+|---|---|---|---|---|---|
+| Agent Client Protocol | https://github.com/agentclientprotocol/agent-client-protocol (docs https://agentclientprotocol.com) | Apache-2.0 | 4.9k stars | protocol | Track B: one JSON-RPC client for all agents; replaces key sending and screen scraping |
+| ACP TypeScript SDK `@agentclientprotocol/sdk` | https://github.com/agentclientprotocol/typescript-sdk | Apache-2.0 (npm) | v2.15.0 | code (dependency) | Track B client core; no hand-written JSON-RPC |
+| `codex app-server` | https://github.com/openai/codex (codex-rs/app-server/README.md) | Apache-2.0 | 138.5k stars; stdio default, WebSocket marked experimental | protocol + `generate-ts` types | Richest Codex control: steer, interrupt, approvals, fork, rate limits |
+| `codex-acp` (new) | https://github.com/agentclientprotocol/codex-acp | Apache-2.0 | 632 stars; the old `zed-industries/codex-acp` was archived 2026-07-22 | code or binary (`npx`) | Codex through ACP with no app-server glue |
+| `codex exec --json` | https://learn.chatgpt.com/docs/non-interactive-mode | Apache-2.0 | stable doc | protocol | Batch jobs and a usage reference; event names `thread.started`, `turn.completed{usage}` |
+| `@openai/codex-sdk` | https://github.com/openai/codex/tree/main/sdk/typescript | Apache-2.0 (repo; npm licence not checked) | spawns `exec` | ideas only | Convenience over exec; app-server is the better base |
+| Gemini `--acp` | https://geminicli.com/docs/cli/acp-mode/ | Apache-2.0 | native, `--experimental-acp` deprecated | protocol | Track B for Gemini |
+| Gemini headless `stream-json` | https://geminicli.com/docs/cli/headless/ | Apache-2.0 | documented | protocol | Event names `init, message, tool_use, tool_result, result{stats}` |
+| `claude-agent-acp` | https://github.com/zed-industries/claude-agent-acp | Apache-2.0 | 2.9k stars | ideas | Claude over ACP uses the Agent SDK, not the TUI: not a Claude replacement |
+| AgentAPI (coder) | https://github.com/coder/agentapi | MIT | 1.5k stars; **archived, deprecated** | ideas | Proof that tmux/PTY-only control is fragile; shows `/message` + `/status` shape |
+| agent-of-empires | https://github.com/njbrake/agent-of-empires | MIT | 5.5k stars | ideas | tmux naming, "installed agents" detection |
+| ccmanager | https://github.com/kbwo/ccmanager | MIT (link only; text not seen) | 1.3k stars | ideas, maybe code after licence check | Busy/Idle/Waiting detection per CLI: input for `inputReady` |
+| Claude Squad | https://github.com/smtg-ai/claude-squad | **AGPL-3.0** | 9.0k stars | nothing (do not copy) | one-worktree-per-session idea only |
+| vibe-kanban | https://github.com/BloopAI/vibe-kanban | Apache-2.0 | 29k stars; README says sunsetting | nothing | abandonment risk |
+| emdash | https://github.com/generalaction/emdash | Apache-2.0 | 6.4k stars | ideas | writes hooks into each agent's config for status: same as our bridge |
+| ccusage | https://github.com/ryoppippi/ccusage | MIT | 19.9k stars | schema reference; maybe code | Reads Claude, Codex and Gemini transcripts: check our parsers against it (S0, B4) |
+| tokscale | https://github.com/junhoyeo/tokscale | unclear (MIT vs AGPL badge) | 6.0k stars | nothing until the LICENSE file is read | |
+| CodexBar | https://github.com/steipete/CodexBar | MIT | 23.7k stars, Swift | ideas | how it reads Codex limits (patterns for `account()`) |
+| claude-code-log | https://github.com/daaain/claude-code-log | MIT | 1.3k stars | ideas | has Codex (beta) JSONL parsing: a second schema reference |
+
+Not verified: Conductor, Crystal/Nimbalyst, `codex mcp-server` (removed per REF), `@google/gemini-cli-core` as a public API, Antigravity CLI's ACP/headless, the ACP stdio framing for non-Gemini agents (Gemini's source says ndjson).
+
+How reuse changes the plan: (1) The `acp` adapter (Track B) is cheaper than hand-rolled app-server code for Codex *and* Gemini because the SDK and `codex-acp` exist: one adapter kind could serve both. (2) Parser tickets B4/X4/G4 start from ccusage's schemas, not from guesses. (3) Status detection in `inputReady` borrows heuristics from ccmanager after a licence read. (4) Nothing else is copied.
+
+## 10. Sources
+
+- Codex: https://learn.chatgpt.com/docs/developer-commands?surface=cli (REF), https://learn.chatgpt.com/docs/config-file/config-reference (CFG), https://learn.chatgpt.com/docs/non-interactive-mode, https://learn.chatgpt.com/docs/agent-configuration/agents-md.md, https://learn.chatgpt.com/docs/cli/slash-commands, https://github.com/openai/codex (codex-rs: `tui/src/keymap.rs`, `protocol/src/protocol.rs`, `exec/src/exec_events.rs`, `hooks/src/legacy_notify.rs`, `rollout/src/recorder.rs`, `login/src/auth/storage.rs`, `app-server/README.md`). `npm view @openai/codex version` = 0.177.4.
+- Gemini: https://github.com/google-gemini/gemini-cli (docs/cli/cli-reference.md, docs/reference/configuration.md, docs/tools/mcp-server.md, docs/hooks/*, docs/reference/policy-engine.md, docs/reference/keyboard-shortcuts.md, docs/cli/acp-mode.md, docs/resources/quota-and-pricing.md; source `packages/cli/src/config/config.ts`, `packages/core/src/services/chatRecordingService.ts`, `packages/core/src/config/storage.ts`). `npm view @google/gemini-cli version` = 0.73.0.
+- Prices: https://developers.openai.com/api/docs/pricing, https://aistudio.google.com/docs/pricing (Gemini page truncated at 100k chars).
+- agentnet code read: `src/runtime/{types,claude,claudeStart,terminal,index,api}.ts`, `plugin/hooks/register.ts`, `scripts/spawn-agent.sh`, `src/net/{agentRestart,agentStart,agent-config,accounts,routing,launch}.ts`, `docs/research/provider-agnostic.md`.
+
+## 11. Connect flow (how a user connects Codex and Gemini)
+
+Goal: from agentnet (web Connections page, and Telegram) the owner signs a provider in, sees its state, and signs in again when it expires. Written 2026-12-14 from the S0 spike and from the code of the Claude sign-in (`src/runtime/signin.ts`, `src/net/needs.ts` `signInOf`, `src/net/accounts.ts`), the Google/connection sign-in (`src/net/connections/oauth.ts`, `src/net/browser/{signin,nativeSignin}.ts`) and the web Connections files (`web/src/next/agentsetup/ConnectionsTab.vue`, `web/src/next/pagekit/ConnectSheet.vue`, `NeedConnect.vue`).
+
+### 11.1 Now: Codex is ready, the owner logs in alone
+
+State after S0: `codex login status` prints `Not logged in`, exit 1. `home-codex/` has no `auth.json`. Nothing was logged in for the owner and no credential was read.
+
+Command for the owner (run in a terminal on this Mac; also works over ssh from a phone because it only prints a link and a code):
+
+```
+source ~/projects/provider-spike/env.sh && codex login --device-auth
+```
+
+Open the printed link on any device, enter the code, finish. Then check: `source ~/projects/provider-spike/env.sh && codex login status` must exit 0. (`--device-auth` is in `codex login --help`, **verified S0**; the printed text itself is **not verified** until a login.) The first-run TUI menu offers the same: `Sign in with ChatGPT`, `Sign in with Device Code`, `Sign in another way` (frame in §12).
+
+Gemini needs one of two things from the owner, and none exists now (`~/.env` has no Gemini or Google API key name; count 0): (a) an API key from Google AI Studio saved in `~/.env` as `GEMINI_API_KEY`, or (b) a Google login: run `source ~/projects/provider-spike/env.sh && NO_BROWSER=true gemini`, choose `1. Sign in with Google`, open the printed link, paste the code back. The paste-back text is **not verified**.
+
+### 11.2 What the code does today (the model to copy)
+
+| Part | Claude today | Reuse for Codex/Gemini |
+|---|---|---|
+| Status | `Runtime.cmd.authStatus` is a shell line; `signin.ts` `checkSignIn` runs it, `parseAuthStatus` reads Claude JSON (`loggedIn`, `loginExpiresAt`, `subscriptionType`); `signedIn: null` = unknown never blocks | The shell line stays per adapter; the **parser** moves into the adapter too. `codex login status` is plain text plus exit code (no JSON seen, **verified S0**). Gemini has no command: a script. |
+| Row state | `needs.ts` kind `claude-sign-in` with `what` and a `todo {action, button}`; clears by itself when the next check is signed in | One need kind `sign-in` with a `provider` field (CLAUDE.md rule 1/2: no name in the kind). The `todo` text comes from the adapter. |
+| Login start | Only text: "Run `claude auth login` in a terminal". The Google/connection sign-in is richer: `startSignIn` opens a hidden Chrome and shows its picture in the web UI | Codex and Gemini logins are CLI flows: a server-side **login session** in a tmux pane (§11.4), shown in the web sheet. |
+| Secrets | A Claude token is a 0600 file in `accounts/<id>/`; env var from `ACCOUNT_ENV`; never in the DB; `agentsOn(id)` counts users | Same: a file or a folder in `accounts/<id>/`; the env var or folder map comes from the adapter. |
+| Re-check | `signInDue`: every 60 s while signed out, every 5 min when signed in; connections check hourly (`startConnectionCheck`) | Same timers, one state per `provider:account` key (`signin.ts` already keys states). |
+| UI | Connections page lists connections; `ConnectSheet.vue` is the sign-in sheet | One "Providers" group on the same page, built from the runtime registry (rule 5: registry, no page fork). |
+
+### 11.3 Status badge from `authStatus`
+
+New seam member (replaces the string): `Runtime.cmd.auth = { status: string, parse(out, exitCode): SignIn, login?: LoginPlan, logout?: string, secrets: AccountKind[] }`. `SignIn` keeps its shape (`signedIn: boolean|null`, `authMethod`, `plan?`, `loginExpiresAt`, `error`).
+
+| Provider | Status source | Parse | Badge |
+|---|---|---|---|
+| Codex | `CODEX_HOME=<acct dir> codex login status` (10 s timeout, own process group, as `checkSignIn`) | exit 0 = signed in; the text after it gives the method (ChatGPT or API key), **not verified**; exit 1 + `Not logged in` = signed out (**verified S0**). Plan name: from `app-server` `account/read` (`Account.chatgpt.planType`, **verified S0** in types) when cheap; else none. | Connected (plan) / Not connected / Unknown |
+| Gemini | script `gemini-auth-status`: exit 0 when `GEMINI_API_KEY` is set in the account env or `<home>/.gemini/oauth_creds.json` exists (file name from source, **not verified**; Gemini 0.73 may use the OS keychain: check in G-login test) | exit code only; no expiry known, so `signedIn` stays true until a turn fails: then the start-ask scraper (C5) sets the need | Connected / Not connected |
+| Claude | unchanged | unchanged | unchanged |
+
+An expiry that only shows in a turn ("login required" in the pane) goes through `Runtime.startAsk` (C5) and sets the same `sign-in` need, as `StopFailure` does for Claude.
+
+### 11.4 Login start and what the owner sees
+
+One server module, `src/net/providerLogin.ts`, owns **login sessions**. A session has `id`, `provider`, `account`, `state` (`starting | waiting | done | failed | cancelled | timeout`), `url`, `code`, `startedAt`, `expiresAt`. It lives in memory only (a login ends in minutes; a restart cancels it). It never holds a token.
+
+API (registry-driven, one set for all providers):
+- `GET /providers`: each registry entry: `kind`, `label`, `signedIn`, `plan`, `accounts[]`, `methods[]` (`device`, `url-code`, `api-key`).
+- `POST /providers/:kind/login {account, method}`: starts a session; answers the session view.
+- `GET /providers/:kind/login/:id`: the view (the web sheet polls it every 2 s; the same view goes to Telegram).
+- `POST /providers/:kind/login/:id/code {code}`: paste-back for `url-code` methods; typed into the pane.
+- `DELETE /providers/:kind/login/:id`: cancel (kills the pane the session started, by its name).
+- `POST /providers/:kind/key {account, key}`: API-key method. Writes the 0600 file. The route never echoes the key.
+- `POST /providers/:kind/logout {account}`: runs the adapter's logout (`codex logout`) or removes the file.
+
+Methods:
+
+| Provider | Method | How |
+|---|---|---|
+| Codex | `device` (default, works from a phone) | Preferred: a short-lived `codex app-server --listen stdio://` child with `CODEX_HOME=<acct dir>`; JSON-RPC `account/login/start {type:"chatgptDeviceCode"}` answers `{loginId, verificationUrl, userCode}` and `account/login/completed` ends it; `account/login/cancel` cancels (all names and shapes **verified S0** from `generate-ts`; a live call is **not verified**). Fallback: a tmux pane running `codex login --device-auth`, URL and code read by regex from `capture-pane`. No pane scraping in the preferred path. |
+| Codex | `api-key` | `POST /providers/codex/key`; stored as `CODEX_API_KEY` account (`codex-key`); billed per token (price table, §1). |
+| Gemini | `api-key` (first, no browser) | `POST /providers/gemini-cli/key`; file in `accounts/<id>/`; env `GEMINI_API_KEY` at start. |
+| Gemini | `url-code` (Google login) | tmux pane running `NO_BROWSER=true gemini` with `GEMINI_CLI_HOME=<acct dir>`; the pane menu `1. Sign in with Google` is pressed with Enter (frame **verified S0**); the printed link is scraped and shown; the owner opens it, copies the code, pastes it in the sheet; the server types it into the pane. Link and paste-back text **not verified** (needs one real login). ACP `authenticate` with `oauth-personal` (ids **verified S0** from `initialize`) is the structured alternative: its behaviour with `NO_BROWSER` is **not verified**. |
+
+Owner surfaces:
+- **Web** (`ConnectSheet`-style sheet, 1920 gate only per memory): a Providers group on Connections. A row = logo (from the registry's `home`), name, badge, plan, accounts, "Connect" or "Sign in again". The sheet shows the steps: (1) the link as a button and as text, (2) the code in large type with Copy, (3) a paste box (only for `url-code`), (4) the state line with a countdown to `expiresAt`, (5) Cancel. It closes by itself on `done`.
+- **Telegram**: when the owner starts a login from Telegram (or a `sign-in` need needs one), the server sends one message with the link, the code and the expiry, edits it to "connected (plan)" or "failed: <reason>" at the end. Uses the existing need/notification path; the text comes from the session view, no secret in it. The code is a one-time device code, not a credential, and expires in minutes.
+- **Agent card**: a Codex or Gemini agent whose provider is signed out shows the `sign-in` need with a Connect button (`NeedConnect.vue` pattern).
+
+### 11.5 Secret storage
+
+Rule: no token, key or `auth.json` content in the agentnet DB, logs, events or API answers (`GET` returns only state, plan name, account id).
+
+| Item | Where | Mode | Note |
+|---|---|---|---|
+| Codex ChatGPT login | `accounts/codex-<id>/` = a `CODEX_HOME` holding `auth.json` (written by Codex) | dir 0700 | Login runs with this folder as `CODEX_HOME`. |
+| Codex API key | `accounts/<id>/key` file, env `CODEX_API_KEY` | 0600 | Same file model as the Claude token today. |
+| Gemini API key | `accounts/<id>/key` file, env `GEMINI_API_KEY` | 0600 | |
+| Gemini Google login | `accounts/gemini-<id>/` = a `GEMINI_CLI_HOME` holding `.gemini/oauth_creds.json` (name **not verified**) | dir 0700 | |
+
+Per-agent folders vs the account folder: each agent has its own `CODEX_HOME`/`GEMINI_CLI_HOME` (history, rollouts, config: §4). Its `auth.json` / `oauth_creds.json` becomes a **link** to the account folder's file. Risk, **not verified**: Codex and Gemini may refresh a token by writing a new file and renaming it over the path, which replaces the link and splits the login across agents (and a rotated refresh token can then log the others out). Ticket L9 tests this with two live agents. Fallbacks if it fails: (1) one shared `CODEX_HOME` for auth only through the config key that selects where credentials live (name **not verified**), or (2) API-key accounts for agents, ChatGPT login for the owner's own use. The account dir path goes through `accountsDir()` and never into a log (`logEvent` fields hold the account id only).
+
+### 11.6 Re-login
+
+- Expired or revoked: the daily/5-minute check (`signInDue`) sees `signedIn: false` → the `sign-in` need appears on the provider row and on each agent that uses the account → the owner presses "Sign in again" → the same login session flow → the check passes → the need clears by itself (as `signedIn()` in `needs.ts`). Agents that were refused keep running after the check; no restart for Codex/Gemini is needed if the link model holds (L9), else the adapter restarts them with `resume`.
+- Switch account: `accounts` stays a list per provider; an agent's spawn names the account (as `account` does today). `agentsOn(id)` blocks removing an account in use.
+- Logout: `POST .../logout` runs `codex logout` (**verified S0** in `codex --help`) or deletes the key file. It asks the owner first when `agentsOn(id)` > 0.
+- A spawn with a provider whose status is `signedIn: false` is refused with the need text (no start, no wasted turn). `null` (unknown) never blocks, as for Claude.
+
+### 11.7 Tickets (each 1 day or less)
+
+IDs `L*` = login. They depend on C1/C2/C6 of §5 where named. "Par" = parallel.
+
+| ID | Ticket | Depends | Par | Done when |
+|---|---|---|---|---|
+| L1 | `Runtime.cmd.auth {status, parse, login, logout, secrets}`; Claude moves its parser into the adapter; `checkSignIn` takes a parser and drops the `claude` name check | C1 | L2 | the existing signin tests pass unchanged; a fake provider parser test |
+| L2 | Account kinds per provider (`codex-chatgpt` dir, `codex-key`, `gemini-key`, `gemini-oauth` dir) in `accounts.ts` + routes; 0700/0600 modes; `agentsOn` | C6 | L1 | tests: modes, list answer has no secret, remove refused while in use |
+| L3 | Codex status: `codex login status` parser, optional plan from `account/read`; registry entry; `GET /providers` | L1, X1 | L4 | fake `codex` script: exit 0/1 give signed in/out; `GET /providers` JSON has no secret |
+| L4 | `providerLogin.ts`: session state machine, timeout, cancel by pane name, pane runner with a parser registry (`LoginPlan.parse(screen)`), routes `POST/GET/DELETE login` | L1 | L3 | fake CLI prints a link and a code; session reaches `waiting` then `done` when the fake status flips |
+| L5 | Codex device login: app-server JSON-RPC client (`account/login/start`, `completed`, `cancel`) + the `--device-auth` pane fallback | L4, S0 | L6 | against a fake app-server stdio script; the real call is run by the owner in L12 |
+| L6 | Gemini API-key method + `gemini-auth-status` script + `POST .../key` | L2, G1 | L5 | key file 0600; status exit 0 with the file, 1 without; the key never appears in an answer or log |
+| L7 | `sign-in` need generalised from `claude-sign-in` (field `provider`); spawn refused when signed out; clears on a good check; daily check per `provider:account` | L1, L3 | L8 | needs tests for both kinds; a Claude need keeps its text |
+| L8 | Web: Providers group on Connections + Connect sheet (link, code, copy, paste box, countdown, cancel) from the registry | L4 | L7 | `bun run web:build`; 1920 shot of the sheet in `waiting` and `done`; ui-check PASS |
+| L9 | Spike-test of shared login: two live agents on one account folder with links; force a token refresh; record whether the link survives | L12 | – | a table in the S0 report; decision on §11.5 fallback |
+| L10 | Telegram messages: start (link, code, expiry), done/failed edit | L4 | L8 | test with the fake Telegram sender: one message, edited once, no secret in text |
+| L11 | Gemini Google login: `url-code` pane method, paste-back route, scrape of the real link; ACP `authenticate` checked as the alternative | L4, a real login by the owner | – | one real login through the sheet; `oauth_creds.json` (or the real file name) found; status exit 0 |
+| L12 | Live proof, Codex: the owner starts "Connect" in the web sheet; status turns Connected with plan; a scratch agent starts without a login prompt | L3, L5, L8 | – | shot of the badge, `codex login status` exit 0 line, spawn proof |
+
+Order: L1, L2 → L3, L4 (parallel) → L5, L6 → L7, L8, L10 → L12 → L9 → L11. A first usable slice is L1–L5 plus L12 with a command-line only path: the owner already has §11.1 for that.
+
+Open points for the owner: none block L1–L8. L11 and L12 need the owner's own login (his hands, his account).
+
+## 12. S0 verification log (2026-12-14, no login, no model call)
+
+Scratch folder `~/projects/provider-spike` (not in the repo). Versions: `@openai/codex` 0.177.4 (`codex --version` → `codex-cli 0.177.4`), `@google/gemini-cli` 0.73.0 (`gemini --version` → `0.73.0`; npm `latest` = 0.73.0, `preview` 0.74.0-preview.0). `npm install --prefix <dir> --save-exact`. Note: npm 12 skipped the `node-pty` install script of Gemini; Gemini started, drew its TUI and answered ACP `initialize` without it. A shell tool that needs `node-pty` is **not verified**.
+
+| Fact (plan row) | Command | Result |
+|---|---|---|
+| Codex signed out status | `codex login status; echo $?` | `Not logged in`, exit 1 |
+| Codex device login flag | `codex login --help` | `--device-auth`, `--with-api-key`, `--with-access-token`, subcommand `status` |
+| Codex `resume` takes id, prompt, flags | `codex resume --help` | `Usage: codex resume [OPTIONS] [SESSION_ID] [PROMPT]`, `-m`, `--no-alt-screen`, `--last` |
+| Codex hooks on | `codex features list` | `hooks stable true` |
+| Codex hook events | `codex app-server generate-ts --out D`; `D/v2/HookEventName.ts` | 14 names (see §1 row "events in"); handler types `command`, `mcp_tool`, `prompt`, `agent` |
+| Codex rate-limit shape | `D/v2/RateLimitWindow.ts`, `GetAccountRateLimitsResponse.ts` | `{usedPercent, windowDurationMins, resetsAt}`; snapshot has `primary`, `secondary`, `planType`, `credits` |
+| Codex login over app-server | `D/v2/LoginAccountParams.ts`, `LoginAccountResponse.ts` | `type: "chatgptDeviceCode"` answers `{loginId, verificationUrl, userCode}`; also `apiKey`, `chatgpt` (authUrl), `chatgptAuthTokens` |
+| Codex account read | `D/v2/Account.ts` | `{type:"chatgpt", email, planType, workspaceName}` or `apiKey` |
+| Codex home layout | `ls -A $CODEX_HOME` after `doctor` and one TUI start | `config.toml`, `skills/`, `installation_id`, sqlite files (`state_5`, `logs_2`, `queue_1`, ...); no `auth.json`. The rollout folder `sessions/` is not made before a turn. |
+| Codex first-run frame (tmux, `--no-alt-screen`, 110x40) | `tmux -L spike new-session ... codex --no-alt-screen`, `capture-pane -p` | `Welcome to Codex, OpenAI's command-line coding agent` / `Choose how you want to use Codex.` / `> 1. Sign in with ChatGPT` / `2. Sign in with Device Code` / `3. Sign in another way` / `Press enter to continue` |
+| Codex `queue` command | `codex --help` | `queue  Queue a message for an existing session`: a possible delivery route for `Runtime.send` (not tried; needs a session) |
+| Gemini flags | `gemini --help` | `--session-id`, `-r/--resume` (`latest`, index), `-i/--prompt-interactive`, `--acp`, `--skip-trust`, `--policy`, `--approval-mode`, `--list-sessions`, `-o stream-json`; command `gemini hooks migrate` (from Claude Code) |
+| Gemini ACP start | `initialize` JSON line to `gemini --acp` | `protocolVersion 1`, `agentInfo gemini-cli 0.73.0`, `agentCapabilities {loadSession:true, mcpCapabilities {http, sse}, promptCapabilities {image, audio, embeddedContext}}`, `authMethods`: `oauth-personal` ("Log in with Google"), `gemini-api-key`, `vertex-ai`, `gateway` |
+| Gemini first-run frame | `NO_BROWSER=true gemini --skip-trust` in tmux | `? Get started` / `How would you like to authenticate for this project?` / `1. Sign in with Google` / `2. Use Gemini API Key` / `3. Vertex AI` / `(Use Enter to select)` |
+| Gemini home layout | `ls -A $GEMINI_CLI_HOME/.gemini` | `history/`, `installation_id`, `projects.json`, `state.json`, `tmp/` (no creds) |
+| Gemini key available | `grep -c -i -E '^(export )?(GEMINI\|GOOGLE_API\|GOOGLE_GENAI)[A-Z_]*=' ~/.env` | 0 (name check only; nothing printed) |
+
+Still **not verified** (all need a login and a model turn): hook stdin JSON of both CLIs; rollout and chat-file line types; permission-dialog frames; typing and paste into either TUI after login; Gemini hook-vs-policy order; two sessions on one `auth.json`; token billing rules; the Codex default model; the Gemini link/paste-back text; Gemini credential file name.
+
+Not tried on purpose: any call that sends a prompt. Gemini turns: 0 of the 3 allowed. Codex turns: 0 (waits for the owner's login).
