@@ -10,7 +10,7 @@ import { agentRecordsDir, claudeStateFile, providerDir, transcriptsDir } from ".
 import { assertInHome } from "../core/paths";
 import { agentHome, homeNames, homesDir, makeHome, DefError } from "./agentHome";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
-import { baseFile, browserText, namedBy, namesIn, readDef, resolveDef, type Named } from "./agentEnv";
+import { baseFile, browserText, namedBy, namesIn, readDef, resolveDef, withLinks, type Named } from "./agentEnv";
 import { mcpJsonServers, preAnswerProject } from "./claude-trust";
 import { claudeHome } from "./feed";
 import { showThinking, THINKING_KEY } from "./thinking";
@@ -176,7 +176,7 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
     if (!last || (!acc && last.account !== "own" && last.dir !== chromeSeat())) throw e ?? new DefError(`${name} cannot start from ${o.def}, missing: ${why.join(", ")}`);
     return { ...last, missing: why, token: acc ? { env: ACCOUNT_ENV[acc.kind], file: acc.file } : null };
   };
-  let d: ReturnType<typeof readDef>; try { d = readDef(o.def); } catch (e) { return giveUp([(e as Error).message], e); }
+  let d: ReturnType<typeof readDef>; try { d = withLinks(readDef(o.def), name); } catch (e) { return giveUp([(e as Error).message], e); }
   const own = d.account === "own", seat = d.chrome && !own, dir = seat ? chromeSeat() : ownConfigDir(name), root = seat ? ROOT : homesDir(), acc = own || seat ? null : accountFile(d.account);
   const { defaultMode: mode, ...rights } = d.permissions; // bypassPermissions is a flag with its own gate (agentStart.ts envOfBody), never a line in the folder
   const token = acc ? { env: ACCOUNT_ENV[acc.kind], file: acc.file } : null, work = o.work ?? o.project;
