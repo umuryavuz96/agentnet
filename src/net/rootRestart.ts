@@ -1,12 +1,12 @@
 // Restart the running director fresh. Order: ask it for a handoff file (up to 90 s, else agentnet writes one from its own
-// state), stop its tmux session, start the same command again without --resume, with a first prompt that points at the file.
+// state), stop its tmux session, start the same command again as a fresh session (no resume), with a first prompt that points at the file.
 // "The same command" is the owner's launcher when one is configured (it sets the environment, flags and channels; the old
 // model is passed on), else the live claude process: its argv and environment are read from the system. Only the session
 // that holds the director's own process is ever stopped: never another agent's, never by name alone.
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { ROOT } from "../core/config";
 import { logEvent } from "../core/logger";
 import { listChecks } from "./checks";
@@ -17,14 +17,14 @@ import { goalsView } from "./ownerAsks";
 import { ownsRow, ownsSession } from "./owns";
 import { swapEnvArgs } from "./agent-config";
 import { directorFromDef, type Remade } from "./agentStart";
-import { directorName, directorRow } from "./roles";
+import { directorName, directorRow, directorRuntime } from "./roles";
 import { markSession } from "./sweep";
 import { enqueueMessage, PANEL, resolveTo } from "./routes";
 import { flush, live } from "./store";
 import { clearDeath, cleanOutput, cwdOf, deathOf, isAgentSession, LEGACY_ROOT, paneSessionOf, parentOf, realTmux, type Tmux } from "./windows";
 import { directorPid } from "./paneOf";
 import { autoPrompt } from "../core/autoPrompts";
-import { outOfBundle } from "../core/pluginDir";
+import { newSession } from "../runtime/terminal";
 import { claudeConfigDir, launchSettings, withStatusLine } from "./statusLineSettings";
 
 export const HANDOFF_WAIT_MS = 90_000;
@@ -33,35 +33,6 @@ const POLL_MS = 1_000, STOP_MS = 15_000, FORCED_MS = 3_000, SETTLE_MS = 3_000;
 export const HELLO_WAIT_MS = 120_000;
 export const PROMPT_MARK = "agentnet restarted you fresh.";
 export const handoffPrompt = (file: string): string => autoPrompt("handoff", `${PROMPT_MARK} Read the handoff file ${file} before anything else, then carry on the work it lists.`);
-
-const RESUME_VALUE = new Set(["--resume", "-r", "--session-id"]), RESUME_BARE = new Set(["--continue", "-c", "--fork-session"]);
-/** Claude Code flags that take exactly one value, and those that take every following word. */
-const ONE = new Set(["--model", "--effort", "--permission-mode", "--plugin-dir", "--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file", "-n", "--name", "--settings", "--setting-sources", "--fallback-model", "--agent", "--agents", "--autocompact", "--debug-file", "--max-budget-usd", "--permission-prompts"]);
-const MANY = new Set(["--add-dir", "--channels", "--dangerously-load-development-channels", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--mcp-config", "--plugin-url", "--betas", "--file"]);
-/** The flags of a claude command with their values: nothing that brings a conversation back, and no positional first prompt. */
-export function keptArgs(args: string[]): string[] {
-  const out: string[] = [], value = (i: number) => args[i] !== undefined && !args[i]!.startsWith("-");
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]!;
-    if (a === "--") break; // only the prompt follows
-    if (!a.startsWith("-") || RESUME_BARE.has(a) || /^--(resume|session-id)=/.test(a)) continue;
-    if (RESUME_VALUE.has(a)) { if (value(i + 1)) i++; continue; }
-    out.push(a);
-    if (ONE.has(a)) { if (args[i + 1] !== undefined) out.push(args[++i]!); }
-    else if (MANY.has(a)) while (value(i + 1)) out.push(args[++i]!);
-    else if (!a.includes("=") && value(i + 1) && !/\s/.test(args[i + 1]!)) out.push(args[++i]!); // the one-word value of a flag not listed here
-  }
-  return out;
-}
-/** How many leading words are the program itself. */
-export const argvHead = (argv: string[]): number => (/^(node|bun|sh|bash|zsh)$/.test(basename(argv[0] ?? "")) ? 2 : 1);
-/** The argv without the old conversation and the old first prompt, with `prompt` as the first argument: after the flags,
- *  variadic ones (--add-dir, --channels, --allowed-tools) would swallow it. */
-export function freshArgv(argv: string[], prompt: string): string[] {
-  const head = argvHead(argv);
-  const kept = keptArgs(argv.slice(head)).map((a, i, all) => (all[i - 1] === "--plugin-dir" ? outOfBundle(a) : a));
-  return [...argv.slice(0, head), prompt, ...kept];
-}
 
 export interface Proc { argv: string[]; env: Record<string, string> }
 const envOf = (list: string[]): Record<string, string> => Object.fromEntries(list.filter((e) => e.indexOf("=") > 0).map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
@@ -92,7 +63,7 @@ const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 export const directorConfig = (root = ROOT): { launcher?: unknown; def?: unknown; env_file?: unknown } => { try { return JSON.parse(readFileSync(join(root, "config", "director.json"), "utf8")) ?? {}; } catch { return {}; } };
 /** Run `argv` with these variables only. They go through the script, never through the command that ps shows. */
 export function scriptCommand(file: string, argv: string[], env: Record<string, string>): string {
-  writeFileSync(file, startScript(argv, env), { mode: 0o600 }); return `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh ${q(file)}`;
+  writeFileSync(file, directorRuntime().cmd.startScript(argv, env), { mode: 0o600 }); return `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh ${q(file)}`;
 }
 /** Its setup cannot be used now, so it runs on its last good one (agentStart.ts): it is told, as a boss is for an agent. */
 export function tellLastGood(missing: string[]) {
@@ -109,21 +80,6 @@ export function directorLauncher(root = ROOT): string | null {
   return null;
 }
 export const launcherCommand = (launcher: string, args: string[]): string => `exec ${[q(launcher), ...args.map(q)].join(" ")}`;
-/** What the launcher gets: the old model, so it stays, then the prompt. Without a model, `--` keeps a variadic flag of
- *  the launcher from swallowing the prompt. */
-function launcherArgs(argv: string[], prompt: string): string[] {
-  const i = argv.indexOf("--model"), model = i >= 0 ? argv[i + 1] : argv.find((a) => a.startsWith("--model="))?.slice(8);
-  return [...(model ? ["--model", model, "--settings", launchSettings(), prompt] : ["--settings", launchSettings(), "--", prompt])];
-}
-/** Set by the old terminal, the old tmux pane or the old Claude Code process for itself: the new one gets its own. */
-const OWN_ENV = /^(TMUX|TMUX_PANE|TERM|TERM_PROGRAM|TERM_PROGRAM_VERSION|SHLVL|PWD|OLDPWD|_|AI_AGENT|CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_SESSION_ID|CLAUDE_CODE_SSE_PORT|CLAUDE_CODE_RELAUNCH_.*)$/;
-/** A one-shot sh script that restores the environment and runs the command. It holds the environment (secrets included),
- *  so it is written 0600 and removes itself before anything else. */
-export function startScript(argv: string[], env: Record<string, string>): string {
-  const vars = Object.entries(env).filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && !OWN_ENV.test(k));
-  return `rm -f -- "$0"\n${vars.map(([k, v]) => `export ${k}=${q(v)}\n`).join("")}exec ${argv.map(q).join(" ")}\n`;
-}
-
 /** The handoff agentnet writes itself when the director did not: live agents with their steps and asks, then what waits on the owner. */
 export function fallbackHandoff(now = Date.now()): string {
   const out = [`# Director handoff (written by agentnet, ${new Date(now).toISOString()})`, "The old session wrote none in time. This is what agentnet knows.", "", "## Live agents"];
@@ -224,17 +180,17 @@ export function restartRoot(by: string, deps: Partial<RestartDeps> = {}): Restar
     // 3. start fresh under the same session name: the launcher, else the old argv in only the old environment (env -i)
     cur = { ...cur, state: "starting" };
     const prompt = handoffPrompt(handoff), script = join(dir, `start-${stamp}.sh`);
-    let command: string;
-    if (launcher) { const rest = launcherArgs(proc?.argv ?? [], prompt); command = own ? scriptCommand(script, [launcher, ...own.args, ...rest], own.env) : launcherCommand(launcher, rest); }
+    let command: string; const cmd = directorRuntime().cmd;
+    if (launcher) { const rest = cmd.launcherArgs(proc?.argv ?? [], prompt, launchSettings()); command = own ? scriptCommand(script, [launcher, ...own.args, ...rest], own.env) : launcherCommand(launcher, rest); }
     else {
-      const argv = freshArgv(proc!.argv, prompt), env = own?.env ?? proc!.env;
-      command = scriptCommand(script, withStatusLine(own ? swapEnvArgs(argv, argvHead(argv), own.last, own.args) : argv, claudeConfigDir(env)), env);
+      const argv = cmd.freshArgv(proc!.argv, prompt), env = own?.env ?? proc!.env;
+      command = scriptCommand(script, withStatusLine(own ? swapEnvArgs(argv, cmd.argvHead(argv), own.last, own.args) : argv, claudeConfigDir(env)), env);
     }
     clearDeath(session);
     // A folder the director never ran in (the move to its own folder) stops at Claude Code's trust question: answer it ahead, in the config dir the old process used, as a normal start does
     const at = own?.work ?? cwd, tr = preAnswerProject(at, { file: claudeJsonPath(own?.env ?? proc?.env ?? process.env), backupDir: join(ROOT, "backups") });
     if (tr.error) logEvent("warn", "restart folder not pre-trusted", { error: tr.error });
-    const r = d.tmux.run(["new-session", "-d", "-s", session, "-x", "220", "-y", "55", "-c", at, "sh", "-c", command, ";", "set-option", "-t", `=${session}:`, "remain-on-exit", "on"]);
+    const r = newSession(d.tmux, { session, cwd: at, command });
     const drop = () => { try { unlinkSync(script); } catch { /* none, or it removed itself */ } };
     if (r.code !== 0) { drop(); return end({ state: "failed", detail: `tmux could not start the session. Start the director again; the handoff is in ${handoff}.` }); }
     markSession(session, row.token_file!, d.tmux); // ownsRow above: the row has a token file of this home

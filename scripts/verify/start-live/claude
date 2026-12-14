@@ -1,0 +1,21 @@
+#!/opt/homebrew/bin/node
+// Stand-in for `claude` on a scratch home (G1033): it logs its argv and its whole environment, says hello to agentnet like the plugin,
+// and keeps a transcript file where `claude --resume` looks, so a restart and a wake find their conversation. Not a model.
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
+const a = process.argv.slice(2);
+if (["plugin", "auth", "mcp"].includes(a[0])) { if (a[0] === "plugin") console.log("[]"); process.exit(0); }
+if (a[0] === "--version" || a[0] === "-v") { console.log("2.9.9 (stand-in)"); process.exit(0); }
+const tf = process.env.AGENTNET_TOKEN_FILE, resume = a[a.indexOf("--resume") + 1], session = a.includes("--resume") ? resume : randomUUID();
+const log = (o) => tf && appendFileSync(join(dirname(tf), "..", "stub-claude.log"), JSON.stringify(o) + "\n");
+log({ event: "start", pid: process.pid, cwd: process.cwd(), argv: a, env: Object.fromEntries(Object.entries(process.env).sort()), session });
+console.log("Claude Code v2.9.9 (stand-in)\n");
+const cfg = process.env.CLAUDE_CONFIG_DIR;
+if (cfg) { const d = join(cfg, "projects", process.cwd().replace(/[^A-Za-z0-9]/g, "-")); mkdirSync(d, { recursive: true }); writeFileSync(join(d, `${session}.jsonl`), JSON.stringify({ type: "user", message: { role: "user", content: "stand-in" } }) + "\n"); }
+if (!tf) { console.log("stand-in: no AGENTNET_TOKEN_FILE"); } else {
+  const r = await fetch(`${process.env.AGENTNET_URL}/hello`, { method: "POST", headers: { authorization: `Bearer ${(await import("node:fs")).readFileSync(tf, "utf8").trim()}`, "content-type": "application/json" }, body: JSON.stringify({ session, pid: process.pid, plugin: "0.0.0", client: "claude-code", caps: [], model: "claude-haiku-stand-in" }) }).catch((e) => ({ status: String(e) }));
+  log({ event: "hello", status: r.status });
+  console.log("\n──────────\n❯ \n──────────");
+}
+setInterval(() => {}, 1 << 30);

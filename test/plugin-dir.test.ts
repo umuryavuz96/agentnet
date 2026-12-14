@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { outOfBundle, ownFolder, pluginDir } from "../src/core/pluginDir";
 import { directorCommand } from "../src/net/director";
-import { freshArgv } from "../src/net/rootRestart";
+import { freshArgv } from "../src/runtime/claudeStart";
 
 // AGENT-990: Claude Code writes into a --plugin-dir. Inside a signed .app that breaks the seal, and macOS calls the app damaged.
 const tmp = mkdtempSync(join(tmpdir(), "plugin-dir-"));

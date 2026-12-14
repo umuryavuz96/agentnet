@@ -1,8 +1,7 @@
 // Controls for one agent. Reload plugins types /reload-plugins into its pane. Restart stops its session and starts the
 // same command again under the same name, resuming its own conversation: same agent, boss, team and mail. Sleep (sleep.ts)
 // is the same stop, and wake is the same start. All act only on the tmux session that holds the agent's own process.
-import { existsSync, mkdirSync, chmodSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, chmodSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { leaveAgentd, useAgentd } from "../agentd/host";
 import { autoPrompt } from "../core/autoPrompts";
@@ -14,13 +13,13 @@ import { clearActivity } from "./activity";
 import { startFromDef } from "./agentStart";
 import { channelWanted, keepChannel, rowChannel, withChannelArgv } from "./channelFile";
 import { channelOf, holderOf, withChannelEnv } from "./channels";
-import { transcriptSlug } from "./director";
 import { holdUnread } from "./liveness";
 import { ownsRow, ownsSession } from "./owns";
-import { runtimeFor } from "../runtime";
+import { resolveRuntime, runtimeFor } from "../runtime";
+import { newSession } from "../runtime/terminal";
 import { clearPermits } from "./permits";
 import { holdAgent, isHeld, releaseHold } from "./restartHold";
-import { argvHead, keptArgs, readProc, startScript, type Proc } from "./rootRestart";
+import { readProc, type Proc } from "./rootRestart";
 import { claudeConfigDir, withStatusLine } from "./statusLineSettings";
 import { byName, NAME_RE, wakeByName } from "./routes";
 import { emit, flush, get } from "./store";
@@ -32,28 +31,12 @@ import { cleanOutput, cwdOf, parentOf, realTmux, type Tmux } from "./windows";
  *  the old, large context, and nobody sits at an agent's terminal. */
 export const RESUME_PROMPT = autoPrompt("restart", "agentnet restarted your session: same conversation, same agent. If you were in the middle of something, carry on; else say ready and wait.");
 
-/** The argv the agent was started with, resuming `session` (null: a new conversation), with the model it runs now. The prompt
- *  goes first, so no variadic flag swallows it. */
-export function resumeArgv(argv: string[], session: string | null, model: string | null, prompt = RESUME_PROMPT, effort: string | null = null): string[] {
-  const head = argvHead(argv), args = keptArgs(argv.slice(head)).map((a, i, all) => (all[i - 1] === "--plugin-dir" ? outOfBundle(a) : a));
-  for (const [flag, value] of [["--model", model], ["--effort", effort]] as const) {
-    if (!value) continue;
-    const i = args.findIndex((a) => a === flag || a.startsWith(`${flag}=`));
-    if (i < 0) args.push(flag, value); else args.splice(i, args[i] === flag ? 2 : 1, flag, value);
-  }
-  return [...argv.slice(0, head), prompt, ...args, ...(session ? ["--resume", session] : [])];
-}
-
-/** Is the conversation saved where `claude --resume` of this process would look? */
-export const hasConversation = (env: Record<string, string>, cwd: string, session: string): boolean =>
-  existsSync(join(env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude"), "projects", transcriptSlug(cwd), `${session}.jsonl`));
-
 export interface AgentDeps {
   tmux: Tmux; ppid: (p: number) => number | null; alive: (pid: number) => boolean; proc: (pid: number) => Proc | null; cwd: (pid: number) => string | null;
-  transcript: typeof hasConversation; force: (pid: number) => void; sleep: (ms: number) => Promise<unknown>; now: () => number;
+  transcript: (env: Record<string, string>, cwd: string, session: string) => boolean; force: (pid: number) => void; sleep: (ms: number) => Promise<unknown>; now: () => number;
 }
 export const realDeps: AgentDeps = {
-  tmux: realTmux, ppid: parentOf, proc: readProc, cwd: cwdOf, transcript: hasConversation, sleep: (ms) => Bun.sleep(ms), now: Date.now,
+  tmux: realTmux, ppid: parentOf, proc: readProc, cwd: cwdOf, transcript: (env, cwd, session) => resolveRuntime({}).cmd.hasConversation(env, cwd, session), sleep: (ms) => Bun.sleep(ms), now: Date.now,
   alive: (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } },
   force: (pid) => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } },
 };
@@ -151,11 +134,11 @@ export async function startSession(o: { id: string; name: string; session: strin
     if (built?.missing.length) (await import("./sleep")).tellBoss(byName(name)!, `${name} starts with its last good folder, because its setup cannot be used now: ${built.missing.join(", ")}`);
     const had = channel && !built && !next ? withChannelEnv(channel, launch.env) : launch.env;
     const env = had.AGENTNET_MOD ? { ...had, AGENTNET_MOD: outOfBundle(had.AGENTNET_MOD) } : had; // the manual is read from there
-    writeFileSync(script, startScript(withStatusLine(resumeArgv(launch.argv, o.conversation, o.model, o.prompt, get(id)?.effort), claudeConfigDir(env)), env), { mode: 0o600 });
+    const cmd = runtimeFor(id).cmd;
+    writeFileSync(script, cmd.startScript(withStatusLine(cmd.resumeArgv(launch.argv, o.conversation, o.model, o.prompt ?? RESUME_PROMPT, get(id)?.effort ?? null), claudeConfigDir(env)), env), { mode: 0o600 });
     const command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;
     const target = `=${session}:`;
-    const r = d.tmux.run(["new-session", "-d", "-s", session, "-n", name, "-x", "220", "-y", "55", "-c", o.launch.cwd, "sh", "-c", command,
-      ";", "set-option", "-t", target, "remain-on-exit", "on", ";", "set-option", "-t", target, "@agentnet_token", o.tokenFile, ";", "set-option", "-w", "-t", target, "automatic-rename", "off"]);
+    const r = newSession(d.tmux, { session, name, cwd: o.launch.cwd, command, token: o.tokenFile });
     const drop = () => { try { unlinkSync(script); } catch { /* it removed itself */ } };
     if (r.code !== 0) { drop(); return lost("tmux could not start the session."); }
 

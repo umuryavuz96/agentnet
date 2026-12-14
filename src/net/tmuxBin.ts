@@ -6,6 +6,7 @@
 import { readdirSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { agentdHost, inAgentd, startAgentd } from "../agentd/host";
+import { NEW_SESSION } from "../runtime/terminal";
 import { askAgentd, askAgentdAsync, NO_ANSWER } from "../agentd/words";
 import { ROOT, tmuxSocketPrefix } from "../core/config";
 
@@ -93,7 +94,7 @@ export function targetOf(args: string[]): { cmd: string; session: string | null;
   return { cmd, session: v || null, id: false };
 }
 
-const MUTATES_ONE = new Set(["new-session"]); // never retried on the shared socket: a new session starts on its own
+const MUTATES_ONE = new Set([NEW_SESSION]); // never retried on the shared socket: a new session starts on its own
 /** The router behind `realTmux`: a command about one session runs on that session's socket (then on the shared one for a session
  *  from before the split); a pane id goes to the shared one; a command about nothing (list-sessions, list-clients, list-panes -a)
  *  runs on every socket and the answers are joined. */

@@ -3,7 +3,7 @@
 import { existsSync, readlinkSync } from "node:fs";
 import type { Row, StartBody } from "./daemon";
 import { agentdSocket } from "./paths";
-import { keyBytes, SEND_KEYS } from "../runtime/terminal";
+import { keyBytes, NEW_SESSION, SEND_KEYS } from "../runtime/terminal";
 
 export type Answer = { code: number; out: string };
 type Ask = { path: string; body?: unknown };
@@ -48,9 +48,9 @@ function* talk(args: string[], env = process.env): Generator<Ask, Answer, Got> {
   };
   const option = (c: string[]) => { const r = /^set(-option)?$/.test(c[0]!) ? read(c.slice(1), "t", "wpq") : null; return r && r.rest.length === 2 ? { t: r.f.t, opts: { [r.rest[0]!]: r.rest[1]! } } : null; };
   const [word = "", ...a] = cmds[0]!;
-  if (cmds.length > 1 && (word !== "new-session" || !cmds.slice(1).every(option))) return NO;
+  if (cmds.length > 1 && (word !== NEW_SESSION || !cmds.slice(1).every(option))) return NO;
   switch (word) {
-    case "new-session": {
+    case NEW_SESSION: {
       const r = read(a, "snxyc", "d"); if (!r?.f.s || !r.f.d || !r.rest.length) return NO;
       const body: StartBody = { id: r.f.s, argv: r.rest.length === 1 ? ["/bin/sh", "-c", r.rest[0]!] : r.rest, cwd: r.f.c ?? process.cwd(), env: envOf(env), cols: Number(r.f.x) || undefined, rows: Number(r.f.y) || undefined, opts: Object.assign({}, ...cmds.slice(1).map((c) => option(c)!.opts)) };
       return yield* post("/start", body);

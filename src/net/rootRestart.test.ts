@@ -12,6 +12,7 @@ const store = await import("./store");
 useDatabase(new Database(":memory:")); store._reset();
 const routes = await import("./routes"); // before the rest: windows.ts and routes.ts import each other, as at service start
 const rr = await import("./rootRestart");
+const cs = await import("../runtime/claudeStart");
 const { launchSettings } = await import("./statusLineSettings");
 const qq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const { createCheck } = await import("./checks");
@@ -19,26 +20,26 @@ const { createCheck } = await import("./checks");
 describe("freshArgv: the same command, minus resume, with the handoff prompt", () => {
   const live = ["/u/.local/bin/claude", "--resume", "11111111-2222-3333", "--plugin-dir", "/p/plugin", "--channels", "plugin:telegram@x", "--model", "fable", "--permission-mode", "bypassPermissions", "--allowed-tools", "mcp__a__b", "--allowed-tools", "mcp__c__d"];
   test("model, flags, channels and plugin dir stay; the prompt goes first so no variadic flag swallows it", () => {
-    expect(rr.freshArgv(live, "go")).toEqual(["/u/.local/bin/claude", "go", ...live.slice(3)]);
+    expect(cs.freshArgv(live, "go")).toEqual(["/u/.local/bin/claude", "go", ...live.slice(3)]);
   });
   test("every way to resume is removed", () => {
-    expect(rr.freshArgv(["claude", "-c", "--model", "x"], "go")).toEqual(["claude", "go", "--model", "x"]);
-    expect(rr.freshArgv(["claude", "--continue", "-r", "abc", "--resume=def", "--fork-session", "--session-id", "u-1", "--session-id=u-2"], "go")).toEqual(["claude", "go"]);
-    expect(rr.freshArgv(["claude", "--resume", "--model", "x"], "go")).toEqual(["claude", "go", "--model", "x"]); // bare --resume keeps the next flag
+    expect(cs.freshArgv(["claude", "-c", "--model", "x"], "go")).toEqual(["claude", "go", "--model", "x"]);
+    expect(cs.freshArgv(["claude", "--continue", "-r", "abc", "--resume=def", "--fork-session", "--session-id", "u-1", "--session-id=u-2"], "go")).toEqual(["claude", "go"]);
+    expect(cs.freshArgv(["claude", "--resume", "--model", "x"], "go")).toEqual(["claude", "go", "--model", "x"]); // bare --resume keeps the next flag
   });
   test("the prompt of an earlier restart is replaced, not repeated", () => {
-    const once = rr.freshArgv(["claude", "--model", "x"], rr.handoffPrompt("/h/a.md"));
-    expect(rr.freshArgv(once, rr.handoffPrompt("/h/b.md"))).toEqual(["claude", rr.handoffPrompt("/h/b.md"), "--model", "x"]);
+    const once = cs.freshArgv(["claude", "--model", "x"], rr.handoffPrompt("/h/a.md"));
+    expect(cs.freshArgv(once, rr.handoffPrompt("/h/b.md"))).toEqual(["claude", rr.handoffPrompt("/h/b.md"), "--model", "x"]);
     expect(rr.handoffPrompt("/h/b.md")).toContain("/h/b.md");
   });
   test("the prompt the old process was started with is dropped, whatever it says", () => {
-    expect(rr.freshArgv(["claude", "--channels", "plugin:telegram@x", "--model", "opus", "You are the director. Boot now."], "go")).toEqual(["claude", "go", "--channels", "plugin:telegram@x", "--model", "opus"]);
+    expect(cs.freshArgv(["claude", "--channels", "plugin:telegram@x", "--model", "opus", "You are the director. Boot now."], "go")).toEqual(["claude", "go", "--channels", "plugin:telegram@x", "--model", "opus"]);
   });
   test("a channel of the development flag stays, with its value", () => {
-    expect(rr.freshArgv(["claude", "--dangerously-load-development-channels", "server:stub", "--model", "opus", "old words"], "go")).toEqual(["claude", "go", "--dangerously-load-development-channels", "server:stub", "--model", "opus"]);
+    expect(cs.freshArgv(["claude", "--dangerously-load-development-channels", "server:stub", "--model", "opus", "old words"], "go")).toEqual(["claude", "go", "--dangerously-load-development-channels", "server:stub", "--model", "opus"]);
   });
   test("run by an interpreter: the prompt goes after the script", () => {
-    expect(rr.freshArgv(["/usr/local/bin/node", "/x/cli.js", "-c"], "go")).toEqual(["/usr/local/bin/node", "/x/cli.js", "go"]);
+    expect(cs.freshArgv(["/usr/local/bin/node", "/x/cli.js", "-c"], "go")).toEqual(["/usr/local/bin/node", "/x/cli.js", "go"]);
   });
 });
 
@@ -58,7 +59,7 @@ describe("readProc and startScript (real processes)", () => {
   test("the script rebuilds env and argv, deletes itself, and drops the old terminal and session variables", () => {
     const dir = mkdtempSync(join(tmpdir(), "rr-")), f = join(dir, "start.sh");
     const env = { RR_A: "it's $HOME `x`", RR_B: "two\nlines", TMUX: "/old,1,0", TMUX_PANE: "%1", CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ID: "s", CLAUDE_CODE_RELAUNCH_RESUME_HINT_FLAGS: "--resume s", CLAUDE_CONFIG_DIR: "/c", "BAD-NAME": "1", PATH: process.env.PATH ?? "" };
-    writeFileSync(f, rr.startScript([process.execPath, "-e", "console.log(JSON.stringify({ env: process.env, argv: process.argv.slice(1) }))", "p q"], env));
+    writeFileSync(f, cs.startScript([process.execPath, "-e", "console.log(JSON.stringify({ env: process.env, argv: process.argv.slice(1) }))", "p q"], env));
     const r = Bun.spawnSync(["/usr/bin/env", "-i", "/bin/sh", f]);
     const out = JSON.parse(new TextDecoder().decode(r.stdout)) as { env: Record<string, string>; argv: string[] };
     expect(out.argv).toContain("p q");

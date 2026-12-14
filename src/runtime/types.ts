@@ -52,12 +52,52 @@ export interface Page { max?: number }
 export interface AccountWindow { key: string; pct: number; resetsAt: number | null; hours: number }
 export interface AccountState { windows: AccountWindow[]; readAt: number | null; source: string; reason: string | null; plan: string | null; noSessionLimit: boolean }
 
+/** How the director's shell command is made. Everything the core owns (repo, port, plugin folder, settings file) is given in; the adapter owns the flags. */
+export interface DirectorOpts {
+  mode?: "clean" | "adopt" | "scan"; repo: string; port: number; host: string; resume?: string; promptFile?: string; home: string; roots?: string[]; rootToken: string; args?: string[];
+  /** The plugin folder (core/pluginDir.ts) and the settings file the session gets. */
+  mod: string; settings: string;
+  /** The scan session: its agent name, job and first message. Only for mode "scan". */
+  scan?: { agent: string; job: string; prompt: string };
+}
+
+/** The command line of the adapter's process and where its conversation is kept. Pure: nothing here starts a process.
+ *  The core builds no flag and no path of a provider; it asks here. */
+export interface Command {
+  /** How many leading words of an argv are the program itself. */
+  argvHead(argv: string[]): number;
+  /** The flags of a command with their values, without anything that brings a conversation back and without the first prompt. */
+  keptArgs(args: string[]): string[];
+  /** The argv without the old conversation and prompt, with `prompt` first. */
+  freshArgv(argv: string[], prompt: string): string[];
+  /** The argv again, resuming `conversation` (null: a new one), with the model and effort it runs now. */
+  resumeArgv(argv: string[], conversation: string | null, model: string | null, prompt: string, effort?: string | null): string[];
+  /** `flag value` set in an argv. No value: unchanged. */
+  setFlag(argv: string[], flag: string, value?: string): string[];
+  /** What the owner's own launcher gets after its own flags. */
+  launcherArgs(argv: string[], prompt: string, settings: string): string[];
+  /** The flags the director's start adds: the conversation to resume, then the settings. */
+  directorFlags(conversation: string | undefined, settings: string): string[];
+  /** A one-shot sh script that restores the environment and runs the command; it removes itself first. */
+  startScript(argv: string[], env: Record<string, string>): string;
+  /** The shell command that starts the director session. */
+  directorCommand(dir: string, o: DirectorOpts): string;
+  /** The command that asks the provider whether it is signed in. */
+  readonly authStatus: string;
+  /** Is the conversation saved where a restart of the process with this env and working folder looks? */
+  hasConversation(env: Record<string, string>, cwd: string, conversation: string): boolean;
+  /** Make the conversation findable in the config folder `own` (copied from the default folder when it is only there); `own` null: the default folder. */
+  ensureConversation(dir: string, conversation: string, own: string | null, home?: string): boolean;
+}
+
 export interface Runtime {
   /** The provider kind; the value of agents.provider. */
   readonly kind: string;
   readonly caps: Caps;
-  start(spec: StartSpec): Promise<StartResult>;
-  stop(h: Handle): Promise<boolean>;
+  readonly cmd: Command;
+  /** `deps`: a test seam, the adapter's own helpers (its terminal, clock, process table) in place of the real ones. Absent in production. */
+  start(spec: StartSpec, deps?: unknown): Promise<StartResult>;
+  stop(h: Handle, deps?: unknown): Promise<boolean>;
   restart(agent: string, o: RestartOpts): Promise<RestartResult>;
   /** Type text into the agent's session. Refused when the session shows a dialog. */
   send(h: Handle, msg: Inbound): Promise<SendResult>;

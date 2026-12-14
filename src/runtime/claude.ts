@@ -8,6 +8,8 @@ import { join } from "node:path";
 import PRICES from "../core/modelPrices.json";
 import { readUsage } from "../net/claudeUsage";
 import { developmentAsk, pressPermission } from "../net/paneDialog";
+import type { AgentDeps } from "../net/agentRestart";
+import { claudeCommand } from "./claudeStart";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
 import type { AccountState, Caps, Handle, ModelInfo, Runtime, Tok, Usage } from "./types";
 
@@ -94,8 +96,9 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
   return {
     kind: CLAUDE_KIND,
     caps: CAPS,
-    async start(spec) { const m = await parts.agentRestart(); return m.startSession(spec, m.realDeps); },
-    async stop(h) { if (!h.pid) return false; const m = await parts.agentRestart(); return m.stopSession(h.session, h.pid, m.realDeps); },
+    cmd: claudeCommand,
+    async start(spec, deps) { const m = await parts.agentRestart(); return m.startSession(spec, (deps as AgentDeps | undefined) ?? m.realDeps); },
+    async stop(h, deps) { if (!h.pid) return false; const m = await parts.agentRestart(); return m.stopSession(h.session, h.pid, (deps as AgentDeps | undefined) ?? m.realDeps); },
     async restart(agent, o) { const m = await parts.agentRestart(); return m.restartAgent(agent, o.by, {}, o.host as "tmux" | "agentd" | undefined, o.force ?? false); },
     async send(h, msg) {
       const t = targetOf(h), shown = screen(t, { codes: true });

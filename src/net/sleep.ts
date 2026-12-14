@@ -13,14 +13,14 @@ import { inHome } from "../core/paths";
 import { ACCOUNT_ENV, accountFile } from "./accounts";
 import { clearActivity } from "./activity";
 import { BASIC_ENV } from "./agentEnv";
-import { channelTaken, inTurn, no, realDeps, requeueUnhandled, RESUME_PROMPT, resumable, startSession, stopSession, WAKE_PROMPT, type AgentDeps, type Launch, type Refusal, type Restarted } from "./agentRestart";
+import { channelTaken, inTurn, no, realDeps, requeueUnhandled, RESUME_PROMPT, resumable, WAKE_PROMPT, type AgentDeps, type Launch, type Refusal, type Restarted } from "./agentRestart";
 import { setCrashed, setHostLost } from "./liveness";
 import { openAsks, openJob, openSteps } from "./jobs";
 import { getLaunch, saveLaunch } from "./launchRecord";
 import { setLinkCapable } from "./linkCards";
 import { setMcpCapable } from "./mcpControl";
 import { ownsRow, ownsSession } from "./owns";
-import { runtimeOfName } from "../runtime";
+import { runtimeFor, runtimeOfName } from "../runtime";
 import { homeSession } from "./paneOf";
 import { guardProtected, stays } from "./roles";
 import { ownerItems } from "./ownerPlugin";
@@ -91,7 +91,7 @@ export function sleepAgent(name: string, d: Partial<AgentDeps> = {}): Promise<{ 
       saveLaunch({ agent_id: id, argv: launch.argv, cwd: launch.cwd, env: launch.env, files: was?.files, first_prompt: was?.first_prompt, session_id: conversation, tmux_session: session });
       if (launch.env.PATH) savePath(id, launch.env.PATH);
       launches.set(id, launch);
-      if (!(await stopSession(session, pid, use))) return no("failed", "The process did not stop.");
+      if (!(await runtimeFor(id).stop({ agent: name, session, pid, conversation, project: launch.cwd }, use))) return no("failed", "The process did not stop.");
       if (get(id)?.life !== "live") return no("not-found", "The agent was closed while it stopped.");
       asleep(name, id, use.now());
       logEvent("info", "agentnet: agent asleep", { agent: name, session, pid, conversation });
@@ -153,7 +153,7 @@ function begin(a: AgentRow, s: Snapshot, how: { launch: Launch; session: string 
   holdAgent(a.id, 0);
   emit({ agent: a.id, type: "AgentWoke", data: {}, source: "service", ts: deps.now() }); flush();
   logEvent("info", "agentnet: agent waking", { agent: a.name, session: how.session, conversation });
-  return track(startSession({ id: a.id, name: a.name, session: how.session, tokenFile: a.token_file!, conversation, model: s.model, launch: how.launch, prompt: conversation || own ? prompt : getLaunch(a.id)?.first_prompt ?? prompt, by }, deps).then((r) => {
+  return track(runtimeFor(a.id).start({ id: a.id, name: a.name, session: how.session, tokenFile: a.token_file!, conversation, model: s.model, launch: how.launch, prompt: conversation || own ? prompt : getLaunch(a.id)?.first_prompt ?? prompt, by }, deps).then((r) => {
     if (r.state === "done" || !conversation || !stays(a) || !/No conversation found/i.test(r.detail) || desiredOf(a.id) !== "running") return r;
     tellBoss(a, `Claude Code did not find the conversation of ${a.name} (${conversation}), so it starts with a new conversation`);
     return begin(a, s, how, null, prompt, by, own);

@@ -25,6 +25,22 @@ export function screen(target: string, o: { codes?: boolean; history?: number } 
   return r.code === 0 ? r.out : null;
 }
 
+// ---------- a new session ----------
+/** The tmux word that starts a session. */
+export const NEW_SESSION = "new-session";
+/** What a new detached session needs. `name`: the window name; `size`: 220x55 (the director's restart and an agent's start set it, the first
+ *  director start leaves tmux's default); `token`: the agent's token file, kept on the session for the sweep. The pane stays when the process exits. */
+export interface NewSession { session: string; cwd: string; command: string; name?: string; size?: boolean; token?: string }
+/** The tmux arguments that start the session running `sh -c command`. */
+export function newSessionArgs(o: NewSession): string[] {
+  const target = `=${o.session}:`;
+  return [NEW_SESSION, "-d", "-s", o.session, ...(o.name ? ["-n", o.name] : []), ...(o.size === false ? [] : ["-x", "220", "-y", "55"]), "-c", o.cwd, "sh", "-c", o.command,
+    ";", "set-option", "-t", target, "remain-on-exit", "on",
+    ...(o.token ? [";", "set-option", "-t", target, "@agentnet_token", o.token, ";", "set-option", "-w", "-t", target, "automatic-rename", "off"] : [])];
+}
+/** Start the session. The result is the code and output of tmux. */
+export const newSession = (t: Tmux, o: NewSession): { code: number; out: string } => t.run(newSessionArgs(o));
+
 // ---------- the send-keys word of a session that lives in agentd (agentd/words.ts) ----------
 /** The tmux word that types keys. */
 export const SEND_KEYS = "send-keys";
