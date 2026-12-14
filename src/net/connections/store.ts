@@ -11,8 +11,9 @@ import type { BrowserEntry } from "../browser/types";
 import { cards, keyOf } from "../catalog/catalog";
 import type { KeyUse, ServiceCard } from "../catalog/types";
 import { readEnvFile } from "../channels";
+import { builtinEntry, builtinServices } from "./builtin";
 import { stopProgram } from "./local";
-import { ConnectionError, type Connection, type LocalStart, type ConnectionEvent, type Rights, type Secret, type Service, type ServiceCopy, type ServiceView } from "./types";
+import { ConnectionError, type Connection, type Grant, type LocalStart, type ConnectionEvent, type Rights, type Secret, type Service, type ServiceCopy, type ServiceView } from "./types";
 
 /** A name is one folder, never a path. */
 export const CONNECTION_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -91,24 +92,25 @@ const fromCard = (c: ServiceCard): Service => ({
 const fromCopy = (id: string, c: ServiceCopy): Service => ({ id, label: c.label, url: c.url, from: "catalog", auth: c.auth, ...(c.scopes ? { scopes: c.scopes } : {}), ...(c.clientHelp ? { clientHelp: c.clientHelp } : {}), ...(c.key ? { key: c.key } : {}) });
 /** The services that a person can sign in to: the own ones, then those of the public catalog's copy; the own entry wins on the same id. */
 export function services(): Service[] {
-  const own = ownServices(), list = cards("services"), ids = new Set([...own.map((s) => s.id), ...own.flatMap((s) => cardOf(s, list)?.id ?? [])]);
-  return [...own, ...list.flatMap((c) => (ids.has(c.id) ? [] : [fromCard(c)]))];
+  const built = builtinServices(), mine = new Set(built.map((s) => s.id)), own = ownServices().filter((s) => !mine.has(s.id)), list = cards("services").filter((c) => !mine.has(c.id));
+  const ids = new Set([...own.map((s) => s.id), ...own.flatMap((s) => cardOf(s, list)?.id ?? [])]);
+  return [...built, ...own, ...list.flatMap((c) => (ids.has(c.id) ? [] : [fromCard(c)]))];
 }
 /** The service that a connection uses: its own copy, else the owner's entry as it is now. Never the catalog of now: a changed address
  *  there must never get the owner's tokens. */
 export function serviceFor(c: Pick<Connection, "service" | "copy">): Service | null {
-  return c.copy ? fromCopy(c.service, c.copy) : ownServices().find((s) => s.id === c.service) ?? null;
+  return c.copy ? fromCopy(c.service, c.copy) : builtinServices().find((s) => s.id === c.service) ?? ownServices().find((s) => s.id === c.service) ?? null;
 }
 /** What the Connections page lists: the own services with an API, each own entry with a whole `browser` field and no web address, the
  *  copies of connections to catalog services, then the rest of the catalog. */
 export function panelServices(): ServiceView[] {
-  const list = cards("services"), keys = ownServices().some((s) => s.keyFrom) ? ownKeys() : {};
+  const built = builtinServices(), mine = new Set(built.map((s) => s.id)), list = cards("services").filter((c) => !mine.has(c.id)), keys = ownServices().some((s) => s.keyFrom) ? ownKeys() : {};
   // an own entry that the list has takes its card (line, maker, logo; the label when it has none); its address and sign-in stay its own
-  const own = ownServices().map(({ unnamed, start: _program, ...s }): Service => {
+  const own = ownServices().filter((s) => !mine.has(s.id)).map(({ unnamed, start: _program, ...s }): Service => {
     const k = cardOf(s, list), found = s.keyFrom ? { keyFrom: { name: s.keyFrom.name, found: !!keys[s.keyFrom.name] } } : {};
     return k ? { ...s, ...found, ...(unnamed ? { label: k.label } : {}), about: k.about, category: k.category, maker: k.maker, ...pictureOf(k), ...(k.home ? { home: k.home } : {}), ...(k.id !== s.id ? { card: k.id } : {}) } : { ...s, ...found };
   });
-  const ids = new Set([...own.map((s) => s.id), ...own.flatMap((s) => s.card ?? [])]);
+  const ids = new Set([...mine, ...own.map((s) => s.id), ...own.flatMap((s) => s.card ?? [])]);
   const browsers = Object.entries(library()).flatMap(([id, e]) => {
     const browser = isObj(e) && !ids.has(id) && !isWeb(e.url) && !e.keys ? browserOf(e.browser) : null;
     return browser ? [{ id, label: typeof (e as Record<string, unknown>).label === "string" ? (e as { label: string }).label : id, url: null, from: "own" as const, browser }] : [];
@@ -123,7 +125,7 @@ export function panelServices(): ServiceView[] {
   });
   // an own browser entry that is a service of the list (the same id) shows the list's picture; the rest of it stays the owner's
   const shown = browsers.map((s) => { const k = card.get(s.id); return k ? { ...s, ...pictureOf(k) } : s; });
-  return [...own, ...shown, ...copies, ...list.flatMap((c) => (ids.has(c.id) ? [] : [fromCard(c)]))];
+  return [...built, ...own, ...shown, ...copies, ...list.flatMap((c) => (ids.has(c.id) ? [] : [fromCard(c)]))];
 }
 /** An entry of library/servers.json for the agents' browser, also one with no API (no `url`): null when there is no entry `id`;
  *  `browser` null when the entry has no whole `browser` field. */
@@ -164,8 +166,8 @@ function write(name: string, file: "connection.json" | "secret.json", value: Con
   renameSync(tmp, f);
 }
 
-export function addConnection(v: { name?: unknown; service?: unknown; rights?: unknown }): Connection {
-  const { name, service, rights } = v;
+export function addConnection(v: { name?: unknown; service?: unknown; rights?: unknown; chat?: unknown }): Connection {
+  const { name, service, rights, chat } = v;
   if (typeof name !== "string" || !CONNECTION_NAME.test(name)) throw new ConnectionError("name must be 1-32 lowercase letters, digits or dashes, and start with a letter or digit", 422);
   const svc = services().find((s) => s.id === service);
   if (!svc) throw new ConnectionError("service must be one of the services in the list", 422);
@@ -173,7 +175,8 @@ export function addConnection(v: { name?: unknown; service?: unknown; rights?: u
   if (existsSync(folder(name))) throw new ConnectionError(`there is a connection ${name} already`, 409);
   // a service of the catalog is copied now: the sign-in, the tokens and the calls use this copy (docs/api.md "Public catalog")
   const copy: ServiceCopy | null = svc.from === "catalog" ? { label: svc.label, url: svc.url, auth: svc.auth ?? "oauth", ...(svc.scopes ? { scopes: svc.scopes } : {}), ...(svc.clientHelp ? { clientHelp: svc.clientHelp } : {}), ...(svc.key ? { key: svc.key } : {}) } : null;
-  const c: Connection = { name, service: svc.id, rights: rights as Rights, state: svc.auth === "none" ? "ready" : "new", reason: null, tools: [], added: Date.now(), ...(copy ? { copy } : {}) };
+  if (chat !== undefined && (!builtinEntry(svc.id)?.place || typeof chat !== "string" || !builtinEntry(svc.id)!.place!.test(chat))) throw new ConnectionError("chat is the default chat id (or @name) of a built-in service", 422);
+  const c: Connection = { name, service: svc.id, rights: rights as Rights, state: svc.auth === "none" ? "ready" : "new", reason: null, tools: [], added: Date.now(), ...(copy ? { copy } : {}), ...(chat ? { chat: chat as string } : {}), ...(svc.from === "builtin" ? { agents: [] } : {}) };
   write(name, "connection.json", c);
   logEvent("info", "connection added", { name, service: c.service, rights: c.rights });
   tell({ name, state: c.state });
@@ -181,12 +184,14 @@ export function addConnection(v: { name?: unknown; service?: unknown; rights?: u
 }
 
 /** Change the state or the tool list. A new state without a `reason` clears the old one. 404 when the connection is gone. */
-export function updateConnection(name: string, p: Partial<Pick<Connection, "state" | "reason" | "tools" | "rights">> & { unproven?: boolean }): Connection {
+export function updateConnection(name: string, p: Partial<Pick<Connection, "state" | "reason" | "tools" | "rights" | "label" | "agents">> & { unproven?: boolean }): Connection {
   const old = must(name), c: Connection = {
     ...old, state: p.state ?? old.state,
     reason: p.reason ? redact(p.reason).slice(0, 200) : p.state || p.reason === null ? null : old.reason,
     tools: p.tools ? p.tools.map((t) => ({ name: t.name, readOnly: t.readOnly === true })) : old.tools,
   };
+  if (p.label) c.label = p.label;
+  if (p.agents) c.agents = [...new Set(p.agents)];
   if (p.rights) { if (!RIGHTS.includes(p.rights)) throw new ConnectionError("rights must be read or all", 422); c.rights = p.rights; }
   if (p.unproven === true) c.unproven = true; else if (p.unproven === false || (p.state && p.state !== "ready")) delete c.unproven;
   if (JSON.stringify(c) === JSON.stringify(old)) return c;
@@ -208,4 +213,9 @@ export function removeConnection(name: string): void {
   stopProgram(name);
   logEvent("info", "connection removed", { name });
   tell({ name, state: null });
+}
+
+/** The built-in connections that name agent `agent`, each with the grant `all`: what its start adds to its setup's `connections`. */
+export function linkedConnections(agent: string): Record<string, Grant> {
+  return Object.fromEntries(listConnections().filter((c) => c.agents?.includes(agent) && builtinServices().some((s) => s.id === c.service)).map((c) => [c.name, "all" as const]));
 }

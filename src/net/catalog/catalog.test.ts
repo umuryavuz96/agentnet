@@ -133,7 +133,7 @@ test("no network: the copy stays and says from when; no copy: the owner's own se
   down = true;
   const none = await call("GET", `${C}/services`);
   expect(none.json).toMatchObject({ source: "none", items: [], fetched: null, error: expect.any(String) });
-  expect((await call("GET", P)).json.services.map((x: { id: string }) => x.id)).toEqual(["mine"]);
+  expect((await call("GET", P)).json.services.map((x: { id: string }) => x.id)).toEqual(["telegram", "mine"]); // telegram: built in (connections/builtin)
   expect((await call("POST", P, { service: "mine", name: "mine", rights: "read" })).status).toBe(201);
   down = false; publish([card("linear")]);
   const good = await call("GET", `${C}/services`);
@@ -195,7 +195,7 @@ test("icons: the owner's own entry with the same address, and the copy of a conn
   expect((await call("POST", P, { service: "linear", name: "linear", rights: "read" })).status).toBe(201);
   const list = (await call("GET", P)).json.services as { id: string; icon?: string; color?: string }[];
   // the own entry takes the card of the same address (feat/all-servers: one row, `card` names it), so the card shows no second time
-  expect(list.map((x) => [x.id, x.icon ?? null])).toEqual([["mine", "mine-hub.png"], ["other", null], ["linear", "linear.svg"]]);
+  expect(list.map((x) => [x.id, x.icon ?? null])).toEqual([["telegram", null], ["mine", "mine-hub.png"], ["other", null], ["linear", "linear.svg"]]);
   expect(list.find((x) => x.id === "mine")).toMatchObject({ card: "mine-hub", label: "Mine" });
   expect(list.find((x) => x.id === "linear")!.color).toBe("#5e6ad2");
 });
@@ -204,11 +204,11 @@ test("services from the list join the connections; the owner's own entry wins on
   publish([card("linear"), card("mine", { label: "Not mine", url: "https://other.example/mcp" }), card("keyed", { auth: "key" }), card("client", { auth: "oauth-client", clientHelp: "https://client.example/help" })]);
   await call("GET", `${C}/services`);
   const list = (await call("GET", P)).json.services;
-  expect(list.map((x: { id: string; from: string }) => [x.id, x.from])).toEqual([["mine", "own"], ["linear", "catalog"], ["keyed", "catalog"], ["client", "catalog"]]);
-  expect(list[0]).toMatchObject({ label: "Mine", url: "https://mine.example/mcp" });
-  expect(list[1]).toMatchObject({ about: "The linear service", category: "dev", maker: "linear.example", auth: "oauth" });
-  expect(list[2]).toMatchObject({ auth: "key", key: { header: "Authorization", prefix: "Bearer " } }); // left out: as the contract shows
-  expect(list[3]).toMatchObject({ clientHelp: "https://client.example/help", auth: "oauth-client" });
+  expect(list.map((x: { id: string; from: string }) => [x.id, x.from])).toEqual([["telegram", "builtin"], ["mine", "own"], ["linear", "catalog"], ["keyed", "catalog"], ["client", "catalog"]]);
+  expect(list[1]).toMatchObject({ label: "Mine", url: "https://mine.example/mcp" });
+  expect(list[2]).toMatchObject({ about: "The linear service", category: "dev", maker: "linear.example", auth: "oauth" });
+  expect(list[3]).toMatchObject({ auth: "key", key: { header: "Authorization", prefix: "Bearer " } }); // left out: as the contract shows
+  expect(list[4]).toMatchObject({ clientHelp: "https://client.example/help", auth: "oauth-client" });
 });
 
 test("a connection keeps its copy: a later change or removal in the list never moves it", async () => {
@@ -223,7 +223,7 @@ test("a connection keeps its copy: a later change or removal in the list never m
   publish([]);
   await call("POST", `${C}/services/refresh`);
   expect(s.serviceFor(s.getConnection("linear")!)).toMatchObject({ id: "linear", label: "Linear", url: "https://mcp.linear.example/mcp" });
-  expect((await call("GET", P)).json.services.map((x: { id: string }) => x.id)).toEqual(["mine", "linear"]); // its row keeps its name
+  expect((await call("GET", P)).json.services.map((x: { id: string }) => x.id)).toEqual(["telegram", "mine", "linear"]); // its row keeps its name
   // the owner's own entry is read as today: no copy
   expect((await call("POST", P, { service: "mine", name: "mine", rights: "read" })).status).toBe(201);
   expect(JSON.parse(readFileSync(join(s.connectionsDir(), "mine", "connection.json"), "utf8")).copy).toBeUndefined();
