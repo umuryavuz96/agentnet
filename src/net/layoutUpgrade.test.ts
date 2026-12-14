@@ -4,7 +4,9 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { ROOT } from "../core/config";
+import { spawnSettings } from "../runtime/channelPlugins";
 import { Database } from "bun:sqlite";
 import { db, useDatabase } from "../core/db";
 import { agentTokenFile } from "../core/layout";
@@ -13,7 +15,7 @@ import * as st from "./store";
 import { buildEnv, chromeSeat } from "./agent-config";
 import { defaultDef } from "./agentEnv";
 import { postUpdateNotice, runPostUpdate } from "./postUpdate";
-import { upgradeLayout } from "./layoutUpgrade";
+import { layoutNotice, upgradeLayout } from "./layoutUpgrade";
 
 const keep = Object.fromEntries(["AGENTNET_CLAUDE_HOME", "AGENTNET_AGENTS_DIR", "AGENTNET_HOMES"].map((k) => [k, process.env[k]]));
 const t = mkdtempSync(join(tmpdir(), "an-lu-")), agents = join(t, "agents"), homes = join(t, "homes", "agents"), project = join(t, "app");
@@ -26,9 +28,23 @@ beforeAll(() => {
   mkdirSync(project, { recursive: true }); useDatabase(new Database(":memory:")); st._reset(); st.ensureSchema();
   ["a1", "a2"].forEach((n, i) => { put(agentTokenFile(n), TOKENS[i]!); db().run("INSERT INTO agents (id, name, gen, spawned_at) VALUES (?, ?, 1, 1)", [n, n]); });
   put(join(ROOT, "claude", "base", "settings.json"), JSON.stringify({ hooks: { Stop: [] }, model: "old" }));
-  put(join(ROOT, "accounts", "main", "oauth-token"), "made-up\n");
 });
 afterAll(() => { for (const [k, v] of Object.entries(keep)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+
+test("a home with no account secret: no type setup, safe defaults on the shared path, notice names the sign-in", () => {
+  expect(existsSync(join(ROOT, "accounts", "main", "oauth-token"))).toBe(false);
+  expect(defaultDef("web-dev")).toBeNull(); // the shared path
+  const s = JSON.parse(spawnSettings(join(t, ".claude"), true, undefined, false));
+  expect(s.disableClaudeAiConnectors).toBe(true); expect(s.syncClaudeAiSkills).toBe(false); expect(s.syncClaudeAiPlugins).toBe(false);
+  expect(s.disableDeepLinkRegistration).toBe("disable"); expect(s.env.DISABLE_AUTOUPDATER).toBe("1");
+  expect(JSON.parse(spawnSettings(join(t, ".claude"), true, undefined, true)).disableClaudeAiConnectors).toBeUndefined(); // an own setup carries its own
+  expect(upgradeLayout().ran).toBe(true);
+  const m = JSON.parse(readFileSync(join(ROOT, "data", "layout-v2.json"), "utf8"));
+  expect(m.signin).toBe(false);
+  expect(layoutNotice()).toBe(`2 agents move to the new layout after you sign in (Settings, Accounts). Until then they use the shared setup with safe defaults. Backup: ${m.backup}. Your old claude/base/settings.json is kept and not used for new agents.`);
+  rmSync(join(ROOT, "data", "layout-v2.json")); // the later tests run the step again, with an account
+  put(join(ROOT, "accounts", "main", "oauth-token"), "made-up\n");
+});
 
 test("the type is the default with no file written by hand", () => {
   expect(defaultDef("web-dev")).toBe(join(agents, "types", "web-dev", "setup.json"));
