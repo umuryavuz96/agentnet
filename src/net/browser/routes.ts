@@ -35,8 +35,9 @@ export function browserRoutes(api: Hono<Env>) {
     try { return await run(c); } catch (e) {
       if (e instanceof BrowserError) return problem(c, e.status, TITLE[e.status], e.message);
       if (e instanceof OutsideHomeError) return problem(c, 422, TITLE[422], "this browser's folder is outside agentnet's folder");
-      logEvent("warn", "browser request failed", { error: (e as Error).name });
-      return problem(c, 500, "Internal Server Error", "the browser request failed");
+      logEvent("warn", "browser request failed", { error: (e as Error).name, message: (e as Error).message });
+      logEvent("debug", "browser request failed: stack", { stack: (e as Error).stack });
+      return problem(c, 500, "Internal Server Error", "the browser request failed: the reason is in the agentnet log");
     }
   };
   const view = (name: string) => holderOf(name).view();

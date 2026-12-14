@@ -120,7 +120,11 @@ class Holder {
       this.state = "sign-in";
       // Native Chrome: the control pipe and a hidden page, the picture by screenshots (nativeSignin.ts). The one place that differs by method.
       const run = await launcher.start({ profile: profileDir(this.name), control: true, args: [] });
-      try { return await nativeSignIn(run, args.at(-1)!, process.platform === "darwin"); } catch (e) { await run.quit().catch(() => {}); throw e; }
+      try { return await nativeSignIn(run, args.at(-1)!, process.platform === "darwin"); } catch (e) {
+        await run.quit().catch(() => {});
+        // A Chrome that refuses a call (CdpError) or ends at once is a plain Error: the owner gets the reason, not a 500.
+        throw e instanceof BrowserError ? e : new BrowserError(`Chrome did not open the sign-in page: ${(e as Error).message}`, 502);
+      }
     } catch (e) { this.signInOver(); throw e; }
   }
   /** The window has ended: the agents may wake the browser again. */
