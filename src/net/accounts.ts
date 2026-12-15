@@ -10,8 +10,10 @@ import { rootOnly } from "../core/access";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
 import { problem, type Env } from "../core/http";
+import { accountDir } from "../core/layout";
 import { logEvent } from "../core/logger";
 import { assertInHome } from "../core/paths";
+import { DEFAULT_PROVIDER, runtimes } from "../runtime";
 import { live } from "./store";
 
 export const ACCOUNT_ID = /^[a-z0-9-]{1,32}$/;
@@ -22,37 +24,62 @@ const FILES: Record<AccountKind, string> = { oauth: "oauth-token" };
 export const ACCOUNT_ENV: Record<AccountKind, string> = { oauth: "CLAUDE_CODE_OAUTH_TOKEN" };
 
 export const accountsDir = () => join(ROOT, "accounts");
+/** "own" already means the agent's own sign-in in a spawn, so no account may use it as its id. */
+export const RESERVED_ACCOUNT = "own";
+
+export class AccountError extends Error { constructor(msg: string, readonly status: 404 | 409 | 422) { super(msg); } }
+/** The id rule of every provider: 1-32 lowercase letters, digits or dashes; "own" is reserved. The flat kind (Claude, accounts/<id>) may not
+ *  start with `<kind>-` for another registered kind, so its folders never collide with theirs. The kinds come from the runtime registry. */
+export function checkAccountId(kind: string, id: unknown): string {
+  if (typeof id !== "string" || !ACCOUNT_ID.test(id)) throw new AccountError("id must be 1-32 lowercase letters, digits or dashes", 422);
+  if (id === RESERVED_ACCOUNT) throw new AccountError(`the id "${RESERVED_ACCOUNT}" is reserved: it means the agent's own sign-in`, 422);
+  if (kind === DEFAULT_PROVIDER) {
+    const k = runtimes().map((r) => r.kind).find((x) => x !== DEFAULT_PROVIDER && id.startsWith(`${x}-`));
+    if (k) throw new AccountError(`id may not start with "${k}-": that folder belongs to another provider`, 422);
+  }
+  return id;
+}
+
 /** The secret file of an account, or null when there is none (an unknown or malformed id is null too). */
 export function accountFile(id: string | null | undefined): { kind: AccountKind; file: string } | null {
   const a = id || DEFAULT_ACCOUNT;
   if (!ACCOUNT_ID.test(a)) return null;
-  for (const kind of ["oauth"] as const) { const file = join(accountsDir(), a, FILES[kind]); if (existsSync(file)) return { kind, file }; }
+  for (const kind of ["oauth"] as const) { const file = join(accountDir(DEFAULT_PROVIDER, a), FILES[kind]); if (existsSync(file)) return { kind, file }; }
   return null;
 }
 
-/** Live agents (not root) whose spawn named this account. */
-export function agentsOn(id: string): string[] {
+/** Live agents (not root) of this provider whose spawn named this account. */
+export function agentsOn(kind: string, id: string): string[] {
   const names = new Set(live().map((s) => s.name));
-  return (db().query("SELECT name, account FROM agents WHERE archived_at IS NULL").all() as { name: string; account: string | null }[])
-    .filter((r) => (r.account || DEFAULT_ACCOUNT) === id && names.has(r.name)).map((r) => r.name);
+  return (db().query("SELECT name, account, provider FROM agents WHERE archived_at IS NULL").all() as { name: string; account: string | null; provider: string | null }[])
+    .filter((r) => (r.provider || DEFAULT_PROVIDER) === kind && (r.account || DEFAULT_ACCOUNT) === id && names.has(r.name)).map((r) => r.name);
 }
 
-export interface AccountInfo { id: string; kind: AccountKind; added: number; agents: number }
-export function listAccounts(): AccountInfo[] {
-  let ids: string[] = []; try { ids = readdirSync(accountsDir()).filter((n) => ACCOUNT_ID.test(n)).sort(); } catch { return []; }
-  return ids.flatMap((id) => { const f = accountFile(id); return f ? [{ id, kind: f.kind, added: Math.round(statSync(f.file).mtimeMs), agents: agentsOn(id).length }] : []; });
+export interface AccountInfo { id: string; provider: string; kind: AccountKind; added: number; agents: number }
+const hasFiles = (d: string): boolean => { try { return readdirSync(d).length > 0; } catch { return false; } };
+/** The accounts of one provider (default: the default provider). The flat kind lists the folders that hold a token; another kind lists
+ *  accounts/<kind>-<id> folders that hold a login file. */
+export function listAccounts(kind: string = DEFAULT_PROVIDER): AccountInfo[] {
+  let names: string[] = []; try { names = readdirSync(accountsDir()).sort(); } catch { return []; }
+  return names.flatMap((n) => {
+    if (kind === DEFAULT_PROVIDER) {
+      const f = ACCOUNT_ID.test(n) ? accountFile(n) : null;
+      return f ? [{ id: n, provider: kind, kind: f.kind, added: Math.round(statSync(f.file).mtimeMs), agents: agentsOn(kind, n).length }] : [];
+    }
+    const id = n.startsWith(`${kind}-`) ? n.slice(kind.length + 1) : "", d = id ? accountDir(kind, id) : "";
+    return id && ACCOUNT_ID.test(id) && id !== RESERVED_ACCOUNT && hasFiles(d) ? [{ id, provider: kind, kind: "oauth" as const, added: Math.round(statSync(d).mtimeMs), agents: agentsOn(kind, id).length }] : [];
+  });
 }
 
-export class AccountError extends Error { constructor(msg: string, readonly status: 404 | 409 | 422) { super(msg); } }
 /** Store a token: trimmed, no whitespace inside, at most 4096 chars. Replaces the account's earlier token. */
 export function addAccount(id: unknown, v: { token?: unknown; apiKey?: unknown }): AccountInfo {
-  if (typeof id !== "string" || !ACCOUNT_ID.test(id)) throw new AccountError("id must be 1-32 lowercase letters, digits or dashes", 422);
+  checkAccountId(DEFAULT_PROVIDER, id);
   if (v.apiKey !== undefined && v.apiKey !== null) throw new AccountError("API keys are not supported: agentnet runs on the Claude Code subscription; give the token from `claude setup-token`", 422);
   const kind: AccountKind = "oauth", val = typeof v.token === "string" ? v.token.trim() : "";
   if (!val) throw new AccountError("token is empty", 422);
   if (/\s/.test(val)) throw new AccountError("token has whitespace inside", 422);
   if (val.length > 4096) throw new AccountError("token is longer than 4096 characters", 422);
-  const d = join(accountsDir(), id), file = join(d, FILES[kind]);
+  const d = accountDir(DEFAULT_PROVIDER, id as string), file = join(d, FILES[kind]);
   assertInHome(file, "account secret");
   mkdirSync(accountsDir(), { recursive: true, mode: 0o700 }); chmodSync(accountsDir(), 0o700);
   mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700);
@@ -60,15 +87,15 @@ export function addAccount(id: unknown, v: { token?: unknown; apiKey?: unknown }
   writeFileSync(tmp, val + "\n", { mode: 0o600 }); chmodSync(tmp, 0o600);
   renameSync(tmp, file);
   logEvent("info", "account added", { id, kind });
-  return { id, kind, added: Math.round(statSync(file).mtimeMs), agents: agentsOn(id).length };
+  return { id: id as string, provider: DEFAULT_PROVIDER, kind, added: Math.round(statSync(file).mtimeMs), agents: agentsOn(DEFAULT_PROVIDER, id as string).length };
 }
-/** Remove an account. Refused while a live agent uses it. */
-export function removeAccount(id: string): void {
-  if (!ACCOUNT_ID.test(id) || !existsSync(join(accountsDir(), id))) throw new AccountError(`no account ${id}`, 404);
-  const on = agentsOn(id);
+/** Remove one account of one provider: only its folder. Refused while a live agent of that provider uses it. */
+export function removeAccount(kind: string, id: string): void {
+  if (!ACCOUNT_ID.test(id) || !existsSync(accountDir(kind, id))) throw new AccountError(`no account ${id}`, 404);
+  const on = agentsOn(kind, id);
   if (on.length) throw new AccountError(`account ${id} is in use by ${on.join(", ")}; despawn them first`, 409);
-  rmSync(join(accountsDir(), id), { recursive: true, force: true });
-  logEvent("info", "account removed", { id });
+  rmSync(accountDir(kind, id), { recursive: true, force: true });
+  logEvent("info", "account removed", { id, provider: kind });
 }
 
 export function accountRoutes(api: Hono<Env>) {
@@ -82,5 +109,5 @@ export function accountRoutes(api: Hono<Env>) {
     let b: Record<string, unknown> = {}; try { const j = await c.req.json(); if (j && typeof j === "object") b = j as Record<string, unknown>; } catch { /* empty */ }
     try { return c.json(addAccount(b.id, { token: b.token, apiKey: b.apiKey }), 201); } catch (e) { return fail(c, e); }
   });
-  api.delete("/accounts/:id", rootOnly, (c) => { try { removeAccount(c.req.param("id")); return c.json({ removed: c.req.param("id") }); } catch (e) { return fail(c, e); } });
+  api.delete("/accounts/:id", rootOnly, (c) => { try { removeAccount(DEFAULT_PROVIDER, c.req.param("id")); return c.json({ removed: c.req.param("id") }); } catch (e) { return fail(c, e); } });
 }
