@@ -266,3 +266,13 @@ test("a send to an agent that does not exist is refused, not typed", async () =>
   const rt = antigravityRuntime();
   expect(await rt.send({ agent: "no-such", session: "s", pid: null, conversation: null, project: null }, { text: "x", queued: false })).toMatchObject({ ok: false });
 });
+
+test("prepareConfig makes the agent's own HOME: the short list is linked, the owner's .gemini and .agents are not", () => {
+  const real = mkdtempSync(join(tmpdir(), "an-real-")), home = join(mkdtempSync(join(tmpdir(), "an-agyh-")), "h"), acct = mkdtempSync(join(tmpdir(), "an-acct-"));
+  writeFileSync(join(real, ".gitconfig"), "[user]\n"); mkdirSync(join(real, ".gemini", "config"), { recursive: true }); mkdirSync(join(real, ".agents", "skills", "owner-skill"), { recursive: true });
+  const old = process.env.AGENTNET_REAL_HOME; process.env.AGENTNET_REAL_HOME = real;
+  try { prepareConfig("a1", { project: null }, { home, account: acct, bun: "/bin/bun", repo: "/repo" }); } finally { if (old === undefined) delete process.env.AGENTNET_REAL_HOME; else process.env.AGENTNET_REAL_HOME = old; }
+  expect(readlinkSync(join(home, ".gitconfig"))).toBe(join(real, ".gitconfig"));
+  expect(existsSync(join(home, ".agents"))).toBe(false);
+  expect(existsSync(join(home, ".gemini", "config", "skills"))).toBe(false); // the owner's skills are not here
+});

@@ -16,7 +16,9 @@ import { argvHead, setFlag, startScript } from "./gemini";
 import * as gstart from "./geminiStart";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Prepared, Runtime, SendResult, StartResult, StartSpec } from "./types";
-import { AGY_SETUP, unwritten } from "./setup";
+import { ensureAgentHome } from "./agentHome";
+import { AGY_VISIBLE, applyAntigravitySetup } from "./antigravitySetup";
+import { AGY_SETUP } from "./setup";
 
 export const ANTIGRAVITY_KIND = "antigravity";
 export const ANTIGRAVITY_BIN = "agy";
@@ -151,6 +153,7 @@ export function launch(p: LaunchPlan): LaunchOut {
 /** The agent's home: the login links and marker, mcp_config.json; the workspace gets .agents/hooks.json. A missing login is not an error here: the Connections row shows it. */
 export function prepareConfig(agent: string, setup: { account?: string | null; project?: string | null }, o: { home?: string; account?: string; bun?: string; repo?: string } = {}): Prepared {
   const home = o.home ?? homeOf(agent);
+  ensureAgentHome(home); // the agent's own HOME: owner-level skills, MCP and plugins under the real HOME are not read (design 12.1)
   linkLogin(home, o.account ?? accountHome());
   writeConfig(home, { bun: o.bun ?? process.execPath, bridge: bridgeDir(o.repo ?? REPO) }, setup.project);
   return { dir: home, own: true, account: setup.account || "main", enabled: [], mcpServers: ["agentnet"] };
@@ -192,7 +195,7 @@ export function antigravityRuntime(): Runtime {
     label: "Antigravity",
     mark: ANTIGRAVITY_MARK,
     dirs: { agent: "antigravity", home: "antigravity-config" },
-    caps: CAPS, ...unwritten(AGY_SETUP),
+    caps: CAPS, setup: { ...AGY_SETUP, visible: [...AGY_VISIBLE] }, applySetup: (agent, bundle) => applyAntigravitySetup(homeOf(agent), bundle, { bun: process.execPath, bridge: bridgeDir(REPO) }),
     cmd: antigravityCommand,
     connect: antigravityConnect,
     launch,

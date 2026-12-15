@@ -3,7 +3,7 @@
 // It is used only when usesOwnDir(agent) holds: the agent's account has a secret file AND claude/base/.complete exists (the import
 // filled the base). Otherwise everything stays on ~/.claude as before, so an account alone never moves agents onto an empty base.
 import { constants, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, chmodSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
 import { DEFAULT_PROVIDER } from "../runtime";
@@ -213,10 +213,19 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
     ...namesIn({ permissions: settings.permissions, ...(r.settings.autoMemoryDirectory ? {} : { memory: settings.autoMemoryDirectory }) }, "agentnet", work).filter((n) => !has.has(`${n.kind} ${n.name}`)), { kind: "plugin", name: "agentnet", from: "agentnet" }];
   const built: Built = {
     dir, def: o.def, name: d.name, chrome: d.chrome, account: d.account, skills: Object.keys(r.skills), mcpServers: Object.keys(r.mcpServers), plugins: Object.keys(r.plugins), rules: r.rules, hooks: r.hookFiles, tools: d.tools ?? null, env: r.env, named,
-    args: [...(d.chrome ? ["--chrome"] : []), ...(d.tools ? [`--tools=${d.tools.join(",")}`] : []), ...Object.values(r.plugins).flatMap((p) => ["--plugin-dir", p])],
+    args: [...(d.chrome ? ["--chrome"] : []), ...(d.tools ? [`--tools=${d.tools.join(",")}`] : []), ...onlySetup(mcpFile(name), r.mcpServers), ...Object.values(r.plugins).flatMap((p) => ["--plugin-dir", p])],
   };
   mkdirSync(agentRecordsDir(name, ROOT), { recursive: true, mode: 0o700 }); writeJson(builtFile(name), built); writeJson(goodSettings(name), settings);
   return { ...built, missing: [], token };
+}
+/** The servers of the setup as a file for `--mcp-config`. Kept beside the agent's records, never in its folder. */
+const mcpFile = (name: string) => join(agentRecordsDir(name, ROOT), "mcp.json");
+/** AGENT-1262 12.1: the agent sees only what its setup names. `--strict-mcp-config` with the setup's own `--mcp-config` shuts the work folder's .mcp.json; `--setting-sources user`
+ *  shuts the work folder's .claude/skills and settings (live, claude 2.1.346: proof/CLAUDE-LIVE.md). The user level is the agent's own folder (CLAUDE_CONFIG_DIR). `--mcp-config`
+ *  takes every word up to the next flag, so the flags that follow stay flags. */
+function onlySetup(file: string, servers: Record<string, unknown>): string[] {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); writeJson(file, { mcpServers: servers });
+  return ["--strict-mcp-config", "--mcp-config", file, "--setting-sources", "user"];
 }
 /** A server of the work folder's .mcp.json (project level) wins over the agent's own entry (user level) of the same name in Claude Code. A
  *  connection that the setup gives must win: that name of .mcp.json is switched off for this agent only, in its own settings
