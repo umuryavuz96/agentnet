@@ -2662,6 +2662,18 @@ paths:
           description: agentd still holds an agent
         "422":
           description: Another word
+  /v1/panel/usage/providers:
+    get:
+      summary: usage of every provider (root only): account windows, request counter, tokens and cost of the UTC day, live agents
+      responses:
+        "200":
+          description: OK
+  /v1/usage/providers:
+    get:
+      summary: usage of every provider (root only): account windows, request counter, tokens and cost of the UTC day, live agents
+      responses:
+        "200":
+          description: OK
   /v1/panel/stop-lines:
     get:
       summary: panel usage stop line per window (root only), with the plan, its windows and any temporary override

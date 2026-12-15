@@ -7,7 +7,7 @@ import { basename, join } from "node:path";
 import { providerDir } from "../core/layout";
 import MODELS from "./codexModels.json";
 import type { AgentDeps } from "../net/agentRestart";
-import { prepareCodexConfig } from "./codexConfig";
+import { codexBinary, prepareCodexConfig } from "./codexConfig";
 import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
 import { press, sessionTarget, typeText } from "./terminal";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, ModelInfo, Runtime, Usage } from "./types";
@@ -93,7 +93,7 @@ export function startScript(argv: string[], env: Record<string, string>): string
 
 // ---------- where the conversation is kept ----------
 /** The program of a Codex start. AGENTNET_CODEX_BIN: a scratch service starts a stub instead of the real codex. */
-export const bin = (env: Record<string, string | undefined>): string => env.AGENTNET_CODEX_BIN || "codex";
+export const bin = (env: Record<string, string | undefined>): string => env.AGENTNET_CODEX_BIN || codexBinary();
 /** A Codex home of the machine: AGENTNET_CODEX_HOME (a scratch seam), the agent's own folder when it exists, else ~/.codex. */
 export function codexHome(agent?: string | null): string {
   if (process.env.AGENTNET_CODEX_HOME) return process.env.AGENTNET_CODEX_HOME;

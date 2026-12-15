@@ -10,6 +10,7 @@ import { answerCapabilities, MANUAL_FILE } from "../core/capabilities";
 import { ownFolder, pluginDir } from "../runtime/pluginDir";
 import { ensureDirectorHome } from "./director";
 import { launchSpawn, type Runner } from "./spawnLaunch";
+import { providerGuard } from "./providerUsage";
 import { DEFAULT_PROVIDER, NEUTRAL_EVENT_TYPES, providerOf, resolveRuntime, rowCaps, runtimeFor, type Runtime } from "../runtime";
 import { checksResult, goalForChild, mayGrade, mayManage, maySpawn, refusal, rootRule, rowFacts, spawnLimit, spawnReading } from "./leads";
 import { hierarchyConfig, markLead, spawnableTypes } from "./hierarchy";
@@ -1246,6 +1247,8 @@ export function agentnetRoutes(api: Hono<Env>) {
     const provider = str(b.provider) ?? DEFAULT_PROVIDER; // which adapter runs it (src/runtime); a kind that is not registered is a 400 that lists the kinds
     let prt: Runtime; try { prt = resolveRuntime({ provider }); } catch (e) { return problem(c, 400, "Bad Request", (e as Error).message); }
     if (provider !== DEFAULT_PROVIDER) {
+      const guard = providerGuard(provider); // this provider's own window or request cap: another provider's usage never stops it
+      if (guard.stopped) return problem(c, 429, "Too Many Requests", guard.reason ?? "the provider is at its limit", { code: "PROVIDER_AT_LIMIT", provider, by: guard.by });
       if (b.kind === "member") return problem(c, 400, "Bad Request", `provider ${provider} runs agents only`);
       if (b.channel != null && !prt.caps.channels) return problem(c, 400, "Bad Request", `provider ${provider} has no channels: an agent with a channel runs on ${DEFAULT_PROVIDER}`);
       if (!prt.caps.process) b.launch = false; // a loop inside the server: no launcher, it is started below
