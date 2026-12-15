@@ -25,8 +25,7 @@ watch(() => [props.kind, props.model] as const, () => { const v = effortValue(pr
 </template>
 
 <style scoped>
-.mep{display:grid;grid-template-columns:minmax(0,1fr) 132px;gap:10px}
+.mep{display:grid;grid-template-columns:minmax(0,1fr) 104px;gap:10px}
 .mep-f{display:grid;gap:6px;min-width:0;align-content:start}
 .mep-f > span{color:var(--muted);font:var(--an-font-note);font-weight:600}
-@media (max-width:420px){.mep{grid-template-columns:minmax(0,1fr) 112px}}
 </style>
