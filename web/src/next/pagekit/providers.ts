@@ -51,8 +51,8 @@ export function signInMethods<T extends { kind: string; manual?: boolean }>(meth
   return methods.filter((m) => (m.kind === "device-code" || m.kind === "oauth-browser" || m.kind === "paste-code") && !m.manual && m.kind !== drop);
 }
 /** Words above the link of a paste-code sign-in. */
-export const pasteWords = (l: { url: string | null; needsCode?: boolean; state?: string }): string =>
-  l.state === "waiting-choice" ? "Choose one to go on." : !l.url ? "Starting the sign-in…" : l.needsCode === false ? "Code sent. Waiting for the sign-in to end…" : "Sign in on the page that opened, then copy the code it shows and paste it here.";
+export const pasteWords = (l: { url: string | null; needsCode?: boolean; state?: string; noun?: string | null }): string =>
+  l.state === "waiting-choice" ? `Choose ${l.noun ? `a ${l.noun.toLowerCase()}` : "one"} to go on.` : !l.url ? "Starting the sign-in…" : l.needsCode === false ? "Code sent. Waiting for the sign-in to end…" : "Sign in on the page that opened, then copy the code it shows and paste it here.";
 export function browserWords(l: Pick<Login, "url" | "opened"> & { clientOpens?: boolean }): string {
   if (!l.url) return "Starting the sign-in…";
   if (l.clientOpens) return "The sign-in link opened in a new tab of this browser. If no tab opened, use Open below.";

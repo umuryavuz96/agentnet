@@ -70,6 +70,7 @@ test("the link and the field use the page's tokens, not the stat size (22px)", (
 test("a waiting-choice login still counts as waiting; its words ask for a pick; the row has one button for each choice that sends the number", () => {
   expect(waiting({ login: { state: "waiting-choice" } } as never)).not.toBeNull();
   expect(pasteWords({ url: "https://a.test/x", needsCode: false, state: "waiting-choice" })).toBe("Choose one to go on.");
+  expect(pasteWords({ url: "https://a.test/x", needsCode: false, state: "waiting-choice", noun: "Plan" })).toBe("Choose a plan to go on.");
   const src = readFileSync(new URL("./Providers.vue", import.meta.url), "utf8");
   expect(src).toContain('v-for="c in waiting(p)!.choices"');
   expect(src).toContain("pick(p.kind, c.n)");
