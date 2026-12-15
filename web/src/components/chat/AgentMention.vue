@@ -4,7 +4,7 @@
 // that waits for the owner or is blocked adds a dot in that colour; a gone agent reads muted and says "gone". Click (or
 // Enter) opens that agent's chat; the tooltip says model and state. It never breaks across lines.
 import { computed } from "vue";
-import Globe from "../../next/pagekit/Globe.vue";
+import AgentMark from "../../next/pagekit/AgentMark.vue";
 import "./chatText.css";
 import { agentHue } from "./agentHue";
 import { crewState } from "../../crewTree";
@@ -25,7 +25,7 @@ const hue = computed(() => agentHue(props.name));
 
 <template>
   <button type="button" :class="['agc', 'agm', 's-' + (gone ? 'gone' : st)]" :style="{ '--h': hue }" :title="tip" :aria-label="`${tip}. Open chat`" @click.stop="openAgentChat(name)">
-    <Globe :name="name" :size="15" /><b>{{ name }}</b><small v-if="gone">gone</small><i v-else-if="st === 'waiting' || st === 'blocked'" class="agm-dot" aria-hidden="true" />
+    <AgentMark :name="name" :size="15" /><b>{{ name }}</b><small v-if="gone">gone</small><i v-else-if="st === 'waiting' || st === 'blocked'" class="agm-dot" aria-hidden="true" />
   </button>
 </template>
 

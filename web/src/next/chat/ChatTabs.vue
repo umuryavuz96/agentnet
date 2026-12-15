@@ -10,7 +10,7 @@ import { agentHue } from "../../components/chat/agentHue";
 import { ctxLabel, ctxView } from "../../ctx";
 import { net } from "../../net";
 import HeaderRound from "./HeaderRound.vue";
-import Globe from "../pagekit/Globe.vue";
+import AgentMark from "../pagekit/AgentMark.vue";
 import { askLabel } from "./tabs";
 import { chatActivity, chatSending } from "./useChat";
 import { rowOf, stateWord, toneColor } from "./view";
@@ -49,7 +49,7 @@ onBeforeUnmount(() => removeEventListener("keydown", key));
       <TransitionGroup ref="row" name="tab" tag="div" class="row">
         <div v-for="t in list" :key="t.name" class="tab" :class="{ current: t.name === current }" :data-tab="t.name">
           <button type="button" class="show" :aria-current="t.name === current ? 'page' : undefined" :title="`${t.name}: ${t.state.text}`" :aria-label="[t.name, t.state.text, t.asks, t.ctx].filter(Boolean).join(', ')" @click="emit('show', t.name)">
-            <Globe :name="t.name" :size="20" />
+            <AgentMark :name="t.name" :size="20" />
             <span class="name" :style="{ '--letters': Math.min(3, t.name.length) }">{{ t.name }}</span>
             <b v-if="t.asks" class="asks">{{ t.asks }}</b>
             <i v-else class="dot" :style="{ background: toneColor(t.state.tone) }" />

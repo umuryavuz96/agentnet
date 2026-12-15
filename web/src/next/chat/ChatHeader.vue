@@ -6,7 +6,7 @@ import { computed } from "vue";
 import { ctxLabel, ctxView } from "../../ctx";
 import type { AgentRow } from "../../net";
 import HeaderRound from "./HeaderRound.vue";
-import Globe from "../pagekit/Globe.vue";
+import AgentMark from "../pagekit/AgentMark.vue";
 import { useNow } from "./useNow";
 import { chatActivity, chatSending } from "./useChat";
 import { modelFamily, stateWord, toneColor } from "./view";
@@ -31,7 +31,7 @@ const hue = computed(() => `hsl(${agentHue(props.agent)} var(--an-hue-s) var(--a
 <template>
   <header class="hd" :class="place" :data-titlebar="place === 'window' ? 'drag start row' : undefined">
     <div class="idp an-glass">
-      <Globe :name="agent" :size="22" />
+      <AgentMark :name="agent" :size="22" />
       <h1 :title="agent">{{ agent }}</h1>
       <GoalLine class="full" :held="row?.held" />
       <span v-if="place === 'pane' && model" class="chip full">{{ model }}</span>

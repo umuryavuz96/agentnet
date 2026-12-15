@@ -1,12 +1,12 @@
 <script setup lang="ts">
 // One agent row of the Home tree (pages/Home.vue, components/HomeTree.vue). Compact: one line, the same columns on every
-// row (state, globe, name, the line it works on, a need, model, time, details). Detailed: the same first line at the
+// row (state, logo, name, the line it works on, a need, model, time, details). Detailed: the same first line at the
 // same place, and under it what the card of the map shows: goal, chips, what it does now, plan progress, sign-ins,
 // cost, time, tools, context, Open and Close. Every slot has a fixed height, so a status patch changes no row's size.
 import { computed } from "vue";
 import Icon from "../ui/Icon.vue";
-import Globe from "../next/pagekit/Globe.vue";
-import type { GlobeState } from "../next/pagekit/globe";
+import AgentMark from "../next/pagekit/AgentMark.vue";
+import type { MarkState } from "../next/pagekit/agentMark";
 import ProviderModel from "./ProviderModel.vue";
 import TrailLine from "./TrailLine.vue";
 import NeedSignIn from "./NeedSignIn.vue";
@@ -57,7 +57,7 @@ const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
 const word = computed(() => freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
 const finish = computed(() => finishLeft(props.row, net.now));
-const globe = computed<GlobeState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
+const globe = computed<MarkState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
 const launch = useDirectorLaunch(); // one start state for every card: Resume and Start fresh turn off while the director boots
 const boot = computed(() => !!props.dir && launch.busy.value && props.row?.life !== "live");
 const offer = computed(() => !!props.dir && !!props.hadRoot && (!!props.stopped || gone.value || !props.row || boot.value));
@@ -116,7 +116,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
         <Icon v-if="st === 'idle'" :name="asleep ? 'moon' : 'pause'" :size="12" :class="['hr-gl', { on: asleep }]" />
         <i v-else :class="['hr-spin', { turn: st === 'working' || st === 'waiting' || st === 'starting' }]" />
       </span>
-      <span class="hr-av" aria-hidden="true"><Globe :name="name" :size="18" :state="globe" /></span>
+      <span class="hr-av" aria-hidden="true"><AgentMark :name="name" :size="18" :state="globe" /></span>
       <b class="hr-nm" :title="name">{{ row ? brk(name) : hadRoot ? "Director" : "Set up your director" }}</b>
       <span class="hr-rl"><span v-if="dir" class="hr-chip role">Director</span></span>
       <span class="hr-goal" :title="goalTip || undefined"><template v-if="goalShown.length"><span class="num">G{{ goalShown[0]!.goal }}</span><span v-fit="{ text: goalShown[0]!.title, on: true, room: 'max' }" class="hr-gt" /><span v-if="goalShown.length > 1" class="num">+{{ goalShown.length - 1 }}</span></template></span>

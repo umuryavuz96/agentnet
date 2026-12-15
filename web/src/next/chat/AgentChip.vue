@@ -4,7 +4,7 @@
 import { agentHue } from "../../components/chat/agentHue";
 import "../../components/chat/chatText.css";
 import { shell } from "../shell/state";
-import Globe from "../pagekit/Globe.vue";
+import AgentMark from "../pagekit/AgentMark.vue";
 
 const props = defineProps<{ name: string; flat?: boolean }>();
 const open = () => { shell.chat = { agent: props.name, beside: shell.chat?.beside ?? false }; };
@@ -12,7 +12,7 @@ const open = () => { shell.chat = { agent: props.name, beside: shell.chat?.besid
 
 <template>
   <component :is="flat ? 'span' : 'button'" class="agc" :type="flat ? undefined : 'button'" :style="{ '--h': agentHue(name) }" :aria-label="flat ? undefined : `Open ${name}`" @click.stop="flat || open()">
-    <Globe :name="name" :size="15" still /><b>{{ name }}</b>
+    <AgentMark :name="name" :size="15" still /><b>{{ name }}</b>
   </component>
 </template>
 

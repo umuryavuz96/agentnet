@@ -21,7 +21,6 @@ import { api, toast } from "../ui/api";
 import { bounds, dockDrop, dockLinks, dockTargets, dragAlong, unlink, fitFields, handPlaces, loadMapPrefs, mapPrefs, openUnder, pushAside, saveMapPrefs, shiftSaved, snap, undoPush, type Push, type Spot } from "../mapPlaces";
 import { directorName, mapShows } from "../director";
 import { selectedNodeId } from "../mapSelect";
-import { bearGlobes } from "../next/pagekit/globeHost";
 import { crewState } from "../crewTree";
 import ModelLabel from "./ModelLabel.vue";
 import { agoWords } from "../trail";
@@ -502,7 +501,7 @@ function relayout(glide = false) {
   guessed = new Set([...m.at.keys()].filter((id) => !vf.findNode(id)?.dimensions.height));
   // the draw: after the move, never during it
   enterAfter = first ? 0 : inPlace;
-  void nextTick(() => { if (fresh.length) enter(fresh, enterAfter, !first); lit.value = true; });
+  void nextTick(() => { if (fresh.length) enter(fresh, enterAfter); lit.value = true; });
   // camera: fit on open, resize and Fit; a live change keeps the camera, unless the user has not moved it and the map no
   // longer fits (a card grew or an agent joined, so the lowest card would slide off the bottom)
   const fk = narrow.value ? Math.max(0.7, Math.min(1, aw / bb.w)) : Math.max(KMIN, Math.min(aw / bb.w, fh / bb.h, 1.6));
@@ -558,8 +557,8 @@ const nodeEl = (id: string) => host.value?.querySelector<HTMLElement>(`.vue-flow
 const cardEl = (id: string) => nodeEl(id)?.querySelector<HTMLElement>(".fcard") ?? null;
 /** The draw (mapDraw.ts): each node's line grows from its boss to it, and the node comes in as the line arrives (fade; a
  *  card or name card also grows from 0.96). Top down, the nodes under one boss a short step apart, the whole of it inside
- *  the cap however many there are. `after` is when the move before it ends; `born`: the map was open already. Reduced motion: plain fades, same order. */
-function enter(ids: string[], after = 0, born = false) {
+ *  the cap however many there are. `after` is when the move before it ends; Reduced motion: plain fades, same order. */
+function enter(ids: string[], after = 0) {
   void fiberGeo.value; // who hangs under whom, as drawn now
   const upOf = (id: string) => link.get(id)?.up ?? quietUp.get(id) ?? null, isField = (id: string) => nodeKinds.get(id) === "field";
   const byPlace = (a: string, b: string) => { const p = target.get(a), q = target.get(b); return (p?.y ?? 0) - (q?.y ?? 0) || (p?.x ?? 0) - (q?.x ?? 0); };
@@ -578,8 +577,6 @@ function enter(ids: string[], after = 0, born = false) {
     if (el) anims.push(el.animate([reduce || field ? { opacity: 0, offset: 0 } : { opacity: 0, transform: "scale(.96)", offset: 0 }], { duration: cardMs, delay, easing: reduce ? "ease" : EASE, fill: "backwards" }));
     if (n) n.class = ""; // the animation holds it unseen from here
     if (!el) continue;
-    // a card that forms while the map is open: its globe is born with it, from its centre, when the card starts to show
-    if (born) words.push(() => bearGlobes(el, delay));
     // team signage comes in word by word (GSAP; the words are aria-hidden copies, the name itself is never split)
     if (!reduce && id.startsWith("rg:")) words.push(() => { const ws = el.querySelectorAll(".fw"); if (ws.length) gsap.from(ws, { yPercent: 70, opacity: 0, duration: 0.4, ease: "power3.out", stagger: 0.04, delay: delay / 1000, clearProps: "transform,opacity" }); });
     // reduced motion: a line fades in with its card

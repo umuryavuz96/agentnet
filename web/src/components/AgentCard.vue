@@ -1,17 +1,17 @@
 <script setup lang="ts">
 // The one agent card: the 2D map, the Cards view and the director (running, not running, first set-up) all draw this.
-// Anatomy: the agent's dotted globe, whose motion is the state (an amber or red edge when it needs you or is blocked);
+// Anatomy: the agent's maker logo, dimmed when it has no live session (an amber or red edge when it needs you or is blocked);
 // name, chips, state ring and details button in one top row; the model and the context figure under it; the line it works on; plan progress; the context window
 // as a fill along the card's bottom edge. A working card carries a soft wash of its colour. A state change cross-fades the wash
-// and the globe's edge, sweeps one band of light up the card and cross-fades the ring. Nothing changes size on a state, selection or hover change:
+// and the logo's edge, sweeps one band of light up the card and cross-fades the ring. Nothing changes size on a state, selection or hover change:
 // every effect is a layer whose transform or opacity moves.
 // Hover: every part reads one class (`hot`) and one token pair (--hv-d, --hv-e), so they start and end on the same frame.
 import { computed, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import TrailLine from "./TrailLine.vue";
 import { agentSlot, hueForSlot } from "./chat/agentHue";
-import Globe from "../next/pagekit/Globe.vue";
-import type { GlobeState } from "../next/pagekit/globe";
+import AgentMark from "../next/pagekit/AgentMark.vue";
+import type { MarkState } from "../next/pagekit/agentMark";
 import { net, windows, humanDoing, ctxView, type AgentRow } from "../net";
 import { curJob, endedText, planCount, planLine } from "../plan";
 import { short } from "../trailView";
@@ -84,8 +84,8 @@ const win = computed(() => (ctxv.value ? tok(ctxv.value.window) : null));
 // each agent its own colour (owner msg 8240: "all agents are in same color"): the shared rule in chat/agentHue.ts, so the chat
 // shows the same hue as this card.
 const hue = computed(() => hueForSlot(isRoot.value ? 0 : agentSlot(props.name)));
-// the agent's globe turns with the card's state: no live session is still and grey, work and starting spin, the rest turn slowly
-const globe = computed<GlobeState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
+// the maker logo's state: no live session dims it; the rest draw it plain
+const globe = computed<MarkState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
 const ctxTip = computed(() => (ctxv.value ? `${tok(ctxv.value.tokens)} of ${tok(ctxv.value.window)} context used` : word.value));
 const isLead = computed(() => props.lead ?? Object.values(net.agents).some((a) => a.boss === props.name && a.name !== props.name));
 const winOpen = computed(() => (props.row?.window as { open?: boolean } | undefined)?.open === true);
@@ -152,7 +152,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
     <span v-if="ctx != null && win" class="fcr" :title="ctxTip">{{ win }}</span>
 
     <span class="fhd">
-      <span class="fav" aria-hidden="true"><Globe :name="name" :size="32" :state="globe" /><Transition name="xf"><i v-if="st === 'waiting' || st === 'blocked'" :key="st" class="fring" :data-s="st" /></Transition></span>
+      <span class="fav" aria-hidden="true"><AgentMark :name="name" :size="32" :state="globe" /><Transition name="xf"><i v-if="st === 'waiting' || st === 'blocked'" :key="st" class="fring" :data-s="st" /></Transition></span>
       <span class="fid">
         <span class="fr top">
           <span class="fch">
@@ -283,7 +283,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fmr{min-height:16px;align-items:center;gap:2px 4px;flex-wrap:wrap}
 .fmd{flex:0 1 auto;font-size:12px;line-height:16px;color:var(--muted)}
 .fmr > .fchip{flex:none}
-/* the globe's slot; a still amber or red edge round it when the agent needs you or is blocked */
+/* the logo's slot; a still amber or red edge round it when the agent needs you or is blocked */
 .fav{position:relative;flex:none;width:32px;height:32px}
 .fring{position:absolute;inset:-2px;border-radius:50%;pointer-events:none;box-shadow:inset 0 0 0 1.5px var(--sc)}
 /* the state word: a grid cell flush right; the roll leaves and enters in the same cell; a longer word ends in an ellipsis */

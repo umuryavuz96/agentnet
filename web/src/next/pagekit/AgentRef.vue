@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// An agent's name in a page list (canvas ".agc"): its globe and its name on its hue. A click opens that agent's chat.
+// An agent's name in a page list (canvas ".agc"): its maker's logo and its name on its hue. A click opens that agent's chat.
 import { computed } from "vue";
 import { agentHue } from "../../components/chat/agentHue";
 import { openChat } from "./open";
-import Globe from "./Globe.vue";
+import AgentMark from "./AgentMark.vue";
 
 const props = defineProps<{ name: string; flat?: boolean }>();
 const hue = computed(() => agentHue(props.name));
@@ -11,7 +11,7 @@ const hue = computed(() => agentHue(props.name));
 
 <template>
   <component :is="flat ? 'span' : 'button'" class="agc" :type="flat ? undefined : 'button'" :style="{ '--h': hue }" :aria-label="flat ? undefined : `Open ${name}`" @click="flat || ($event.stopPropagation(), openChat(name))">
-    <Globe :name="name" /><span class="agn">{{ name }}</span>
+    <AgentMark :name="name" /><span class="agn">{{ name }}</span>
   </component>
 </template>
 

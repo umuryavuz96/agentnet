@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// A person's tile (canvas DotTile, still): a 3x3 dot pattern in a hue, for a ticket's assignee. An agent's own mark is the
-// globe (next/pagekit/Globe.vue).
+// A person's tile (canvas DotTile, still): a 3x3 dot pattern in a hue, for a ticket's assignee. An agent's own mark is the maker's logo
+// mark (next/pagekit/AgentMark.vue).
 import { computed } from "vue";
 
 const props = withDefaults(defineProps<{ hue?: number; pattern?: string }>(), { hue: 307, pattern: "111101111" });

@@ -9,7 +9,7 @@ import "../ui/system.css";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AgentTrail from "./AgentTrail.vue";
 import { startReason, startRows } from "../agentStartRows";
-import Globe from "../next/pagekit/Globe.vue";
+import AgentMark from "../next/pagekit/AgentMark.vue";
 import { brk } from "../crewTree";
 import { can, modelInfoOf, modelText, providerModelText } from "../next/agents/agent";
 import TrailLine from "./TrailLine.vue";
@@ -225,7 +225,7 @@ defineExpose({ el });
     <header class="hd" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp">
       <span v-if="sheet" class="grab" aria-hidden="true" />
       <div class="t1">
-        <div class="tt"><span :class="['hmark', 'h-' + dot]" role="img" :aria-label="dot"><Globe :name="name" :size="26" /></span>
+        <div class="tt"><span :class="['hmark', 'h-' + dot]" role="img" :aria-label="dot"><AgentMark :name="name" :size="26" /></span>
         <h2 class="ap-nm" :title="name">{{ brk(name) }}</h2>
         <span v-if="modelChip" class="ap-chip ap-chip-mk" :title="r?.model ?? ''"><VendorMark :mark="r?.providerMark" :size="12" />{{ modelChip }}</span>
         <span v-if="teamName" class="ap-chip tm">{{ teamName }}</span></div>
@@ -394,7 +394,7 @@ defineExpose({ el });
 </template>
 
 <style scoped>
-/* the agent's globe; an amber or red edge when it needs you or is blocked */
+/* the agent's logo; an amber or red edge when it needs you or is blocked */
 .hmark{display:grid;flex:none;border-radius:50%}.hmark.h-waiting{box-shadow:0 0 0 1.5px var(--warn)}.hmark.h-blocked{box-shadow:0 0 0 1.5px var(--bad)}
 /* The view decides where the panel sits (the split's pane, or over the page); this file draws it. */
 .hd{position:absolute;top:0;left:0;right:0;z-index:6;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:14px 16px 12px;border-bottom:1px solid var(--line);background:var(--panel);box-shadow:0 6px 14px -10px rgba(0,0,0,.45)}
