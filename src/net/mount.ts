@@ -32,7 +32,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/events((?:\/sources|\/test)?)$/, (m) => "/api/v1/agentnet-panel/events" + m[1]], // the events list and rule test (eventRoutes.ts)
   [/^\/v1\/panel\/schedules((?:\/preview|\/\d{1,15}(?:\/(?:pause|resume|run))?)?)$/, (m) => "/api/v1/agentnet-panel/schedules" + m[1]],
   [/^\/v1\/panel\/(packs(?:\/[a-z0-9][a-z0-9-]{0,39})?|flows(?:\/\d{1,15}(?:\/stop)?)?)$/, (m) => "/api/v1/agentnet-panel/" + m[1]], // team packs (src/packs)
-  [/^\/v1\/panel\/checks((?:\/\d+\/resolve)?)$/, (m) => "/api/v1/agentnet-panel/checks" + m[1]],
+  [/^\/v1\/panel\/checks((?:\/\d+\/(?:resolve|close))?)$/, (m) => "/api/v1/agentnet-panel/checks" + m[1]],
   [/^\/v1\/panel\/(goals(?:\/usage|\/\d+\/(?:missing|heart))?|goal-works(?:\/\d+(?:\/file)?)?|items\/\d+\/mark)$/, (m) => "/api/v1/agentnet-panel/" + m[1]],
   [/^\/v1\/panel\/(works(?:\/usage|\/drafts|\/suggestions\/\d+\/(?:yes|no|undo)|\/\d+(?:\/(?:items|merge|split|draft(?:\/(?:action|body|close|reopen))?|graph(?:\/approve)?|objects(?:\/check)?|pictures(?:\/offers|\/\d+(?:\/(?:image|pair\/(?:before|after)|compare|mark|capture|boxes(?:\/[^/]{1,200}(?:\/match)?)?))?)?))?)?|refs(?:\/[A-Za-z0-9]{12}(?:\/crop)?)?|projects\/sources)$/, (m) => "/api/v1/agentnet-panel/" + m[1]],
   [/^\/v1\/panel\/(works\/(?:[GgWw]\d+(?:\/tab\/[a-z]+|\/artifact\/\d+|\/state)?|unbound(?:\/\d+\/bind)?))$/, (m) => "/api/v1/agentnet-panel/" + m[1]],
@@ -99,7 +99,7 @@ export const V1_PATHS: string[] = [
   "/v1/panel/teams", "/v1/panel/teams/{id}", "/v1/panel/standing", "/v1/panel/standing/{name}", "/v1/panel/standing/{name}/start", "/v1/panel/standing/{name}/adopt", "/v1/panel/identities/{id}/setup", "/v1/panel/base/setup",
   ...["archive", "members", "messages", "tasks"].map((x) => `/v1/panel/teams/${"{id}"}/${x}`),
   "/v1/panel/teams/{id}/tasks/{tid}/{op}",
-  "/v1/panel/checks", "/v1/panel/checks/{id}/resolve", "/v1/panel/goals", "/v1/panel/goals/usage", "/v1/panel/goals/{id}/missing", "/v1/panel/goals/{id}/heart", "/v1/panel/items/{id}/mark",
+  "/v1/panel/checks", "/v1/panel/checks/{id}/resolve", "/v1/panel/checks/{id}/close", "/v1/panel/goals", "/v1/panel/goals/usage", "/v1/panel/goals/{id}/missing", "/v1/panel/goals/{id}/heart", "/v1/panel/items/{id}/mark",
   "/v1/panel/trails/search", "/v1/panel/trails/stats",
   "/v1/panel/works", "/v1/panel/works/usage", "/v1/panel/works/{id}", "/v1/panel/works/{id}/{op}", "/v1/panel/works/{id}/items", "/v1/panel/works/suggestions/{id}/{op}",
   "/v1/panel/works/{id}/pictures", "/v1/panel/works/{id}/pictures/offers", "/v1/panel/works/{id}/pictures/{pid}", "/v1/panel/works/{id}/pictures/{pid}/image", "/v1/panel/works/{id}/pictures/{pid}/pair/{side}", "/v1/panel/works/{id}/pictures/{pid}/compare", "/v1/panel/works/{id}/pictures/{pid}/mark", "/v1/panel/works/{id}/pictures/{pid}/capture",

@@ -102,7 +102,7 @@ export interface Msg { id: number | null; from: string; to: string; kind: string
 // ---------- owner checks: a real-world question the asker wrote, with the answer buttons it chose. Pending ones stay until the owner taps; an answered one stays 10 s, coloured by the tone of the answer. ----------
 export type Tone = "good" | "bad" | "neutral";
 export interface CheckOption { label: string; tone: Tone }
-export interface Check { id: number; agent: string; team: string | null; project: string | null; question: string; detail: string | null; createdBy: string; createdAt: number; state: "pending" | "answered"; options: CheckOption[]; answer: string | null; answerTone: Tone | null; note: string | null; resolvedAt: number | null }
+export interface Check { id: number; agent: string; team: string | null; project: string | null; question: string; detail: string | null; createdBy: string; createdAt: number; state: "pending" | "answered" | "closed"; options: CheckOption[]; answer: string | null; answerTone: Tone | null; note: string | null; resolvedAt: number | null; closeReason?: string | null }
 export const ANSWER_SHOW_MS = 10_000;
 /** The sheet: `list` shows every waiting check, `id` one check (0 = none). */
 export const checkUi = reactive({ id: 0, list: false });
@@ -110,7 +110,7 @@ const leave = new Map<number, ReturnType<typeof setTimeout>>();
 function putCheck(k: Check) {
   net.checks[k.id] = k;
   clearTimeout(leave.get(k.id)); leave.delete(k.id);
-  if (k.state === "answered") {
+  if (k.state === "answered" || k.state === "closed") { // a closed check (its asker ended, or it expired) leaves like an answered one
     const left = Math.max(0, Math.min(ANSWER_SHOW_MS, ANSWER_SHOW_MS - (Date.now() - (k.resolvedAt ?? Date.now()))));
     leave.set(k.id, setTimeout(() => { delete net.checks[k.id]; leave.delete(k.id); }, left));
   }
