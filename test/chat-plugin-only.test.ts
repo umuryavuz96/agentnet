@@ -14,7 +14,7 @@ test("the chat offers no Move director and never locks the box over a terminal",
 
 test("a waiting answer shows one muted line under the message", () => {
   expect(read("useChat.ts")).toMatch(/if \(j\?\.waiting\) waits\.value/);
-  expect(read("OwnerBubble.vue")).toMatch(/v-(?:else-)?if="held && waiting" class="sub"[^>]*>\{\{ working \? \(why \?\? "Queued"\) : `Waiting for \$\{agent\} to connect` \}\}<\/p>/);
+  expect(read("OwnerBubble.vue")).toMatch(/v-(?:else-)?if="held && waiting" class="sub"[^>]*>\{\{ working \? \(why \?\? "Queued"\) : `\$\{agent\} has no agentnet connection: its plugin or hooks are not loaded` \}\}<\/p>/);
 });
 
 test("no Send now text button on the composer: Send now and Cancel are icon buttons on each queued row", () => {

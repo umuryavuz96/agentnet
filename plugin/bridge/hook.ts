@@ -54,7 +54,7 @@ export const TABLES: Partial<Record<Provider, Table>> & Record<"codex" | "gemini
   codex: {
     events: { SessionStart: "hello", UserPromptSubmit: "turnStart", PreToolUse: "toolPre", PostToolUse: "toolPost", Stop: "turnEnd", Interrupt: "interrupt", PermissionRequest: "awaiting" },
     agentnetPrefix: "mcp__agentnet__", gateFree: [], turnId: "turn_id", toolUseId: "tool_use_id", answerKey: "last_assistant_message", awaitingType: null,
-    caps: ["hooks", "mcp"],
+    caps: ["hooks", "mcp", "owner-chat"], // the hook injects the owner's words at the next turn boundary (delivery); an idle session is nudged by the server
     // Codex rejects permissionDecision "allow" on PreToolUse, so an allow prints nothing. Deny form: HookOutput PreToolUse wire (hookSpecificOutput).
     deny: (reason) => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }),
     // PermissionRequest wire form that works (S0c, plan 13.5 row 2). Never add updatedInput, updatedPermissions or interrupt: Codex fails closed on them.
@@ -65,7 +65,7 @@ export const TABLES: Partial<Record<Provider, Table>> & Record<"codex" | "gemini
   gemini: {
     events: { SessionStart: "hello", BeforeAgent: "turnStart", BeforeTool: "toolPre", AfterTool: "toolPost", AfterAgent: "turnEnd", Notification: "awaiting", SessionEnd: "bye" },
     agentnetPrefix: "mcp_agentnet_", gateFree: ["read_file", "read_many_files", "list_directory", "glob", "grep_search", "search_file_content"], turnId: null, toolUseId: null, answerKey: "prompt_response", awaitingType: "ToolPermission",
-    caps: ["hooks", "mcp"],
+    caps: ["hooks", "mcp", "owner-chat"], // the hook injects the owner's words at the next turn boundary (delivery); an idle session is nudged by the server
     deny: (reason) => ({ decision: "deny", reason }),
     // BeforeTool is the one gate: shell, writes and MCP tools outside agentnet ask the owner; the rest passes. An allow prints nothing.
     askOn: "toolPre", askTools: ["run_shell_command", "write_file", "replace"], askMcpPrefix: "mcp_",
@@ -81,7 +81,7 @@ TABLES.antigravity = {
   events: { SessionStart: "hello", PreInvocation: "turnStart", PreToolUse: "toolPre", PostToolUse: "toolPost", Stop: "turnEnd" },
   // MCP tools go through call_mcp_tool whose args were not seen: all of them skip the gate, so agentnet's plan_set can never be denied by it
   agentnetPrefix: "mcp_agentnet_", gateFree: ["call_mcp_tool", "view_file", "list_dir", "grep_search", "find_by_name", "read_url_content", "command_status"], turnId: null, toolUseId: "call_id", answerKey: "last_assistant_message", awaitingType: null,
-  caps: ["hooks", "mcp"],
+  caps: ["hooks", "mcp", "owner-chat"], // the hook injects the owner's words at the next turn boundary (delivery); an idle session is nudged by the server
   deny: (reason) => ({ decision: "deny", reason }),
   askOn: "toolPre", askTools: ["run_command", ...AGY_TOOLS], askMcpPrefix: null,
   askAllow: null,
