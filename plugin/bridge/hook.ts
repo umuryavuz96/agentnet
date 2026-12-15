@@ -89,7 +89,7 @@ TABLES.antigravity = {
   normalize: (ev) => {
     const first = ev.hookEventName !== "PreInvocation" || !ev.invocationNum;
     return { hook_event_name: first ? ev.hookEventName : "PreInvocationLater", session_id: ev.conversationId, tool_name: ev.toolCall?.name, tool_input: ev.toolCall?.args, call_id: ev.toolCall?.id,
-      timestamp: `${ev.conversationId}:${ev.hookEventName === "Stop" ? `stop${ev.executionNum ?? 0}` : ev.stepIdx ?? ev.initialNumSteps ?? ""}`, model: ev.modelName, prompt: ev.lastUserInput, cwd: ev.cwd, stop_hook_active: ev.continuationActive === true };
+      timestamp: `${ev.conversationId}:${ev.hookEventName === "Stop" ? "" : ev.stepIdx ?? ev.initialNumSteps ?? ""}`, model: ev.modelName, prompt: ev.lastUserInput, cwd: ev.cwd, stop_hook_active: ev.continuationActive === true };
   },
   inject: agyInject,
   block: (reason) => ({ decision: "continue", reason }),
@@ -163,6 +163,15 @@ export async function runHook(provider: Provider, raw: Json, deps: Deps): Promis
   const session = String(ev.session_id ?? ""), stamp = String(ev.timestamp ?? ""), tool = String(ev.tool_name ?? "");
   const turn = t.turnId ? String(ev[t.turnId] ?? "") : stamp; // Gemini: the timestamp of the hook stands for the turn
   const useId = t.toolUseId ? String(ev[t.toolUseId] ?? "") : stamp;
+  /** The turn id for the end of a turn. Never one optional field: the payload's own turn id (Codex turn_id, Gemini timestamp), else the open turn
+   *  of this agent from the service (agy has no per-turn field: executionNum is 0 at every turn), else the clock, so the key is never a constant. */
+  const endTurn = async (): Promise<string> => {
+    if (turn && !turn.endsWith(":")) return turn;
+    // A director gets every live agent from this route: take the row of this session, or the only row.
+    const r = await call("GET", "/agents"), rows = (Array.isArray(r.json?.agents) ? r.json!.agents : []) as Json[];
+    const mine = rows.find((a) => a?.session === session) ?? (rows.length === 1 ? rows[0] : undefined), open = mine?.turn?.id;
+    return typeof open === "string" && open ? open : `${session}:end@${Date.now()}`;
+  };
   const target = typeof ev.tool_input?.to === "string" ? ev.tool_input.to : null;
   /** Ask the owner through the permit route and wait. Always returns an answer: no answer is a deny (fail closed). */
   const ask = async (): Promise<{ allow: boolean; message: string }> => {
@@ -266,11 +275,11 @@ export async function runHook(provider: Provider, raw: Json, deps: Deps): Promis
       await post("ToolFinished", { tool, target, tool_use_id: useId, ok: true, ms: null }, `post:${session}:${useId}`);
       return delivery(inject);
     case "turnEnd":
-      await post("TurnEnded", { turn, reason: "answer", text: clip(ev[t.answerKey], 400), usage: null }, `turn:${session}:${turn}:end`); // usage comes from the transcript
+      { const end = await endTurn(); await post("TurnEnded", { turn: end, reason: "answer", text: clip(ev[t.answerKey], 400), usage: null }, `turn:${session}:${end}:end`); } // usage comes from the transcript
       // A block starts the turn again; the next Stop says stop_hook_active and must end it, or the turn never ends.
       return ev.stop_hook_active === true ? none : delivery((reason) => t.block?.(reason) ?? { decision: "block", reason });
     case "interrupt":
-      await post("TurnEnded", { turn, reason: "interrupted", text: null, usage: null }, `turn:${session}:${turn}:end`);
+      { const end = await endTurn(); await post("TurnEnded", { turn: end, reason: "interrupted", text: null, usage: null }, `turn:${session}:${end}:end`); }
       return none;
     case "awaiting":
       if (t.askOn === "awaiting") return asked();
