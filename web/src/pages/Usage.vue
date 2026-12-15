@@ -216,6 +216,9 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
 <style scoped>
 .seg-w{width:148px}
 .prov{flex:none}
+.ug{overflow-y:auto;overscroll-behavior:contain;padding-bottom:24px}
+.ug>*{flex:none}
+.ug>.two{flex:1 0 520px}
 .pcs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:12px}
 .ug .two{grid-template-columns:minmax(0,5fr) minmax(0,8fr)}
 .sx-r label{display:block}

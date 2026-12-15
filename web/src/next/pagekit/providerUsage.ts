@@ -11,6 +11,7 @@ export interface ProviderUsage {
   requests: { today: number; cap: number | null } | null;
   tokens: { input: number; cachedInput: number; output: number };
   costUsd: number | null; agents: number;
+  /** What `tokens` and `costUsd` cover ("today (UTC)"), from the server; absent on an older server. */ period?: string;
 }
 export interface Gauge { id: string; label: string; pct: number | null; text: string; reset: string | null; tone: "" | "warn" | "bad" }
 
@@ -50,5 +51,10 @@ export function gaugesOf(p: ProviderUsage, now = Date.now()): Gauge[] {
   }
   return out;
 }
+/** The side menu's blocks: one per provider the server lists. A provider with no gauge yet (no window read, no request counter) still
+ *  gets its block, with `none` set, so the menu says "no reading yet" and never drops the provider. */
+export const sideBlocksOf = (list: readonly ProviderUsage[] | null | undefined, now = Date.now()): { kind: string; label: string; gauges: Gauge[]; none: boolean }[] =>
+  (list ?? []).map((p) => { const gauges = gaugesOf(p, now); return { kind: p.kind, label: p.label, gauges, none: !gauges.length }; });
+export const NO_READING = "no reading yet";
 export const tokenWords = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(2).replace(/0$/, "") + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
 export const costWords = (n: number | null) => (n == null ? "–" : "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));

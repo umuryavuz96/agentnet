@@ -25,6 +25,14 @@ export const homeOf = (agent: string): string => providerDir(agent, GEMINI_KIND)
 /** Where an account keeps a Google sign-in: a GEMINI_CLI_HOME that holds `.gemini/oauth_creds.json` (plan §11.5). */
 export const accountCreds = (account: string | null | undefined): string => join(ROOT, "accounts", `gemini-${ACCOUNT_RE.test(account ?? "") ? account : "main"}`, ".gemini", "oauth_creds.json");
 
+/** Where an account keeps an API key: the file `key` (0600) in the account folder that Connections writes. */
+export const accountKeyFile = (account: string | null | undefined): string => join(ROOT, "accounts", `gemini-${ACCOUNT_RE.test(account ?? "") ? account : "main"}`, "key");
+/** The API key of an agent: the connected account's key file first, else the service environment. Empty when there is none. Never logged or stored. */
+export function apiKey(account: string | null | undefined, env: Record<string, string | undefined> = process.env): string {
+  try { const k = readFileSync(accountKeyFile(account), "utf8").trim(); if (k) return k; } catch { /* no key file */ }
+  return env[KEY_ENV] ?? "";
+}
+
 const readJson = (f: string): Record<string, any> => { try { const j = JSON.parse(readFileSync(f, "utf8")); return j && typeof j === "object" && !Array.isArray(j) ? j : {}; } catch { return {}; } };
 const merge = (a: Record<string, any>, b: Record<string, any>): Record<string, any> => {
   const out = { ...a };
@@ -41,7 +49,7 @@ export function prepareConfig(agent: string, setup: ConfigSetup, env: Record<str
   const creds = accountCreds(account), target = join(dot, "oauth_creds.json");
   let kind: "oauth" | "key" | "none" = "none";
   if (existsSync(creds)) { copyFileSync(creds, target); chmodSync(target, 0o600); kind = "oauth"; }
-  else if (env[KEY_ENV]) kind = "key";
+  else if (apiKey(account, env)) kind = "key";
   const file = join(dot, "settings.json");
   const ours: Record<string, any> = {
     general: { checkpointing: { enabled: false }, sessionRetention: { enabled: false } },
@@ -70,10 +78,11 @@ export async function ensureExtension(home: string, deps: { geminiBin?: string }
   await installGeminiExtension(home, undefined, geminiBin ? { geminiBin } : {});
 }
 
-/** The environment of a Gemini start: the record's variables, the agent's own home, the key from the service environment. A start has no browser. */
-export function startEnv(spec: Pick<StartSpec, "name" | "tokenFile" | "launch">, env: Record<string, string | undefined> = process.env): Record<string, string> {
+/** The environment of a Gemini start: the record's variables, the agent's own home, the key of the connected account (else the service environment). A start has no browser. */
+export function startEnv(spec: Pick<StartSpec, "name" | "tokenFile" | "launch">, env: Record<string, string | undefined> = process.env, account: string | null = null): Record<string, string> {
   const out: Record<string, string> = { ...spec.launch.env, AGENTNET_AGENT: spec.name, AGENTNET_TOKEN_FILE: spec.tokenFile, [HOME_ENV]: homeOf(spec.name), NO_BROWSER: "true", GEMINI_CLI_TRUST_WORKSPACE: "true" };
-  if (env[KEY_ENV] && !existsSync(join(homeOf(spec.name), ".gemini", "oauth_creds.json"))) out[KEY_ENV] = env[KEY_ENV]!;
+  const key = apiKey(account, env);
+  if (key && !existsSync(join(homeOf(spec.name), ".gemini", "oauth_creds.json"))) out[KEY_ENV] = key;
   return out;
 }
 

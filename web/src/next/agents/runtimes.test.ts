@@ -16,7 +16,7 @@ plugin({
   },
 });
 (globalThis as { location?: URL }).location ??= new URL("http://page.test/");
-const { defaultModel, firstSpawnable, modelsOf, spawnFields } = await import("./runtimes");
+const { defaultModel, firstSpawnable, modelsOf, spawnFields, providerChoices, modelChoices, keepModel, startsOn, kindOf } = await import("./runtimes");
 const { providerModelText } = await import("./agent");
 const ProviderModel = (await import("../../components/ProviderModel.vue")).default;
 
@@ -70,5 +70,35 @@ describe("ProviderModel chip", () => {
     expect(providerModelText(row)).toBe("Kind B · fable 9");
     expect(providerModelText(row, "family")).toBe("Kind B · fable");
     expect(providerModelText(null)).toBe("");
+  });
+});
+
+describe("definition editor registry logic (AGENT-1223)", () => {
+  test("the provider select: the default first with an empty value, kinds that can start, a named kind that cannot stays", () => {
+    expect(providerChoices(LIST, undefined).map((c) => c.value)).toEqual(["", "kind-b"]);
+    expect(providerChoices(LIST, "kind-c").map((c) => c.value)).toEqual(["", "kind-b", "kind-c"]);
+    expect(providerChoices(LIST, "gone").map((c) => c.value)).toEqual(["", "kind-b", "gone"]);
+    expect(providerChoices([], undefined)).toEqual([]);
+  });
+  test("the model select: automatic for the default kind, the first model for another; an unlisted model stays", () => {
+    expect(modelChoices(LIST, "kind-a", undefined).map((c) => [c.value, c.label])).toEqual([["", "agentnet picks"], ["alpha", "Alpha 1"], ["beta", "Beta 2"]]);
+    expect(modelChoices(LIST, "kind-b", undefined)[0]).toMatchObject({ value: "", label: "Gamma X" });
+    expect(modelChoices(LIST, "kind-b", "zeta").map((c) => c.value)).toEqual(["", "gamma-x", "zeta"]);
+  });
+  test("a model stays only when the new kind lists it", () => {
+    expect(keepModel(LIST, "kind-a", "beta")).toBe("beta");
+    expect(keepModel(LIST, "kind-b", "beta")).toBeUndefined();
+    expect(keepModel(LIST, "kind-b", undefined)).toBeUndefined();
+    expect(kindOf(LIST, "nope")).toBe("kind-a"); expect(kindOf(LIST, "kind-b")).toBe("kind-b");
+  });
+  test("starts on: the named model, else the first of another kind, else automatic", () => {
+    expect(startsOn(LIST, "kind-b", undefined)).toMatchObject({ provider: "kind-b", providerLabel: "Kind B", model: "gamma-x" });
+    expect(startsOn(LIST, undefined, undefined)).toMatchObject({ provider: "kind-a", model: null, modelInfo: null });
+    expect(startsOn(LIST, undefined, "beta")).toMatchObject({ model: "beta", modelInfo: { label: "Beta 2" } });
+    expect(startsOn([], undefined, undefined)).toBeNull();
+  });
+  test("the chip renders the provider label and the model label", async () => {
+    const html = await renderToString(createSSRApp(ProviderModel, { row: startsOn(LIST, "kind-b", undefined)! }));
+    expect(html).toContain("Kind B"); expect(html).toContain("Gamma");
   });
 });

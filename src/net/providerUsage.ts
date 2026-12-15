@@ -22,7 +22,10 @@ export interface ProviderUsage {
   kind: string; label: string; connected: boolean; caps: { accountWindows: boolean; requestCounter: boolean };
   windows: ProviderWindow[]; requests: { today: number; cap: number } | null;
   tokens: { input: number; cachedInput: number; output: number }; costUsd: number; agents: number;
+  /** The period `tokens` and `costUsd` cover, in the words the Usage tab uses. `agents` counts the agents live now. */ period: string;
 }
+/** Tokens and cost cover the current UTC day: the day the request counter uses. */
+export const SPEND_PERIOD = "today (UTC)";
 
 /** The requests a day the owner allows a provider: config/provider-caps.json `{ "<kind>": <n> }`, else the default. */
 export function requestCap(kind: string): number {
@@ -81,7 +84,7 @@ export function providerUsage(now = Date.now()): { providers: ProviderUsage[] } 
     const t = s?.tok ?? [0, 0, 0, 0, 0, 0];
     providers.push({ kind: rt.kind, label: labelOf(rt), connected: windows.length > 0 || requests !== null || agents > 0,
       caps: { accountWindows: rt.caps.accountWindows, requestCounter: !!rt.requestsToday }, windows, requests,
-      tokens: { input: t[0]! + t[3]! + t[4]!, cachedInput: t[2]!, output: t[1]! }, costUsd: Math.round((s?.cost ?? 0) * 1e6) / 1e6, agents });
+      tokens: { input: t[0]! + t[3]! + t[4]!, cachedInput: t[2]!, output: t[1]! }, costUsd: Math.round((s?.cost ?? 0) * 1e6) / 1e6, agents, period: SPEND_PERIOD });
   }
   return { providers };
 }

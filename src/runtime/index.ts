@@ -1,5 +1,6 @@
 // The runtime registry: which adapter runs an agent. agents.provider holds the kind (default "claude-code"); a row with no
 // value gets the default. The core asks here and never names a provider.
+import { labelOf } from "./providerMeta";
 import { db } from "../core/db";
 import { registerProviderDirs } from "../core/layout";
 import { apiRuntime, API_KIND } from "./api";
@@ -68,7 +69,7 @@ export const allCatalog = (): CatalogRow[] => runtimes().flatMap(modelCatalog);
  *  An unknown provider gives the default adapter's answer, so a row never fails to render. */
 export function rowCaps(id: string, model: string | null): { caps: Caps; modelInfo: ModelView | null; providerLabel: string } {
   let rt: Runtime; try { rt = runtimeFor(id); } catch { rt = resolveRuntime({}); }
-  return { caps: rt.caps, modelInfo: modelViewOf(rt, model), providerLabel: rt.label ?? rt.kind };
+  return { caps: rt.caps, modelInfo: modelViewOf(rt, model), providerLabel: labelOf(rt) };
 }
 
 /** One kind as the spawn dialog reads it: the label, the caps, whether the owner can start one from the UI (and why not), its models. */
@@ -77,8 +78,11 @@ export interface RuntimeView { kind: string; label: string; caps: Caps; spawn: {
  *  row matches ("opus"), the adapter's label and family. The web reads this and names no provider. */
 export function runtimeViews(): RuntimeView[] {
   return runtimes().map((rt) => {
-    const label = rt.label ?? rt.kind, ok = rt.caps.spawn !== false, seen = new Set<string>(), models: ModelView[] = [];
-    for (const m of rt.models()) { if (seen.has(m.match)) continue; seen.add(m.match); const v = modelViewOf(rt, m.match); if (v) models.push(v); }
+    const label = labelOf(rt), ok = rt.caps.spawn !== false, seen = new Set<string>(), models: ModelView[] = [];
+    for (const m of rt.models()) {
+      if (!m.id || seen.has(m.id)) continue; seen.add(m.id); // a price row with no id is not spawnable: the dialog never lists it
+      const v = modelViewOf(rt, m.id); if (v) models.push({ ...v, id: m.id, label: m.label ?? v.label.charAt(0).toUpperCase() + v.label.slice(1) });
+    }
     return { kind: rt.kind, label, caps: rt.caps, spawn: { ok, reason: ok ? null : "Cannot start agents yet." }, models };
   });
 }

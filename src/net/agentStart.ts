@@ -13,7 +13,7 @@ import { logEvent } from "../core/logger";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { brainNames } from "./brains";
-import { runtimeOfName } from "../runtime";
+import { DEFAULT_PROVIDER, providerOf, runtimeOfName } from "../runtime";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { directorName, directorRow, directorRuntime } from "./roles";
 import { inUse } from "./owned";
@@ -36,7 +36,7 @@ export function envOfBody(b: Record<string, unknown>): EnvDef | null {
   if (!isAbsolute(x.def)) throw new DefError("the setup must be a full path");
   const d = readDef(x.def), who = d.identity ?? d.name;
   if (!b.brain && brainNames().includes(who)) b.brain = who;
-  const f = startFields(x.def); if (f) for (const k of ["model", "effort", "boss"] as const) if (f[k]) b[k] = f[k]; // a standing agent's file decides these at every start
+  const f = startFields(x.def); if (f) for (const k of ["model", "effort", "boss"] as const) if (f[k] && !(k === "model" && b.provider && b.provider !== (f.provider ?? DEFAULT_PROVIDER))) b[k] = f[k]; // a standing agent's file decides these at every start; its model does not follow an explicit spawn on another provider
   if (b.permissionMode == null && d.permissions.defaultMode === "bypassPermissions") b.permissionMode = "bypassPermissions";
   return { def: x.def, ...(typeof x.env_file === "string" && x.env_file ? { env_file: x.env_file } : {}), ...extrasOf(b) };
 }
@@ -93,7 +93,7 @@ export function startFromDef<L extends { argv: string[]; env: Record<string, str
     const cmd = runtimeOfName(a.name).cmd, own = directorFromDef(l.env); if (!own) return null;
     return { launch: { ...l, env: own.env, cwd: own.work, argv: swapEnvArgs(l.argv, cmd.argvHead(l.argv), own.last, own.args) }, missing: own.missing, args: own.args };
   }
-  if (!a || !envDefOf(a.env_def)) return null;
+  if (!a || !envDefOf(a.env_def) || providerOf(a.id) !== DEFAULT_PROVIDER) return null; // a setup is built for the default kind
   const cmd = runtimeOfName(a.name).cmd, b = remake(a, l.cwd, l.env), argv = swapEnvArgs(l.argv, cmd.argvHead(l.argv), b.last, b.args), f = startFields(envDefOf(a.env_def)!.def);
   if (!f) return { launch: { ...l, env: b.env, argv }, missing: b.missing, args: b.args };
   // a standing agent's file: its model, effort, window and boss count at every start, also when the owner changed them after the last one

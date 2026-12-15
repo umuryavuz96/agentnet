@@ -41,8 +41,8 @@ export class UsageScan {
     const r = this.rt.parseTranscript!(l);
     if (r?.model) this.model = r.model;
     if (!r?.tok) return false;
-    let id = `n${this.calls.size}`;
-    if (l.includes("total_token_usage")) { try { const i = JSON.parse(l)?.payload?.info, t = i?.total_token_usage?.total_tokens; if (t != null) id = `t${t}`; if (typeof i?.model_context_window === "number" && i.model_context_window > 0) this.window = i.model_context_window; } catch { /* keep the counter id */ } }
+    let id = r.key ? `k${r.key}` : `n${this.calls.size}`; // a record the adapter keys (Gemini rewrites one id up to 3 times) counts once
+    if (!r.key && l.includes("total_token_usage")) { try { const i = JSON.parse(l)?.payload?.info, t = i?.total_token_usage?.total_tokens; if (t != null) id = `t${t}`; if (typeof i?.model_context_window === "number" && i.model_context_window > 0) this.window = i.model_context_window; } catch { /* keep the counter id */ } }
     this.calls.set(id, { model: this.model, tok: r.tok, side: false }); this.lastMain = id;
     return true;
   }

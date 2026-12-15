@@ -60,7 +60,8 @@ import { saveEstimate } from "./estimate";
 import { finishAgent, finishOnGrade, handoverFor, holdFinish, isStanding, reachableMin, recomputeGoalsOf, reviewList } from "./finish";
 import { ACCOUNT_ID, DEFAULT_ACCOUNT } from "./accounts";
 import { usesOwnDir } from "./agent-config";
-import { defaultDef, startFields } from "./agentEnv";
+import { defaultDef, readDef, startFields } from "./agentEnv";
+import { choose } from "./defRuntime";
 import { makePlace, workOf, DefError } from "./agentHome";
 import { checkEnv, envDefOf, envOfBody, extrasOf, prepareEnv, signInFirst, type EnvDef } from "./agentStart";
 import { aboveSaid, readReport } from "./loaded";
@@ -1197,8 +1198,14 @@ export function agentnetRoutes(api: Hono<Env>) {
     try {
       const p = await planSpawn(planInput(b)), brief = readBrief(str(b.brief) ?? undefined), type = p.brain?.name ?? p.role, no = maySpawn(a, b, p.project, brief, type, p.role) ?? spawnLimit(a, await spawnReading()); // the same checks as /spawn, as reasons
       const rr = b.kind === "member" ? null : rootRule(b, p.project, brief, [p.brain?.name, p.role]), m = hierarchyConfig().leads.root_rule; // lead-layer spec 5: the rule that applied
+      let landed: { provider: string; model: string | null } = { provider: str(b.provider) ?? DEFAULT_PROVIDER, model: p.model ?? null }, defLine: string[] = []; // where it runs: argument, definition, router (defRuntime.ts)
+      try {
+        const eb = { ...b }, ef = envOfBody(eb)?.def ?? (b.kind === "member" || sharedOf(b) || (str(b.provider) ?? DEFAULT_PROVIDER) !== DEFAULT_PROVIDER ? null : defaultDef(str(eb.lead_type) ?? p.brain?.name, str(b.account) ?? DEFAULT_ACCOUNT));
+        const ch = choose({ provider: str(b.provider), model: str(b.model) }, ef ? readDef(ef) : null);
+        landed = { provider: ch.provider, model: ch.model ?? p.model ?? null }; defLine = [`provider ${ch.provider}: ${ch.providerFrom}`, ...(ch.model && ch.model !== p.model ? [`model ${ch.model}: ${ch.modelFrom}`] : [])];
+      } catch (e) { defLine = [`setup: ${(e as Error).message}`]; }
       const own = ownAgents(str(b.job) ?? "", a.name), fixed = fixedChoice(b), ownLine = `owner's agents: ${own.line}${own.pick && fixed ? ` Not followed: the spawn names its ${fixed}.` : ""}`;
-      return c.json({ plan: { ...p, reasons: [...p.reasons, ownLine, ...(rr ? [`root rule (${m}): ${rr.rule}`] : []), no ? `refused: ${no.error}` : "spawn rule and limits: pass"], root_rule: rr?.rule ?? null, permissionMode: str(b.permissionMode) ?? null, own_agents: own } });
+      return c.json({ plan: { ...p, provider: landed.provider, model: landed.model ?? undefined, reasons: [...p.reasons, ...defLine, ownLine, ...(rr ? [`root rule (${m}): ${rr.rule}`] : []), no ? `refused: ${no.error}` : "spawn rule and limits: pass"], root_rule: rr?.rule ?? null, permissionMode: str(b.permissionMode) ?? null, own_agents: own } });
     } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
   };
   /** An agent with its own channel (channels.ts): standing staff with its own folder and settings. No plan, brain, worktree or job, and nothing
@@ -1247,7 +1254,8 @@ export function agentnetRoutes(api: Hono<Env>) {
   };
   const spawnRoute = async (c: Ctx, b: Record<string, unknown>, own: OwnAgents | null) => {
     const a = c.get("agent");
-    const provider = str(b.provider) ?? DEFAULT_PROVIDER; // which adapter runs it (src/runtime); a kind that is not registered is a 400 that lists the kinds
+    const argProvider = str(b.provider); // the spawn's own argument: it wins over the definition (defRuntime.ts)
+    let provider = argProvider ?? DEFAULT_PROVIDER; // which adapter runs it (src/runtime); a kind that is not registered is a 400 that lists the kinds
     let prt: Runtime; try { prt = resolveRuntime({ provider }); } catch (e) { return problem(c, 400, "Bad Request", (e as Error).message); }
     if (provider !== DEFAULT_PROVIDER) {
       const guard = providerGuard(provider); // this provider's own window or request cap: another provider's usage never stops it
@@ -1286,8 +1294,16 @@ export function agentnetRoutes(api: Hono<Env>) {
       const members = b.lead === true && str(b.lead_type) ? spawnableTypes(hierarchyConfig(), str(b.lead_type)!) : null; // AGENT-1165: the member types a lead may use
       const acct = str(b.account) ?? DEFAULT_ACCOUNT;
       if (!ACCOUNT_ID.test(acct)) return bad(c, "account must be 1-32 lowercase letters, digits or dashes");
+      const envGiven = !!env; // a setup the spawn named (--def, a standing agent's file) stays; only the type's default is built here
       const type = env || sharedOf(b) || kind === "member" || provider !== DEFAULT_PROVIDER ? null : defaultDef(str(b.lead_type) ?? plan?.brain?.name, acct); if (type) env = { def: type, ...extrasOf(b) }; // its role says what it gets (agentEnv.ts)
       if (!env && Object.keys(extrasOf(b)).length) return problem(c, 422, "Setup", "--add-mcp and --add-skill come on top of the setup of a type: this agent has the shared one (name a file with --def)");
+      let providerFrom: string = argProvider ? "argument" : "default";
+      if (kind === "agent" && plan) { // the definition's provider and model: argument, then definition, then the router's pick (defRuntime.ts)
+        const ch = choose({ provider: argProvider, model: str(b.model) }, env ? readDef(env.def) : null);
+        providerFrom = ch.providerFrom;
+        if (ch.provider !== provider) { provider = ch.provider; prt = resolveRuntime({ provider }); if (provider !== DEFAULT_PROVIDER && env && !envGiven) env = null; } // the type's own default setup is built for the default kind: another provider starts as an explicit --provider does
+        if (ch.model && ch.model !== plan.model) plan = { ...plan, model: ch.model, reasons: [...plan.reasons, `provider ${ch.provider}: ${ch.providerFrom}`, `model ${ch.model}: ${ch.modelFrom}`] };
+      }
       // A respawn (the name's last run is lost or gone, not despawned) keeps that run's mode.
       const mode = str(b.permissionMode) ?? (kind === "agent" ? byName(name)?.permission_mode ?? undefined : undefined);
       // bypass is for the owner: it needs a root credential. The loopback fallback (a.id is ADMIN without root.token) is not one.
@@ -1320,7 +1336,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       // the first job: its plan comes from the brief's `## Steps` (or the given steps); no brief = the agent sets the plan
       const job1 = kind === "agent" && (str(b.brief) || cleanSteps(b.steps).length || goalNum(b.goal_id)) ? startJob(made.id, { by: a.name, goal: str(b.goal)?.trim().slice(0, 500), brief: str(b.brief), steps: b.steps, maxSteps: b.max_steps, goalId: b.goal_id, work: b.work }) : null;
       audit(`agent:${a.name}`, "agentnet.spawn", made.id, "ok", c.get("trace"));
-      return c.json({ plan_steps: job1?.steps ?? 0, plan_warnings: job1?.warnings ?? [], goal_ids: job1 ? goalsOfAgent(made.id) : [], agent: made.id, token_file: made.tokenFile, state: "starting", name, lead: b.lead === true, lead_type: b.lead === true ? str(b.lead_type) ?? null : null, member_types: members, boss: plan?.boss ?? null, team: tm?.id ?? null, model: plan?.model ?? null, effort: plan?.effort ?? null, soul: plan?.soul ?? null, brain: plan?.brain?.id ?? null, def: env?.def ?? null, brain_text: plan?.brain?.text || null, project: plan?.project ?? null, worktree: sf?.path ?? wt?.path ?? null, branch: sf?.branch ?? wt?.branch ?? null, goal: str(b.goal) ?? null, audit: plan?.audit ?? null, compact_window: plan?.compactWindow ?? null, reasons: plan?.reasons ?? [], warnings: [...(plan?.warnings ?? []), ...(rr?.case === 0 ? [`root rule: ${rr.rule}`] : [])], root_rule: rr?.rule ?? null, spawn_reason: rr?.say ?? null, account: acct, permissionMode: mode ?? null, provider, own_config: usesOwnDir({ account: acct }), show_thinking: showThinking() }, 201); // M6: spawn.sh launches it with this file
+      return c.json({ plan_steps: job1?.steps ?? 0, plan_warnings: job1?.warnings ?? [], goal_ids: job1 ? goalsOfAgent(made.id) : [], agent: made.id, token_file: made.tokenFile, state: "starting", name, lead: b.lead === true, lead_type: b.lead === true ? str(b.lead_type) ?? null : null, member_types: members, boss: plan?.boss ?? null, team: tm?.id ?? null, model: plan?.model ?? null, effort: plan?.effort ?? null, soul: plan?.soul ?? null, brain: plan?.brain?.id ?? null, def: env?.def ?? null, provider_from: providerFrom, no_process: !prt.caps.process, brain_text: plan?.brain?.text || null, project: plan?.project ?? null, worktree: sf?.path ?? wt?.path ?? null, branch: sf?.branch ?? wt?.branch ?? null, goal: str(b.goal) ?? null, audit: plan?.audit ?? null, compact_window: plan?.compactWindow ?? null, reasons: plan?.reasons ?? [], warnings: [...(plan?.warnings ?? []), ...(rr?.case === 0 ? [`root rule: ${rr.rule}`] : [])], root_rule: rr?.rule ?? null, spawn_reason: rr?.say ?? null, account: acct, permissionMode: mode ?? null, provider, own_config: usesOwnDir({ account: acct }), show_thinking: showThinking() }, 201); // M6: spawn.sh launches it with this file
     } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : e instanceof DefError ? problem(c, 422, "Setup", e.message) : bad(c, (e as Error).message); }
   };
   r.post("/agents/:name/placement", async (c: Ctx) => { // spawn.sh after launch: where the pane is ("session:@win.%pane")
@@ -1434,7 +1450,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const b = await body(c), project = str(b.project) ?? row.project;
     if (!project) return bad(c, "project is required");
     const mcp = typeof b.mcp === "string" ? b.mcp.split(",").map((x) => x.trim()).filter(Boolean) : Array.isArray(b.mcp) ? b.mcp.filter((x): x is string => typeof x === "string") : undefined;
-    if (envDefOf(row.env_def)) { // its folder is built from its setup
+    if (envDefOf(row.env_def) && providerOf(row.id) === DEFAULT_PROVIDER) { // its folder is built from its setup (a setup is built for the default kind; another provider's adapter prepares its own)
       try { signInFirst(row); const place = await makePlace(row.name, project), s = prepareEnv(row, project, { place }); return c.json({ own: true, dir: s.dir, ...place, env: s.token?.env ?? null, file: s.token?.file ?? null, args: s.args, vars: s.env, fixed: s.fixed }); }
       catch (e) { // a first start that is refused: the agent says so itself, and does not count as one that is starting
         if (get(row.id)?.life === "starting") { emit({ agent: row.id, type: "AgentFailed", data: { reason: (e as Error).message }, source: "service" }); flush(); }

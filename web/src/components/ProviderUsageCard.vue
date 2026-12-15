@@ -14,12 +14,13 @@ const gauges = computed(() => gaugesOf(props.p));
       <UsageGauge v-for="g in gauges" :key="g.id" :g="g" />
       <p v-if="!gauges.length" class="none">No limit reading for this provider.</p>
     </div>
+    <p v-if="p.period" class="pd">Tokens and cost: {{ p.period }}</p>
     <dl class="tk">
       <div><dt>Input</dt><dd>{{ tokenWords(p.tokens.input) }}</dd></div>
       <div><dt>Cached</dt><dd>{{ tokenWords(p.tokens.cachedInput) }}</dd></div>
       <div><dt>Output</dt><dd>{{ tokenWords(p.tokens.output) }}</dd></div>
       <div><dt>Cost</dt><dd>{{ costWords(p.costUsd) }}</dd></div>
-      <div><dt>Agents</dt><dd>{{ p.agents }}</dd></div>
+      <div><dt>Agents live</dt><dd>{{ p.agents }}</dd></div>
     </dl>
   </section>
 </template>
@@ -31,6 +32,7 @@ h3{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margi
 .st{font:500 11.5px var(--mono);color:var(--muted)}.st.on{color:var(--on)}
 .gs{display:flex;flex-direction:column;gap:10px;min-height:44px}
 .none{margin:0;font:500 12.5px var(--body);color:var(--muted)}
+.pd{margin:0;font:500 11.5px var(--mono);color:var(--muted)}
 .tk{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0}
 .tk div{min-width:0}
 dt{font:500 11px var(--body);color:var(--muted)}

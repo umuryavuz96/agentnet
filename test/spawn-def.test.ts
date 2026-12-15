@@ -104,7 +104,7 @@ describe("spawn --def", () => {
     expect(JSON.parse(row("builder-1")!.env_def)).toMatchObject({ add_servers: ["shop"], add_skills: ["brand"], dir: d });
   }, 30_000);
   test("a setup with a mistake leaves no agent and no folder behind", async () => {
-    for (const [front, why] of [["skills: [ghost]\n", "skill ghost"], ["servers: [ghost]\n", "server ghost"], ["keys: [SHOP_KEY]\n", "key SHOP_KEY"], ["model: opus\n", "model (not a field)"]] as const) {
+    for (const [front, why] of [["skills: [ghost]\n", "skill ghost"], ["servers: [ghost]\n", "server ghost"], ["keys: [SHOP_KEY]\n", "key SHOP_KEY"], ["model: no-such-model\n", "model"], ["provider: no-such-kind\n", "provider"]] as const) {
       const r = await spawn("builder-1", "--print-boot", "--def", def("builder", front)); expect(r.code).toBe(1); expect(r.err).toContain(why);
     }
     expect(row("builder-1")).toBeNull(); expect(existsSync(homes)).toBe(false);

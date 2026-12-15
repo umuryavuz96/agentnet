@@ -19,6 +19,7 @@ export type Tok = [number, number, number, number, number, number];
 
 /** One model of a provider: the text its id contains (first row wins) and its list price in USD per million tokens. */
 export interface ModelInfo { match: string; in: number; out: number; cacheRead?: number; cacheWrite5m?: number; cacheWrite1h?: number; label?: string; family?: string;
+  /** The exact id the CLI takes with -m. A row with none is a price row only: the spawn dialog does not list it. */ id?: string;
   /** Who made the model ("anthropic"). The web draws the maker's mark from it, never from the model id. */ vendor?: string;
   /** The family's place and hue in the usage chart (0 first); a row with none is drawn grey, after the rest. */ slot?: number }
 
@@ -28,6 +29,8 @@ export interface Caps {
   channels: boolean; sleep: boolean; ownDir: boolean; transcript: boolean; accountWindows: boolean;
   /** The agent runs a process of its own (a pid, a launch spec). False: a loop inside the server, started and stopped through the adapter alone. */
   process: boolean;
+  /** False: the CLI fires no hook when the owner presses Escape, so the server ends the turn itself after `interrupt` (controls.ts). Absent means it does. */
+  interruptHook?: boolean;
   /** Can the owner start an agent of this kind from the UI? Absent means yes; false lists the kind disabled (GET /v1/panel/runtimes). */
   spawn?: boolean;
 }
@@ -194,7 +197,7 @@ export interface Runtime {
   tokens(raw: Record<string, unknown>, source?: "transcript" | "event"): Tok;
   models(): ModelInfo[];
   /** One line of the provider's transcript file in what agentnet reads: a feed item, price-math tokens, the model id, the account windows (and plan). Null for a line it does not read. Pure. Optional while the Claude side still reads its file in net/feed.ts. */
-  parseTranscript?(line: string): { history?: HistoryItem; tok?: Tok; model?: string; window?: AccountWindow[]; plan?: string } | null;
+  parseTranscript?(line: string): { history?: HistoryItem; tok?: Tok; model?: string; window?: AccountWindow[]; plan?: string; /** the record id: a record written again repeats it, a reader counts each key once */ key?: string } | null;
   /** Only when caps.accountWindows. */
   account?(now?: number): AccountState;
   /** The requests the provider counted today (a calendar day of `now`, in seconds), for a provider with a request cap and no usage window. */

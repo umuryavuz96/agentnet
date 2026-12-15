@@ -161,6 +161,17 @@ describe("routes", () => {
     expect(sent.pending("ctl-agent").find((e) => e.nonce === "stop-2")!.failed).toBe(true);
     sent.drop("ctl-agent", "stop-2");
   });
+  test("Stop of an agent whose CLI has no Escape hook (caps.interruptHook false): the turn ends in the store", async () => {
+    op.ownerReset();
+    const db = (await import("../core/db")).db;
+    db().run("UPDATE agents SET provider = 'gemini' WHERE name = 'ctl-agent'");
+    st.emit({ agent: aid("ctl-agent"), type: "TurnStarted", data: { turn: "t-gem" }, source: "mod", ts: Date.now() }); st.flush();
+    expect(st.get(aid("ctl-agent"))!.state).toBe("working");
+    expect((await req("POST", "/stop")).status).toBe(200);
+    expect(keys.filter((k) => k[0] === "send-keys")).toHaveLength(1);
+    const s = st.get(aid("ctl-agent"))!; expect(s.turn).toBeNull(); expect(s.state).toBe("idle");
+    expect(db().query("SELECT data FROM agent_events WHERE agent_id = ? AND type = 'TurnEnded'").all(aid("ctl-agent")).map((r: any) => JSON.parse(r.data).reason)).toEqual(["interrupted-by-owner"]);
+  });
   test("Stop on an agent that only waits on a background job: no turn was running, queued owner messages stay", async () => {
     op.ownerReset();
     for (const [type, data] of [["AgentConnected", {}], ["BgUpdated", { id: "bg:w", kind: "shell", label: "tests", state: "running" }], ["TurnEnded", {}]] as const) st.emit({ agent: aid("ctl-agent"), type, data, source: "mod", ts: Date.now() });

@@ -17,8 +17,9 @@ import { packOf } from "../packs/load";
 import { browserService, CONNECTION_NAME, getConnection, linkedConnections } from "./connections/store";
 import { getBrowser } from "./browser/store";
 import { brainNames } from "./brains";
-import { EFFORTS, MODELS } from "./routing";
+import { EFFORTS } from "./routing";
 import { isProof } from "./proofSetting";
+import { isProviderKind, providerWhy, runtimeProblem } from "./defRuntime";
 import type { Grant } from "./connections/types";
 
 type Json = Record<string, unknown>;
@@ -51,9 +52,12 @@ export const typeDir = (type: string) => join(agentsDir(), "types", type);
 export const standingDir = () => join(agentsDir(), "agents");
 export const isAgentFile = (file: string) => basename(file) === "setup.json" && dirname(dirname(file)) === standingDir();
 /** What a standing agent's file says for every start: model, effort, context window and boss. Null for any other setup. */
-export function startFields(file: string): { model?: string; effort?: string; context_window?: number; boss?: string } | null {
+export function startFields(file: string): { provider?: string; model?: string; effort?: string; context_window?: number; boss?: string } | null {
   if (!isAgentFile(file)) return null; const j = readJson(file) ?? {}, s = (k: string) => (typeof j[k] === "string" ? { [k]: j[k] as string } : {});
-  return { ...s("model"), ...s("effort"), ...s("boss"), ...(Number.isInteger(j.context_window) ? { context_window: j.context_window as number } : {}) };
+  const id: Json = typeof j.identity === "string" && plain(j.identity) ? readJson(join(typeDir(j.identity), "setup.json")) ?? {} : {}; // its identity's provider and model count when its own file names none
+  const provider = typeof j.provider === "string" ? j.provider : typeof id.provider === "string" ? id.provider : undefined;
+  const model = typeof j.model === "string" ? j.model : typeof j.provider === "string" && j.provider !== id.provider ? undefined : typeof id.model === "string" ? id.model : undefined;
+  return { ...(provider ? { provider } : {}), ...(model ? { model } : {}), ...s("effort"), ...s("boss"), ...(Number.isInteger(j.context_window) ? { context_window: j.context_window as number } : {}) };
 }
 const isTypeFile = (file: string) => basename(file) === "setup.json" && dirname(dirname(file)) === join(agentsDir(), "types") && plain(basename(dirname(file)));
 /** An identity is a type with a setup or a brain (brains.ts). */
@@ -78,6 +82,8 @@ export interface Def {
   browser: string[];
   /** a standing agent's file: the identity it is made from */
   identity?: string;
+  /** the runtime kind and model it names (defRuntime.ts); absent: the spawn's own pick */
+  provider?: string; model?: string;
   /** the rule files after base/rules.md; without it, rules.md beside the file when there is one */
   ruleFiles?: string[];
 }
@@ -98,6 +104,7 @@ const FIELDS: Record<string, (x: unknown) => boolean> = {
   chrome: (x) => typeof x === "boolean", common: (x) => typeof x === "boolean", account: (x) => typeof x === "string" && plain(x), connections: isConnections, browser: list((s) => BROWSER_ITEM.test(s)),
   events: isRules, // which events wake it (eventRules.ts); a type's list is the default of its agents
   proof: (x) => isProof(x), // the proof it delivers (proofSetting.ts)
+  provider: isProviderKind, model: (x) => typeof x === "string" && x.trim() !== "", // the runtime and model it starts on (defRuntime.ts); the pair is checked together in readDef
 };
 
 /** The fields of a standing agent's file on top of those of a type (docs/api.md, Standing agents and identities). */
@@ -106,7 +113,7 @@ const isPath = (x: unknown) => typeof x === "string" && x.startsWith("/");
 export const AGENT_FIELDS: typeof FIELDS = {
   ...FIELDS, identity: (x) => typeof x === "string" && plain(x), label: (x) => typeof x === "string" && x.length <= 60,
   off: (x) => isObj(x) && Object.entries(x).every(([k, v]) => OFF.includes(k) && list(Boolean)(v)),
-  model: (x) => typeof x === "string" && (MODELS.includes(x) || /^claude-[a-z0-9.-]+$/.test(x)), effort: (x) => typeof x === "string" && EFFORTS.includes(x),
+  effort: (x) => typeof x === "string" && EFFORTS.includes(x),
   context_window: (x) => Number.isInteger(x) && (x as number) >= 10_000 && (x as number) <= 2_000_000, memory: (x) => x === "project" || x === "own",
   copies: (x) => isObj(x) && typeof x.allowed === "boolean" && (x.max === undefined || (Number.isInteger(x.max) && (x.max as number) >= 1 && (x.max as number) <= 20)) && Object.keys(x).every((k) => k === "allowed" || k === "max"),
   boss: (x) => typeof x === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(x), project: isPath, env_file: isPath,
@@ -118,7 +125,7 @@ export const baseSkills = () => strings(baseSetup().skills);
 const badFields = (j: Json, fields: typeof FIELDS) => Object.keys(j).filter((k) => !fields[k]?.(j[k]));
 /** Fields that can say where their value is bad and why: the path from the field ("events[0].where.foo") and one reason. The page maps a
  *  field by its first word, so a path starts with the field's name. */
-export const FIELD_WHY: Record<string, (x: unknown) => { path: string; reason: string } | null> = { events: rulesWhy };
+export const FIELD_WHY: Record<string, (x: unknown) => { path: string; reason: string } | null> = { events: rulesWhy, provider: providerWhy };
 /** One bad field in words: "events[0].kind: <reason>" when the field can say it, else its name. */
 export const badText = (k: string, v: unknown, fields: typeof FIELDS) => { const w = k in fields ? FIELD_WHY[k]?.(v) : null; return w ? `${w.path}: ${w.reason}` : k in fields ? k : `${k} (not a field)`; };
 /** The setup in `file` (types/<type>/setup.json, or a standing agent's agents/<name>/setup.json merged with its identity).
@@ -130,14 +137,17 @@ export function readDef(file: string, raw?: string): Def {
   if (basename(file) !== "setup.json" || !plain(name)) throw new DefError(`${file} is no setup: it is the file setup.json in a folder with the name of the type`);
   if (bad.length) throw new DefError(`the setup ${file} has bad fields: ${bad.map((k) => badText(k, fm[k], fields)).join(", ")}`);
   if (agent) return mergeAgent(file, name, fm);
+  const why = runtimeProblem(fm.provider, fm.model); if (why) throw new DefError(`the setup ${file} has bad fields: ${why}`);
   return {
-    file, name, skills: strings(fm.skills), plugins: strings(fm.plugins), keys: strings(fm.keys), servers: strings(fm.servers),
+    file, name, ...pick(fm.provider, fm.model), skills: strings(fm.skills), plugins: strings(fm.plugins), keys: strings(fm.keys), servers: strings(fm.servers),
     hooks: (fm.hooks ?? {}) as Hooks, permissions: obj(fm.permissions), settings: obj(fm.settings), ...(fm.tools ? { tools: strings(fm.tools) } : {}),
     chrome: fm.chrome === true, common: fm.common !== false, account: typeof fm.account === "string" ? fm.account : DEFAULT_ACCOUNT,
     connections: isObj(fm.connections) ? fm.connections as Record<string, Grant> : {}, browser: strings(fm.browser),
   };
 }
 
+/** The provider and model of a file, as Def fields; none for a value that is not set. */
+const pick = (provider: unknown, model: unknown): Pick<Def, "provider" | "model"> => ({ ...(typeof provider === "string" ? { provider } : {}), ...(typeof model === "string" ? { model } : {}) });
 /** "main/x" and "x" name the same service. */
 const normItem = (item: string) => (item.startsWith("main/") ? item.slice(5) : item);
 /** A standing agent's setup: its identity's, then its own on top. Lists add up and `off` takes names away; for permissions, settings and
@@ -168,8 +178,11 @@ export function mergeOwn(file: string, name: string, fm: Json, I: Def): Def {
   if (fm.memory === "project") settings.autoMemoryDirectory = "$PROJECT_MEMORY"; else if (fm.memory === "own") delete settings.autoMemoryDirectory;
   const conns = { ...I.connections, ...(isObj(fm.connections) ? fm.connections as Record<string, Grant> : {}) }, gone = strings(off.connections);
   const tools = fm.tools ? strings(fm.tools) : I.tools;
+  // its own provider counts; an identity's model does not carry over to another provider (a model of another kind never starts)
+  const provider = typeof fm.provider === "string" ? fm.provider : I.provider, model = typeof fm.model === "string" ? fm.model : typeof fm.provider === "string" && fm.provider !== I.provider ? undefined : I.model;
+  const why = runtimeProblem(provider, model); if (why) throw new DefError(`the setup ${file} has bad fields: ${why}`);
   return {
-    file, name, identity: id, skills: add("skills"), servers: add("servers"), plugins: add("plugins"), keys: add("keys"), browser: add("browser"), hooks,
+    file, name, identity: id, ...pick(provider, model), skills: add("skills"), servers: add("servers"), plugins: add("plugins"), keys: add("keys"), browser: add("browser"), hooks,
     permissions: ownPermissions(I.permissions, obj(fm.permissions)), settings, ...(tools ? { tools } : {}),
     chrome: typeof fm.chrome === "boolean" ? fm.chrome : I.chrome, common: typeof fm.common === "boolean" ? fm.common : I.common,
     account: typeof fm.account === "string" ? fm.account : I.account, connections: Object.fromEntries(Object.entries(conns).filter(([n]) => !gone.includes(n))),

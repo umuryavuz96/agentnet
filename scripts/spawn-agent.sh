@@ -176,8 +176,20 @@ RNAME="-"; IFS=$'\t' read -r MODEL_ID EFFORT SOUL COMPACT RBOSS RPROJECT RNAME R
 [ "$MODEL_ID" != "-" ] || MODEL_ID=""; [ "$EFFORT" != "-" ] || EFFORT=""; [ "$SOUL" != "-" ] || SOUL=""; [ "$COMPACT" != "-" ] || COMPACT=""; [ "$RBOSS" = "-" ] || BOSS="$RBOSS"; [ -n "$BOSS" ] || BOSS=root
 [ "$RNAME" = "-" ] || NAME="$RNAME"; [ "${RBRAIN:--}" = "-" ] || BRAIN="$RBRAIN"   # the name the service chose (also the explicit one, unchanged)
 [ "${RLEAD:--}" != True ] || { LEAD=1; [ "${RLEADT:--}" = "-" ] || LEAD_TYPE="$RLEADT"; }   # AGENT-1169: a name or role that is a lead type made a lead
+# The service chose the provider (the --provider argument, else the definition of the agent's type: src/net/defRuntime.ts). When it is not the one
+# resolved above, resolve that provider's program now, so the start below runs the right CLI.
+RPROV="" RFROM="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("provider_from") or "")' 2>/dev/null || true)"
+if [ "$RFROM" = definition ]; then
+  RPROV="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("provider") or "")' 2>/dev/null || true)"
+  PROVIDER="$RPROV"
+  if [ -x "$BUN_BIN" ]; then PROVIDER_BIN="$("$BUN_BIN" "$REPO_DIR/src/cli.ts" launch-plan --provider "$PROVIDER" --bin 2>&1)" || die "provider $PROVIDER: $PROVIDER_BIN"; fi
+  OWN_BOOT=0; if [ -x "$BUN_BIN" ] && "$BUN_BIN" "$REPO_DIR/src/cli.ts" launch-plan --provider "$PROVIDER" --info 2>/dev/null | grep -q '"ownBoot":true'; then OWN_BOOT=1; fi
+  command -v "$PROVIDER_BIN" >/dev/null || die "$PROVIDER_BIN is not on PATH"
+fi
 OWN_CONFIG="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print("1" if json.load(sys.stdin).get("own_config") else "")' 2>/dev/null || true)"
 [ -n "$NAME" ] || die "service gave no agent name: $RESP"
+# A provider that runs no process (a loop inside the service): the service started it when it registered it. There is no terminal to start here.
+[ "$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print("1" if json.load(sys.stdin).get("no_process") else "")' 2>/dev/null || true)" != 1 ] || { echo "spawn-agent: $NAME runs on provider ${RPROV:-$PROVIDER}, which has no process: the service starts it"; exit 0; }
 # The service is the gate for the permission mode (bypass needs a root token) and keeps it across a respawn: claude gets only what it confirmed.
 CONFIRMED_MODE="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("permissionMode") or "")' 2>/dev/null || true)"
 [ -z "$PERM_MODE" ] || [ "$CONFIRMED_MODE" = "$PERM_MODE" ] || die "the service did not confirm --permission-mode $PERM_MODE for '$NAME' (an older agentnet service? restart it, then despawn '$NAME' and spawn again)"
@@ -342,7 +354,7 @@ $LINEBLOCK"; echo "spawn-agent: appended the line block of $NAME to the boot pro
 # agents/<name>/claude (settings, trust, MCP, links into the base); the boot script exports CLAUDE_CONFIG_DIR and reads the secret
 # with $(cat <file>), so it is never in the boot file or a process list. Otherwise ~/.claude and the trust step below, as before.
 CFG_DIR="" CFG_ENV="" CFG_FILE="" DEF_ARGS=() DEF_VARS="" DEF_FIXED="" AT_BRANCH=""
-if [ -n "$DEF" ]; then   # the folder of the setup: its flags, the names of its variables and where its token is; a sign-in of its own or the Chrome seat has no token
+if [ -n "$DEF" ] && [ "$OWN_BOOT" != 1 ]; then   # (an adapter that boots itself builds its own folder below) the folder of the setup: its flags, the names of its variables and where its token is; a sign-in of its own or the Chrome seat has no token
   FROM="$PROJECT"; PBODY="$(/usr/bin/python3 -c 'import json,sys; print(json.dumps({"project":sys.argv[1]}))' "$PROJECT")"
   PRESP="$(curl -s -m 60 ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/agents/$NAME/prepare-config" -d "$PBODY" || true)"
   eval "$(printf '%s' "$PRESP" | /usr/bin/python3 -c 'import json,shlex,sys

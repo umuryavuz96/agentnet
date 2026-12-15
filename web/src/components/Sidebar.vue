@@ -9,7 +9,7 @@ import type { Page } from "../router";
 import { accountInitial, capsulePath, ringColor } from "../sidebar";
 import BrandLockup from "../brand/BrandLockup.vue";
 import UsageGauge from "./UsageGauge.vue";
-import { gaugesOf, providerUsage, useProviderUsage } from "../next/pagekit/providerUsage";
+import { NO_READING, providerUsage, sideBlocksOf, useProviderUsage } from "../next/pagekit/providerUsage";
 import UpdatePill from "./UpdatePill.vue";
 import SidekickButton from "../next/chat/SidekickButton.vue";
 import AccountMenu from "../next/shell/AccountMenu.vue";
@@ -65,7 +65,7 @@ const ringHost = (el: Element | ComponentPublicInstance | null) => {
 };
 const stopProviders = useProviderUsage();
 /** One block per provider; each gauge row comes from the provider's own caps (providerUsage.ts). */
-const blocks = computed(() => (providerUsage.list ?? []).map((p) => ({ kind: p.kind, label: p.label, gauges: gaugesOf(p) })).filter((b) => b.gauges.length));
+const blocks = computed(() => sideBlocksOf(providerUsage.list));
 onBeforeUnmount(() => { ro.disconnect(); closeMenu(); stopProviders(); });
 </script>
 
@@ -90,7 +90,7 @@ onBeforeUnmount(() => { ro.disconnect(); closeMenu(); stopProviders(); });
         </template>
       </nav>
       <div v-if="blocks.length" class="gz" role="group" aria-label="Usage by provider">
-        <template v-for="b in blocks" :key="b.kind"><h6>{{ b.label }}</h6><UsageGauge v-for="g in b.gauges" :key="g.id" :g="g" compact /></template>
+        <template v-for="b in blocks" :key="b.kind"><h6>{{ b.label }}</h6><p v-if="b.none" class="gn">{{ NO_READING }}</p><UsageGauge v-for="g in b.gauges" :key="g.id" :g="g" compact /></template>
       </div>
       <a class="ni" :class="{ on: page === 'settings' }" href="#/settings" :aria-current="page === 'settings' ? 'page' : undefined"><Icon :name="nav.settings[1]" :size="16" /><span>{{ nav.settings[0] }}</span></a>
       <UpdatePill />
@@ -171,6 +171,7 @@ h6{margin:0;padding:12px 10px 5px;font:600 12px/1.2 var(--body);color:var(--mute
 .cnt.hot{background:var(--ink);color:var(--bg)}
 .gz{flex:none;display:flex;flex-direction:column;gap:7px;max-height:38%;overflow-y:auto;scrollbar-width:none;padding:2px 10px 8px;border-top:1px solid var(--glass-b)}
 .gz h6{padding:6px 0 0}
+.gz .gn{margin:0;font:500 12px/1.3 var(--body);color:var(--muted)}
 .side :deep(.up){margin:4px 0 0;justify-content:center}
 .svc{display:flex;align-items:center;gap:8px;padding:8px 10px 2px;color:var(--muted);font:500 12.5px var(--body);white-space:nowrap}
 .svc small{margin-left:auto;font:500 11.5px var(--mono)}

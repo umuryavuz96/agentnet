@@ -1,5 +1,7 @@
 # Plan: full Codex and Gemini runtime adapters
 
+The provider seam, delivery, usage, accounts and guards now live in `docs/research/provider-agnostic.md`. Read that doc first.
+
 Goal G1101. Owner ask (owner message): "full adapter compatibility on codex and gemini now". Plan only: no product code.
 Read 2026-12-14. Spike S0 part 1 ran the same day (job G1027/1): both CLIs are installed signed out in `~/projects/provider-spike/{codex,gemini}` (npm `--prefix`, not global; `source ~/projects/provider-spike/env.sh` sets `PATH`, `CODEX_HOME`, `GEMINI_CLI_HOME`). Facts it checked are marked **verified S0** with the command in §12. No model call was made, so hook payloads, transcripts and TUI frames after login stay **not verified**.
 Every fact below has a source. A claim with no source is marked **not verified**. Prices and flags come from docs, not from a live run.

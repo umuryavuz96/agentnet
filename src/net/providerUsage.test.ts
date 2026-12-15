@@ -81,9 +81,10 @@ test("providers answer: tokens, cost, windows and request counter per kind, in t
   st.flush();
   const r = providerUsage(NOW), by = Object.fromEntries(r.providers.map((p) => [p.kind, p]));
   expect(Object.keys(by).sort()).toEqual(["claude-code", "codex", "gemini"]);
-  for (const p of r.providers) expect(Object.keys(p).sort()).toEqual(["agents", "caps", "connected", "costUsd", "kind", "label", "requests", "tokens", "windows"]);
+  for (const p of r.providers) expect(Object.keys(p).sort()).toEqual(["agents", "caps", "connected", "costUsd", "kind", "label", "period", "requests", "tokens", "windows"]);
   expect(by["claude-code"]!.tokens).toEqual({ input: 14, cachedInput: 30, output: 20 });
   expect(by["claude-code"]!.costUsd).toBeGreaterThan(0);
+  for (const p of r.providers) expect(p.period).toBe("today (UTC)"); // the period words the Usage tab uses
   expect(by["claude-code"]!.requests).toBeNull();
   expect(by["codex"]!.caps).toEqual({ accountWindows: true, requestCounter: false });
   expect(by["codex"]!.tokens.output).toBeGreaterThan(0);

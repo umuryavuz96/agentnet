@@ -13,3 +13,4 @@ Full list and the refactors that remove today's exceptions: `docs/audits/general
 5. No page-name forks. A page's behaviour comes from its entry in `web/src/next/pages/registry.ts`.
 6. Detect capabilities, never compare version numbers to decide behaviour.
 7. A fix for one report extends a general mechanism or adds the property that decides. Its commit message names which.
+8. Provider names live only in `src/runtime` and `plugin/<provider>`. A new provider is one `Runtime` entry (`docs/research/provider-agnostic.md`, section 3). `test/provider-names.test.ts` guards it: the count may only fall.

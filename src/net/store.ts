@@ -186,7 +186,7 @@ export interface Snapshot {
   /** parts: what fills it (plugin/hooks/ctxparts.ts), from Claude Code's last breakdown; absent when the engine gave no breakdown. */
   context: { tokens: number; window: number; pct: number; parts?: CtxPart[] } | null; cost: number | null;
   /** The card's cost and context come from the agent's own tokens (liveCost.ts) once it has sent one; Claude Code's figure (session.measure, per turn end) is then only `ccCost`, a check. */
-  own?: { cost?: true; context?: true }; ccCost?: number | null;
+  own?: { cost?: true; context?: true }; ccCost?: number | null; /** Model calls the tailed transcript holds (the adapter's own count): the request count of a row. */ requests?: number | null;
   weekly: { pct: number; resetsAt: string | null } | null;
   lastMsg: { id: number | null; dir: "in" | "out"; peer: string; kind: string; snippet: string; at: number } | null; lastReport: { to: string; at: number } | null;
   /** A Terminal window is attached to the agent's tmux session (M8); null until the sweep has looked. */
@@ -273,7 +273,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
       else if (num(d.window) && s.context) { const window = num(d.window)!; n.context = { ...s.context, window, pct: Math.min(100, (s.context.tokens / window) * 100), parts }; if (!parts?.length) delete n.context.parts; } // Claude Code knows the window: the tokens stay ours
       break;
     }
-    case "CostMeasured": if (d.src === "tokens") { n.cost = num(d.usd); n.own = { ...s.own, cost: true }; } else { n.ccCost = num(d.usd); if (!s.own?.cost) n.cost = num(d.usd); } break;
+    case "CostMeasured": if (d.src === "tokens") { n.cost = num(d.usd); if (num(d.calls) != null) n.requests = num(d.calls); n.own = { ...s.own, cost: true }; } else { n.ccCost = num(d.usd); if (!s.own?.cost) n.cost = num(d.usd); } break;
     case "RateWindow": n.weekly = { pct: num(d.pct) ?? 0, resetsAt: str(d.resetsAt) }; break;
     case "BgUpdated": {
       const id = str(d.id), kind = str(d.kind) as BgKind | null, state = str(d.state) as BgState | null;

@@ -162,7 +162,7 @@
    "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
   },
   "src/net/agentEnv.ts": {
-   "count": 6,
+   "count": 5,
    "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
   },
   "src/net/agentHome.ts": {

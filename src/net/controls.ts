@@ -224,6 +224,8 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
       if (!ownsRow(t.id) || !ownsSession(t.id, session, deps.tmux ?? realTmux)) return problem(c, 409, "Can't do that", `${t.name} was started by another agentnet home. Nothing was typed.`);
       if (!(await runtimeFor(t.id).interrupt?.({ agent: t.name, session, pid: null, conversation: null, project: null }))) return problem(c, 500, "Stop failed", "tmux refused the keys");
       if (now && now.state !== "idle" && !now.waitingOn) for (const e of sent.pending(t.name)) if (e.nonce) sent.fail(t.name, e.nonce);
+      // A CLI with no hook for Escape never closes the turn itself: the server does, or the row stays "working".
+      if (now?.turn && runtimeFor(t.id).caps.interruptHook === false) { emit({ agent: t.id, type: "TurnEnded", data: { turn: now.turn.id, reason: "interrupted-by-owner" }, source: "service", ts: Date.now() }); flush(); }
     }
     holdForOwner(t); // no new turn from agent or system messages until the owner speaks
     const told = adminAction(t, "stop", "");

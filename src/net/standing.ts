@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { db } from "../core/db";
-import { AGENT_FIELDS, agentsDir, BASE_FIELDS, FIELD_WHY, baseFile, baseSetup, baseSkills, identityExists, isAgentFile, readDef, resolveDef, standingDir, typeDir, type Def, type Hooks } from "./agentEnv";
+import { AGENT_FIELDS, agentsDir, BASE_FIELDS, FIELD_WHY, baseFile, baseSetup, baseSkills, identityExists, isAgentFile, readDef, resolveDef, standingDir, startFields, typeDir, type Def, type Hooks } from "./agentEnv";
 import { DefError } from "./agentHome";
 import { brainNames, brainsDir, commitBrainFile, loadBrain, nextBrainHead, userBrainFile } from "./brains";
 import { builtAt } from "./agent-config";
@@ -175,10 +175,11 @@ export function listStanding() {
       const raw = read(agentFileOf(name)) ?? "{}", own = (() => { try { return JSON.parse(raw) as Json; } catch { return {} as Json; } })(), id = typeof own.identity === "string" ? own.identity : "";
       const live = liveOf(name), problems = startProblems(agentFileOf(name), raw), at = builtAt(name);
       const counts = countsOf(agentFileOf(name), raw);
+      const sf = startFields(agentFileOf(name)); // its own provider and model, else its identity's
       return {
         name, identity: id, ...(typeof own.label === "string" ? { label: own.label } : {}), description: typeof own.description === "string" ? own.description : "",
         ...stateOf(live),
-        model: typeof own.model === "string" ? own.model : live?.model ?? null, effort: typeof own.effort === "string" ? own.effort : live?.effort ?? null,
+        ...(sf?.provider ? { provider: sf.provider } : {}), model: sf?.model ?? live?.model ?? null, effort: typeof own.effort === "string" ? own.effort : live?.effort ?? null,
         boss: typeof own.boss === "string" ? own.boss : live?.boss ?? null, copies: isObj(own.copies) ? own.copies : { allowed: false },
         counts, ...(problems.length ? { error: problemText(name, problems) } : {}), changed: at != null && filesAt(name, id) > at,
         setup: "file", editable: true,
@@ -279,7 +280,7 @@ export function changeIdentity(id: string, c: Change) {
   const committed = saved ? { committed: commitBrainFile(saved.file, `brain(${id}): v${saved.version} edited on the Agents page`) } : {};
   return { ...identityView(id), ...committed, counts_at: "next start" as const };
 }
-const TYPE_FIELDS = ["description", "skills", "plugins", "tools", "keys", "servers", "hooks", "permissions", "settings", "chrome", "common", "account", "connections", "browser", "proof", "events"]; // proof and events: the default of its agents
+const TYPE_FIELDS = ["provider", "model", "description", "skills", "plugins", "tools", "keys", "servers", "hooks", "permissions", "settings", "chrome", "common", "account", "connections", "browser", "proof", "events"]; // proof and events: the default of its agents
 /** What a setup names that is not there; keys are the agents' own (their env files), so an identity is not checked for them. */
 const resolveProblems = (d: Def, base?: Json) => resolveDef(d, { project: homedir(), vars: new Proxy({}, { get: () => "" }) as Record<string, string>, ...(base ? { base } : {}) }).missing;
 

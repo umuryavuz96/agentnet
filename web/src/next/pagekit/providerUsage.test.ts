@@ -61,3 +61,26 @@ describe("no provider name in the usage views", () => {
     expect(src).not.toMatch(/claude|codex|gemini|openai|anthropic|google/i);
   });
 });
+describe("Usage tab keeps all content reachable and names its period", () => {
+  const read = (f: string) => readFileSync(new URL(`../../${f}`, import.meta.url), "utf8");
+  test("the page scrolls inside and its sections do not shrink", () => {
+    const src = read("pages/Usage.vue");
+    expect(src).toMatch(/\.ug\{[^}]*overflow-y:auto/); expect(src).toMatch(/\.ug>\*\{flex:none\}/);
+  });
+  test("each provider card shows the period the server sends", () => {
+    expect(read("components/ProviderUsageCard.vue")).toMatch(/p\.period/);
+  });
+});
+describe("side menu blocks", () => {
+  const base = { connected: false, caps: { accountWindows: true, requestCounter: false }, windows: [], requests: null, tokens: { input: 0, cachedInput: 0, output: 0 }, costUsd: 0, agents: 1 };
+  test("a provider with no reading keeps its block, marked none", async () => {
+    const { sideBlocksOf, NO_READING } = await import("./providerUsage");
+    const b = sideBlocksOf([{ ...base, kind: "k1", label: "One" }, { ...base, kind: "k2", label: "Two", windows: [{ key: "w", label: "Weekly", pct: 10, resetsAt: null }] }]);
+    expect(b.map((x) => [x.label, x.none, x.gauges.length])).toEqual([["One", true, 0], ["Two", false, 1]]);
+    expect(NO_READING).toBe("no reading yet");
+  });
+  test("the sidebar draws the muted line", () => {
+    const src = readFileSync(new URL("../../components/Sidebar.vue", import.meta.url), "utf8");
+    expect(src).toMatch(/v-if="b\.none"[^>]*>\{\{ NO_READING \}\}/);
+  });
+});

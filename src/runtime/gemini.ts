@@ -16,7 +16,7 @@ import type { Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, ModelIn
 export const GEMINI_KIND = proc.GEMINI_KIND;
 /** The default cap of requests a day (plan Q3), owner-editable later. The adapter only counts; a reader of the count applies the cap. */
 export const DEFAULT_DAILY_REQUESTS = 200;
-const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: false, channels: false, sleep: true, ownDir: true, transcript: true, accountWindows: false, process: true };
+const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: false, channels: false, sleep: true, ownDir: true, transcript: true, accountWindows: false, process: true, interruptHook: false };
 
 // ---------- the command line ----------
 /** Gemini flags that take one value. Anything else that starts with "-" is a switch (`--skip-trust`, `-s`, `-y`). */

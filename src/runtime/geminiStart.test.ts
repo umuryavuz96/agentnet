@@ -69,6 +69,50 @@ describe("prepareConfig", () => {
   });
 });
 
+describe("key from the connected account", () => {
+  const ACCT = "acct-key-7654321098", keyFile = () => g.accountKeyFile("main");
+  const put = (k: string) => { mkdirSync(join(keyFile(), ".."), { recursive: true }); writeFileSync(keyFile(), k + "\n", { mode: 0o600 }); };
+  const noFile = (dir: string, secret: string) => { for (const f of readdirSync(dir, { recursive: true }) as string[]) { const full = join(dir, f); if (statSync(full).isFile()) expect(readFileSync(full, "utf8")).not.toContain(secret); } };
+  test("the account key wins over the service environment; the env key is the fallback", () => {
+    put(ACCT);
+    expect(g.apiKey("main", { GEMINI_API_KEY: KEY })).toBe(ACCT);
+    rmSync(keyFile());
+    expect(g.apiKey("main", { GEMINI_API_KEY: KEY })).toBe(KEY);
+    expect(g.apiKey("main", {})).toBe("");
+    expect(g.apiKey("../x", {})).toBe(""); // a bad account name falls back to main, never a path
+  });
+  test("prepareConfig: key auth from the file, the key is in no file of the agent folder", () => {
+    put(ACCT);
+    const p = g.prepareConfig("gem-k1", { project: "/p" }, {});
+    expect(p).toMatchObject({ kind: "key", env: "GEMINI_API_KEY" });
+    noFile(p.dir, ACCT);
+    rmSync(keyFile());
+  });
+  test("startEnv gives GEMINI_API_KEY from the account; Google login in the agent home means no key", () => {
+    put(ACCT);
+    const sp = { name: "gem-k2", tokenFile: "/t", launch: { argv: [], env: {}, cwd: "/w" } };
+    expect(g.startEnv(sp, { GEMINI_API_KEY: KEY }).GEMINI_API_KEY).toBe(ACCT);
+    mkdirSync(join(g.homeOf("gem-k2"), ".gemini"), { recursive: true }); writeFileSync(join(g.homeOf("gem-k2"), ".gemini", "oauth_creds.json"), "{}");
+    expect(g.startEnv(sp, { GEMINI_API_KEY: KEY }).GEMINI_API_KEY).toBeUndefined();
+    rmSync(keyFile());
+  });
+  test("a first start: the key reaches only the one-shot start script; not the folder, the launch record, the row or the logs", async () => {
+    put(ACCT);
+    const { getLaunch } = await import("../net/launchRecord");
+    process.env.AGENTNET_GEMINI_BIN = fakeBin; delete process.env.GEMINI_API_KEY;
+    const made = routes.createAgent({ name: "gem-k3", job: "j", boss: "root", by: "t" }); db().run("UPDATE agents SET provider = ? WHERE id = ?", ["gemini", made.id]);
+    const w = world(), r = await rt.start({ id: made.id, name: "gem-k3", session: "agentnet-gem-k3", tokenFile: "/h/token", conversation: null, model: null, launch: { argv: ["gemini"], env: {}, cwd: top }, prompt: "p", by: "t" }, w.deps);
+    expect(r).toEqual({ state: "done" });
+    const made2 = w.calls.find((c) => c[0] === "new-session")!, script = /'([^']+\.sh)'/.exec(made2.find((x) => x.startsWith("exec env"))!)![1]!;
+    expect(readFileSync(script, "utf8")).toContain(`export GEMINI_API_KEY='${ACCT}'`);
+    noFile(g.homeOf("gem-k3"), ACCT);
+    expect(JSON.stringify(getLaunch(made.id) ?? {})).not.toContain(ACCT);
+    expect(JSON.stringify(w.calls.map((c) => c.filter((x) => !x.startsWith("exec env"))))).not.toContain(ACCT);
+    expect(JSON.stringify(store.get(made.id))).not.toContain(ACCT);
+    rmSync(keyFile());
+  });
+});
+
 /** A tmux stub: records every call; the session of an agent is alive. */
 function world() {
   const calls: string[][] = [];

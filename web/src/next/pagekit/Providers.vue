@@ -126,7 +126,7 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
 .pan.er{flex-direction:row;align-items:center;gap:8px;color:var(--an-bad)}
 .steps{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:10px}
 .steps li{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
-.code{font:var(--an-font-sx-mono);font-size:22px;letter-spacing:.08em;font-weight:600;padding:6px 12px;border-radius:var(--an-r-in);background:var(--an-sx-fill);color:var(--an-ink);user-select:all}
+.code{font:var(--an-font-stat);letter-spacing:.08em;padding:6px 12px;border-radius:var(--an-r-in);background:var(--an-sx-fill);color:var(--an-ink);user-select:all}
 .ft{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .ft .s{flex:1;min-width:0}
 .lnk{display:inline-flex;align-items:center;gap:5px;min-height:24px;padding:0;border:0;background:none;color:var(--an-sel);font:var(--an-font-sx-v);cursor:pointer}

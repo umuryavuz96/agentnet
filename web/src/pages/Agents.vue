@@ -22,6 +22,8 @@ import { brainGroups, homePath, type BrainsData } from "../next/pagekit/brains";
 import { AGENTS_SUB, CHANGED_WORD, IDENTITY_WORD, canAdopt, canEdit, countWords, lockWord, showChanged, stateWord, type Level } from "../next/pagekit/standing";
 import { describeAgent, loadStanding, standing } from "../next/pagekit/standingStore";
 import { listKeys } from "../next/pagekit/listKeys";
+import ProviderModel from "../components/ProviderModel.vue";
+import { loadRuntimes, startsOn, type RuntimeView } from "../next/agents/runtimes";
 
 const q = computed(() => route.value.query);
 const tab = computed<AgentsTab>(() => {
@@ -44,7 +46,10 @@ async function loadBrains() {
   brainsLoading.value = !data.value;
   try { data.value = await api<BrainsData>("v1/panel/brains"); brainsErr.value = ""; } catch (e) { brainsErr.value = (e as Error).message; } finally { brainsLoading.value = false; }
 }
-onMounted(() => { void loadBrains(); void loadStanding(); });
+const runtimes = ref<RuntimeView[]>([]);
+onMounted(() => { void loadBrains(); void loadStanding(); loadRuntimes().then((l) => { runtimes.value = l; }).catch(() => { /* the row keeps its model text */ }); });
+/** The chip of an agent whose definition names a provider: the provider label and its model, from the registry. */
+const chipOf = (r: { provider?: string; model: string | null }) => (r.provider ? startsOn(runtimes.value, r.provider, r.model ?? undefined) : null);
 const groups = computed(() => brainGroups(data.value));
 const brainRows = computed(() => groups.value.flatMap((g) => g.rows.map((r) => ({ ...r, group: g }))));
 /** The identities a new agent can be made from: the default ones (a location's own are for its folder only). */
@@ -179,7 +184,7 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
               </span>
             </span>
             <span class="sx-v">
-              <span class="pg-m d md" :title="r.model ? `model ${r.model}${r.effort ? `, effort ${r.effort}` : ''}` : 'agentnet picks the model'">{{ r.model ?? "auto" }}</span>
+              <span class="pg-m d md" :title="r.model ? `model ${r.model}${r.effort ? `, effort ${r.effort}` : ''}` : 'agentnet picks the model'"><ProviderModel v-if="chipOf(r)" :row="chipOf(r)" /><template v-else>{{ r.model ?? "auto" }}</template></span>
               <!-- what each number counts, in words; a zero is left out, its slot stays so the columns line up -->
               <span v-for="k in countSlots" :key="k" class="pg-m d cn">{{ countWords(r.counts).find((c) => c.key === k)?.text ?? "" }}</span>
               <span class="agst">
