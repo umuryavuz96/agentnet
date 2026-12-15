@@ -1,7 +1,7 @@
 // The Source interface (docs/plans/sidekick-plan.md 1.5). A source is one file in src/net/sources/: the only server folder that
 // may name a product. What a source can do is read from which functions it has, never from its id. A source names a provider of
-// plugin/hooks/providers.ts by id for hosts, links, logo, card fields and read-only tools; it adds only what a work needs.
-import type { Card } from "../../../plugin/hooks/providers";
+// plugin/shared/providers.ts by id for hosts, links, logo, card fields and read-only tools; it adds only what a work needs.
+import type { Card } from "../../../plugin/shared/providers";
 import type { Box, Capture, Graph, GraphScope, PictureInfo, PictureVersion, Ref } from "../works/model";
 import type { RefKindDef } from "../works/refs";
 

@@ -134,7 +134,7 @@ const icon = computed(() => (p.level === "base" ? "layers" : p.level === "identi
         <PermissionsTab v-else-if="tab === 'permissions'" :level="level" :view="view" :draft="draft" :errs="errs" />
         <EventsTab v-else-if="tab === 'events'" :level="level" :id="id" :draft="draft" :errs="errs" :file-error="view.error" :dirty="count > 0" />
         <ProofTab v-else-if="tab === 'proof'" :level="level" :proof="proofNow" :from="level === 'agent' ? pf.from : null" :err="errs.proof" :busy="saving" @update:proof="setProof" @reset="resetProof" />
-        <RunTab v-else-if="tab === 'run'" :draft="draft" :errs="errs" :memory="view.has.memory" />
+        <RunTab v-else-if="tab === 'run'" :level="level" :draft="draft" :errs="errs" :memory="view.has.memory" />
       </template>
     </div>
     <Confirm :open="asking" :anchor="closeBtn" :title="`Discard ${count} ${count === 1 ? 'change' : 'changes'}?`" :note="count === 1 ? 'It is not saved.' : 'They are not saved.'" action="Discard" danger @yes="yes" @close="asking = false" />

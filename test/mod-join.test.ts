@@ -10,7 +10,7 @@ const rootFile = join(dir, "root.token"), memberFile = join(dir, "member.token")
 writeFileSync(rootFile, "ROOT"); writeFileSync(memberFile, "MEMBER");
 let n = 0;
 async function host(env: Record<string, string>, files: Record<string, string> = { [rootFile]: "ROOT", [memberFile]: "MEMBER" }) {
-  const { register } = await import(`../plugin/hooks/register.ts?j=${++n}`);
+  const { register } = await import(`../plugin/claude/hooks/register.ts?j=${++n}`);
   const handlers: Record<string, ((...a: unknown[]) => Promise<unknown>)[]> = {}, calls: { path: string; auth: string; body: unknown }[] = [];
   register((name: string, ...rest: unknown[]) => { (handlers[name] ??= []).push(rest.at(-1) as never); });
   const $ = {

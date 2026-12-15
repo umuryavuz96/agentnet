@@ -28,7 +28,7 @@ describe("readDef", () => {
     expect(def("description: x\nskills: [tdd]\nservers: [house]\nkeys: [SHOP_KEY]\nchrome: true\ntools: [Read, Bash]")).toMatchObject({ name: "builder", skills: ["tdd"], servers: ["house"], keys: ["SHOP_KEY"], chrome: true, tools: ["Read", "Bash"], plugins: [], common: true, account: "main" });
   });
   test("every bad field is named in one error; a server is a name and is never written out here", () => {
-    expect(() => def("skils: [tdd]\nmodel: opus\nskills: tdd\nchrome: yes please\nhooks: { PreToolUse: guard }\nservers: [{ chat: { command: c } }]")).toThrow(/skils.*model.*skills.*chrome.*hooks.*servers/s);
+    expect(() => def("skils: [tdd]\nmodel: 3\nskills: tdd\nchrome: yes please\nhooks: { PreToolUse: guard }\nservers: [{ chat: { command: c } }]")).toThrow(/skils.*model.*skills.*chrome.*hooks.*servers/s);
   });
   test("a name cannot leave its folder, and a variable that agentnet sets cannot be named", () => {
     for (const k of ["skills", "plugins", "servers"]) expect(() => def(`${k}: [../../x]`)).toThrow(k);

@@ -11,7 +11,7 @@ import AgentTrail from "./AgentTrail.vue";
 import { startReason, startRows } from "../agentStartRows";
 import Globe from "../next/pagekit/Globe.vue";
 import { brk } from "../crewTree";
-import { can, modelInfoOf, modelText } from "../next/agents/agent";
+import { can, modelInfoOf, modelText, providerModelText } from "../next/agents/agent";
 import TrailLine from "./TrailLine.vue";
 import Icon from "../ui/Icon.vue";
 import AgentnetJobs from "./AgentnetJobs.vue";
@@ -88,7 +88,7 @@ const dot = computed(() => {
 });
 const DOT_LABEL: Record<string, string> = { root: "director", starting: "starting", stopping: "stopping", closed: "closed", failed: "failed", working: "working", idle: "idle", notrunning: "not running", waiting: "waiting for input", blocked: "blocked" };
 const model = computed(() => modelInfoOf(r.value?.model, r.value?.modelInfo)?.family ?? null);
-const modelChip = computed(() => (model.value ? model.value + (r.value?.effort ? " · " + r.value.effort : "") : null));
+const modelChip = computed(() => (model.value ? providerModelText(r.value, "family") + (r.value?.effort ? " · " + r.value.effort : "") : null));
 const stateText = computed(() => (r.value?.director && gone.value ? "Not running" : r.value ? (r.value.life === "live" ? (r.value.asleepAt ? restWord(r.value).toLowerCase() : r.value.waitingOn ?? r.value.state) : r.value.life === "gone" ? "closed" : r.value.life) : ""));
 const stateFor = computed(() => (r.value ? since(r.value.life === "live" ? r.value.stateSince : r.value.lifeSince) : null));
 const ctx = computed(() => ctxView(r.value));
@@ -276,7 +276,7 @@ defineExpose({ el });
       </template>
       <section v-else-if="tab === 'trail'" class="sec" aria-label="Trail">
         <div class="th">
-          <div class="th-st"><span :class="['th-w', 's-' + thState]">{{ thGone ? "Closed" : r.waitingOn || ST[thState] }}</span><span class="th-sm">{{ thFor }}<span v-if="r.model" class="th-chip">{{ modelText(r.model, r.modelInfo) }}</span></span></div>
+          <div class="th-st"><span :class="['th-w', 's-' + thState]">{{ thGone ? "Closed" : r.waitingOn || ST[thState] }}</span><span class="th-sm">{{ thFor }}<span v-if="r.model" class="th-chip">{{ providerModelText(r, "label") }}</span></span></div>
           <div class="th-big"><span class="th-row"><b class="ap-num">{{ tv?.count || "–" }}</b><span v-if="plan?.added" :class="['plus', { grew: plan.grew }]" :title="`${plan.added} ${plan.added === 1 ? 'step' : 'steps'} added after the plan was set`">+{{ plan.added }}</span></span><span class="th-lbl">{{ plan ? "brief steps" : "steps" }}</span></div>
           <div :class="['th-ring', { hi: ctxPct >= 80 }]" role="img" :aria-label="`Context used ${ctx ? ctxPct : 0} percent`"><svg viewBox="0 0 44 44"><circle class="rt" cx="22" cy="22" r="18" /><circle v-if="ctx" class="rf" cx="22" cy="22" r="18" :stroke-dasharray="TH_C.toFixed(1)" :stroke-dashoffset="(TH_C * (1 - ctxPct / 100)).toFixed(1)" /></svg><span>{{ ctx ? ctxPct + "%" : "–" }}</span></div>
         </div>

@@ -37,7 +37,7 @@ Nothing below is rebuilt. Each row names the existing part and the one change it
 | Chat messages with stable ids | `src/net/feed.ts` (`FeedParser`, `FeedItem.id` is the transcript's own id) | None. An item's source is `{agent, feed item id}` |
 | Reference chips and hover cards | `src/net/chatRefs.ts`, `web/src/refLookup.ts`, `web/src/chatMarkers.ts`, `docs/CHAT-TEXT-MARKERS.md` | The kind list becomes a registry (1.6); five kinds are added |
 | A light model call with a daily cap | `src/net/ownerAsks.ts` (`claudeModel`, `tokensToday`, `usageByDay`) and `src/net/bgsum.ts` (`askClaude`) | Both spawn lines move into one module, `src/net/lightModel.ts` (new); Sidekick is its third user, not a third copy (audit row D2) |
-| Reading an issue or a design through a session's MCP servers, without a model | `plugin/hooks/links.ts` (`TOOLS`, `itemOf`), `src/net/linkCards.ts` (the ask rides on an agent's long-poll) | The same path carries a larger answer: a "source read" (1.5) |
+| Reading an issue or a design through a session's MCP servers, without a model | `plugin/shared/links.ts` (`TOOLS`, `itemOf`), `src/net/linkCards.ts` (the ask rides on an agent's long-poll) | The same path carries a larger answer: a "source read" (1.5) |
 | Fetching a picture from a known asset host, fenced | `src/net/toolImages.ts`, `src/net/linkMeta.ts` (`netGet`) | The host list comes from the provider entry (`assetHosts`, R3) |
 | Keeping and serving pictures | `src/net/chatImages.ts` (`storeDir`, `sniff`) | A second folder under the data folder for work pictures; same byte check |
 | Now and Next lines | Job plans and steps (`src/net/jobs.ts`) | None. Read live, never extracted by a model |
@@ -179,7 +179,7 @@ A source is on for a project when `project_sources` says so, else when its `dete
 connected in some live session, the folder has a `tsconfig.json`, and so on). None is required.
 
 If R3 has not merged when job 1 starts, `src/net/sources/index.ts` (new) is the single place that imports `itemOf`
-from `plugin/hooks/links.ts`, and it switches to the registry when R3 lands. No job adds a host list.
+from `plugin/shared/links.ts`, and it switches to the registry when R3 lands. No job adds a host list.
 
 **Who runs what.** Three runners, cheapest first. A step moves to the next runner only when the cheaper one cannot do
 it.
@@ -564,7 +564,7 @@ file to the view and ref kind registries, so they do not edit the same file.
                                                        └──▶ 5 Code tab
 ```
 
-Every job, before its report: `bun test`, typecheck, `bun run web:build`, `claude plugin validate plugin` when
+Every job, before its report: `bun test`, typecheck, `bun run web:build`, `claude plugin validate plugin/claude` when
 `plugin/` changed, `ui-check` at 390 and 1920 on every page it touched, screenshots in the dark and the light theme
 (the boards are dark only; light follows from the same tokens and is checked here), and the generic check
 (`grep -rniwE "jira|figma|lokalise|swift|ios" src/net/works web/src/next/works` prints nothing; whole words, so

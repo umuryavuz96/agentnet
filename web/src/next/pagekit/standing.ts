@@ -19,7 +19,7 @@ export interface Channel { spec: string; state?: string; env_file?: string }
 /** One row of GET v1/panel/standing. */
 export interface StandingRow {
   name: string; identity: string; label?: string; description: string; state: string; live: boolean;
-  model: string | null; effort: string | null; boss: string | null; copies: Copies;
+  model: string | null; /** the runtime its definition names; none: the default one */ provider?: string; effort: string | null; boss: string | null; copies: Copies;
   /** `programs`: the servers its setup names (a server without the field leaves it out) */
   counts: { skills: number; connections: number; programs?: number; agents?: number };
   /** why it could not start */ error?: string;
@@ -102,7 +102,7 @@ export interface Own {
   permissions?: { defaultMode?: string; allow?: string[]; deny?: string[] };
   settings?: Record<string, unknown>;
   off?: Off;
-  model?: string; effort?: string; context_window?: number; memory?: "project" | "own"; copies?: Copies;
+  provider?: string; model?: string; effort?: string; context_window?: number; memory?: "project" | "own"; copies?: Copies;
   boss?: string; project?: string; channel?: Channel;
   /** what wakes it (pagekit/events.ts) and which proof it delivers (pagekit/proof.ts) */
   events?: import("./events").EventRule[]; proof?: import("./proof").Proof;
@@ -427,10 +427,10 @@ export const TABS = [
   ["connections", "Connections"], ["permissions", "Permissions"], ["events", "Events"], ["proof", "Proof"], ["run", "Run"],
 ] as const;
 export type Tab = (typeof TABS)[number][0];
-/** The tabs that fit a level: the base has no state and no run settings; an identity sets what its agents get, not
- *  how they run (model, effort, window, memory and copies are an agent's). */
+/** The tabs that fit a level: the base has no state and no run settings. An identity has the Run tab too, for the provider and model its
+ *  agents start on; effort, window, memory and copies are an agent's (RunTab.vue). */
 export const tabsOf = (level: Level): readonly (readonly [Tab, string])[] =>
-  level === "base" ? TABS.filter(([t]) => t !== "overview" && t !== "run" && t !== "events") : level === "identity" ? TABS.filter(([t]) => t !== "run") : TABS;
+  level === "base" ? TABS.filter(([t]) => t !== "overview" && t !== "run" && t !== "events") : TABS;
 /** What the base may change here (PATCH v1/panel/base/setup); its other fields change in its file only. */
 export const BASE_FIELDS = ["skills", "settings", "permissions", "default", "proof"] as const;
 /** The tab of a field the server refused, so the modal can show the reason there. */
@@ -442,7 +442,7 @@ export function tabOfField(field: string | undefined): Tab | null {
   if (f === "skills") return "skills";
   if (["connections", "browser", "servers"].includes(f)) return "connections";
   if (["permissions", "keys", "hooks", "settings"].includes(f)) return "permissions";
-  if (["model", "effort", "context_window", "memory", "copies"].includes(f)) return "run";
+  if (["provider", "model", "effort", "context_window", "memory", "copies"].includes(f)) return "run";
   if (f === "events") return "events";
   if (f === "proof") return "proof";
   if (f === "off") return null;

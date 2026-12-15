@@ -137,7 +137,7 @@ test("the answer that there is no such thing removes an old card", async () => {
 
 test("a card that came before the page knew its site is found once the sites arrive, by either way", async () => {
   const { loadSites, putSites } = await import("./linkStore");
-  const { setSiteHosts, setSiteKeys } = await import("../../plugin/hooks/providers");
+  const { setSiteHosts, setSiteKeys } = await import("../../plugin/shared/providers");
   const sites = (host: string) => ({ hosts: [{ provider: "plane", host }], keys: {} });
   const card = { title: "Early", status: "Todo" };
   try {

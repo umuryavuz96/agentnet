@@ -1,5 +1,5 @@
 // "Use agentnet in terminal sessions": install the agentnet plugin into the owner's own Claude Code, the supported way.
-// The app's folder is a local marketplace (.claude-plugin/marketplace.json, plugin source ./plugin), so this runs
+// The app's folder is a local marketplace (.claude-plugin/marketplace.json, plugin source ./plugin/claude), so this runs
 //   claude plugin marketplace add <app folder> --scope user      then      claude plugin install agentnet@agentnet --scope user
 // and an update is `marketplace update` + `plugin update`. Docs: https://code.claude.com/docs/en/discover-plugins and
 // https://code.claude.com/docs/en/plugin-marketplaces (local directory marketplaces; plugins are copied to ~/.claude/plugins/cache).
@@ -11,6 +11,7 @@ import { audit } from "../core/logger";
 import { logEvent } from "../core/logger";
 import { problem, type Env } from "../core/http";
 import { setupSeams, widenPath } from "../net/setup";
+import { pluginSource } from "./pluginDir";
 
 export const MARKET = "agentnet", PLUGIN_ID = "agentnet@agentnet";
 const REPO = resolve(import.meta.dir, "../..");
@@ -35,7 +36,7 @@ function resolveDeps(o: Partial<Deps> = {}): Deps {
   return { repo: o.repo ?? REPO, claude, run: o.run ?? realRun(claude ?? "claude") };
 }
 const same = (a: string, b: string) => { const r = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } }; return r(a) === r(b); };
-const appVersionOf = (repo: string): string | null => { try { return String(JSON.parse(readFileSync(join(repo, "plugin", ".claude-plugin", "plugin.json"), "utf8")).version) || null; } catch { return null; } };
+const appVersionOf = (repo: string): string | null => { try { return String(JSON.parse(readFileSync(join(pluginSource(repo), ".claude-plugin", "plugin.json"), "utf8")).version) || null; } catch { return null; } };
 const jsonList = (out: string): Record<string, unknown>[] => {
   const i = out.indexOf("["); if (i < 0) return [];
   try { const v = JSON.parse(out.slice(i, out.lastIndexOf("]") + 1)); return Array.isArray(v) ? v : []; } catch { return []; }

@@ -23,7 +23,7 @@ const oc = await import("./ownerChat");
 const lv = await import("./liveness");
 const { redactText } = await import("./feed");
 const { projectDir } = await import("../runtime/claude");
-const { setSiteKeys } = await import("../../plugin/hooks/providers");
+const { setSiteKeys } = await import("../../plugin/shared/providers");
 const { SOURCES } = await import("./sources/index");
 const routesWaker = lc.setLinkWaker(() => {}); afterAll(() => { lc.setLinkWaker(routesWaker); lc.linksReset(); setSiteKeys({}); }); // the learnt keys are process-wide: no other test file may see them
 

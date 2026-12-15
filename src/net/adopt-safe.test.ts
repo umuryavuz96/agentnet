@@ -57,7 +57,7 @@ test("redactText blanks secrets", () => {
   expect(redactText("plain words stay")).toBe("plain words stay");
 });
 test("redact copy in plugin stays identical", () => {
-  const plugin = readFileSync(join(import.meta.dir, "../../plugin/hooks/register.ts"), "utf8").split("\n").find((l) => l.startsWith("const redact = "))!;
+  const plugin = readFileSync(join(import.meta.dir, "../../plugin/claude/hooks/register.ts"), "utf8").split("\n").find((l) => l.startsWith("const redact = "))!;
   const mine = readFileSync(join(import.meta.dir, "../core/redact.ts"), "utf8").split("\n").find((l) => l.startsWith("export const redact = "))!;
   expect(plugin.replace("const redact", "export const redact")).toBe(mine);
 });

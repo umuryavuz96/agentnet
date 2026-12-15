@@ -1,7 +1,7 @@
 // The Chat tab timeline: agentnet messages and the agent's terminal feed merged by time into display rows.
 // Messages = the agentnet thread only; Terminal = the terminal feed only (owner prompts, agent text, thinking, tool calls); All = both.
 // Thinking blocks and tool calls between two bubbles fold into one "work" row: one line when shut, the full run when open.
-import type { Card } from "../../plugin/hooks/links";
+import type { Card } from "../../plugin/shared/links";
 import type { Msg } from "./net";
 import { isWait } from "./next/chat/waits";
 import { TICKET_MARK } from "./chatLinks";

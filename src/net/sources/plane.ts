@@ -3,7 +3,7 @@
 // private object only: never into process.env, the page, a log or an agent. Certificates are always checked; a
 // self-hosted site may use a local CA, so the system's trust list is added for these requests.
 import { getCACertificates } from "node:tls";
-import type { Card } from "../../../plugin/hooks/providers";
+import type { Card } from "../../../plugin/shared/providers";
 import { loadEnvFile } from "../../core/envfile";
 import type { Source } from "./types";
 

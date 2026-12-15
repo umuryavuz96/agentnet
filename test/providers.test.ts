@@ -1,11 +1,11 @@
-// The link provider registry (plugin/hooks/providers.ts) is the one place a product is described: its hosts, how its
+// The link provider registry (plugin/shared/providers.ts) is the one place a product is described: its hosts, how its
 // addresses read, which ids redaction keeps, its logo and colour, its MCP read tool. The plugin's parser, the page's
 // chip parser and the service's redaction all read it, so one address gives one id everywhere.
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { PROVIDERS, assetHosts, brandOf, cliBrand, labelOf, logoOf, providerAt, providersAt, type ProviderDef } from "../plugin/hooks/providers";
-import { itemOf } from "../plugin/hooks/links";
+import { PROVIDERS, assetHosts, brandOf, cliBrand, labelOf, logoOf, providerAt, providersAt, type ProviderDef } from "../plugin/shared/providers";
+import { itemOf } from "../plugin/shared/links";
 import { knownLink, linkChip } from "../web/src/chatLinks";
 import { redactText } from "../src/net/feed";
 import { logoRules } from "../web/src/next/chat/Logos/logoSheet";

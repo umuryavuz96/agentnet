@@ -9,7 +9,8 @@ import PRICES from "../core/modelPrices.json";
 import { readUsage } from "./claudeUsage";
 import { developmentAsk, pressPermission } from "./paneDialog";
 import type { AgentDeps } from "../net/agentRestart";
-import { claudeCommand, transcriptSlug } from "./claudeStart";
+import { claudeCommand, launch, transcriptSlug } from "./claudeStart";
+import { claudeJsonPath, preAnswerProject } from "./claude-trust";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
 import type { AccountState, Caps, Handle, ModelInfo, Runtime, Tok, Usage } from "./types";
 
@@ -95,8 +96,17 @@ export function transcriptFiles(configDir: string, o: { nested?: boolean } = {})
 export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
   return {
     kind: CLAUDE_KIND,
+    dirs: { agent: "claude", home: "config" },
+    label: "Claude Code",
     caps: CAPS,
     cmd: claudeCommand,
+    launch,
+    prepareConfig: (agent, setup) => agentConfig().prepareConfig(agent, setup),
+    beforeStart(spec) {
+      const tr = preAnswerProject(spec.cwd, { file: claudeJsonPath(spec.env), ...(spec.backupDir ? { backupDir: spec.backupDir } : {}) });
+      return tr.error ? { error: tr.error } : {};
+    },
+    env: (spec): Record<string, string> => (spec.contextWindow ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: `${Math.round(spec.contextWindow / 1000)}k` } : {}),
     async start(spec, deps) { const m = await parts.agentRestart(); return m.startSession(spec, (deps as AgentDeps | undefined) ?? m.realDeps); },
     async stop(h, deps) { if (!h.pid) return false; const m = await parts.agentRestart(); return m.stopSession(h.session, h.pid, (deps as AgentDeps | undefined) ?? m.realDeps); },
     async restart(agent, o) { const m = await parts.agentRestart(); return m.restartAgent(agent, o.by, {}, o.host as "tmux" | "agentd" | undefined, o.force ?? false); },
@@ -143,6 +153,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
       return tokOf(source === "event" ? { ...raw, cache_creation: { ephemeral_5m_input_tokens: raw.ephemeral_5m_input_tokens, ephemeral_1h_input_tokens: raw.ephemeral_1h_input_tokens } } : raw);
     },
     models: () => claudeModels(),
+    priceDoc: () => (PRICES as { _doc?: string })._doc ?? null,
     account(now): AccountState { return readUsage(now); },
   };
 }

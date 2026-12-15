@@ -16,9 +16,11 @@ import { MODE_CAPS } from "../next/pagekit/routing";
 import { vMore } from "../next/pagekit/more";
 import { api } from "../ui/api";
 import { net, usage, useUsage, type UsageAgent } from "../net";
+import ProviderUsageCard from "../components/ProviderUsageCard.vue";
+import { providerUsage, useProviderUsage } from "../next/pagekit/providerUsage";
 
-const stop = useUsage();
-onBeforeUnmount(stop);
+const stop = useUsage(), stopProviders = useProviderUsage();
+onBeforeUnmount(() => { stop(); stopProviders(); });
 const win = ref<Win>("weekly");
 const WINS = [["fiveHour", "5 hours"], ["weekly", "Week"]] as const;
 
@@ -123,6 +125,11 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
       </div>
     </div>
 
+    <section v-if="providerUsage.list?.length" class="sx-sec prov" aria-label="Providers">
+      <h2 class="sx-h" style="--th:96"><Icon name="gauge" :size="14" />Providers<span class="grow" /><span class="nt">Limits, tokens and cost for each provider</span></h2>
+      <div class="pcs"><ProviderUsageCard v-for="p in providerUsage.list" :key="p.kind" :p="p" /></div>
+    </section>
+
     <div class="sx-cols two">
       <div v-more class="sx-col fd">
         <section class="sx-sec" aria-label="Stop lines">
@@ -208,6 +215,11 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
 <style src="../next/pagekit/pgb.css"></style>
 <style scoped>
 .seg-w{width:148px}
+.prov{flex:none}
+.ug{overflow-y:auto;overscroll-behavior:contain;padding-bottom:24px}
+.ug>*{flex:none}
+.ug>.two{flex:1 0 520px}
+.pcs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:12px}
 .ug .two{grid-template-columns:minmax(0,5fr) minmax(0,8fr)}
 .sx-r label{display:block}
 .val{display:inline-flex;align-items:baseline;justify-content:center}

@@ -10,7 +10,7 @@
 .pgb .sx-col>.sx-sec.grow{flex:1 1 0}
 .pgb .sx-sec>.sx-card{flex:0 1 auto;min-height:0}
 /* a scrolling list or column: it fades at the bottom while there is more below (more.ts) */
-.pgb .fd{min-height:0;overflow:auto;overscroll-behavior:contain}
+.pgb .fd{min-height:0;overflow:auto;overscroll-behavior:auto}
 .pgb .fd.more{-webkit-mask-image:linear-gradient(var(--an-shade) calc(100% - 24px),transparent);mask-image:linear-gradient(var(--an-shade) calc(100% - 24px),transparent)}
 /* the quiet note at the right of a section head, and empty, loading and error words inside a card */
 .pgb .nt{font:var(--an-font-sx-sub);color:var(--an-sx-soft);white-space:nowrap}

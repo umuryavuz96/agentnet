@@ -6,11 +6,12 @@ import type { Hono, Context } from "hono";
 import { channelProblem, channelVars, type Channel } from "./channels";
 import { slashOf, withChatOrigin } from "./chatOrigin";
 import { chatBrief } from "../core/chatKinds";
-import { answerCapabilities, MANUAL_FILE } from "../core/capabilities";
-import { ownFolder, pluginDir } from "../runtime/pluginDir";
+import { answerCapabilities } from "../core/capabilities";
+import { manualFile, ownFolder } from "../runtime/pluginDir";
 import { ensureDirectorHome } from "./director";
 import { launchSpawn, type Runner } from "./spawnLaunch";
-import { DEFAULT_PROVIDER, NEUTRAL_EVENT_TYPES, providerOf, resolveRuntime, rowCaps } from "../runtime";
+import { providerGuard } from "./providerUsage";
+import { DEFAULT_PROVIDER, modelFits, NEUTRAL_EVENT_TYPES, providerOf, resolveRuntime, rowCaps, runtimeFor, type Runtime } from "../runtime";
 import { checksResult, goalForChild, mayGrade, mayManage, maySpawn, refusal, rootRule, rowFacts, spawnLimit, spawnReading } from "./leads";
 import { hierarchyConfig, markLead, spawnableTypes } from "./hierarchy";
 import { takeTrustNote } from "./launch";
@@ -19,7 +20,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, w
 import { dirname, isAbsolute, join } from "node:path";
 import { db } from "../core/db";
 import { ROOT, VERSION } from "../core/config";
-import { agentTokenFile, legacyTokenFile } from "../core/layout";
+import { agentDir, agentTokenFile, legacyTokenFile } from "../core/layout";
 import { assertInHome, inHome } from "../core/paths";
 import { ownsRow, ownsSession } from "./owns";
 import { isLoopback } from "../core/access";
@@ -31,8 +32,10 @@ import { desiredOf, emit, flush, get, live, all, shownState, events, doing, prog
 import { lostWithHost, pollOpened, pollClosed } from "./liveness";
 import { redactText, sent } from "./feed";
 import { clearActivity, promptDropped, setActivity, turnEnded } from "./activity";
+import { turnOver as pluginTurnOver } from "./pluginMove";
 import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
 import { helloFrom, isHeld } from "./restartHold";
+import { nudgeIdle } from "./nudge";
 import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatAnswers";
 import { cutEndsCommands, cutTurn, ownerHeld, ownerReady, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerCapable, setOwnerWaker } from "./ownerPlugin";
 import { loadedSaid, mcpReady, mcpReported, mcpTake, setMcpCapable, setMcpWaker } from "./mcpControl";
@@ -57,8 +60,9 @@ import { confirmGrade, grade, recordJob, scoreDb } from "./scores";
 import { saveEstimate } from "./estimate";
 import { finishAgent, finishOnGrade, handoverFor, holdFinish, isStanding, reachableMin, recomputeGoalsOf, reviewList } from "./finish";
 import { ACCOUNT_ID, DEFAULT_ACCOUNT } from "./accounts";
-import { prepareConfig, usesOwnDir } from "./agent-config";
-import { defaultDef, startFields } from "./agentEnv";
+import { usesOwnDir } from "./agent-config";
+import { defaultDef, readDef, startFields } from "./agentEnv";
+import { choose } from "./defRuntime";
 import { makePlace, workOf, DefError } from "./agentHome";
 import { checkEnv, envDefOf, envOfBody, extrasOf, prepareEnv, signInFirst, type EnvDef } from "./agentStart";
 import { aboveSaid, readReport } from "./loaded";
@@ -159,7 +163,10 @@ export function onMessage(fn: (id: number) => void) { msgSubs.add(fn); return ()
 let sleeper: (agent: string) => void = () => {};
 /** Told of every wake of a poll: a sleeping agent has no poll, so sleep.ts starts its process again. */
 export const setSleepWaker = (fn: (agent: string) => void) => { sleeper = fn; };
-const wake = (agent: string) => { sleeper(agent); for (const w of waiters.get(agent) ?? []) w(); };
+let nudger: (agent: string) => void = () => {};
+/** Told of every wake of a poll: an idle agent whose adapter delivers by hooks needs a fixed line typed (providerStart.ts). */
+export const setNudger = (fn: (agent: string) => void) => { nudger = fn; };
+const wake = (agent: string) => { sleeper(agent); nudger(agent); for (const w of waiters.get(agent) ?? []) w(); };
 setOwnerWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // owner chat via the plugin (ownerPlugin.ts)
 export const wakeByName = (name: string) => { const a = byName(name); if (a) wake(a.id); };
 setMcpWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // the per-session MCP switch (mcpControl.ts)
@@ -180,7 +187,7 @@ export function enqueueMessage(from: AgentRow, to: AgentRow, body: string, kind:
   // an answer proves that its sender handled the message: it counts as read everywhere. Old rows: store.ts ensureSchema.
   if (replyTo) for (const who of inboxIds(from)) db().run("UPDATE messages SET state = 'read', read_at = ? WHERE id = ? AND to_agent = ? AND state IN ('queued', 'delivered', 'held')", [now, replyTo, who]);
   emit({ agent: from.id, type: "MessageSent", data: { msg_id: id, peer: to.name, kind, snippet: snippet(body), ...(replyTo ? { reply_to: replyTo } : {}) }, source: "service", ts: now }); // reply_to closes the ask it answers (jobs.ts)
-  if (!held) { if (to.id !== ADMIN.id) emit({ agent: to.id, type: "MessageReceived", data: { msg_id: id, peer: from.name, ...(isDirector(from) ? { director: true } : {}), kind, subject, snippet: snippet(body) }, source: "service", ts: now }); wake(to.id); const live = directorRow<AgentRow>(); if (to.id === ADMIN.id && live) wake(live.id); }
+  if (!held) { if (to.id !== ADMIN.id) emit({ agent: to.id, type: "MessageReceived", data: { msg_id: id, peer: from.name, ...(isDirector(from) ? { director: true } : {}), kind, subject, snippet: snippet(body) }, source: "service", ts: now }); wake(to.id); nudgeIdle(to.id); const live = directorRow<AgentRow>(); if (to.id === ADMIN.id && live) wake(live.id); }
   for (const f of msgSubs) f(id);
   return { id, state: held ? "held" : "queued" };
 }
@@ -536,6 +543,8 @@ export function fixedChoice(b: Record<string, unknown>): string | null {
   if (b.kind === "member") return "kind";
   return b.on_demand === true ? "on_demand" : null;
 }
+/** The folder an agent with no project starts in: <agents>/<name>/work, made on demand. Never "" (the CLI would start in /). */
+const ownWork = (name: string): string => { const d = join(agentDir(name), "work"); mkdirSync(d, { recursive: true }); return d; };
 /** The runner behind `launch: true`; a test swaps it so no tmux session starts. */
 let launcher: Runner | undefined;
 export const _setLauncher = (r?: Runner) => { launcher = r; };
@@ -643,7 +652,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     // One notice per version change: the row now holds the new version, so the next hello is no change. Only the version
     // this service ships, because only its manual path is known.
     if (prev?.plugin && plugin === VERSION && prev.plugin !== plugin)
-      enqueueMessage({ ...ADMIN, id: "@agentnet", name: "agentnet" }, a, `agentnet is now ${plugin} (was ${prev.plugin}). Read the manual again: ${join(pluginDir(), MANUAL_FILE)}`, "info", null, `agentnet is now ${plugin}`, now);
+      enqueueMessage({ ...ADMIN, id: "@agentnet", name: "agentnet" }, a, `agentnet is now ${plugin} (was ${prev.plugin}). Read the manual again: ${manualFile()}`, "info", null, `agentnet is now ${plugin}`, now);
     flush();
     const caps: unknown[] = Array.isArray(b.caps) ? b.caps : [];
     setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setSourceCapable(a.name, caps.includes("source-read")); setAnswerCapable(a.name, caps.includes("ui-answer"));
@@ -1092,7 +1101,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       emit({ agent: a.id, type: String(e.type), data: (e.data ?? {}) as Record<string, unknown>, source: (typeof e.source === "string" ? e.source : "mod") as Source, ts: Number(e.ts) || undefined, dedup: typeof e.dedup === "string" ? `${a.id}:${e.dedup}`.slice(0, 200) : undefined, transient: e.type === "ToolStarted" }); n++;
     }
     flush();
-    if (list.some((e) => (e as { type?: unknown }).type === "TurnEnded")) turnEnded(a.name);
+    if (list.some((e) => (e as { type?: unknown }).type === "TurnEnded")) { turnEnded(a.name); pluginTurnOver(a.name); } // pluginMove.ts: a plugin-stale agent that waited restarts now
     // A turn during an owner hold (G728). `by` is the plugin's word for who started it; a plugin that sends none is left alone.
     for (const e of list as { type?: unknown; data?: { by?: unknown; turn?: unknown } }[]) {
       if (e.type !== "TurnStarted" || !get(a.id)?.ownerHoldAt) continue;
@@ -1192,8 +1201,14 @@ export function agentnetRoutes(api: Hono<Env>) {
     try {
       const p = await planSpawn(planInput(b)), brief = readBrief(str(b.brief) ?? undefined), type = p.brain?.name ?? p.role, no = maySpawn(a, b, p.project, brief, type, p.role) ?? spawnLimit(a, await spawnReading()); // the same checks as /spawn, as reasons
       const rr = b.kind === "member" ? null : rootRule(b, p.project, brief, [p.brain?.name, p.role]), m = hierarchyConfig().leads.root_rule; // lead-layer spec 5: the rule that applied
+      let landed: { provider: string; model: string | null } = { provider: str(b.provider) ?? DEFAULT_PROVIDER, model: p.model ?? null }, defLine: string[] = []; // where it runs: argument, definition, router (defRuntime.ts)
+      try {
+        const eb = { ...b }, ef = envOfBody(eb)?.def ?? (b.kind === "member" || sharedOf(b) || (str(b.provider) ?? DEFAULT_PROVIDER) !== DEFAULT_PROVIDER ? null : defaultDef(str(eb.lead_type) ?? p.brain?.name, str(b.account) ?? DEFAULT_ACCOUNT));
+        const ch = choose({ provider: str(b.provider), model: str(b.model) }, ef ? readDef(ef) : null);
+        landed = { provider: ch.provider, model: ch.model ?? p.model ?? null }; defLine = [`provider ${ch.provider}: ${ch.providerFrom}`, ...(ch.model && ch.model !== p.model ? [`model ${ch.model}: ${ch.modelFrom}`] : [])];
+      } catch (e) { defLine = [`setup: ${(e as Error).message}`]; }
       const own = ownAgents(str(b.job) ?? "", a.name), fixed = fixedChoice(b), ownLine = `owner's agents: ${own.line}${own.pick && fixed ? ` Not followed: the spawn names its ${fixed}.` : ""}`;
-      return c.json({ plan: { ...p, reasons: [...p.reasons, ownLine, ...(rr ? [`root rule (${m}): ${rr.rule}`] : []), no ? `refused: ${no.error}` : "spawn rule and limits: pass"], root_rule: rr?.rule ?? null, permissionMode: str(b.permissionMode) ?? null, own_agents: own } });
+      return c.json({ plan: { ...p, provider: landed.provider, model: landed.model ?? undefined, reasons: [...p.reasons, ...defLine, ownLine, ...(rr ? [`root rule (${m}): ${rr.rule}`] : []), no ? `refused: ${no.error}` : "spawn rule and limits: pass"], root_rule: rr?.rule ?? null, permissionMode: str(b.permissionMode) ?? null, own_agents: own } });
     } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : bad(c, (e as Error).message); }
   };
   /** An agent with its own channel (channels.ts): standing staff with its own folder and settings. No plan, brain, worktree or job, and nothing
@@ -1242,6 +1257,16 @@ export function agentnetRoutes(api: Hono<Env>) {
   };
   const spawnRoute = async (c: Ctx, b: Record<string, unknown>, own: OwnAgents | null) => {
     const a = c.get("agent");
+    const argProvider = str(b.provider); // the spawn's own argument: it wins over the definition (defRuntime.ts)
+    let provider = argProvider ?? DEFAULT_PROVIDER; // which adapter runs it (src/runtime); a kind that is not registered is a 400 that lists the kinds
+    let prt: Runtime; try { prt = resolveRuntime({ provider }); } catch (e) { return problem(c, 400, "Bad Request", (e as Error).message); }
+    if (provider !== DEFAULT_PROVIDER) {
+      const guard = providerGuard(provider); // this provider's own window or request cap: another provider's usage never stops it
+      if (guard.stopped) return problem(c, 429, "Too Many Requests", guard.reason ?? "the provider is at its limit", { code: "PROVIDER_AT_LIMIT", provider, by: guard.by });
+      if (b.kind === "member") return problem(c, 400, "Bad Request", `provider ${provider} runs agents only`);
+      if (b.channel != null && !prt.caps.channels) return problem(c, 400, "Bad Request", `provider ${provider} has no channels: an agent with a channel runs on ${DEFAULT_PROVIDER}`);
+      b.launch = false; // the launcher script knows the default kind only: another kind is started below, by its adapter
+    }
     let env: EnvDef | null; try { env = envOfBody(b); } catch (e) { return problem(c, 422, "Setup", (e as Error).message); }
     if (env?.env_file && !isDirector(a)) return problem(c, 403, "Forbidden", "only the director gives an agent an env file"); // it can name secrets
     if (b.channel != null) return spawnChannel(c, a, b, env);
@@ -1253,8 +1278,6 @@ export function agentnetRoutes(api: Hono<Env>) {
     const standingRow = b.kind !== "member" && b.copy_of == null && typeof b.name === "string" ? byName(b.name) : null; // G903: a live standing agent of that name takes the work: a new job and a message that wakes it, no second agent
     if (standingRow?.standing && !["gone", "failed"].includes(get(standingRow.id)?.life ?? "gone")) return openJobRoute(c, { agent: standingRow.name, goal: str(b.goal) ?? str(b.job), job: b.job, brief: b.brief, goal_id: b.goal_id, steps: b.steps, max_steps: b.max_steps, work: b.work });
     if (isLead(a) && !b.boss) b.boss = a.name; // a lead's member reports to the lead (leads.ts refuses any other boss)
-    const provider = str(b.provider) ?? DEFAULT_PROVIDER; // which adapter runs it (src/runtime); only the default kind has a launcher
-    if (provider !== DEFAULT_PROVIDER) { try { resolveRuntime({ provider }); } catch (e) { return bad(c, (e as Error).message); } if (b.kind === "member" || b.channel != null) return bad(c, `provider ${provider} runs agents only`); b.launch = false; }
     if (b.launch === true) { const lim = b.kind === "member" ? null : spawnLimit(a, await spawnReading()); if (lim) return problem(c, lim.status, "Limit", lim.error, { rule: lim.rule }); return launchRoute(c, b); } // the spawn tool: run the launcher, which registers the agent through this route again without `launch`
     try {
       const kind = b.kind === "member" ? "member" : "agent";
@@ -1262,6 +1285,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
       // Agents (not members): name, boss, team, model, effort, persona and compact window come from the one placement plan for every field the caller left out.
       let plan = kind === "agent" ? await planSpawn(planInput(b), { log: true }) : null;
+      if (plan && !str(b.model) && plan.model && !modelFits(prt, plan.model)) plan = { ...plan, model: undefined, warnings: [...plan.warnings, `routed model ${plan.model} is not a ${prt.label ?? provider} model: its CLI default applies`] }; // the router knows one catalogue; the kind decides what it runs
       const reading = plan ? await spawnReading() : null; // the last await: from the limit check to createAgent nothing else runs
       if (plan && !str(b.name) && !cp) plan = freshName(plan);
       const sf0 = env ? startFields(env.def) : null; if (plan && sf0) plan = { ...plan, ...(sf0.context_window ? { compactWindow: sf0.context_window } : {}), ...(plan.brain ? { brain: { ...plan.brain, text: "" } } : {}) }; // a standing agent's file: its window; the identity text goes into its CLAUDE.md, not into the system prompt too
@@ -1273,8 +1297,16 @@ export function agentnetRoutes(api: Hono<Env>) {
       const members = b.lead === true && str(b.lead_type) ? spawnableTypes(hierarchyConfig(), str(b.lead_type)!) : null; // AGENT-1165: the member types a lead may use
       const acct = str(b.account) ?? DEFAULT_ACCOUNT;
       if (!ACCOUNT_ID.test(acct)) return bad(c, "account must be 1-32 lowercase letters, digits or dashes");
-      const type = env || sharedOf(b) || kind === "member" ? null : defaultDef(str(b.lead_type) ?? plan?.brain?.name, acct); if (type) env = { def: type, ...extrasOf(b) }; // its role says what it gets (agentEnv.ts)
+      const envGiven = !!env; // a setup the spawn named (--def, a standing agent's file) stays; only the type's default is built here
+      const type = env || sharedOf(b) || kind === "member" || provider !== DEFAULT_PROVIDER ? null : defaultDef(str(b.lead_type) ?? plan?.brain?.name, acct); if (type) env = { def: type, ...extrasOf(b) }; // its role says what it gets (agentEnv.ts)
       if (!env && Object.keys(extrasOf(b)).length) return problem(c, 422, "Setup", "--add-mcp and --add-skill come on top of the setup of a type: this agent has the shared one (name a file with --def)");
+      let providerFrom: string = argProvider ? "argument" : "default";
+      if (kind === "agent" && plan) { // the definition's provider and model: argument, then definition, then the router's pick (defRuntime.ts)
+        const ch = choose({ provider: argProvider, model: str(b.model) }, env ? readDef(env.def) : null);
+        providerFrom = ch.providerFrom;
+        if (ch.provider !== provider) { provider = ch.provider; prt = resolveRuntime({ provider }); if (provider !== DEFAULT_PROVIDER && env && !envGiven) env = null; } // the type's own default setup is built for the default kind: another provider starts as an explicit --provider does
+        if (ch.model && ch.model !== plan.model) plan = { ...plan, model: ch.model, reasons: [...plan.reasons, `provider ${ch.provider}: ${ch.providerFrom}`, `model ${ch.model}: ${ch.modelFrom}`] };
+      }
       // A respawn (the name's last run is lost or gone, not despawned) keeps that run's mode.
       const mode = str(b.permissionMode) ?? (kind === "agent" ? byName(name)?.permission_mode ?? undefined : undefined);
       // bypass is for the owner: it needs a root credential. The loopback fallback (a.id is ADMIN without root.token) is not one.
@@ -1289,7 +1321,12 @@ export function agentnetRoutes(api: Hono<Env>) {
       const wt = !env && !sf && cp && kind === "agent" ? copyWorktree(name, cp.orig, home, edits ?? editsCode(cp.orig), goalNum(b.goal_id) || null) : null; // a job agent: only when another of its family edits code in that repo
       const rw = !env && !sf && !wt && kind === "agent" && (edits ?? true) ? repoWorktree(name, home, false, goalNum(b.goal_id) || null) : null; // a job agent in a connected repo (repos.ts): its own worktree
       const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: b.orphan === true && isDirector(a) ? undefined : plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul ?? cp?.orig.soul ?? undefined) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: sf?.path ?? wt?.path ?? rw?.path ?? home, by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode, origin, envDef, copy_of: cp?.orig.id, edits_code: edits, ...(b.lead === true ? { lead: true, product: str(b.product) ?? plan?.project ?? undefined, lead_type: str(b.lead_type) } : {}), ...(rr ? { spawn_reason: rr.say } : {}), ...(members ? { member_types: members } : {}) });
-      if (provider !== DEFAULT_PROVIDER) { db().run("UPDATE agents SET provider = ? WHERE id = ?", [provider, made.id]); void resolveRuntime({ provider }).start({ id: made.id, name, session: "", tokenFile: made.tokenFile, conversation: null, model: plan?.model ?? str(b.model) ?? null, launch: { argv: [], env: {}, cwd: sf?.path ?? wt?.path ?? rw?.path ?? home ?? "" }, by: a.name }).then((r) => { if (r.state === "failed") logEvent("error", "agentnet: start failed", { agent: name, provider, detail: r.detail }); }); }
+      if (provider !== DEFAULT_PROVIDER) {
+        db().run("UPDATE agents SET provider = ? WHERE id = ?", [provider, made.id]);
+        const cwd = sf?.path ?? wt?.path ?? rw?.path ?? plan?.project ?? home ?? ownWork(name), model = plan?.model ?? str(b.model) ?? null, failed = (r: { state: string; detail?: string }) => { if (r.state !== "failed") return; logEvent("error", "agentnet: start failed", { agent: name, provider, detail: r.detail }); if (get(made.id)?.life === "starting") { emit({ agent: made.id, type: "AgentFailed", data: { reason: r.detail ?? "the start failed" }, source: "service" }); flush(); } }; // the row says why at once, not "no hello within 180 s" later
+        if (!prt.caps.process) void prt.start({ id: made.id, name, session: "", tokenFile: made.tokenFile, conversation: null, model, launch: { argv: [], env: {}, cwd }, by: a.name }).then(failed);
+        else void import("./providerStart").then((m) => m.startFirst({ id: made.id, name, tokenFile: made.tokenFile, job: str(b.job) ?? "", boss: plan?.boss ?? str(b.boss) ?? a.name, model, cwd, permissionMode: mode ?? null, account: acct, by: a.name }, prt)).then(failed);
+      }
       if (plan && !isDirector(a) && ownerAsksOn()) { // the spawner sets the goal: made after the row, so a refused spawn leaves no goal behind
         const x = goalForChild(a, b, readBrief(str(b.brief) ?? undefined), cp?.type ?? plan.brain?.name ?? plan.role);
         if ("under" in x) b.goal_id = childGoal(x.under, str(b.job) ?? name, str(b.goal) ?? str(b.job) ?? name, a.name);
@@ -1302,7 +1339,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       // the first job: its plan comes from the brief's `## Steps` (or the given steps); no brief = the agent sets the plan
       const job1 = kind === "agent" && (str(b.brief) || cleanSteps(b.steps).length || goalNum(b.goal_id)) ? startJob(made.id, { by: a.name, goal: str(b.goal)?.trim().slice(0, 500), brief: str(b.brief), steps: b.steps, maxSteps: b.max_steps, goalId: b.goal_id, work: b.work }) : null;
       audit(`agent:${a.name}`, "agentnet.spawn", made.id, "ok", c.get("trace"));
-      return c.json({ plan_steps: job1?.steps ?? 0, plan_warnings: job1?.warnings ?? [], goal_ids: job1 ? goalsOfAgent(made.id) : [], agent: made.id, token_file: made.tokenFile, state: "starting", name, lead: b.lead === true, lead_type: b.lead === true ? str(b.lead_type) ?? null : null, member_types: members, boss: plan?.boss ?? null, team: tm?.id ?? null, model: plan?.model ?? null, effort: plan?.effort ?? null, soul: plan?.soul ?? null, brain: plan?.brain?.id ?? null, def: env?.def ?? null, brain_text: plan?.brain?.text || null, project: plan?.project ?? null, worktree: sf?.path ?? wt?.path ?? null, branch: sf?.branch ?? wt?.branch ?? null, goal: str(b.goal) ?? null, audit: plan?.audit ?? null, compact_window: plan?.compactWindow ?? null, reasons: plan?.reasons ?? [], warnings: [...(plan?.warnings ?? []), ...(rr?.case === 0 ? [`root rule: ${rr.rule}`] : [])], root_rule: rr?.rule ?? null, spawn_reason: rr?.say ?? null, account: acct, permissionMode: mode ?? null, own_config: usesOwnDir({ account: acct }), show_thinking: showThinking() }, 201); // M6: spawn.sh launches it with this file
+      return c.json({ plan_steps: job1?.steps ?? 0, plan_warnings: job1?.warnings ?? [], goal_ids: job1 ? goalsOfAgent(made.id) : [], agent: made.id, token_file: made.tokenFile, state: "starting", name, lead: b.lead === true, lead_type: b.lead === true ? str(b.lead_type) ?? null : null, member_types: members, boss: plan?.boss ?? null, team: tm?.id ?? null, model: plan?.model ?? null, effort: plan?.effort ?? null, soul: plan?.soul ?? null, brain: plan?.brain?.id ?? null, def: env?.def ?? null, provider_from: providerFrom, no_process: !prt.caps.process, brain_text: plan?.brain?.text || null, project: plan?.project ?? null, worktree: sf?.path ?? wt?.path ?? null, branch: sf?.branch ?? wt?.branch ?? null, goal: str(b.goal) ?? null, audit: plan?.audit ?? null, compact_window: plan?.compactWindow ?? null, reasons: plan?.reasons ?? [], warnings: [...(plan?.warnings ?? []), ...(rr?.case === 0 ? [`root rule: ${rr.rule}`] : [])], root_rule: rr?.rule ?? null, spawn_reason: rr?.say ?? null, account: acct, permissionMode: mode ?? null, provider, own_config: usesOwnDir({ account: acct }), show_thinking: showThinking() }, 201); // M6: spawn.sh launches it with this file
     } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : e instanceof DefError ? problem(c, 422, "Setup", e.message) : bad(c, (e as Error).message); }
   };
   r.post("/agents/:name/placement", async (c: Ctx) => { // spawn.sh after launch: where the pane is ("session:@win.%pane")
@@ -1416,15 +1453,15 @@ export function agentnetRoutes(api: Hono<Env>) {
     const b = await body(c), project = str(b.project) ?? row.project;
     if (!project) return bad(c, "project is required");
     const mcp = typeof b.mcp === "string" ? b.mcp.split(",").map((x) => x.trim()).filter(Boolean) : Array.isArray(b.mcp) ? b.mcp.filter((x): x is string => typeof x === "string") : undefined;
-    if (envDefOf(row.env_def)) { // its folder is built from its setup
+    if (envDefOf(row.env_def) && providerOf(row.id) === DEFAULT_PROVIDER) { // its folder is built from its setup (a setup is built for the default kind; another provider's adapter prepares its own)
       try { signInFirst(row); const place = await makePlace(row.name, project), s = prepareEnv(row, project, { place }); return c.json({ own: true, dir: s.dir, ...place, env: s.token?.env ?? null, file: s.token?.file ?? null, args: s.args, vars: s.env, fixed: s.fixed }); }
       catch (e) { // a first start that is refused: the agent says so itself, and does not count as one that is starting
         if (get(row.id)?.life === "starting") { emit({ agent: row.id, type: "AgentFailed", data: { reason: (e as Error).message }, source: "service" }); flush(); }
         return bad(c, (e as Error).message);
       }
     }
-    if (!usesOwnDir(row)) return c.json({ own: false, dir: null }); // no account secret or no complete base: ~/.claude as before
-    try { const p = prepareConfig(row.name, { project, mcp, account: row.account }); return c.json({ own: p.own, dir: p.dir, env: p.env ?? null, file: p.file ?? null, enabled: p.enabled, mcp_servers: p.mcpServers }); }
+    if (!usesOwnDir(row) && providerOf(row.id) === DEFAULT_PROVIDER) return c.json({ own: false, dir: null }); // no account secret or no complete base: ~/.claude as before
+    try { const p = await runtimeFor(row.id).prepareConfig(row.name, { project, mcp, account: row.account, model: row.model, effort: row.effort, permissionMode: row.permission_mode }); return c.json({ own: p.own, dir: p.dir, env: p.env ?? null, file: p.file ?? null, enabled: p.enabled, mcp_servers: p.mcpServers }); }
     catch (e) { return bad(c, (e as Error).message); }
   });
   r.get("/review", (c: Ctx) => { // root: the auto grades waiting for review (finish.ts)

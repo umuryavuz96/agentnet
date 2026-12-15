@@ -292,3 +292,15 @@ describe("a terminal prompt read from the pane is answered in the chat", () => {
     await reader.cancel();
   });
 });
+
+describe("a stop of the turn", () => {
+  test("denies every ask of that agent that still waits, so the hook's wait returns; other agents' asks stay (live run 2026-12-15)", async () => {
+    const a = p.addPermit("stopme", ask), b = p.addPermit("other", ask);
+    const waiting = p.pollPermit("stopme", a.id, 5_000);
+    expect(p.denyPermits("stopme")).toBe(1);
+    const got = await waiting;
+    expect(got).toEqual({ state: "answered", decision: { behavior: "deny", message: p.STOP_WORDS } });
+    expect(p.permitsOf("other").map((x) => x.id)).toEqual([b.id]);
+    expect(p.denyPermits("stopme")).toBe(0);
+  });
+});

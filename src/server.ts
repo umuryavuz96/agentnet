@@ -40,6 +40,7 @@ import { worksRoutes } from "./net/works/routes";
 import { workPageRoute } from "./net/works/goalPanel";
 import { resumeMarking } from "./net/works/picturesRoutes";
 import { agentnetUsageRoutes } from "./net/usage";
+import { providerUsageRoutes } from "./net/providerUsage";
 import { startLiveness } from "./net/liveness";
 import { startAgeOut } from "./net/ageout";
 import { summaryRoute } from "./net/summary";
@@ -94,6 +95,8 @@ import { bootSweep, markOwnSessions } from "./net/sweep";
 import { startChannelWatch } from "./net/channelWatch";
 import { startNeedsWatch } from "./net/needs";
 import { startSleep } from "./net/sleep";
+import { startPluginMove } from "./net/pluginMove";
+import "./net/providerStart"; // registers the nudge for an idle agent whose adapter delivers mail by hooks
 import { backfillLaunch } from "./net/launchBackfill";
 
 export function buildApp(): Hono<Env> {
@@ -108,7 +111,7 @@ export function buildApp(): Hono<Env> {
   api.use("*", requireAuth(agentPath));
   api.use("*", (c, next) => (isPanelWrite(c.req.method, c.req.path) ? rootOnly(c, next) : next())); // panel writes: loopback or the root token
   // Page routes before agentnetRoutes, as in the original server.
-  agentnetStreamRoutes(api); worksRoutes(api); agentnetUsageRoutes(api); agentnetPanelSendRoute(api); standingRoutes(api); agentnetTeamPanelRoutes(api); // standingRoutes first: its POST /standing hands {on} on to the switch
+  agentnetStreamRoutes(api); worksRoutes(api); agentnetUsageRoutes(api); providerUsageRoutes(api); agentnetPanelSendRoute(api); standingRoutes(api); agentnetTeamPanelRoutes(api); // standingRoutes first: its POST /standing hands {on} on to the switch
   trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); commitRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); scheduleRoutes(api); eventRoutes(api); proofPanelRoutes(api); matchRoutes(api); packRoutes(api); flowRoutes(api); checksPanelRoutes(api); mapPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api); workMetricsRoutes(api); planeCommentRoutes(api);
   summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); repoRoutes(api); postUpdateRoutes(api);
   // Adopt and import are off (G901): the director always runs in its own folder and nothing of ~/.claude is copied. The code stays behind a hidden switch.
@@ -152,14 +155,14 @@ if (import.meta.main) {
   try { const n = nameLeadTeams(); if (n) logEvent("info", "boot: lead teams named after their epic", { teams: n }); } catch (e) { logEvent("warn", "lead team naming failed", { error: String(e) }); } // names only, never ids
   try { markOwnSessions(); } catch (e) { logEvent("warn", "boot session mark failed", { error: String(e) }); } // sessions from before the mark: before any stop path
   try { bootSweep(); } catch (e) { logEvent("warn", "boot sweep failed", { error: String(e) }); } // retired agents' leftover sessions
-  try { const { DEFAULT_PROVIDER, runtimeFor } = await import("./runtime"), { db } = await import("./core/db"); for (const r of db().query("SELECT id, name FROM agents WHERE provider != ? AND archived_at IS NULL").all(DEFAULT_PROVIDER) as { id: string; name: string }[]) void runtimeFor(r.id).restart(r.name, { by: "boot" }); } catch (e) { logEvent("warn", "boot start of in-server agents failed", { error: String(e) }); } // an adapter with no process (api) runs inside this server: its loops start again
+  try { const { DEFAULT_PROVIDER, runtimeFor } = await import("./runtime"), { db } = await import("./core/db"); for (const r of db().query("SELECT id, name FROM agents WHERE provider != ? AND archived_at IS NULL").all(DEFAULT_PROVIDER) as { id: string; name: string }[]) if (!runtimeFor(r.id).caps.process) void runtimeFor(r.id).restart(r.name, { by: "boot" }); } catch (e) { logEvent("warn", "boot start of in-server agents failed", { error: String(e) }); } // an adapter with no process (api) runs inside this server; one with a process keeps it across a restart: its loops start again
   try { const n = backfillLaunch().length; if (n) logEvent("info", "boot: launch records read from live processes", { agents: n }); } catch (e) { logEvent("warn", "launch backfill failed", { error: String(e) }); } // spec 3.6: before liveness marks any gone
   try { const n = resumeMarking(); if (n) logEvent("info", "boot: unmarked frames queued for marking", { frames: n }); } catch (e) { logEvent("warn", "boot marking resume failed", { error: String(e) }); } // a restart ends a marking call in flight
   try { runPostUpdate(); } catch (e) { logEvent("warn", "post-update step failed", { error: String(e) }); } // once ever, before the standing agents restart (docs/director.md)
   try { upgradeLayout(); } catch (e) { logEvent("warn", "layout upgrade failed", { error: String(e) }); } // once ever: backup, data folders, marker (G1087)
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
   watchLoop(); // names what holds the loop (core/slowLog.ts)
-  startLiveness(); startSleep(); startChannelWatch(); startNeedsWatch(); startSchedules(); startEvents(); startGithubPoller(currentRules, handle); startFlows(); startAgeOut(); startSessionReaper(); startReviewTimer(); startIdleEpicTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc(); startConnectionCheck();
+  startLiveness(); startSleep(); startPluginMove(); startChannelWatch(); startNeedsWatch(); startSchedules(); startEvents(); startGithubPoller(currentRules, handle); startFlows(); startAgeOut(); startSessionReaper(); startReviewTimer(); startIdleEpicTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc(); startConnectionCheck();
   // Daily discipline snapshot (docs/task-discipline.md A3): now, then hourly; the line of today is replaced, earlier days are filled once.
   const snap = () => { try { held("tick discipline", () => snapshotDiscipline()); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);

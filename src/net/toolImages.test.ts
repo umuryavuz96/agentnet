@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { appendFileSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pictureLink } from "../../plugin/hooks/pictures";
+import { pictureLink } from "../../plugin/shared/pictures";
 import { useDatabase } from "../core/db";
 import { tracing, type Env } from "../core/http";
 import { IMAGE_MAX, readableImage, storeDir } from "./chatImages";

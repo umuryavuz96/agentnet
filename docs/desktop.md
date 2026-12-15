@@ -126,7 +126,7 @@ version, runs the desktop tests, builds, and puts the dmg, the zip, its blockmap
 Release of the new tag, with `docs/releases/<version>.md` as its notes. A failed build is run again from the Actions
 page (Re-run jobs).
 
-Before the tag, set the same version in `package.json`, `plugin/.claude-plugin/plugin.json`,
+Before the tag, set the same version in `package.json`, `plugin/claude/.claude-plugin/plugin.json`,
 `desktop/package.json` and `desktop/package-lock.json`. A test and the workflow refuse a mismatch.
 
 The workflow reads these repository secrets:

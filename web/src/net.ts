@@ -41,6 +41,7 @@ export interface Ask { id: number; from: string; subject: string; at: number; cl
 export interface AgentRow {
   id: string; name: string; /** Roles from the service row (src/net/roles.ts): never decide by a name. */ director?: boolean; protected?: boolean; /** Where it runs (src/net/paneOf.ts). */ origin?: "spawned" | "terminal" | "director"; job: string | null; boss: string | null; model: string | null; effort: string | null;
   /** What its runtime adapter can do (src/runtime/types.ts Caps): the controls read flags, never a provider name. Absent on old snapshots. */ caps?: import("../../src/runtime/types").Caps;
+  /** The adapter's label of its provider ("Claude Code"), made on the server (src/runtime/index.ts rowCaps); the row's `provider` is the kind. */ provider?: string; providerLabel?: string; /** Who made the provider's models ("anthropic"): the chip's mark comes from it. */ providerVendor?: string | null;
   /** Its model as the adapter labels it (src/runtime/modelInfo.ts); null when unknown, absent on old snapshots. */ modelInfo?: import("./next/agents/agent").ModelInfo | null;
   /** Is it there, and why not (src/net/presence.ts). */ presence?: import("../../src/net/presence").PresenceView;
   life: Life; lifeSince: number; state: Activity; stateSince: number;

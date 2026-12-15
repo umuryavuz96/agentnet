@@ -15,7 +15,7 @@ const oa = await import("../src/net/ownerAsks");
 const bind = await import("../src/net/artifacts/bind");
 const kinds = await import("../src/net/artifacts/kinds");
 const gp = await import("../src/net/works/goalPanel");
-const { detectArtifacts } = await import("../plugin/hooks/artifacts");
+const { detectArtifacts } = await import("../plugin/shared/artifacts");
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const fx = realpathSync(mkdtempSync(join(process.env.AGENTNET_HOME!, "fx-")));

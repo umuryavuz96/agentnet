@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { DENY_NAMES, DENY_HOME_DIRS, DENY_HOME_FILES } from "../src/net/adopt-safe";
 
-const { scanGate, SCAN_DENY_NAMES, SCAN_DENY_HOME } = (await import(`../plugin/hooks/register.ts${"?gate"}`)) as { scanGate: (t: string, e: Record<string, unknown>, r: string[], h: string) => string | null; SCAN_DENY_NAMES: RegExp[]; SCAN_DENY_HOME: string[] };
+const { scanGate, SCAN_DENY_NAMES, SCAN_DENY_HOME } = (await import(`../plugin/claude/hooks/register.ts${"?gate"}`)) as { scanGate: (t: string, e: Record<string, unknown>, r: string[], h: string) => string | null; SCAN_DENY_NAMES: RegExp[]; SCAN_DENY_HOME: string[] };
 const roots = ["/w/harbor", "/h/.claude"];
 test("the scan gate denylist equals the one in adopt-safe", () => {
   expect(SCAN_DENY_NAMES.map(String)).toEqual(DENY_NAMES.map(String));

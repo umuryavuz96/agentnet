@@ -1,7 +1,7 @@
-// The one list of work kinds (docs/plans/sidekick-architecture.md 4.1). The tool schema (plugin/hooks/register.ts, written by
+// The one list of work kinds (docs/plans/sidekick-architecture.md 4.1). The tool schema (the plugin's WORK_KINDS, written by
 // scripts/sync-kinds.ts), the validation, the route answers and the web renderers read it. No kind name is typed anywhere else.
 // Types and pure functions only: the web may import this file.
-import { PROVIDERS } from "../../../plugin/hooks/providers";
+import { PROVIDERS } from "../../../plugin/shared/providers";
 import type { Status } from "./model";
 
 /** The subset of JSON Schema the kinds use. `validate` reads exactly these keys. */
@@ -158,6 +158,6 @@ export function shapeOf(sc: JsonSchema): string {
   const req = new Set(sc.required ?? []);
   return `{${Object.entries(sc.properties ?? {}).map(([k, p]) => `${k}${req.has(k) ? "*" : ""}${p.type === "object" || p.type === "array" || p.enum ? `: ${shapeOf(p)}` : ""}`).join(", ")}}`;
 }
-/** The kinds the agent tool offers and the content each takes. plugin/hooks/register.ts holds a copy (scripts/sync-kinds.ts writes
+/** The kinds the agent tool offers and the content each takes. The plugin holds a copy (WORK_KINDS) (scripts/sync-kinds.ts writes
  *  it; the plugin cannot import server files at run time); kinds.test.ts keeps them equal. */
 export const toolKinds = (): Record<string, string> => Object.fromEntries(KINDS.filter((k) => k.content).map((k) => [k.id, shapeOf(k.content!)]));

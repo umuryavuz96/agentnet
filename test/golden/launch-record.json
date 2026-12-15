@@ -1,0 +1,308 @@
+{
+ "plain": {
+  "argv": [
+   "claude",
+   "--model",
+   "opus",
+   "--settings",
+   "{\"statusLine\":{\"type\":\"command\",\"command\":\"AGENTNET_HOME='<T>/data' python3 '<REPO>/hooks/agentnet-statusline.py'\"},\"showThinkingSummaries\":true,\"enabledPlugins\":{\"stub@market\":false},\"disableClaudeAiConnectors\":true,\"syncClaudeAiSkills\":false,\"syncClaudeAiPlugins\":false,\"disableDeepLinkRegistration\":\"disable\",\"env\":{\"DISABLE_AUTOUPDATER\":\"1\"}}",
+   "--plugin-dir",
+   "<REPO>/plugin/claude",
+   "--append-system-prompt-file",
+   "<T>/data/run/souls/agentnet-bot.md",
+   "-n",
+   "bot"
+  ],
+  "first_prompt": "[agentnet:boot] You are bot on the agentnet (boss: root). Before your first reply, read <REPO>/plugin/AGENTNET-MANUAL.md whole and follow it: it is the agentnet manual and overrides your guesses about agentnet tools. Use the agentnet tools for messages, tasks and reports.\nSay ready. PRIORITY RULE: the plan comes first. Read your brief. If your plan is not set yet, set it with mcp__agentnet__plan_set: at most 7 steps, each an outcome the brief asks for. Close each step with mcp__agentnet__step_done and its proof the moment it is done. New scope from your boss is one mcp__agentnet__step_add with the message id; a small follow-up is answered with reply_to and needs no step. Your done report closes the job.\nBefore you start, query `agentnet context` (run it as `$AGENTNET_BIN context`) for what you need (owner, decisions, features, designs, jobs); file your decisions, features and designs back into it.",
+  "cwd": "<T>/bots",
+  "env": {
+   "AGENTNET_AGENT": "bot",
+   "AGENTNET_JOB": "J",
+   "AGENTNET_BOSS": "root",
+   "AGENTNET_URL": "<URL>/api/v1/agentnet",
+   "AGENTNET_TOKEN_FILE": "<T>/bot.token",
+   "AGENTNET_MOD": "<REPO>/plugin/claude",
+   "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300k",
+   "LANG": "en_US.UTF-8"
+  },
+  "files": [
+   "<T>/data/run/souls/agentnet-bot.md"
+  ],
+  "tmux_session": "agentnet-bot"
+ },
+ "plain-effort-window": {
+  "argv": [
+   "claude",
+   "--model",
+   "sonnet",
+   "--effort",
+   "high",
+   "--settings",
+   "{\"statusLine\":{\"type\":\"command\",\"command\":\"AGENTNET_HOME='<T>/data' python3 '<REPO>/hooks/agentnet-statusline.py'\"},\"showThinkingSummaries\":true,\"enabledPlugins\":{\"stub@market\":false},\"disableClaudeAiConnectors\":true,\"syncClaudeAiSkills\":false,\"syncClaudeAiPlugins\":false,\"disableDeepLinkRegistration\":\"disable\",\"env\":{\"DISABLE_AUTOUPDATER\":\"1\"}}",
+   "--plugin-dir",
+   "<REPO>/plugin/claude",
+   "--append-system-prompt-file",
+   "<T>/data/run/souls/agentnet-bot.md",
+   "-n",
+   "bot"
+  ],
+  "first_prompt": "[agentnet:boot] You are bot on the agentnet (boss: root). Before your first reply, read <REPO>/plugin/AGENTNET-MANUAL.md whole and follow it: it is the agentnet manual and overrides your guesses about agentnet tools. Use the agentnet tools for messages, tasks and reports.\nSay ready. PRIORITY RULE: the plan comes first. Read your brief. If your plan is not set yet, set it with mcp__agentnet__plan_set: at most 7 steps, each an outcome the brief asks for. Close each step with mcp__agentnet__step_done and its proof the moment it is done. New scope from your boss is one mcp__agentnet__step_add with the message id; a small follow-up is answered with reply_to and needs no step. Your done report closes the job.\nBefore you start, query `agentnet context` (run it as `$AGENTNET_BIN context`) for what you need (owner, decisions, features, designs, jobs); file your decisions, features and designs back into it.",
+  "cwd": "<T>/bots",
+  "env": {
+   "AGENTNET_AGENT": "bot",
+   "AGENTNET_JOB": "J",
+   "AGENTNET_BOSS": "root",
+   "AGENTNET_URL": "<URL>/api/v1/agentnet",
+   "AGENTNET_TOKEN_FILE": "<T>/bot.token",
+   "AGENTNET_MOD": "<REPO>/plugin/claude",
+   "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200k",
+   "LANG": "en_US.UTF-8"
+  },
+  "files": [
+   "<T>/data/run/souls/agentnet-bot.md"
+  ],
+  "tmux_session": "agentnet-bot"
+ },
+ "lean": {
+  "argv": [
+   "claude",
+   "--model",
+   "opus",
+   "--settings",
+   "{\"statusLine\":{\"type\":\"command\",\"command\":\"AGENTNET_HOME='<T>/data' python3 '<REPO>/hooks/agentnet-statusline.py'\"},\"showThinkingSummaries\":true,\"enabledPlugins\":{\"stub@market\":false},\"disableClaudeAiConnectors\":true,\"syncClaudeAiSkills\":false,\"syncClaudeAiPlugins\":false,\"disableDeepLinkRegistration\":\"disable\",\"env\":{\"DISABLE_AUTOUPDATER\":\"1\"},\"disableBundledSkills\":true,\"skillOverrides\":{\"design\":\"off\",\"doctor\":\"off\",\"plugin-authoring\":\"off\"}}",
+   "--no-chrome",
+   "--strict-mcp-config",
+   "--mcp-config",
+   "<T>/data/run/lean/bot.mcp.json",
+   "--plugin-dir",
+   "<REPO>/plugin/claude",
+   "--append-system-prompt-file",
+   "<T>/data/run/souls/agentnet-bot.md",
+   "-n",
+   "bot"
+  ],
+  "first_prompt": "[agentnet:boot] You are bot on the agentnet (boss: root). Before your first reply, read <REPO>/plugin/AGENTNET-MANUAL.md whole and follow it: it is the agentnet manual and overrides your guesses about agentnet tools. Use the agentnet tools for messages, tasks and reports.\nSay ready. PRIORITY RULE: the plan comes first. Read your brief. If your plan is not set yet, set it with mcp__agentnet__plan_set: at most 7 steps, each an outcome the brief asks for. Close each step with mcp__agentnet__step_done and its proof the moment it is done. New scope from your boss is one mcp__agentnet__step_add with the message id; a small follow-up is answered with reply_to and needs no step. Your done report closes the job.\nBefore you start, query `agentnet context` (run it as `$AGENTNET_BIN context`) for what you need (owner, decisions, features, designs, jobs); file your decisions, features and designs back into it.",
+  "cwd": "<T>/bots",
+  "env": {
+   "AGENTNET_AGENT": "bot",
+   "AGENTNET_JOB": "J",
+   "AGENTNET_BOSS": "root",
+   "AGENTNET_URL": "<URL>/api/v1/agentnet",
+   "AGENTNET_TOKEN_FILE": "<T>/bot.token",
+   "AGENTNET_MOD": "<REPO>/plugin/claude",
+   "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300k",
+   "LANG": "en_US.UTF-8"
+  },
+  "files": [
+   "<T>/data/run/souls/agentnet-bot.md"
+  ],
+  "tmux_session": "agentnet-bot"
+ },
+ "lean-chrome": {
+  "argv": [
+   "claude",
+   "--model",
+   "opus",
+   "--settings",
+   "{\"statusLine\":{\"type\":\"command\",\"command\":\"AGENTNET_HOME='<T>/data' python3 '<REPO>/hooks/agentnet-statusline.py'\"},\"showThinkingSummaries\":true,\"enabledPlugins\":{\"stub@market\":false},\"disableClaudeAiConnectors\":true,\"syncClaudeAiSkills\":false,\"syncClaudeAiPlugins\":false,\"disableDeepLinkRegistration\":\"disable\",\"env\":{\"DISABLE_AUTOUPDATER\":\"1\"},\"disableBundledSkills\":true,\"skillOverrides\":{\"design\":\"off\",\"doctor\":\"off\",\"plugin-authoring\":\"off\"}}",
+   "--chrome",
+   "--strict-mcp-config",
+   "--mcp-config",
+   "<T>/data/run/lean/bot.mcp.json",
+   "--plugin-dir",
+   "<REPO>/plugin/claude",
+   "--append-system-prompt-file",
+   "<T>/data/run/souls/agentnet-bot.md",
+   "-n",
+   "bot"
+  ],
+  "first_prompt": "[agentnet:boot] You are bot on the agentnet (boss: root). Before your first reply, read <REPO>/plugin/AGENTNET-MANUAL.md whole and follow it: it is the agentnet manual and overrides your guesses about agentnet tools. Use the agentnet tools for messages, tasks and reports.\nSay ready. PRIORITY RULE: the plan comes first. Read your brief. If your plan is not set yet, set it with mcp__agentnet__plan_set: at most 7 steps, each an outcome the brief asks for. Close each step with mcp__agentnet__step_done and its proof the moment it is done. New scope from your boss is one mcp__agentnet__step_add with the message id; a small follow-up is answered with reply_to and needs no step. Your done report closes the job.\nBefore you start, query `agentnet context` (run it as `$AGENTNET_BIN context`) for what you need (owner, decisions, features, designs, jobs); file your decisions, features and designs back into it.",
+  "cwd": "<T>/bots",
+  "env": {
+   "AGENTNET_AGENT": "bot",
+   "AGENTNET_JOB": "J",
+   "AGENTNET_BOSS": "root",
+   "AGENTNET_URL": "<URL>/api/v1/agentnet",
+   "AGENTNET_TOKEN_FILE": "<T>/bot.token",
+   "AGENTNET_MOD": "<REPO>/plugin/claude",
+   "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300k",
+   "LANG": "en_US.UTF-8"
+  },
+  "files": [
+   "<T>/data/run/souls/agentnet-bot.md"
+  ],
+  "tmux_session": "agentnet-bot"
+ },
+ "channel": {
+  "argv": [
+   "claude",
+   "--model",
+   "opus",
+   "--settings",
+   "{\"statusLine\":{\"type\":\"command\",\"command\":\"AGENTNET_HOME='<T>/data' python3 '<REPO>/hooks/agentnet-statusline.py'\"},\"showThinkingSummaries\":true,\"enabledPlugins\":{\"stub@market\":false},\"env\":{\"STUB_STATE_DIR\":\"<T>/state\",\"DISABLE_AUTOUPDATER\":\"1\"},\"disableClaudeAiConnectors\":true,\"syncClaudeAiSkills\":false,\"syncClaudeAiPlugins\":false,\"disableDeepLinkRegistration\":\"disable\"}",
+   "--no-chrome",
+   "--strict-mcp-config",
+   "--mcp-config",
+   "<T>/data/run/lean/bot.mcp.json",
+   "--dangerously-load-development-channels",
+   "server:stub",
+   "--plugin-dir",
+   "<REPO>/plugin/claude",
+   "--append-system-prompt-file",
+   "<T>/data/run/souls/agentnet-bot.md",
+   "-n",
+   "bot"
+  ],
+  "first_prompt": "[agentnet:boot] Say ready.",
+  "cwd": "<T>/bots/one",
+  "env": {
+   "AGENTNET_AGENT": "bot",
+   "AGENTNET_JOB": "J",
+   "AGENTNET_BOSS": "root",
+   "AGENTNET_URL": "<URL>/api/v1/agentnet",
+   "AGENTNET_TOKEN_FILE": "<T>/bot.token",
+   "AGENTNET_MOD": "<REPO>/plugin/claude",
+   "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300k",
+   "LANG": "en_US.UTF-8"
+  },
+  "files": [
+   "<T>/data/run/souls/agentnet-bot.md"
+  ],
+  "tmux_session": "agentnet-bot"
+ },
+ "channel-plugin": {
+  "argv": [
+   "claude",
+   "--model",
+   "opus",
+   "--settings",
+   "{\"statusLine\":{\"type\":\"command\",\"command\":\"AGENTNET_HOME='<T>/data' python3 '<REPO>/hooks/agentnet-statusline.py'\"},\"showThinkingSummaries\":true,\"enabledPlugins\":{\"stub@market\":true},\"env\":{\"STUB_STATE_DIR\":\"<T>/state\",\"DISABLE_AUTOUPDATER\":\"1\"},\"disableClaudeAiConnectors\":true,\"syncClaudeAiSkills\":false,\"syncClaudeAiPlugins\":false,\"disableDeepLinkRegistration\":\"disable\"}",
+   "--channels",
+   "plugin:stub@market",
+   "--plugin-dir",
+   "<REPO>/plugin/claude",
+   "--append-system-prompt-file",
+   "<T>/data/run/souls/agentnet-bot.md",
+   "-n",
+   "bot"
+  ],
+  "first_prompt": "[agentnet:boot] Say ready.",
+  "cwd": "<T>/bots/one",
+  "env": {
+   "AGENTNET_AGENT": "bot",
+   "AGENTNET_JOB": "J",
+   "AGENTNET_BOSS": "root",
+   "AGENTNET_URL": "<URL>/api/v1/agentnet",
+   "AGENTNET_TOKEN_FILE": "<T>/bot.token",
+   "AGENTNET_MOD": "<REPO>/plugin/claude",
+   "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300k",
+   "LANG": "en_US.UTF-8"
+  },
+  "files": [
+   "<T>/data/run/souls/agentnet-bot.md"
+  ],
+  "tmux_session": "agentnet-bot"
+ },
+ "bypass": {
+  "argv": [
+   "claude",
+   "--model",
+   "opus",
+   "--permission-mode",
+   "bypassPermissions",
+   "--settings",
+   "{\"statusLine\":{\"type\":\"command\",\"command\":\"AGENTNET_HOME='<T>/data' python3 '<REPO>/hooks/agentnet-statusline.py'\"},\"showThinkingSummaries\":true,\"enabledPlugins\":{\"stub@market\":false},\"disableClaudeAiConnectors\":true,\"syncClaudeAiSkills\":false,\"syncClaudeAiPlugins\":false,\"disableDeepLinkRegistration\":\"disable\",\"env\":{\"DISABLE_AUTOUPDATER\":\"1\"}}",
+   "--plugin-dir",
+   "<REPO>/plugin/claude",
+   "--append-system-prompt-file",
+   "<T>/data/run/souls/agentnet-bot.md",
+   "-n",
+   "bot"
+  ],
+  "first_prompt": "[agentnet:boot] You are bot on the agentnet (boss: root). Before your first reply, read <REPO>/plugin/AGENTNET-MANUAL.md whole and follow it: it is the agentnet manual and overrides your guesses about agentnet tools. Use the agentnet tools for messages, tasks and reports.\nSay ready. PRIORITY RULE: the plan comes first. Read your brief. If your plan is not set yet, set it with mcp__agentnet__plan_set: at most 7 steps, each an outcome the brief asks for. Close each step with mcp__agentnet__step_done and its proof the moment it is done. New scope from your boss is one mcp__agentnet__step_add with the message id; a small follow-up is answered with reply_to and needs no step. Your done report closes the job.\nBefore you start, query `agentnet context` (run it as `$AGENTNET_BIN context`) for what you need (owner, decisions, features, designs, jobs); file your decisions, features and designs back into it.",
+  "cwd": "<T>/bots",
+  "env": {
+   "AGENTNET_AGENT": "bot",
+   "AGENTNET_JOB": "J",
+   "AGENTNET_BOSS": "root",
+   "AGENTNET_URL": "<URL>/api/v1/agentnet",
+   "AGENTNET_TOKEN_FILE": "<T>/bot.token",
+   "AGENTNET_MOD": "<REPO>/plugin/claude",
+   "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300k",
+   "LANG": "en_US.UTF-8"
+  },
+  "files": [
+   "<T>/data/run/souls/agentnet-bot.md"
+  ],
+  "tmux_session": "agentnet-bot"
+ },
+ "accept-edits": {
+  "argv": [
+   "claude",
+   "--model",
+   "opus",
+   "--permission-mode",
+   "acceptEdits",
+   "--settings",
+   "{\"statusLine\":{\"type\":\"command\",\"command\":\"AGENTNET_HOME='<T>/data' python3 '<REPO>/hooks/agentnet-statusline.py'\"},\"showThinkingSummaries\":true,\"enabledPlugins\":{\"stub@market\":false},\"disableClaudeAiConnectors\":true,\"syncClaudeAiSkills\":false,\"syncClaudeAiPlugins\":false,\"disableDeepLinkRegistration\":\"disable\",\"env\":{\"DISABLE_AUTOUPDATER\":\"1\"}}",
+   "--plugin-dir",
+   "<REPO>/plugin/claude",
+   "--append-system-prompt-file",
+   "<T>/data/run/souls/agentnet-bot.md",
+   "-n",
+   "bot"
+  ],
+  "first_prompt": "[agentnet:boot] You are bot on the agentnet (boss: root). Before your first reply, read <REPO>/plugin/AGENTNET-MANUAL.md whole and follow it: it is the agentnet manual and overrides your guesses about agentnet tools. Use the agentnet tools for messages, tasks and reports.\nSay ready. PRIORITY RULE: the plan comes first. Read your brief. If your plan is not set yet, set it with mcp__agentnet__plan_set: at most 7 steps, each an outcome the brief asks for. Close each step with mcp__agentnet__step_done and its proof the moment it is done. New scope from your boss is one mcp__agentnet__step_add with the message id; a small follow-up is answered with reply_to and needs no step. Your done report closes the job.\nBefore you start, query `agentnet context` (run it as `$AGENTNET_BIN context`) for what you need (owner, decisions, features, designs, jobs); file your decisions, features and designs back into it.",
+  "cwd": "<T>/bots",
+  "env": {
+   "AGENTNET_AGENT": "bot",
+   "AGENTNET_JOB": "J",
+   "AGENTNET_BOSS": "root",
+   "AGENTNET_URL": "<URL>/api/v1/agentnet",
+   "AGENTNET_TOKEN_FILE": "<T>/bot.token",
+   "AGENTNET_MOD": "<REPO>/plugin/claude",
+   "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300k",
+   "LANG": "en_US.UTF-8"
+  },
+  "files": [
+   "<T>/data/run/souls/agentnet-bot.md"
+  ],
+  "tmux_session": "agentnet-bot"
+ },
+ "def": {
+  "argv": [
+   "claude",
+   "--model",
+   "opus",
+   "--settings",
+   "{\"statusLine\":{\"type\":\"command\",\"command\":\"AGENTNET_HOME='<T>/data' python3 '<REPO>/hooks/agentnet-statusline.py'\"},\"showThinkingSummaries\":true,\"disableAllHooks\":false}",
+   "--add-dir",
+   "/x y",
+   "--disallowed-tools",
+   "Bash(rm:*)",
+   "--plugin-dir",
+   "<REPO>/plugin/claude",
+   "--append-system-prompt-file",
+   "<T>/data/run/souls/agentnet-bot.md",
+   "-n",
+   "bot"
+  ],
+  "first_prompt": "[agentnet:boot] You are bot on the agentnet (boss: root). Before your first reply, read <REPO>/plugin/AGENTNET-MANUAL.md whole and follow it: it is the agentnet manual and overrides your guesses about agentnet tools. Use the agentnet tools for messages, tasks and reports.\nSay ready. PRIORITY RULE: the plan comes first. Read your brief. If your plan is not set yet, set it with mcp__agentnet__plan_set: at most 7 steps, each an outcome the brief asks for. Close each step with mcp__agentnet__step_done and its proof the moment it is done. New scope from your boss is one mcp__agentnet__step_add with the message id; a small follow-up is answered with reply_to and needs no step. Your done report closes the job.\nBefore you start, query `agentnet context` (run it as `$AGENTNET_BIN context`) for what you need (owner, decisions, features, designs, jobs); file your decisions, features and designs back into it.",
+  "cwd": "<T>/bots/one",
+  "env": {
+   "AGENTNET_AGENT": "bot",
+   "AGENTNET_JOB": "J",
+   "AGENTNET_BOSS": "root",
+   "AGENTNET_URL": "<URL>/api/v1/agentnet",
+   "AGENTNET_TOKEN_FILE": "<T>/bot.token",
+   "AGENTNET_MOD": "<REPO>/plugin/claude",
+   "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300k",
+   "LANG": "en_US.UTF-8",
+   "CLAUDE_CONFIG_DIR": "<T>/cfg"
+  },
+  "files": [
+   "<T>/data/run/souls/agentnet-bot.md"
+  ],
+  "tmux_session": "agentnet-bot"
+ }
+}

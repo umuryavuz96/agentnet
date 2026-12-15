@@ -1,5 +1,5 @@
 // The context popover's maths, pure: bands of the ring, kinds of the parts, the ordered treemap, figures.
-// Parts come from the engine's breakdown (plugin/hooks/ctxparts.ts) and add up to the measured tokens.
+// Parts come from the engine's breakdown (plugin/shared/ctxparts.ts) and add up to the measured tokens.
 export interface Part { id: string; name: string; tokens: number }
 export type Band = "quiet" | "mid" | "near" | "full";
 /** Quiet under 60 %, colour from 85 %, red from 95 % (design board rules). */

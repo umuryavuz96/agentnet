@@ -17,11 +17,13 @@ export function crewState(r: AgentRow | null): CrewState {
 /** A name never breaks before its trailing number: "agentnet-designer-1" may wrap at a hyphen, not as "designer-" + "1". */
 export const brk = (n: string) => n.replace(/-(\d+)$/, "-\u2060$1");
 /** The one model label: "<Family> 5.5" for a versioned id, the family alone for an alias (no number is invented), and `anthropic` for the logo. A release date and a context suffix are not shown. A model of another maker keeps its name and gets no logo. */
-export function modelName(m: string | null | undefined, info?: ModelInfo | null): { text: string; anthropic: boolean } | null {
+/** Does a maker (ModelInfo.vendor, or the row's providerVendor) have a mark to draw? */
+export const hasMark = (vendor: string | null | undefined): boolean => vendor === "anthropic";
+export function modelName(m: string | null | undefined, info?: ModelInfo | null): { text: string; mark: boolean } | null {
   const mi = modelInfoOf(m, info);
   if (!mi) return null;
   const known = !!mi.vendor; // the maker comes from the row or from the adapter's catalog (ModelInfo.vendor), never from the id text
-  return { text: known || info ? mi.label.charAt(0).toUpperCase() + mi.label.slice(1) : m!.replace(/\[.*\]$/, "").trim(), anthropic: mi.vendor === "anthropic" };
+  return { text: known || info ? mi.label.charAt(0).toUpperCase() + mi.label.slice(1) : m!.replace(/\[.*\]$/, "").trim(), mark: hasMark(mi.vendor) };
 }
 
 export function buildCrew(members: string[], lead: string | null, rowOf: (n: string) => AgentRow | null, bosses: Record<string, string | null> = {}): CrewNode[] {

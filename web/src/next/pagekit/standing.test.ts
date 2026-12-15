@@ -187,7 +187,7 @@ describe("tabs", () => {
     expect(tabsOf("agent").length).toBe(8);
     expect(tabsOf("identity").map(([t]) => t)).toEqual(expect.arrayContaining(["events", "proof"]));
     expect(tabsOf("base").map(([t]) => t)).not.toContain("events");
-    expect(tabsOf("identity").map(([t]) => t)).not.toContain("run");
+    expect(tabsOf("identity").map(([t]) => t)).toContain("run"); expect(tabOfField("provider")).toBe("run");
   });
   test("a refused field names its tab", () => {
     expect(tabOfField("connections.drive")).toBe("connections");

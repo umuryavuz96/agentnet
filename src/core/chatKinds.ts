@@ -4,7 +4,7 @@
 // its syntax in one line, and for a text marker a probe the renderer must draw (`drawn` is the class it must put out).
 // Details (every field, limits, examples) stay in docs/CHAT-UI-BLOCKS.md and docs/CHAT-TEXT-MARKERS.md.
 
-import { PROVIDERS } from "../../plugin/hooks/providers";
+import { PROVIDERS } from "../../plugin/shared/providers";
 import { draftRule } from "./capabilities";
 
 export type KindGroup = "block" | "marker" | "text";

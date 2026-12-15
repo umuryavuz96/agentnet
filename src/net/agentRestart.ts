@@ -11,19 +11,16 @@ import { logEvent } from "../core/logger";
 import { outOfBundle } from "../runtime/pluginDir";
 import { clearActivity } from "./activity";
 import { launcherCommand, launcherOf, scriptCommand, startFromDef } from "./agentStart";
-import { launchSettings } from "../runtime/statusLineSettings";
 import { markLaunch } from "./launch";
-import { preAnswerProject, claudeJsonPath } from "../runtime/claude-trust";
 import { channelWanted, keepChannel, rowChannel, withChannelArgv } from "./channelFile";
 import { channelOf, holderOf, withChannelEnv } from "./channels";
 import { holdUnread } from "./liveness";
 import { ownsRow, ownsSession } from "./owns";
-import { DEFAULT_PROVIDER, providerOf, resolveRuntime, runtimeFor } from "../runtime";
+import { resolveRuntime, runsNoProcess, runtimeFor } from "../runtime";
 import { newSession } from "../runtime/terminal";
 import { clearPermits } from "./permits";
 import { holdAgent, isHeld, releaseHold } from "./restartHold";
 import { readProc, type Proc } from "./procRead";
-import { claudeConfigDir, withStatusLine } from "../runtime/statusLineSettings";
 import { byName, NAME_RE, wakeByName } from "./routes";
 import { emit, flush, get } from "./store";
 import { isDirector, stays } from "./roles";
@@ -36,10 +33,10 @@ export const RESUME_PROMPT = autoPrompt("restart", "agentnet restarted your sess
 
 export interface AgentDeps {
   tmux: Tmux; ppid: (p: number) => number | null; alive: (pid: number) => boolean; proc: (pid: number) => Proc | null; cwd: (pid: number) => string | null;
-  transcript: (env: Record<string, string>, cwd: string, session: string) => boolean; force: (pid: number) => void; sleep: (ms: number) => Promise<unknown>; now: () => number;
+  transcript: (env: Record<string, string>, cwd: string, session: string, id?: string) => boolean; force: (pid: number) => void; sleep: (ms: number) => Promise<unknown>; now: () => number;
 }
 export const realDeps: AgentDeps = {
-  tmux: realTmux, ppid: parentOf, proc: readProc, cwd: cwdOf, transcript: (env, cwd, session) => resolveRuntime({}).cmd.hasConversation(env, cwd, session), sleep: (ms) => Bun.sleep(ms), now: Date.now,
+  tmux: realTmux, ppid: parentOf, proc: readProc, cwd: cwdOf, transcript: (env, cwd, session, id) => (id ? runtimeFor(id) : resolveRuntime({})).cmd.hasConversation(env, cwd, session), sleep: (ms) => Bun.sleep(ms), now: Date.now,
   alive: (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } },
   force: (pid) => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } },
 };
@@ -87,7 +84,7 @@ export function resumable(name: string, d: AgentDeps, needConversation = true) {
   if (!t.ok) return t;
   const conversation = t.snap.session, proc = d.proc(t.pid), cwd = d.cwd(t.pid);
   if (!proc || !cwd) return no("failed", "Could not read how the agent was started. Nothing was stopped.");
-  if (needConversation && (!conversation || !d.transcript(proc.env, cwd, conversation))) return no("no-conversation", `${name} has no saved conversation to resume yet. Nothing was stopped.`);
+  if (needConversation && (!conversation || !d.transcript(proc.env, cwd, conversation, t.id))) return no("no-conversation", `${name} has no saved conversation to resume yet. Nothing was stopped.`);
   return { ...t, conversation: conversation as string, launch: { argv: proc.argv, env: proc.env, cwd } as Launch };
 }
 
@@ -140,16 +137,18 @@ export async function startSession(o: { id: string; name: string; session: strin
     const cmd = runtimeFor(id).cmd, launcher = o.conversation == null ? launcherOf(row) : null; // a start of the same conversation replays the command; a fresh one may run the owner's own start command
     let command: string;
     if (launcher) { // it sets its own environment, flags and channels; it gets the old model and the prompt
-      const rest = cmd.launcherArgs(launch.argv, o.prompt ?? RESUME_PROMPT, launchSettings());
+      const rest = cmd.launcherArgs(launch.argv, o.prompt ?? RESUME_PROMPT, cmd.statusSettings());
       command = built ? scriptCommand(script, [launcher, ...built.args, ...rest], env) : launcherCommand(launcher, rest);
     } else {
-      writeFileSync(script, cmd.startScript(withStatusLine(cmd.resumeArgv(launch.argv, o.conversation, o.model, o.prompt ?? RESUME_PROMPT, get(id)?.effort ?? null), claudeConfigDir(env)), env), { mode: 0o600 });
+      writeFileSync(script, cmd.startScript(cmd.withStatus(cmd.resumeArgv(launch.argv, o.conversation, o.model, o.prompt ?? RESUME_PROMPT, get(id)?.effort ?? null), env), env), { mode: 0o600 });
       command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;
     }
     // A folder the agent never ran in stops at Claude Code's trust question: answer it ahead, in the config dir the process uses
-    const tr = preAnswerProject(launch.cwd, { file: claudeJsonPath(env), backupDir: join(ROOT, "backups") });
+    const tr = runtimeFor(id).beforeStart({ cwd: launch.cwd, env, backupDir: join(ROOT, "backups") });
     if (tr.error) logEvent("warn", "restart folder not pre-trusted", { error: tr.error });
     const target = `=${session}:`;
+    // an ended session of the same name (its process exited, the pane stays: remain-on-exit) holds the name: clear it, or the start fails
+    if (d.tmux.run(["display-message", "-p", "-t", target, "#{pane_dead}"]).out.startsWith("1")) d.tmux.run(["kill-session", "-t", `=${session}`]);
     const r = newSession(d.tmux, { session, name, cwd: launch.cwd, command, token: o.tokenFile });
     if (row?.director) markLaunch(session, d.now(), undefined, [launch.cwd]); // the launch view of the page, and the watcher that answers the questions agentnet can answer
     const drop = () => { try { unlinkSync(script); } catch { /* it removed itself */ } };
@@ -187,7 +186,7 @@ export function requeueUnhandled(id: string) {
 /** Check that the agent can be restarted, then do it in the background. `by` goes into the log; `host` moves it there. A running turn is cut only with `force`. */
 export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> = {}, host?: Host, force = false): { ok: true; session: string; done: Promise<Restarted> } | Refusal {
   const row = byName(name); // a row of another kind runs no process here: its adapter restarts it
-  if (row && providerOf(row.id) !== DEFAULT_PROVIDER) return { ok: true, session: "", done: runtimeFor(row.id).restart(name, { by, force }).then((r): Promise<Restarted> | Restarted => (r.ok ? r.done : { state: "failed", detail: r.detail })) };
+  if (row && runsNoProcess(row.id)) return { ok: true, session: "", done: runtimeFor(row.id).restart(name, { by, force }).then((r): Promise<Restarted> | Restarted => (r.ok ? r.done : { state: "failed", detail: r.detail })) };
   const d: AgentDeps = { ...realDeps, ...deps }, t = resumable(name, d);
   if (!t.ok) return t;
   const { id, pid, session, tokenFile, conversation, launch } = t;
@@ -213,8 +212,8 @@ export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> 
     clearActivity(name); clearPermits(name);
     emit({ agent: id, type: "AgentRestarted", data: { by }, source: "service", ts: d.now() }); flush();
 
-    // 3. the same command again
-    return startSession({ id, name, session, tokenFile, conversation, model: t.snap.model, launch, by }, d);
+    // 3. the same command again, through the agent's runtime: its start adds what the provider needs (a Gemini home and key), as a wake does (sleep.ts)
+    return runtimeFor(id).start({ id, name, session, tokenFile, conversation, model: t.snap.model, launch, by }, d);
   };
   return { ok: true, session, done: run().catch((e) => stay((e as Error).message)) };
 }

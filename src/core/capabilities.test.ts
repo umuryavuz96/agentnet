@@ -8,13 +8,14 @@ import { CHAT_KINDS } from "./chatKinds";
 
 const REPO = join(import.meta.dir, "..", "..");
 /** The plugin is loaded by a computed path: its `claude-code` types resolve only under plugin/tsconfig.json, so the root typecheck must not follow the import. */
-const reg: { ROUTES: Record<string, unknown>; SCHEMAS: Record<string, unknown>; TOOL_LISTS: Record<string, { name: string }[]> } = await import(join(REPO, "plugin/hooks/register.ts"));
-const { ROUTES, SCHEMAS, TOOL_LISTS } = reg;
+const reg: { TOOL_LISTS: Record<string, { name: string }[]> } = await import(join(REPO, "plugin/claude/hooks/register.ts"));
+const { TOOL_LISTS } = reg;
+const { ROUTES, SCHEMAS } = await import("../../plugin/shared/tools");
 const registered = Object.values(TOOL_LISTS).flat().map((t) => t.name);
 const ids = new Set(ALL_CAPABILITIES.map((c) => c.id));
 
 describe("registry covers everything", () => {
-  test("every tool registered in plugin/hooks/register.ts has a registry entry, and the reverse", () => {
+  test("every tool registered in plugin/claude/hooks/register.ts has a registry entry, and the reverse", () => {
     for (const n of registered) expect(ids.has(n), `tool ${n} has no capability entry`).toBe(true);
     for (const c of CAPABILITIES.filter((x) => x.kind === "tool")) expect(registered.includes(c.id), `entry ${c.id} is registered by no tool list`).toBe(true);
   });
@@ -75,22 +76,25 @@ describe("schemas and generation", () => {
       expect(fits(c.example!.call, SCHEMAS[c.id] as S, c.id), `${c.id} example`).toEqual([]);
     }
   });
-  test("plugin/hooks/capabilities.gen.ts equals the registry copy and docs/capabilities.md equals its render", () => {
-    expect(readFileSync(join(REPO, "plugin/hooks/capabilities.gen.ts"), "utf8")).toBe(genText(REPO));
+  test("plugin/shared/capabilities.gen.ts equals the registry copy and docs/capabilities.md equals its render", () => {
+    expect(readFileSync(join(REPO, "plugin/shared/capabilities.gen.ts"), "utf8")).toBe(genText(REPO));
     expect(readFileSync(join(REPO, "docs/capabilities.md"), "utf8")).toBe(docsText());
     expect(readFileSync(join(REPO, "plugin", MANUAL_FILE), "utf8")).toBe(manualText(REPO));
+    expect(readFileSync(join(REPO, "plugin", "claude", MANUAL_FILE), "utf8")).toBe(manualText(REPO)); // the copy a marketplace install carries
   });
   test("the manual carries the naming rules and spawn has team_name", () => {
     const m = readFileSync(join(REPO, "plugin", MANUAL_FILE), "utf8");
     expect(m).toContain("## Naming: teams and agents");
     expect(m).toContain("The id never changes.");
     expect(m).toContain("`team_name`");
-    expect(readFileSync(join(REPO, "plugin/hooks/register.ts"), "utf8")).toContain("team_name: str(");
+    expect(readFileSync(join(REPO, "plugin/shared/tools.ts"), "utf8")).toContain("team_name: str(");
   });
-  test("register.ts has no hand-written description for a registered tool", () => {
-    const text = readFileSync(join(REPO, "plugin/hooks/register.ts"), "utf8");
-    expect(/name: "[a-z_]+", description:/.test(text)).toBe(false);
-    expect(/^\s+[a-z_]+: \{ name: /m.test(text)).toBe(false);
+  test("register.ts and tools.ts have no hand-written description for a registered tool", () => {
+    for (const f of ["plugin/claude/hooks/register.ts", "plugin/shared/tools.ts"]) {
+      const text = readFileSync(join(REPO, f), "utf8");
+      expect(/name: "[a-z_]+", description:/.test(text), f).toBe(false);
+      expect(/^\s+[a-z_]+: \{ name: /m.test(text), f).toBe(false);
+    }
   });
   test("every tool with a route is registered, and the reverse", () => {
     const withRoute = new Set(Object.keys(ROUTES));
@@ -131,9 +135,9 @@ describe("generated text", () => {
     }
   });
   test("the plugin start note carries the read rule and no group list", () => {
-    const src = readFileSync(join(REPO, "plugin/hooks/register.ts"), "utf8");
+    const src = readFileSync(join(REPO, "plugin/claude/hooks/register.ts"), "utf8");
     expect(src).toContain("readRule(await manualPath($))"); expect(src).not.toMatch(/\bprocess\.env\b/); // engine runtime has no process global (bench r4) expect(src).not.toContain("renderDigest");
-    expect(readFileSync(join(REPO, "plugin/hooks/capabilities.gen.ts"), "utf8")).not.toContain("by group");
+    expect(readFileSync(join(REPO, "plugin/shared/capabilities.gen.ts"), "utf8")).not.toContain("by group");
   });
   test("the manual names every tool of the registry (workers and director) and every chat block and marker, with flows", () => {
     const m = readFileSync(join(REPO, "plugin", MANUAL_FILE), "utf8");

@@ -22,6 +22,8 @@ import { brainGroups, homePath, type BrainsData } from "../next/pagekit/brains";
 import { AGENTS_SUB, CHANGED_WORD, IDENTITY_WORD, canAdopt, canEdit, countWords, lockWord, showChanged, stateWord, type Level } from "../next/pagekit/standing";
 import { describeAgent, loadStanding, standing } from "../next/pagekit/standingStore";
 import { listKeys } from "../next/pagekit/listKeys";
+import ProviderModel from "../components/ProviderModel.vue";
+import { loadRuntimes, startsOn, type RuntimeView } from "../next/agents/runtimes";
 
 const q = computed(() => route.value.query);
 const tab = computed<AgentsTab>(() => {
@@ -44,7 +46,10 @@ async function loadBrains() {
   brainsLoading.value = !data.value;
   try { data.value = await api<BrainsData>("v1/panel/brains"); brainsErr.value = ""; } catch (e) { brainsErr.value = (e as Error).message; } finally { brainsLoading.value = false; }
 }
-onMounted(() => { void loadBrains(); void loadStanding(); });
+const runtimes = ref<RuntimeView[]>([]);
+onMounted(() => { void loadBrains(); void loadStanding(); loadRuntimes().then((l) => { runtimes.value = l; }).catch(() => { /* the row keeps its model text */ }); });
+/** The chip of an agent: the provider it starts on (the default kind when the definition names none) and its model, from the registry. */
+const chipOf = (r: { provider?: string; model: string | null }) => startsOn(runtimes.value, r.provider, r.model ?? undefined);
 const groups = computed(() => brainGroups(data.value));
 const brainRows = computed(() => groups.value.flatMap((g) => g.rows.map((r) => ({ ...r, group: g }))));
 /** The identities a new agent can be made from: the default ones (a location's own are for its folder only). */
@@ -179,7 +184,7 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
               </span>
             </span>
             <span class="sx-v">
-              <span class="pg-m d md" :title="r.model ? `model ${r.model}${r.effort ? `, effort ${r.effort}` : ''}` : 'agentnet picks the model'">{{ r.model ?? "auto" }}</span>
+              <span class="pg-m d md" :title="r.model ? `model ${r.model}${r.effort ? `, effort ${r.effort}` : ''}` : 'agentnet picks the model'"><ProviderModel v-if="chipOf(r)" :row="chipOf(r)" /><template v-else>{{ r.model ?? "auto" }}</template></span>
               <!-- what each number counts, in words; a zero is left out, its slot stays so the columns line up -->
               <span v-for="k in countSlots" :key="k" class="pg-m d cn">{{ countWords(r.counts).find((c) => c.key === k)?.text ?? "" }}</span>
               <span class="agst">
@@ -210,6 +215,8 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
 /* the owner's page shape for Agents (like the Claude app's connectors): a centred column, not the full width */
 /* the same header place and size as Connections: a switch between the two pages moves nothing */
 .col{flex:1;min-height:0}
+/* the list spans the main area (house gate: 90 %+ at 1920): the 960 px column of sx.css stays for the other pages */
+.ap .sx-page{max-width:none}
 .sub{margin:-16px 0 0;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
 .sum{min-width:0;font:var(--an-font-sx-k);font-weight:400;color:var(--an-muted);white-space:nowrap}
 .sum b{font-family:var(--an-mono);font-weight:600;color:var(--an-ink);font-variant-numeric:tabular-nums}
@@ -231,7 +238,7 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
 .nm{flex:none;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .of{font:var(--an-font-sx-mono);color:var(--an-sx-soft)}
 .bad{color:var(--an-bad)}.row .s.bad{color:var(--an-bad)}.s :deep(svg){vertical-align:-1px}
-.md{width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.md{display:flex;justify-content:flex-end;width:220px;min-width:0;overflow:hidden;white-space:nowrap}
 /* "2 services", "1 program": the word says what the number counts (G956) */
 .cn{width:76px;font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
 /* running or stopped is a small detail: the list is the agents the owner set up, not who works now; a changed setup

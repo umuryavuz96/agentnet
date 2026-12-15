@@ -162,7 +162,7 @@ export function wakeAgent(name: string, prompt = WAKE_PROMPT): string | null {
   if (runsNoProcess(a.id)) { void wakeLoop(a, s); return ""; }
   const how = startOf(a);
   if (!how || (!s.session && !stays(a))) { logEvent("error", "agentnet: no record to wake from", { agent: name }); return null; }
-  const saved = !!s.session && (!stays(a) || deps.transcript(how.launch.env, how.launch.cwd, s.session));
+  const saved = !!s.session && (!stays(a) || deps.transcript(how.launch.env, how.launch.cwd, s.session, a.id));
   if (!saved) tellBoss(a, `${name} lost its conversation (${s.session ?? "none"}: no file), so it starts with a new conversation`);
   void begin(a, s, how, saved ? s.session : null, prompt, "sleep");
   return how.session;
@@ -228,7 +228,7 @@ export async function startAgent(name: string, o: { fresh?: boolean; force?: boo
   }
   const was = startOf(a), conversation = o.fresh ? null : s.session, how = was && o.cwd ? { ...was, launch: { ...was.launch, cwd: o.cwd } } : was; // a rotated agent starts in its new current folder
   if (!how) return no("failed", `agentnet kept no record of how ${name} was started. Spawn it again.`);
-  if (!o.fresh && (!conversation || !deps.transcript(how.launch.env, how.launch.cwd, conversation))) return no("no-conversation", `${name} has no saved conversation to go on with. Start it with --fresh for a new one.`);
+  if (!o.fresh && (!conversation || !deps.transcript(how.launch.env, how.launch.cwd, conversation, a.id))) return no("no-conversation", `${name} has no saved conversation to go on with. Start it with --fresh for a new one.`);
   const taken = await channelTaken(name, deps); if (taken) return no("channel-held", taken);
   closeSession(a, s); want(a.id, "running"); resumes.delete(a.id); told.delete(a.id);
   if (o.cwd) { const r = getLaunch(a.id); if (r) saveLaunch({ ...r, agent_id: a.id, cwd: o.cwd }); }

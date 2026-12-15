@@ -7,7 +7,7 @@ import { computed } from "vue";
 import Icon from "../ui/Icon.vue";
 import Globe from "../next/pagekit/Globe.vue";
 import type { GlobeState } from "../next/pagekit/globe";
-import ModelLabel from "./ModelLabel.vue";
+import ProviderModel from "./ProviderModel.vue";
 import TrailLine from "./TrailLine.vue";
 import NeedSignIn from "./NeedSignIn.vue";
 import RollText from "./RollText.vue";
@@ -125,7 +125,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
           <button v-if="can(row, 'resume')" type="button" class="hr-btn first sm" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')">{{ boot ? launch.word.value : "Resume director" }}</button>
           <button type="button" class="hr-btn sm" :disabled="boot" @click="emit('fresh')">Start fresh</button>
         </span><span v-else-if="needChip" class="hr-chip warn" :title="needs.map((n) => n.what).join(', ') || check?.question || word"><Icon name="key-round" v-if="needs.length" :size="11" />{{ needChip }}</span><span v-else-if="under" class="hr-chip warn" title="Fold open to see who">{{ under }} below need{{ under === 1 ? "s" : "" }} you</span></span>
-      <span class="hr-md"><ModelLabel v-if="row?.model" :model="row.model" :info="row.modelInfo" /></span>
+      <span class="hr-md"><ProviderModel :row="row" /></span>
       <span class="hr-t num" :title="since != null ? `Running for ${runText(since)}` : undefined">{{ since != null ? short(since) : "" }}</span>
       <button v-if="row" type="button" class="hr-det" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop><Icon name="panel-right" :size="14" /></button>
       <span v-else class="hr-det" aria-hidden="true" />
@@ -175,7 +175,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
 /* one line: 34 px; the columns keep their width on every row, so the eye reads down a column */
 .hr{--sc:var(--off);position:relative;display:grid;min-width:0;color:var(--ink);font-size:13px}
 .hr[data-s="working"]{--sc:var(--on)}.hr[data-s="waiting"]{--sc:var(--warn)}.hr[data-s="blocked"]{--sc:var(--bad)}.hr[data-s="setup"]{--sc:var(--on)}
-.hr-1{display:grid;grid-template-columns:14px 18px minmax(9ch,max-content) auto minmax(0,max-content) minmax(0,1fr) auto 84px 40px 26px;align-items:center;column-gap:8px;height:34px;min-width:0}
+.hr-1{display:grid;grid-template-columns:14px 18px minmax(9ch,max-content) auto minmax(0,max-content) minmax(0,1fr) auto 176px 40px 26px;align-items:center;column-gap:8px;height:34px;min-width:0}
 .hr-st{display:grid;place-items:center;width:14px;height:14px}
 .hr-spin{display:block;width:11px;height:11px;box-sizing:border-box;border-radius:50%;border:1.6px solid color-mix(in srgb,var(--sc) 30%,transparent);border-top-color:var(--sc)}
 .hr-spin.turn{animation:hr-spin .9s linear infinite}

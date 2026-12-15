@@ -1,7 +1,7 @@
 // The issue-tracker source: a ticket key (ABC-123) in a chat starts or joins a work. It names the tracker provider for its
 // read-only tool; resolve reads the ticket's title and status through a live session that has the connector. It never writes
 // to the tracker. A closed ticket asks the owner "Mark done?" (owner answer Q4); nothing here closes a work.
-import { KEY, knownSiteKeys, TICKET_MARK, ticketKeyOk, ticketMarkOk } from "../../../plugin/hooks/providers";
+import { KEY, knownSiteKeys, TICKET_MARK, ticketKeyOk, ticketMarkOk } from "../../../plugin/shared/providers";
 import type { AnchorHit, Source } from "./types";
 
 const FIND = new RegExp(KEY.source.replace(/^\^|\$$/g, "").replace(/^/, "\\b") + "\\b", "g");

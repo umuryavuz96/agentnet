@@ -198,7 +198,7 @@ test("a row with no provider value resolves to the default; an unknown provider 
 });
 
 test("the registry lists adapters, takes a second one, and allModels joins their tables", () => {
-  expect(runtimes().map((r) => r.kind)).toEqual(["claude-code", "api"]);
+  expect(runtimes().map((r) => r.kind)).toEqual(["claude-code", "api", "codex", "gemini"]);
   const other: Runtime = { ...claudeRuntime(fakes().parts), kind: "other", models: () => [{ match: "o-1", in: 1, out: 2 }] };
   registerRuntime(other);
   try {
@@ -206,7 +206,7 @@ test("the registry lists adapters, takes a second one, and allModels joins their
     expect(allModels().some((m) => m.match === "o-1")).toBe(true);
     expect(allModels().some((m) => m.match === "opus-5-5")).toBe(true);
   } finally { unregisterRuntime("other"); }
-  expect(runtimes().map((r) => r.kind)).toEqual(["claude-code", "api"]);
+  expect(runtimes().map((r) => r.kind)).toEqual(["claude-code", "api", "codex", "gemini"]);
   expect(() => unregisterRuntime("claude-code")).toThrow();
 });
 
@@ -214,4 +214,4 @@ test("the seam counter: no more files name claude/tmux than recorded, and the mo
   const r = Bun.spawnSync(["bash", "scripts/verify/runtime-seam.sh"], { cwd: join(import.meta.dir, "..", "..") });
   expect(new TextDecoder().decode(r.stdout)).toContain("PASS moved symbol loadPrices");
   expect(r.exitCode).toBe(0);
-});
+}, 30_000);

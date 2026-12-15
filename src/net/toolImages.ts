@@ -18,7 +18,7 @@ import { IMAGE_MAX, sniff, storeDir } from "./chatImages";
 import { netGet, type Get } from "./linkMeta";
 import { claudeHome, mcpOf } from "./feed";
 import { live } from "./store";
-import { assetHosts } from "../../plugin/hooks/providers";
+import { assetHosts } from "../../plugin/shared/providers";
 
 /** Known MCP asset hosts (the provider registry's `assetHosts`); their subdomains too. */
 const HOSTS = assetHosts();

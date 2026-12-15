@@ -1,6 +1,6 @@
 # MCP read-tool contracts behind link cards
 
-What each read tool in `plugin/hooks/providers.ts` is called with and answers, per vendor docs, checked against real answers
+What each read tool in `plugin/shared/providers.ts` is called with and answers, per vendor docs, checked against real answers
 (structure only; every value here is an example). **Real answer wins; the doc is the fallback where there is no sample.**
 The general reader (`itemIn` in providers.ts) finds the item node anywhere in the answer by the provider's `idFields`, so a
 wrapper difference does not break a card; field names still matter.

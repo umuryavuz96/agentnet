@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileS
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fakeServer, json } from "./fake";
-import { localText, parseLocal, type LocalWho } from "../plugin/hooks/locallayer";
+import { localText, parseLocal, type LocalWho } from "../plugin/claude/hooks/locallayer";
 
 const REPO = resolve(import.meta.dir, "..");
 const servers: { stop(): void }[] = [];

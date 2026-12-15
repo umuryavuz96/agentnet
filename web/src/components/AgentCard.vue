@@ -17,7 +17,7 @@ import { curJob, endedText, planCount, planLine } from "../plan";
 import { short } from "../trailView";
 import { isBypass, modeText } from "../permissionMode";
 import { brk, crewState } from "../crewTree";
-import ModelLabel from "./ModelLabel.vue";
+import ProviderModel from "./ProviderModel.vue";
 import Logo from "../next/chat/Logos/Logo.vue";
 import RollText from "./RollText.vue";
 import FoldKey from "./FoldKey.vue";
@@ -168,7 +168,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
           <button v-if="row" type="button" class="fdet" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop @pointerdown.stop><Icon name="panel-right" :size="14" /></button>
         </span>
         <span v-if="row" class="fr fmr">
-          <ModelLabel v-if="row.model" class="fmd" :model="row.model" :info="row.modelInfo" />
+          <ProviderModel class="fmd" :row="row" />
           <span v-if="isRoot" class="fchip role">Director</span><span v-else-if="isLead" class="fchip role">Lead</span>
           <span v-if="row.standing && !isRoot" class="fchip" title="Standing: not finished or put to sleep">Standing</span>
           <span v-if="winOpen" class="fchip win" title="Its Terminal window is open on the server Mac"><Icon name="square-terminal" :size="11" /> open</span>
@@ -280,7 +280,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 /* top row: name, then the state ring, 8 px before the details button */
 .fr.top{gap:0}
 /* the model row: the Anthropic mark and model, then the chips; a chip is whole or not drawn */
-.fmr{min-height:16px;align-items:center;gap:4px}
+.fmr{min-height:16px;align-items:center;gap:2px 4px;flex-wrap:wrap}
 .fmd{flex:0 1 auto;font-size:12px;line-height:16px;color:var(--muted)}
 .fmr > .fchip{flex:none}
 /* the globe's slot; a still amber or red edge round it when the agent needs you or is blocked */

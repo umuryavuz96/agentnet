@@ -1,0 +1,22 @@
+{
+ "restart": {
+  "command": "exec env -i TMUX=\"$TMUX\" TMUX_PANE=\"$TMUX_PANE\" TERM=\"$TERM\" /bin/sh '<HOME>/run/restart/bot-a-1.sh'",
+  "script": "rm -f -- \"$0\"\nexport CLAUDE_CONFIG_DIR='<T>/cfg'\nexport AGENTNET_AGENT='bot-a'\nexport AGENTNET_JOB='J'\nexport AGENTNET_BOSS='root'\nexport AGENTNET_URL='http://127.0.0.1:1/api/v1/agentnet'\nexport AGENTNET_TOKEN_FILE='/h/token'\nexport AGENTNET_MOD='/p/plugin'\nexport CLAUDE_CODE_AUTO_COMPACT_WINDOW='300k'\nexport LANG='en_US.UTF-8'\nexec 'claude' '[agentnet:restart] agentnet restarted your session: same conversation, same agent. If you were in the middle of something, carry on; else say ready and wait.' '--model' 'opus' '--effort' 'high' '--permission-mode' 'acceptEdits' '--settings' '{\"statusLine\":{\"type\":\"command\",\"command\":\"x\"}}' '--plugin-dir' '/p/plugin' '--append-system-prompt-file' '/h/soul.md' '-n' 'bot-a' '--resume' 'sid-1'\n",
+  "trust": "{\n  \"projects\": {\n    \"<T>\": {\n      \"hasTrustDialogAccepted\": true\n    }\n  }\n}"
+ },
+ "restart-new-model": {
+  "command": "exec env -i TMUX=\"$TMUX\" TMUX_PANE=\"$TMUX_PANE\" TERM=\"$TERM\" /bin/sh '<HOME>/run/restart/bot-a-1.sh'",
+  "script": "rm -f -- \"$0\"\nexport CLAUDE_CONFIG_DIR='<T>/cfg'\nexport AGENTNET_AGENT='bot-a'\nexport AGENTNET_JOB='J'\nexport AGENTNET_BOSS='root'\nexport AGENTNET_URL='http://127.0.0.1:1/api/v1/agentnet'\nexport AGENTNET_TOKEN_FILE='/h/token'\nexport AGENTNET_MOD='/p/plugin'\nexport CLAUDE_CODE_AUTO_COMPACT_WINDOW='300k'\nexport LANG='en_US.UTF-8'\nexec 'claude' '[agentnet:restart] agentnet restarted your session: same conversation, same agent. If you were in the middle of something, carry on; else say ready and wait.' '--model' 'claude-opus-x' '--effort' 'high' '--permission-mode' 'acceptEdits' '--settings' '{\"statusLine\":{\"type\":\"command\",\"command\":\"x\"}}' '--plugin-dir' '/p/plugin' '--append-system-prompt-file' '/h/soul.md' '-n' 'bot-a' '--resume' 'sid-1'\n",
+  "trust": "{\n  \"projects\": {\n    \"<T>\": {\n      \"hasTrustDialogAccepted\": true\n    }\n  }\n}"
+ },
+ "fresh": {
+  "command": "exec env -i TMUX=\"$TMUX\" TMUX_PANE=\"$TMUX_PANE\" TERM=\"$TERM\" /bin/sh '<HOME>/run/restart/bot-a-1.sh'",
+  "script": "rm -f -- \"$0\"\nexport CLAUDE_CONFIG_DIR='<T>/cfg'\nexport AGENTNET_AGENT='bot-a'\nexport AGENTNET_JOB='J'\nexport AGENTNET_BOSS='root'\nexport AGENTNET_URL='http://127.0.0.1:1/api/v1/agentnet'\nexport AGENTNET_TOKEN_FILE='/h/token'\nexport AGENTNET_MOD='/p/plugin'\nexport CLAUDE_CODE_AUTO_COMPACT_WINDOW='300k'\nexport LANG='en_US.UTF-8'\nexec 'claude' '[agentnet:restart] agentnet restarted your session: same conversation, same agent. If you were in the middle of something, carry on; else say ready and wait.' '--model' 'opus' '--effort' 'high' '--permission-mode' 'acceptEdits' '--settings' '{\"statusLine\":{\"type\":\"command\",\"command\":\"x\"}}' '--plugin-dir' '/p/plugin' '--append-system-prompt-file' '/h/soul.md' '-n' 'bot-a'\n",
+  "trust": "{\n  \"projects\": {\n    \"<T>\": {\n      \"hasTrustDialogAccepted\": true\n    }\n  }\n}"
+ },
+ "channel": {
+  "command": "exec env -i TMUX=\"$TMUX\" TMUX_PANE=\"$TMUX_PANE\" TERM=\"$TERM\" /bin/sh '<HOME>/run/restart/bot-a-1.sh'",
+  "script": "rm -f -- \"$0\"\nexport CLAUDE_CONFIG_DIR='<T>/cfg'\nexport AGENTNET_AGENT='bot-a'\nexport AGENTNET_JOB='J'\nexport AGENTNET_BOSS='root'\nexport AGENTNET_URL='http://127.0.0.1:1/api/v1/agentnet'\nexport AGENTNET_TOKEN_FILE='/h/token'\nexport AGENTNET_MOD='/p/plugin'\nexport CLAUDE_CODE_AUTO_COMPACT_WINDOW='300k'\nexport LANG='en_US.UTF-8'\nexec 'claude' '[agentnet:restart] agentnet restarted your session: same conversation, same agent. If you were in the middle of something, carry on; else say ready and wait.' '--dangerously-load-development-channels' 'server:stub' '--settings' '{\"statusLine\":{\"type\":\"command\",\"command\":\"AGENTNET_HOME='\\''<HOME>'\\'' python3 '\\''<REPO>/hooks/agentnet-statusline.py'\\''\"}}' '-n' 'bot-a' '--resume' 'sid-1'\n",
+  "trust": "{\n  \"projects\": {\n    \"<T>\": {\n      \"hasTrustDialogAccepted\": true\n    }\n  }\n}"
+ }
+}

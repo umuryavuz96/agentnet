@@ -3,7 +3,7 @@ import { keysOf, mdParse } from "./md";
 import { knownLink, learnKeys, linkTitle, splitKeys } from "./chatLinks";
 import { chatTickets, linkCard, pageCard } from "./refLookup";
 import { logoRules } from "./next/chat/Logos/logoSheet";
-import { brandOf } from "../../plugin/hooks/providers";
+import { brandOf } from "../../plugin/shared/providers";
 
 const SITE = "https://example.atlassian.net/browse/";
 const t = (key: string, words = key) => `[${words}](${SITE}${key})`;

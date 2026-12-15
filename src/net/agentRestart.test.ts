@@ -55,7 +55,7 @@ describe("resumeArgv: the same command, minus the first prompt, resuming its own
     const old = join(ROOT, "plugin", "0.0.1");
     const argv = resume(["claude", "--plugin-dir", old], "s", null);
     expect(argv).not.toContain(old);
-    expect(argv[argv.indexOf("--plugin-dir") + 1]).toEndWith("/plugin");
+    expect(argv[argv.indexOf("--plugin-dir") + 1]).toEndWith("/plugin/claude");
   });
   const spawned = ["claude", "--model", "sonnet", "--effort", "medium", "--permission-mode", "acceptEdits", "--plugin-dir", "/p/plugin", "--append-system-prompt-file", "/h/soul.md", "-n", "builder-one", "You are builder-one on the agentnet.\nYour brief: /b.md. Read it and start."];
   const want = (sid: string) => ["claude", ar.RESUME_PROMPT, ...spawned.slice(1, -1), "--resume", sid];
@@ -102,7 +102,7 @@ beforeEach(() => {
   store.emit({ agent: ids.id, type: "AgentConnected", data: { session: "sid-1", pid: 500, model: "claude-sonnet-x" }, source: "mod" }); store.flush();
 });
 
-function world(o: { session?: string; screen?: string; paneDead?: boolean; dies?: boolean; hello?: boolean; transcript?: boolean; onSleep?: (tick: number) => unknown } = {}) {
+function world(o: { session?: string; screen?: string; paneDead?: boolean; /** an ended session of the name waits until the new one starts */ deadBefore?: boolean; dies?: boolean; hello?: boolean; transcript?: boolean; onSleep?: (tick: number) => unknown } = {}) {
   const sessions = new Map<string, number>([[o.session ?? "agentnet-builder-one", 500]]);
   const w = { calls: [] as string[][], started: [] as string[], scriptText: "", scriptMode: 0, sessions, alive: true, now: 1_000_000, ticks: 0 };
   const tmux: Tmux = { run: (args) => {
@@ -119,7 +119,7 @@ function world(o: { session?: string; screen?: string; paneDead?: boolean; dies?
       if (file && existsSync(file)) { w.scriptText = readFileSync(file, "utf8"); w.scriptMode = statSync(file).mode & 0o777; }
       return { code: 0, out: "" };
     }
-    if (args[0] === "display-message") return { code: 0, out: o.paneDead ? "1 1\n" : "0 \n" };
+    if (args[0] === "display-message") return { code: 0, out: o.paneDead || (o.deadBefore && !w.started.length) ? "1 1\n" : "0 \n" };
     return { code: 0, out: "" };
   } };
   const deps = {
@@ -178,6 +178,33 @@ describe("restart", () => {
     expect(hold.isHeld(ids.id)).toBe(false);
     const s = store.get(ids.id)!;
     expect([s.name, s.gen, s.boss, s.life, s.pid, s.session]).toEqual(["builder-one", 1, "root", "live", 900, "sid-1"]);
+  });
+
+  test("the new process starts through the agent's runtime: its start adds what the provider needs, as a wake does", async () => {
+    const rtm = await import("../runtime"), base = rtm.resolveRuntime({});
+    const seen: { env: Record<string, string>; conversation: string | null }[] = [];
+    rtm.registerRuntime({ ...base, kind: "fake-own-start", async start(spec, deps) {
+      seen.push({ env: spec.launch.env, conversation: spec.conversation });
+      return ar.startSession({ ...spec, launch: { ...spec.launch, env: { ...spec.launch.env, OWN_HOME: "/agents/builder-one/own" } } }, deps as typeof ar.realDeps);
+    } });
+    const was = (db().query("SELECT provider FROM agents WHERE name = 'builder-one'").get() as { provider: string }).provider;
+    try {
+      db().run("UPDATE agents SET provider = 'fake-own-start' WHERE name = 'builder-one'");
+      const { w, deps } = world();
+      const r = ar.restartAgent("builder-one", "test", deps);
+      expect(r.ok && await r.done).toEqual({ state: "done" });
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.conversation).toBe("sid-1");
+      expect(w.scriptText).toContain("export OWN_HOME='/agents/builder-one/own'"); // live run: a Gemini restart lost its home and key and exited at once
+    } finally { db().run("UPDATE agents SET provider = ? WHERE name = 'builder-one'", [was]); rtm.unregisterRuntime("fake-own-start"); }
+  });
+
+  test("an ended session of the same name is cleared before the start, so the name is free", async () => {
+    const { w, deps } = world({ deadBefore: true });
+    const r = await ar.startSession({ id: ids.id, name: "builder-one", session: "agentnet-builder-one", tokenFile: "/h/token", conversation: "sid-1", model: null, launch: { argv: ["claude"], env: {}, cwd: "/work/project" }, by: "test" }, deps as never);
+    expect(r).toEqual({ state: "done" });
+    const kill = w.calls.findIndex((c) => c[0] === "kill-session"), made = w.calls.findIndex((c) => c[0] === "new-session");
+    expect(kill).toBeGreaterThanOrEqual(0); expect(kill).toBeLessThan(made); // live run: an ended agentd session of an old probe blocked "verify-codex-3"
   });
 
   test("mail sent meanwhile waits: the old process gets none, its goodbye is ignored, the sweep leaves the card; the new one gets it all", async () => {

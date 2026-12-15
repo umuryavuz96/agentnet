@@ -5,6 +5,7 @@
 //   bun scripts/bump-version.ts          copy the current one (and the default address) to the derived files
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pluginSource } from "../src/runtime/pluginDir";
 
 const VERSION_KEY = /("version": ")[^"]+(")/;
 /** Replace the first `n` "version" values of a JSON file's text, keeping its layout. */
@@ -20,8 +21,8 @@ export function syncVersion(root: string, version?: string): string {
   const v = (JSON.parse(readFileSync(pkg, "utf8")) as { version: string }).version;
   setVersions(join(root, "desktop", "package.json"), v);
   setVersions(join(root, "desktop", "package-lock.json"), v, 2); // the file's own version and packages[""]
-  setVersions(join(root, "plugin", ".claude-plugin", "plugin.json"), v);
-  const reg = join(root, "plugin", "hooks", "register.ts");
+  setVersions(join(pluginSource(root), ".claude-plugin", "plugin.json"), v);
+  const reg = join(pluginSource(root), "hooks", "register.ts");
   let text = readFileSync(reg, "utf8").replace(/(const PLUGIN_VERSION = ")[^"]+(")/, `$1${v}$2`);
   try { // the default address, when the tree has one (a test copy of five files has not)
     const d = JSON.parse(readFileSync(join(root, "src", "core", "defaults.json"), "utf8")) as { port: number; host: string };

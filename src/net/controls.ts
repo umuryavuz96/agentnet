@@ -6,6 +6,7 @@ import type { Context, Hono } from "hono";
 import { audit, logEvent } from "../core/logger";
 import { problem, type Env } from "../core/http";
 import { nextRun } from "./cron";
+import { denyPermits } from "./permits";
 import { emit, flush, get, type Snapshot } from "./store";
 import { byName, enqueueMessage, holdForOwner, releaseOwnerHold, PANEL, resolveTo, retireAgent, subjectOf, NAME_RE, type AgentRow } from "./routes";
 import { agentSession, hasSession, realTmux, type Tmux } from "./windows";
@@ -215,20 +216,25 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     const name = String(c.req.param("name")), t = find(name), no = guardProtected(t, "stopped from the panel");
     if (no) return problem(c, 403, "Forbidden", no);
     if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
-    const now = get(t.id), wasWorking = now?.state === "working" && !now.waitingOn; // waiting on background work: no turn to stop
+    const now = get(t.id), denied = denyPermits(t.name), wasWorking = (now?.state === "working" && !now.waitingOn) || denied > 0; // waiting on background work: no turn to stop; a permit that waits holds the turn
     // Through the plugin when it can: the turn ends and queued owner messages still run. Only an older plugin gets the Escape
     // key, and that drops what Claude Code holds for it, so those sends are marked as not sent.
     if (!cutTurn(t.name, t.id, now?.turn?.id ?? "")) {
       const session = homeSession(t);
       if (!session || !hasSession(session, deps.tmux)) return problem(c, 404, "Not Found", `no tmux session ${session}`);
       if (!ownsRow(t.id) || !ownsSession(t.id, session, deps.tmux ?? realTmux)) return problem(c, 409, "Can't do that", `${t.name} was started by another agentnet home. Nothing was typed.`);
-      if (!(await runtimeFor(t.id).interrupt?.({ agent: t.name, session, pid: null, conversation: null, project: null }))) return problem(c, 500, "Stop failed", "tmux refused the keys");
+      if (!(await runtimeFor(t.id).interrupt?.({ agent: t.name, session, pid: null, conversation: null, project: null }))) {
+        if (now?.state === "idle" && !denied) return c.json({ agent: t.name, stopped: false, wasWorking: false, denied, told: [] }); // no turn to stop: an adapter presses nothing for an idle agent
+        return problem(c, 500, "Stop failed", "the terminal refused the keys");
+      }
       if (now && now.state !== "idle" && !now.waitingOn) for (const e of sent.pending(t.name)) if (e.nonce) sent.fail(t.name, e.nonce);
+      // A CLI with no hook for Escape never closes the turn itself: the server does, or the row stays "working".
+      if (now?.turn && runtimeFor(t.id).caps.interruptHook === false) { emit({ agent: t.id, type: "TurnEnded", data: { turn: now.turn.id, reason: "interrupted-by-owner" }, source: "service", ts: Date.now() }); flush(); }
     }
     holdForOwner(t); // no new turn from agent or system messages until the owner speaks
     const told = adminAction(t, "stop", "");
     audit(c.get("actor"), "agentnet.stop", t.id, "ok", c.get("trace"));
-    return c.json({ agent: t.name, stopped: true, wasWorking, told });
+    return c.json({ agent: t.name, stopped: true, wasWorking, denied, told });
   });
   api.post("/agentnet/agents/:name/resume", (c) => {
     const t = find(String(c.req.param("name")));

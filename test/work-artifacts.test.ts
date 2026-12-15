@@ -19,7 +19,7 @@ const oa = await import("../src/net/ownerAsks");
 const dr = await import("../src/net/works/drafts");
 const kinds = await import("../src/net/artifacts/kinds");
 const bind = await import("../src/net/artifacts/bind");
-const tests = await import("../plugin/hooks/artifacts");
+const tests = await import("../plugin/shared/artifacts");
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); dr.draftRoutes(api); app.route("/api/v1", api);
 const tok: Record<string, string> = {};

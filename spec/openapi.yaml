@@ -2621,14 +2621,20 @@ paths:
           description: No such live agent
         "422":
           description: The director, a loop, or no agent name
+  /v1/panel/runtimes:
+    get:
+      summary: every runtime kind with its label, caps, spawn flag (ok and reason) and models, for the spawn dialog
+      responses:
+        "200":
+          description: OK
   /v1/panel/map/spawn:
     post:
-      summary: start an agent from the map, with no boss until the owner connects it
+      summary: start an agent from the map, with no boss until the owner connects it; optional provider and model
       responses:
         "200":
           description: OK
         "422":
-          description: Missing role or name, job or goal
+          description: Missing role or name, job or goal, an unknown provider, or a provider that cannot start agents
         "403":
           description: Forbidden (root only)
         "502":
@@ -2656,6 +2662,18 @@ paths:
           description: agentd still holds an agent
         "422":
           description: Another word
+  /v1/panel/usage/providers:
+    get:
+      summary: usage of every provider (root only): account windows, request counter, tokens and cost of the UTC day, live agents
+      responses:
+        "200":
+          description: OK
+  /v1/usage/providers:
+    get:
+      summary: usage of every provider (root only): account windows, request counter, tokens and cost of the UTC day, live agents
+      responses:
+        "200":
+          description: OK
   /v1/panel/stop-lines:
     get:
       summary: panel usage stop line per window (root only), with the plan, its windows and any temporary override
@@ -3644,6 +3662,40 @@ paths:
           description: "{probe}"
         "403":
           description: An agent token
+  /v1/panel/connections/providers:
+    get:
+      summary: every provider kind that has a connect flow, with its sign-in state (connected, method, account folder state)
+      responses:
+        "200":
+          description: OK
+  /v1/panel/connections/providers/{kind}/start:
+    post:
+      summary: start the sign-in of a provider kind with one of its methods: a device code, or an API key written into the account folder
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
+        "422":
+          description: The kind has no such method
+        "501":
+          description: The method is not built yet
+  /v1/panel/connections/providers/{kind}/finish:
+    post:
+      summary: read the sign-in state of a provider kind and end a device login that has finished
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
+  /v1/panel/connections/providers/{kind}/disconnect:
+    post:
+      summary: cancel a running sign-in, ask the CLI to sign out and remove the secret files of the account folder
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
   /v1/panel/connections/finish:
     post:
       summary: panel end a sign-in with the pasted address, when the browser runs on another computer; owner only

@@ -99,6 +99,10 @@ export const can = (row: { caps?: Partial<Record<keyof Caps, boolean>> } | null 
 export const family = (model: string, info?: ModelInfo | null) => modelInfoOf(model, info)?.family ?? "";
 /** The short label of an id (family and up to two numbers); unknown shapes keep their family. */
 export const modelText = (model: string | null | undefined, info?: ModelInfo | null): string => modelInfoOf(model, info)?.label ?? "";
+/** The provider chip as plain text, for a tooltip or a place with no room for the chip component (ProviderModel.vue): "<provider label> · <model label>".
+ *  Both parts come from the row (`providerLabel` made by the adapter, `modelInfo`); `part: "family"` gives the family in place of the label. */
+export const providerModelText = (row: { model?: string | null; modelInfo?: ModelInfo | null; providerLabel?: string } | null | undefined, part: "label" | "family" = "label"): string =>
+  [row?.providerLabel, part === "family" ? family(row?.model ?? "", row?.modelInfo) : modelText(row?.model, row?.modelInfo)].filter(Boolean).join(" · ");
 export const usd = (v: number) => (v < 1000 ? `$${v.toFixed(2)}` : `$${Math.round(v).toLocaleString("en-US")}`);
 
 /** "45s", "3m 11s", "3h 29m". */

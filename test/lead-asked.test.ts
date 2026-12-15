@@ -41,7 +41,7 @@ const rt = await import("../src/net/routes");
 const sc = await import("../src/net/scores");
 const oa = await import("../src/net/ownerAsks");
 const hi = await import("../src/net/hierarchy");
-const reg: { SCHEMAS: Record<string, unknown> } = await import(join(REPO, "plugin/hooks/register.ts")); // by path, as capabilities.test.ts: tsc does not check the plugin
+const reg: { SCHEMAS: Record<string, unknown> } = await import(join(REPO, "plugin/shared/tools.ts")); // the shared tool table
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); app.route("/api/v1", api);
 const tok: Record<string, string> = {};

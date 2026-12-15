@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { keepsAttr, mdParse } from "./md";
 import { linkCard, pageCard, withCard } from "./refLookup";
-import { setSiteHosts } from "../../plugin/hooks/providers";
+import { setSiteHosts } from "../../plugin/shared/providers";
 import { setSiteKeys } from "./chatLinks";
 
 // the page's request helper reads its own address when it is loaded

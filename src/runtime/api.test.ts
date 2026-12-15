@@ -67,7 +67,7 @@ test("a message runs a turn: the send tool call reaches agentnet with the agent'
   expect(types).toEqual(["TurnStarted", "ToolStarted", "ToolFinished", "TurnEnded", "CostMeasured"]);
   const end = calls.flatMap((c) => (c.body as { events?: { type: string; data: Record<string, unknown> }[] } | null)?.events ?? []).find((e) => e.type === "TurnEnded")!;
   expect(end.data).toMatchObject({ reason: "answer", text: "sent", usage: { model: "stub-model", prompt_tokens: 200, completion_tokens: 40 } });
-  // the tool list is the plugin's own: read from plugin/hooks/register.ts, not typed here
+  // the tool list is the plugin's own: read from plugin/claude/hooks/register.ts, not typed here
   expect(seen[0]!.tools).toEqual(["send", "inbox", "report", "set_status", "plan_set", "step_done", "step_add"]);
   expect(rt.loops.size).toBe(0);
 });

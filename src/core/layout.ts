@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./config";
+import { MANUAL_FILE } from "./capabilities";
 
 /** agents/<name>: the agent's own folder (token, records, Claude config). */
 export const agentDir = (name: string, root: string = ROOT): string => join(root, "agents", name);
@@ -19,14 +20,22 @@ export const soulsDir = (root: string = ROOT): string => existsSync(join(root, "
 
 // Move 7 (docs/research/provider-agnostic.md §3, migration step 1): one source for the folders of an agent. Each function returns the path
 // used today; nothing moves. The core reads an agent's folders only through these, so a later move changes this file and no caller.
-/** The kinds of provider folder an agent can have. Only Claude Code has one today. */
-export type ProviderKind = "claude-code";
+/** The kind of a provider (the value of agents.provider). Each kind has its own folder. */
+export type ProviderKind = string;
+/** The folder names of a kind: `agent` under agents/<name> (layout A), `home` under the agent's home (layout B). An adapter sets them (Runtime.dirs). */
+export interface ProviderDirs { agent: string; home: string }
+const dirNames = new Map<ProviderKind, ProviderDirs>();
+/** Record the folder names of a kind. The runtime registry calls this for each adapter that has `dirs`. */
+export const registerProviderDirs = (kind: ProviderKind, dirs: ProviderDirs): void => { dirNames.set(kind, dirs); };
+/** A kind with no registered names: <kind> (layout A) and <kind>-config (layout B). */
+const dirsOf = (kind: ProviderKind): ProviderDirs => dirNames.get(kind) ?? { agent: kind, home: `${kind}-config` };
 /** `home`: the session folder of an agent with a setup of its own (agentHome.ts: layout B, <homes>/agents/<type>/<name>/current). Without it the agent is layout A or the director. */
 export interface Place { home?: string }
 /** agents/<name>/agentnet: the core's own files of an agent (token, records). Today they sit in agents/<name> itself, for every layout. */
 export const agentnetDir = (name: string, root: string = ROOT): string => agentDir(name, root);
-/** The provider's folder (for claude-code: its CLAUDE_CONFIG_DIR). Layout B: <home>/config. Layout A and the director: agents/<name>/claude. */
-export const providerDir = (name: string, _kind: ProviderKind, o: Place & { root?: string } = {}): string => o.home ? join(o.home, "config") : join(agentDir(name, o.root ?? ROOT), "claude");
+/** The provider's folder (for claude-code: its CLAUDE_CONFIG_DIR), named by its adapter's `dirs` (claude-code: layout B <home>/config; layout A and the director agents/<name>/claude). */
+export const providerDir = (name: string, kind: ProviderKind, o: Place & { root?: string } = {}): string =>
+  o.home ? join(o.home, dirsOf(kind).home) : join(agentDir(name, o.root ?? ROOT), dirsOf(kind).agent);
 /** The folder the agent starts in: <home>/repo (a git worktree) when it exists, else <home>/work. Null for layout A and the director: they start in their project. */
 export const workDir = (_name: string, o: Place = {}): string | null => o.home ? (existsSync(join(o.home, "repo")) ? join(o.home, "repo") : join(o.home, "work")) : null;
 /** <config dir>/projects: Claude Code's transcripts, one folder per start folder. */
@@ -41,3 +50,16 @@ export const userStateFile = (home: string): string => join(home, ".claude.json"
 export const defaultConfigDir = (home: string): string => join(home, ".claude");
 /** <folder>/.claude/<rest>: what a project or work folder keeps for Claude Code (settings, skills, commands, rules). */
 export const projectClaudeDir = (dir: string, ...rest: string[]): string => join(dir, ".claude", ...rest);
+
+// The plugin folders (docs/plans/codex-gemini-adapters.md §15): one shared folder with one package folder per CLI. Every caller builds
+// these paths here; the adapter of a CLI names its package folder (src/runtime), the core never does.
+/** <repo>/plugin: the shared plugin folder (the manual, bridge/, one package folder per CLI). */
+export const pluginRoot = (repo: string): string => join(repo, "plugin");
+/** <repo>/plugin/<cli>: the plugin package of one CLI (its manifest, its hooks). */
+export const pluginPackageDir = (repo: string, cli: string): string => join(pluginRoot(repo), cli);
+/** <repo>/plugin/shared: the code every CLI package, the bridge, the server and the web share (pure, no imports outside it). */
+export const sharedPluginDir = (repo: string): string => join(pluginRoot(repo), "shared");
+/** <repo>/plugin/bridge: the MCP server and hook script the CLIs without a plugin API share. */
+export const bridgeDir = (repo: string): string => join(pluginRoot(repo), "bridge");
+/** <repo>/plugin/AGENTNET-MANUAL.md: the shared manual. Boot texts name this path. */
+export const sharedManual = (repo: string): string => join(pluginRoot(repo), MANUAL_FILE);

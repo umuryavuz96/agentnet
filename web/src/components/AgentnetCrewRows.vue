@@ -7,7 +7,7 @@ import { net, ctxView } from "../net";
 import { phrase } from "../trail";
 import { restWord } from "../cardline";
 import { brk, buildCrew, splitCrew, type CrewNode } from "../crewTree";
-import ModelLabel from "./ModelLabel.vue";
+import ProviderModel from "./ProviderModel.vue";
 import TreeList from "./TreeList.vue";
 
 const props = defineProps<{ name: string; members: string[]; lead: string | null; archived?: boolean; bosses?: Record<string, string | null> }>();
@@ -38,7 +38,7 @@ const WORD: Record<string, string> = { working: "Working", idle: "Idle", waiting
             <i :class="['cr-dot', 's-' + n.state]" aria-hidden="true" />
             <b class="cr-nm">{{ brk(n.name) }}</b>
             <span v-if="n.lead" class="cr-chip ring">Lead</span>
-            <span v-if="n.row?.model" class="cr-chip"><ModelLabel :model="n.row.model" :info="n.row.modelInfo" /></span>
+            <span v-if="n.row" class="cr-chip"><ProviderModel :row="n.row" /></span>
             <span :class="['cr-w', 's-' + n.state]">{{ (n.state === "working" && n.row?.waitingOn) || (n.state === "idle" && n.row?.asleepAt ? restWord(n.row) : WORD[n.state]) || n.state }}</span>
           </span>
           <span class="cr-do">{{ line(n) }}</span>

@@ -1,4 +1,4 @@
-// The hooks that ran around a tool call, as the agent's plugin timed them (plugin/hooks/register.ts timed(), posted as spans to
+// The hooks that ran around a tool call, as the agent's plugin timed them (plugin/claude/hooks/register.ts timed(), posted as spans to
 // activity.ts). Claude Code's transcript keeps no line for a PreToolUse or PostToolUse hook that printed nothing, so this is the
 // source for the tool call box. A finished span is kept per agent and tool_use_id in $AGENTNET_HOME/data/hook-spans/<agent>.json,
 // so the box shows it again after a reload or a restart.

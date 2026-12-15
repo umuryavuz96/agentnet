@@ -16,7 +16,7 @@ const st = await import("../src/net/store");
 const rt = await import("../src/net/routes");
 const sc = await import("../src/net/scores");
 const { toolsFor } = await import("../src/core/capabilities");
-const registerPath = join(import.meta.dir, "..", "plugin/hooks/register.ts"); // a path, not a literal: the typecheck does not follow the plugin (its own types)
+const registerPath = join(import.meta.dir, "..", "plugin/claude/hooks/register.ts"); // a path, not a literal: the typecheck does not follow the plugin (its own types)
 const { TOOL_LISTS } = (await import(registerPath)) as { TOOL_LISTS: Record<string, { name: string }[]> };
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); app.route("/api/v1", api);
