@@ -20,10 +20,11 @@ const { db } = await import("../src/core/db");
 const HOME = (await import("../src/core/config")).ROOT;
 const store = await import("../src/net/store");
 { const { Database } = await import("bun:sqlite"); const { useDatabase } = await import("../src/core/db"); useDatabase(new Database(":memory:")); store._reset(); }
-const CLI = "fake-process", LOOPKIND = "fake-loop";
+const CLI = "fake-process", LOOPKIND = "fake-loop", FAILKIND = "fake-fail";
 runtime.registerRuntime({ ...apiRuntime({ config: () => null }), kind: CLI, caps: { ...apiRuntime({ config: () => null }).caps, process: true, channels: false } });
 runtime.registerRuntime({ ...apiRuntime({ config: () => null }), kind: LOOPKIND, async start() { return { state: "done" }; } });
-afterAll(() => { for (const k of ENV) delete process.env[k]; runtime.unregisterRuntime(CLI); runtime.unregisterRuntime(LOOPKIND); });
+runtime.registerRuntime({ ...apiRuntime({ config: () => null }), kind: FAILKIND, async start() { return { state: "failed", detail: "Executable not found in $PATH: \"fake\"" }; } });
+afterAll(() => { for (const k of ENV) delete process.env[k]; runtime.unregisterRuntime(CLI); runtime.unregisterRuntime(LOOPKIND); runtime.unregisterRuntime(FAILKIND); });
 const f = makeFetch(buildApp());
 const ROOT_T = readFileSync(join(HOME, "run/root.token"), "utf8").trim();
 const spawn = (b: Record<string, unknown>) => f(new Request("http://x/v1/admin/spawn", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${ROOT_T}` }, body: JSON.stringify({ job: "j", goal: "provider check done", ...b }) }), LOOP);
@@ -52,5 +53,11 @@ describe("provider on POST /spawn", () => {
     const r = await spawn({ name: "prov-chan", provider: CLI, channel: { spec: "server:x", state: "/tmp/x" } });expect(r.status).toBe(400);
     const text = JSON.stringify(await r.json()); expect(text).toContain("no channels"); expect(text).toContain(CLI);
     expect(rowProvider("prov-chan")).toBeUndefined();
+  });
+  test("a start that fails puts the row in life failed with the adapter's reason at once, not 'starting' until the hello timeout", async () => {
+    const r = await spawn({ name: "prov-fail", provider: FAILKIND }); expect(r.status).toBe(201);
+    const id = (await r.json() as { agent: string }).agent;
+    for (let i = 0; i < 20 && store.get(id)?.life === "starting"; i++) await Bun.sleep(10);
+    expect(store.get(id)?.life).toBe("failed"); expect(store.get(id)?.goneReason).toContain("Executable not found");
   });
 });
