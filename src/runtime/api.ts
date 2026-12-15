@@ -3,7 +3,7 @@
 // the plugin uses, with the agent's own token: hello, poll, ack, events and the tool routes (plugin/shared/tools.ts ROUTES).
 // The endpoint, the key's env var name, the models and the turn limit come from one config entry (apiConfig); no provider or
 // model name is typed here. Design: docs/research/provider-agnostic.md §2 row api, migration step 4.
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { db } from "../core/db";
 import { DEFAULT_HOST, PORT, ROOT } from "../core/config";
@@ -41,6 +41,17 @@ export const apiConnect: Connect = {
     parse: (_o, _e, _d, has) => {
       const c = apiConfig();
       return c && (has(API_KEY_FILE) || (c.keyEnv && process.env[c.keyEnv])) ? { connected: true, account: "Endpoint" } : { connected: false, account: null };
+    },
+  },
+  endpoint: {
+    /** The `api` entry of runtimes.json; the other keys of the file stay. */
+    write(v) {
+      const file = runtimesFile();
+      let all: Record<string, unknown> = {};
+      try { const j = JSON.parse(readFileSync(file, "utf8")) as unknown; if (j && typeof j === "object" && !Array.isArray(j)) all = j as Record<string, unknown>; } catch { /* no file yet */ }
+      all[API_KIND] = { ...(apiConfig(file) ?? {}), baseUrl: v.baseUrl, keyEnv: "AGENTNET_API_KEY", models: [{ id: v.model }] };
+      mkdirSync(join(file, ".."), { recursive: true });
+      const tmp = `${file}.tmp`; writeFileSync(tmp, JSON.stringify(all, null, 2) + "\n"); renameSync(tmp, file);
     },
   },
   key: { file: API_KEY_FILE, env: "AGENTNET_API_KEY", accept: (k) => /^[\x21-\x7e]{8,4096}$/.test(k) },

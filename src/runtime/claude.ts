@@ -32,16 +32,13 @@ export const claudeParts: ClaudeParts = {
 export const CLAUDE_KIND = "claude-code";
 
 /** How the owner connects Claude (connect.ts): the folder is the owner's own Claude config folder (the one the CLI reads), never an agent's.
- *  The status reads only `loggedIn` and `authMethod` of `claude auth status --json`: no e-mail, no org, no token. A key goes to a 0600 file.
+ *  The status reads only `loggedIn` and `authMethod` of `claude auth status --json`: no e-mail, no org, no token.
  *  No Disconnect: a sign-out would sign every Claude agent out. */
-export const CLAUDE_KEY_FILE = "anthropic.key";
 export const claudeConnect: Connect = {
   kind: CLAUDE_KIND,
   label: "Claude",
-  methods: [
-    { kind: "oauth-browser", label: "Sign in with Claude", hint: "A browser window opens on this Mac. Sign in there." },
-    { kind: "api-key", label: "Use an API key", hint: "A key from the Anthropic Console." },
-  ],
+  methods: [{ kind: "oauth-browser", label: "Sign in with Claude", hint: "A browser window opens on this Mac. Sign in there." }],
+  sharedHome: true,
   home: () => process.env[CONFIG_DIR_ENV] || defaultConfigDir(homedir()),
   env: () => ({}),
   status: {
@@ -56,7 +53,6 @@ export const claudeConnect: Connect = {
     },
   },
   browser: { argv: (env) => [claudeBin(env), "auth", "login"] },
-  key: { file: CLAUDE_KEY_FILE, env: "ANTHROPIC_API_KEY", accept: (k) => /^[\x21-\x7e]{8,4096}$/.test(k) },
   disconnect: false,
 };
 

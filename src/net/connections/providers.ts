@@ -2,10 +2,9 @@
 // from the runtime registry (`Runtime.connect`, runtime/connect.ts); this file runs it: the status command, a device-code login that lives
 // in memory, an API key written to a 0600 file, and the disconnect. The secret stays in the account folder (accounts/<dir>/, 0700): no
 // answer, event, log or error holds a key, a token or a path of one. The device code is one-time and is shown on purpose.
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { logEvent } from "../../core/logger";
-import { apiConfig, runtimesFile } from "../../runtime/api";
 import { connectProviders, resolveRuntime, type Connect, type ConnectKind, type ConnectMethod, type ConnectStatus, type Mark } from "../../runtime";
 import { ownKeys } from "./store";
 import { ConnectionError } from "./types";
@@ -78,7 +77,7 @@ const live = (l: Login) => l.state === "starting" || l.state === "waiting";
 /** The account folder, 0700, and the record of where a spawn finds the login (the adapter's `remember`). Returns the folder. */
 function ensureHome(c: Connect): string {
   const d = dirOf(c);
-  mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700);
+  if (!c.sharedHome) { mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700); }
   c.remember?.(d);
   return d;
 }
@@ -160,18 +159,14 @@ export function endpointUrl(u: unknown): string | null {
   if (typeof u !== "string" || u.length > 500) return null;
   try { const x = new URL(u.trim()); return x.protocol === "https:" || (x.protocol === "http:" && (x.hostname === "127.0.0.1" || x.hostname === "localhost")) ? x.toString().replace(/\/$/, "") : null; } catch { return null; }
 }
-/** Write the endpoint entry of runtimes.json (the other keys of the file stay) and the key, if there is one, to the account folder (0600). */
+/** Check the endpoint, let the runtime store it, and write the key, if there is one, to the account folder (0600). */
 function writeEndpoint(c: Connect, b: Record<string, unknown>): void {
   const baseUrl = endpointUrl(b.baseUrl), model = typeof b.model === "string" ? b.model.trim() : "";
   if (!baseUrl) throw new ConnectionError("the base URL must start with https:// (or http://127.0.0.1 or http://localhost)", 422);
   if (!/^[\x21-\x7e]{1,200}$/.test(model)) throw new ConnectionError("the model id must be 1 to 200 letters, digits or signs, with no spaces", 422);
-  const key = typeof b.key === "string" && b.key.trim() ? keyFrom(c, { key: b.key }) : null, file = runtimesFile();
-  let all: Record<string, unknown> = {};
-  try { const j = JSON.parse(readFileSync(file, "utf8")) as unknown; if (j && typeof j === "object" && !Array.isArray(j)) all = j as Record<string, unknown>; } catch { /* no file yet */ }
-  const old = apiConfig(file);
-  all[c.kind] = { ...(old ?? {}), baseUrl, keyEnv: c.key!.env, models: [{ id: model }] };
-  mkdirSync(join(file, ".."), { recursive: true });
-  const tmp = `${file}.tmp`; writeFileSync(tmp, JSON.stringify(all, null, 2) + "\n"); renameSync(tmp, file);
+  if (!c.endpoint) throw new ConnectionError(`${c.label} has no endpoint method`, 422);
+  const key = typeof b.key === "string" && b.key.trim() ? keyFrom(c, { key: b.key }) : null;
+  c.endpoint.write({ baseUrl, model, key: null });
   if (key) writeKey(c, key);
 }
 

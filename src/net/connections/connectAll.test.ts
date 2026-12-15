@@ -38,9 +38,9 @@ test("the list has the five kinds, each with a method; Claude has no Disconnect;
   expect(kinds.length).toBe(5);
   expect(connectProviders().every((c) => c.methods.length > 0)).toBe(true);
   expect(claudeConnect.disconnect).toBe(false);
-  expect(claudeConnect.methods.map((m) => m.kind)).toEqual(["oauth-browser", "api-key"]);
-  expect(claudeConnect.key!.accept(KEY)).toBe(true);
-  expect(claudeConnect.key!.accept("short")).toBe(false);
+  expect(claudeConnect.methods.map((m) => m.kind)).toEqual(["oauth-browser"]);
+  expect(claudeConnect.key).toBeUndefined();
+  expect(antigravityConnect.methods[0]!.manual).toBe(true);
   expect(apiConnect.methods.map((m) => m.kind)).toEqual(["endpoint"]);
   expect(antigravityConnect.browser).toBeUndefined();
 });
@@ -64,13 +64,12 @@ test("the Claude browser sign-in runs the fake program and ends done when status
   expect(existsSync(flag)).toBe(true);
 });
 
-test("a Claude API key is stored 0600 in the config folder and never returned", async () => {
+test("a Claude browser sign-in leaves the owner's config folder mode as it was (agentnet never chmods it)", async () => {
+  chmodSync(cfg, 0o755);
   process.env.FAKE_STATUS_OUT = JSON.stringify({ loggedIn: false });
-  const v = await p.startProvider("claude-code", { method: "api-key", key: KEY });
-  const f = join(cfg, "anthropic.key");
-  expect(readFileSync(f, "utf8")).toBe(KEY);
-  expect(statSync(f).mode & 0o777).toBe(0o600);
-  expect(JSON.stringify(v)).not.toContain(KEY);
+  await p.startProvider("claude-code", { method: "oauth-browser" });
+  expect(statSync(cfg).mode & 0o777).toBe(0o755);
+  expect(claudeConnect.sharedHome).toBe(true);
 });
 
 test("the Antigravity row: no agy on PATH gives missing and the install command; a start gives 501", async () => {

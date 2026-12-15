@@ -13,7 +13,7 @@ export const antigravityConnect: Connect = {
   label: "Antigravity",
   program: ANTIGRAVITY_BIN,
   install: { command: "brew install --cask antigravity-cli", url: "https://antigravity.google/docs/getting-started" },
-  methods: [{ kind: "oauth-browser", label: "Sign in with Google", hint: "Run agy once in Terminal and sign in. agentnet reads the login." }],
+  methods: [{ kind: "oauth-browser", label: "Sign in with Google", hint: "Run agy once in Terminal and sign in. agentnet reads the login.", manual: true }],
   home: () => join(ROOT, "accounts", "antigravity-main"),
   env: () => ({}),
   status: {

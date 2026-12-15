@@ -5,7 +5,8 @@
 /** `device-code`: the CLI prints a link and a one-time code. `api-key`: the owner gives a key. `oauth-browser`: a browser sign-in.
  *  `endpoint`: the owner gives a base URL, a model id and a key for an OpenAI-compatible chat endpoint. */
 export type ConnectKind = "device-code" | "api-key" | "oauth-browser" | "endpoint";
-export interface ConnectMethod { kind: ConnectKind; label: string; hint?: string }
+/** `manual`: agentnet cannot start this sign-in; the owner does it in Terminal and the page only checks again. */
+export interface ConnectMethod { kind: ConnectKind; label: string; hint?: string; manual?: true }
 /** `connected: null` = cannot tell (a missing program, a hang); it never blocks. `account`: what the owner sees on the badge.
  *  `missing`: the program a start of this provider runs, when the service cannot find it (no agent of it can start). */
 export interface ConnectStatus { connected: boolean | null; account: string | null; missing?: string | null }
@@ -34,6 +35,10 @@ export interface Connect {
   program?: string;
   /** how to install `program` or the runtime's CLI: the command to copy and the page that explains it. The page shows it when the program is missing. */
   install?: { command: string; url: string };
+  /** the folder belongs to the CLI's owner setup; agentnet never creates or chmods it */
+  sharedHome?: true;
+  /** an endpoint method: store the entry the runtime reads (the key file is written by the caller) */
+  endpoint?: { write(v: { baseUrl: string; model: string; key: string | null }): void };
   /** false: the row has no Disconnect (a sign-out here would sign every agent of the provider out) */
   disconnect?: false;
   /** what a disconnect runs (program first) and the files it removes from the account folder */

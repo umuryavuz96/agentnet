@@ -90,8 +90,9 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
           </div>
           <div class="st"><span class="stc" :class="badgeOf(p).tone" :title="badgeOf(p).note">{{ badgeOf(p).word }}</span><span v-if="badgeOf(p).note && (p.status.connected || p.status.missing) && !p.install" class="s nt">{{ badgeOf(p).note }}</span></div>
           <div class="do">
+            <button v-if="p.status.connected !== true && p.methods.some((x) => x.manual)" type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Check the sign-in of ${p.label} again`" @click="load">Check again</button>
             <template v-if="p.status.connected !== true && !p.install">
-              <button v-for="m in p.methods.filter((x) => x.kind === 'device-code' || x.kind === 'oauth-browser')" :key="m.kind" type="button" class="sx-b pri" :disabled="busy[p.kind] || !!waiting(p)" :aria-label="`Connect ${p.label}`" @click="post(p.kind, 'start', { method: m.kind })"><Icon name="plug" :size="14" />{{ busy[p.kind] && !waiting(p) ? "Starting…" : "Connect" }}</button>
+              <button v-for="m in p.methods.filter((x) => (x.kind === 'device-code' || x.kind === 'oauth-browser') && !x.manual)" :key="m.kind" type="button" class="sx-b pri" :disabled="busy[p.kind] || !!waiting(p)" :aria-label="`Connect ${p.label}`" @click="post(p.kind, 'start', { method: m.kind })"><Icon name="plug" :size="14" />{{ busy[p.kind] && !waiting(p) ? "Starting…" : "Connect" }}</button>
               <button v-if="methodOf(p, 'endpoint')" type="button" class="sx-b pri" :disabled="busy[p.kind]" :aria-label="`Add an endpoint for ${p.label}`" @click="openEndpoint(p.kind)"><Icon name="plug" :size="14" />Add endpoint</button>
               <button v-if="methodOf(p, 'api-key')" type="button" class="sx-b pri" :disabled="busy[p.kind]" :aria-label="`Enter the API key of ${p.label}`" @click="openKey(p.kind)"><Icon name="key-round" :size="14" />Enter key</button>
             </template>
