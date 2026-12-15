@@ -4,6 +4,7 @@
 import { held } from "../../core/slowLog";
 import { db } from "../../core/db";
 import { FeedParser, sent, type FeedItem } from "../feed";
+import { runtimeOfName } from "../../runtime";
 import { transcriptFileOf } from "../../runtime";
 import { live, onPatch } from "../store";
 import { sourcesFor } from "../sources/index";
@@ -78,7 +79,7 @@ export const liveReader: ChatReader = (agentId) => {
   if (!path) return null;
   let h = parsers.get(agentId);
   // a parser that never claims the page's pending sends: the chat's own parser owns those
-  if (!h || h.path !== path) { h = { path, p: new FeedParser(path, s.name, (a, _t, _ts, id) => (id ? sent.seen(a, id) : null)) }; parsers.set(agentId, h); }
+  if (!h || h.path !== path) { h = { path, p: new FeedParser(path, s.name, (a, _t, _ts, id) => (id ? sent.seen(a, id) : null)).reading(runtimeOfName(s.name)) }; parsers.set(agentId, h); }
   h.p.update();
   return { agent: { id: s.id, name: s.name, project: s.project, branch: null }, items: h.p.items.map(asItem).filter((x): x is AnchorItem => x !== null) };
 };

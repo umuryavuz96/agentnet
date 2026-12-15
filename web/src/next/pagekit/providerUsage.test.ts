@@ -48,6 +48,7 @@ describe("words", () => {
     expect(resetWords(null)).toBeNull(); expect(resetWords("nope")).toBeNull();
     expect(resetWords(now / 1000 + 3600, now)).toMatch(/^resets \d\d:\d\d$/);
     expect(resetWords("2026-12-18T09:00:00Z", now)).toMatch(/^resets \w{3} \d\d:\d\d$/);
+    expect(resetWords(now / 1000 + 29 * 86400, now)).toMatch(/^resets \d{1,2} \w{3}$/); // a monthly window (Codex free): the date, not a weekday that reads as this week
   });
   test("tokens and cost", () => {
     expect(tokenWords(1_200_000)).toBe("1.2M"); expect(tokenWords(45_000)).toBe("45k"); expect(tokenWords(12)).toBe("12");

@@ -337,10 +337,6 @@
    "count": 1,
    "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
   },
-  "web/src/crewTree.ts": {
-   "count": 1,
-   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
-  },
   "web/src/importView.ts": {
    "count": 1,
    "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"

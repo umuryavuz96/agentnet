@@ -142,11 +142,16 @@ export interface BeforeStart { cwd: string; env: Record<string, string | undefin
 /** What `env` needs: the settings of the agent that have an environment form. */
 export interface EnvSpec { contextWindow?: number | null }
 
+/** The maker's mark as inline vector paths: the web draws it and names no maker. A fill of "currentColor" follows the text colour. */
+export interface Mark { viewBox: string; paths: { d: string; fill?: string }[] }
+
 export interface Runtime {
   /** The provider kind; the value of agents.provider. */
   readonly kind: string;
   /** The name the UI shows for the kind. Absent: the kind. */
   readonly label?: string;
+  /** The mark of the maker of this kind's models. Absent: no mark is drawn. */
+  readonly mark?: Mark;
   readonly caps: Caps;
   /** True: the adapter writes its own boot script and has a folder of its own made by prepareConfig (spawn-agent.sh asks `launch-plan --info`). Absent: spawn-agent.sh builds the command itself. */
   readonly ownBoot?: boolean;
@@ -201,7 +206,7 @@ export interface Runtime {
   /** The `_doc` text of the provider's price file: it names the source and the date the prices were read. Optional: no file, no note. */
   priceDoc?(): string | null;
   /** One line of the provider's transcript file in what agentnet reads: a feed item, price-math tokens, the model id, the account windows (and plan). Null for a line it does not read. Pure. Optional while the Claude side still reads its file in net/feed.ts. */
-  parseTranscript?(line: string): { history?: HistoryItem; tok?: Tok; model?: string; window?: AccountWindow[]; plan?: string; /** the record id: a record written again repeats it, a reader counts each key once */ key?: string } | null;
+  parseTranscript?(line: string): { history?: HistoryItem; /** more feed items of the same record (a text answer with tool calls) */ more?: HistoryItem[]; tok?: Tok; model?: string; window?: AccountWindow[]; plan?: string; /** the record id: a record written again repeats it, a reader counts each key once */ key?: string } | null;
   /** Only when caps.accountWindows. */
   account?(now?: number): AccountState;
   /** The requests the provider counted today (a calendar day of `now`, in seconds), for a provider with a request cap and no usage window. */

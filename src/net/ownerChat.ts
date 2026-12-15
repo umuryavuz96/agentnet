@@ -338,7 +338,8 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
     // `reset` after permits and jobs: the page is loaded at `reset`, and a pin that arrives later moves in as a new one (G787)
     if (fresh) {
       first = false;
-      p = path ? new FeedParser(path, name) : null; p?.update(); cursor = p?.cursor ?? 0;
+      // a Codex or Gemini transcript is read by its runtime's parser
+      p = path ? new FeedParser(path, name).reading(runtimeOfName(name)) : null; p?.update(); cursor = p?.cursor ?? 0;
       const pn = pend(); pending = JSON.stringify(pn);
       // `jobsPending`: a job look is still in flight, so its events follow; without it the page draws at once (G819)
       const items = p ? await cards(p.recent(FEED_MAX)) : [];
@@ -365,7 +366,7 @@ export async function historyPage(cache: Map<string, { p: FeedParser; at: number
   let h = cache.get(path);
   if (h) await h.p.updateYielding();
   for (let w = Math.max(win, h ? statSizeOf(path) - h.p.start : 0); ; w *= 4) {
-    if (!h) { h = { p: new FeedParser(path, agent, (a, _t, _ts, id) => (id ? sent.seen(a, id) : null), w, Infinity), at: now }; await h.p.updateYielding(); }
+    if (!h) { h = { p: new FeedParser(path, agent, (a, _t, _ts, id) => (id ? sent.seen(a, id) : null), w, Infinity).reading(runtimeOfName(agent)), at: now }; await h.p.updateYielding(); }
     const all = h.p.items, i = all.findIndex((it) => it.id === before), whole = h.p.start === 0;
     if (i >= n || whole) {
       cache.delete(path); cache.set(path, { p: h.p, at: now });

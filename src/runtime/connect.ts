@@ -2,9 +2,11 @@
 // is read from the CLI, and which secret goes where. The page and the server read this description and never name a provider.
 // A runtime carries it in its `connect` field (codex.ts `codexConnect`).
 // No function here reads or returns a secret: `parse` keeps a fixed word (a method), never the CLI's own text.
-/** `device-code`: the CLI prints a link and a one-time code. `api-key`: the owner gives a key. `oauth-browser`: a browser sign-in. */
-export type ConnectKind = "device-code" | "api-key" | "oauth-browser";
-export interface ConnectMethod { kind: ConnectKind; label: string; hint?: string }
+/** `device-code`: the CLI prints a link and a one-time code. `api-key`: the owner gives a key. `oauth-browser`: a browser sign-in.
+ *  `endpoint`: the owner gives a base URL, a model id and a key for an OpenAI-compatible chat endpoint. */
+export type ConnectKind = "device-code" | "api-key" | "oauth-browser" | "endpoint";
+/** `manual`: agentnet cannot start this sign-in; the owner does it in Terminal and the page only checks again. */
+export interface ConnectMethod { kind: ConnectKind; label: string; hint?: string; manual?: true }
 /** `connected: null` = cannot tell (a missing program, a hang); it never blocks. `account`: what the owner sees on the badge.
  *  `missing`: the program a start of this provider runs, when the service cannot find it (no agent of it can start). */
 export interface ConnectStatus { connected: boolean | null; account: string | null; missing?: string | null }
@@ -27,6 +29,18 @@ export interface Connect {
   device?: { argv(env: Record<string, string | undefined>): string[]; parse(screen: string): DeviceScreen | null };
   /** an api-key method: the file in the account folder, the variable the CLI reads, and the test of a key's form (no network) */
   key?: { file: string; env: string; accept(k: string): boolean };
+  /** an oauth-browser method: the command that opens the browser sign-in on this machine (program first) */
+  browser?: { argv(env: Record<string, string | undefined>): string[] };
+  /** the program the row checks when no Runtime of the kind exists yet (a provider with a Connect row and no adapter) */
+  program?: string;
+  /** how to install `program` or the runtime's CLI: the command to copy and the page that explains it. The page shows it when the program is missing. */
+  install?: { command: string; url: string };
+  /** the folder belongs to the CLI's owner setup; agentnet never creates or chmods it */
+  sharedHome?: true;
+  /** an endpoint method: store the entry the runtime reads (the key file is written by the caller) */
+  endpoint?: { write(v: { baseUrl: string; model: string; key: string | null }): void };
+  /** false: the row has no Disconnect (a sign-out here would sign every agent of the provider out) */
+  disconnect?: false;
   /** what a disconnect runs (program first) and the files it removes from the account folder */
   logout?: { argv?: (env: Record<string, string | undefined>) => string[]; files: string[] };
 }

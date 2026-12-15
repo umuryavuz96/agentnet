@@ -4,7 +4,8 @@ import { expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CODEX_KIND, codexRuntime } from "./codex";
+import { allCodexHomes, CODEX_KIND, codexRuntime, newestLimits } from "./codex";
+import { providerDir } from "../core/layout";
 import { parseRolloutLine } from "./codexTranscript";
 import { resolveRuntime, runtimes } from "./index";
 import type { Handle, LaunchPlan, Tok } from "./types";
@@ -225,4 +226,17 @@ test("account: no rollout gives no window and says why", () => {
   process.env.AGENTNET_CODEX_HOME = home;
   try { const a = rt.account!(1); expect(a.windows).toEqual([]); expect(a.reason).toBeTruthy(); writeFileSync(join(home, "x"), ""); }
   finally { if (old === undefined) delete process.env.AGENTNET_CODEX_HOME; else process.env.AGENTNET_CODEX_HOME = old; rmSync(home, { recursive: true, force: true }); }
+});
+
+test("account: the rate_limits of an agent's own home count; every agent home is read, not only the machine home", () => {
+  const root = mkdtempSync(join(tmpdir(), "codex-root-")), old = [process.env.AGENTNET_CODEX_HOME, process.env.AGENTNET_CODEX_ACCOUNT_HOME];
+  delete process.env.AGENTNET_CODEX_HOME; process.env.AGENTNET_CODEX_ACCOUNT_HOME = join(root, "accounts", "codex-main");
+  try {
+    const own = providerDir("probe-1", CODEX_KIND, { root }), day = join(own, "sessions", "2026", "12", "15"); mkdirSync(day, { recursive: true });
+    copyFileSync(FIXTURE, join(day, `rollout-2026-12-15T07-41-00-${FIXTURE_ID}.jsonl`));
+    const homes = allCodexHomes(root);
+    expect(homes).toContain(own);
+    expect(newestLimits(homes)?.windows).toEqual([{ key: "primary", pct: 0, resetsAt: 1799876804, hours: 720 }]); // live run: windows [] while the probe's own home had 11 rate_limits lines
+    expect(newestLimits([join(root, "accounts", "codex-main")])).toBeNull();
+  } finally { for (const [k, v] of [["AGENTNET_CODEX_HOME", old[0]], ["AGENTNET_CODEX_ACCOUNT_HOME", old[1]]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } rmSync(root, { recursive: true, force: true }); }
 });

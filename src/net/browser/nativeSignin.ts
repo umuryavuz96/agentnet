@@ -69,6 +69,9 @@ export async function nativeSignIn(run: Launched, startUrl: string, mac: boolean
   const attach = async () => {
     session = String(((await cdp.send("Target.attachToTarget", { targetId: main, flatten: true })) as { sessionId: string }).sessionId);
     await cdp.send("Page.enable", {}, session);
+    // A hidden target reports visibilityState "hidden" and hasFocus() false, and its requestAnimationFrame waits for a screenshot (measured, G1152):
+    // a page that gates its Next on visibility, focus or frames takes the click and does nothing. Focus emulation makes the page visible and focused.
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, session);
     await cdp.send("Emulation.setDeviceMetricsOverride", { ...SIGNIN_SIZE, deviceScaleFactor: 1, mobile: false }, session);
   };
   await attach();

@@ -135,11 +135,12 @@ test("a Codex account folder named in config/codex.json is the folder that statu
   try {
     writeFileSync(join(other, "auth.json"), "{}");
     expect((await p.listProviders()).find((x) => x.kind === "codex")!.status).toEqual({ connected: true, account: "ChatGPT" });
-  } finally { rmSync(file, { force: true }); }
+    expect(p.lastSignIn("codex")).toBe(true); // the usage gauges read the last answer and never wait for the CLI (live run: connected false while signed in)
+  } finally { rmSync(file, { force: true }); p._resetSignIn(); }
 });
 
 test("a provider whose program is missing says which one; a found program says nothing", () => {
-  const kind = connectProviders()[0]!.kind, rt = connectProviders()[0]!;
+  const rt = connectProviders().find((x) => x.kind === "codex")!, kind = rt.kind;
   expect(rt).toBeTruthy();
   expect(p.missingProgram(kind, { ...process.env, AGENTNET_CODEX_BIN: "/nonexistent/cli", AGENTNET_GEMINI_BIN: "/nonexistent/cli" })).toBe("/nonexistent/cli");
   expect(p.missingProgram(kind, { ...process.env, AGENTNET_CODEX_BIN: FAKE, AGENTNET_GEMINI_BIN: FAKE })).toBeNull();

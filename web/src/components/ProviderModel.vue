@@ -3,17 +3,16 @@
 //  - The model label comes only from `modelInfo`, made by the row's OWN provider (src/runtime/index.ts rowCaps). A model that provider
 //    does not run has modelInfo null: the chip says "CLI default". A row with no model says "default". A row of an old snapshot, with no
 //    `modelInfo` key at all, keeps the neutral read of the id.
-//  - The maker's mark comes from the provider (`providerVendor`), never from the model.
+//  - The maker's mark comes from the provider (`providerMark`, declared by its runtime), never from the model.
 //  - The provider is never cut: it keeps its width. The model part shrinks first, with an ellipsis.
 import { computed } from "vue";
 import ModelLabel from "./ModelLabel.vue";
-import { hasMark } from "../crewTree";
-import type { ModelInfo } from "../next/agents/agent";
+import type { Mark, ModelInfo } from "../next/agents/agent";
 
-const props = withDefaults(defineProps<{ row: { model?: string | null; modelInfo?: ModelInfo | null; provider?: string; providerLabel?: string; providerVendor?: string | null } | null | undefined; size?: number }>(), { size: 11 });
+const props = withDefaults(defineProps<{ row: { model?: string | null; modelInfo?: ModelInfo | null; provider?: string; providerLabel?: string; providerMark?: Mark | null } | null | undefined; size?: number }>(), { size: 11 });
 const legacy = computed(() => !!props.row && props.row.modelInfo === undefined && !!props.row.model);
 const text = computed(() => (legacy.value ? null : props.row?.modelInfo ? props.row.modelInfo.label.charAt(0).toUpperCase() + props.row.modelInfo.label.slice(1) : props.row?.model ? "CLI default" : "default"));
-const mark = computed(() => (props.row?.providerVendor !== undefined ? hasMark(props.row.providerVendor) : legacy.value ? null : hasMark(props.row?.modelInfo?.vendor)));
+const mark = computed<Mark | null | undefined>(() => (props.row?.providerMark !== undefined ? props.row.providerMark : legacy.value ? undefined : (props.row?.modelInfo?.mark ?? null)));
 const tip = computed(() => [props.row?.providerLabel, props.row?.model].filter(Boolean).join(" · "));
 </script>
 

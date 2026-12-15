@@ -4,7 +4,7 @@ import { mkdtempSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { priceFor } from "../core/prices";
-import { modelFits, resolveRuntime, rowCaps, runtimes, runtimeViews } from "./index";
+import { modelFits, resolveRuntime, rowCaps, rowCapsOf, runtimes, runtimeViews } from "./index";
 import { labelOf } from "./providerMeta";
 import { priceNote } from "./modelInfo";
 
@@ -102,5 +102,23 @@ describe("runtimeViews", () => {
     expect(r.providerVendor).toBe("anthropic");
     expect(rowCaps("some-agent-x", "claude-opus-5-5").modelInfo?.family).toBe("opus");
     expect(rowCaps("some-agent-x", null).modelInfo).toBeNull();
+  });
+  // a runtime declares its mark; the API sends it on the row, the runtimes list and each model
+  test("every process runtime declares a mark with a viewBox and a path; the api runtime has none", () => {
+    for (const rt of runtimes()) {
+      if (rt.caps.process) { expect(rt.mark?.viewBox).toMatch(/^\d+ \d+ \d+ \d+$/); expect(rt.mark!.paths.length).toBeGreaterThan(0); expect(rt.mark!.paths.every((p) => p.d.length > 20)).toBe(true); }
+      else expect(rt.mark).toBeUndefined();
+    }
+    for (const v of views) expect(v.mark).toEqual(runtimes().find((r) => r.kind === v.kind)!.mark ?? null);
+  });
+  test("a row of each provider carries providerMark, ", () => {
+    for (const rt of runtimes().filter((r) => r.caps.process)) {
+      const id = rt.models().find((m) => m.id)?.id ?? null;
+      const r = rowCapsOf(rt, id);
+      expect(r.providerMark).toEqual(rt.mark!);
+          }
+    const marks = runtimes().filter((r) => r.caps.process).map((r) => JSON.stringify(r.mark));
+    expect(new Set(marks).size).toBe(marks.length); // one mark for each maker
+    expect(views.filter((v) => v.mark).every((v) => v.models.every((m) => JSON.stringify(m.mark) === JSON.stringify(v.mark)))).toBe(true); // each listed model carries its runtime's mark
   });
 });

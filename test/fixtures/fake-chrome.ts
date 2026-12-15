@@ -18,13 +18,16 @@ process.on("SIGINT", () => process.exit(0));
 export const FAKE_JPEG = Buffer.concat([Buffer.from("/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=", "base64"), Buffer.from([0xff, 0xd9])]);
 
 const STARTED = Date.now();
-if (argv.includes("--remote-debugging-pipe")) {
+const portArg = argv.find((a) => a.startsWith("--remote-debugging-port="));
+if (argv.includes("--remote-debugging-pipe") || portArg) {
   type Target = { targetId: string; type: string; url: string; title: string; browserContextId?: string; hidden: boolean; minimized?: boolean };
-  const targets = new Map<string, Target>(), inputs: { method: string; params: unknown; sessionId?: string }[] = [], sessions = new Map<string, string>();
+  const targets = new Map<string, Target>(), inputs: { method: string; params: unknown; sessionId?: string }[] = [], emulation: { method: string; params: unknown; sessionId?: string }[] = [], sessions = new Map<string, string>();
   let n = 0;
   // A start with no --no-startup-window opens a window: its startup page is a visible target (nativeSignIn closes it).
   if (!argv.includes("--no-startup-window")) targets.set("T0", { targetId: "T0", type: "page", url: "chrome://newtab/", title: "New Tab", hidden: false });
-  const out = (m: unknown) => { try { writeSync(4, JSON.stringify(m) + "\0"); } catch { process.exit(0); } };
+  // The line is the pipe, or with --remote-debugging-port a local websocket; GET /json/version names it, like Chrome.
+  let sockets: { send(s: string): void }[] = [];
+  const out = (m: unknown) => { if (portArg) { for (const w of sockets) w.send(JSON.stringify(m)); return; } try { writeSync(4, JSON.stringify(m) + "\0"); } catch { process.exit(0); } };
   const info = (t: Target) => ({ targetId: t.targetId, type: t.type, title: t.title, url: t.url, attached: false, canAccessOpener: false, ...(t.browserContextId ? { browserContextId: t.browserContextId } : {}) });
   const titleOf = (url: string) => (url === "about:blank" ? "" : "Fake page");
   const navigate = (t: Target, url: string, sessionId?: string) => {
@@ -89,25 +92,35 @@ if (argv.includes("--remote-debugging-pipe")) {
       }
       case "Target.getTargetInfo": { const t = targets.get(p.targetId); if (!t) throw { code: -32602, message: "No target with given id found" }; return { targetInfo: info(t) }; }
       case "Browser.close": setTimeout(() => process.exit(0), 5); return {};
-      case "FakeChrome.state": return { args: argv, inputs, targets: [...targets.values()].map((t) => ({ ...info(t), hidden: t.hidden, minimized: !!t.minimized })) };
+      case "FakeChrome.state": return { args: argv, inputs, emulation, targets: [...targets.values()].map((t) => ({ ...info(t), hidden: t.hidden, minimized: !!t.minimized })) };
       default:
         if (method.startsWith("Input.")) { inputs.push({ method, params: p, ...(sessionId ? { sessionId } : {}) }); return {}; }
+        if (method.startsWith("Emulation.")) emulation.push({ method, params: p, ...(sessionId ? { sessionId } : {}) });
         return {}; // Page.enable, Emulation.*, Network.*, Fetch.*, Page.startScreencast (no frames), ...
     }
   };
-  let buf = Buffer.alloc(0);
-  createReadStream("", { fd: 3, autoClose: false }).on("data", (d) => {
-    buf = Buffer.concat([buf, d as Buffer]);
-    for (let i; (i = buf.indexOf(0)) >= 0;) {
-      let m: { id?: number; method?: string; params?: Record<string, any>; sessionId?: string } = {}; try { m = JSON.parse(buf.subarray(0, i).toString()); } catch { /* skipped */ }
-      buf = buf.subarray(i + 1);
-      if (m.id === undefined || !m.method) continue;
-      // Like Chrome on Linux (measured, 159 headless and under Xvfb): a hidden page never answers a screenshot. AGENTNET_FAKE_HIDDEN_NO_SHOT=1
-      if (m.method === "Page.captureScreenshot" && process.env.AGENTNET_FAKE_HIDDEN_NO_SHOT === "1" && targetOf(m.sessionId)?.hidden) continue;
-      try { out({ id: m.id, result: answer(m.method, m.params ?? {}, m.sessionId), ...(m.sessionId ? { sessionId: m.sessionId } : {}) }); }
-      catch (e) { out({ id: m.id, error: { code: (e as any).code ?? -32000, message: (e as any).message ?? "failed" }, ...(m.sessionId ? { sessionId: m.sessionId } : {}) }); }
-    }
-  }).on("close", () => process.exit(0));
+  const handle = (m: { id?: number; method?: string; params?: Record<string, any>; sessionId?: string }) => {
+    if (m.id === undefined || !m.method) return;
+    // Like Chrome on Linux (measured, 159 headless and under Xvfb): a hidden page never answers a screenshot. AGENTNET_FAKE_HIDDEN_NO_SHOT=1
+    if (m.method === "Page.captureScreenshot" && process.env.AGENTNET_FAKE_HIDDEN_NO_SHOT === "1" && targetOf(m.sessionId)?.hidden) return;
+    try { out({ id: m.id, result: answer(m.method, m.params ?? {}, m.sessionId), ...(m.sessionId ? { sessionId: m.sessionId } : {}) }); }
+    catch (e) { out({ id: m.id, error: { code: (e as any).code ?? -32000, message: (e as any).message ?? "failed" }, ...(m.sessionId ? { sessionId: m.sessionId } : {}) }); }
+  };
+  if (portArg) {
+    Bun.serve({ hostname: "127.0.0.1", port: Number(portArg.split("=")[1]) || 0,
+      fetch(r, server) { if (new URL(r.url).pathname === "/json/version") return Response.json({ webSocketDebuggerUrl: `ws://127.0.0.1:${server.port}/devtools/browser/fake` }); return server.upgrade(r) ? undefined : new Response("fake chrome", { status: 426 }); },
+      websocket: { open(w) { sockets.push(w); }, close(w) { sockets = sockets.filter((x) => x !== w); }, message(_w, d) { let m = {}; try { m = JSON.parse(String(d)); } catch { /* skipped */ } handle(m); } } });
+  } else {
+    let buf = Buffer.alloc(0);
+    createReadStream("", { fd: 3, autoClose: false }).on("data", (d) => {
+      buf = Buffer.concat([buf, d as Buffer]);
+      for (let i; (i = buf.indexOf(0)) >= 0;) {
+        let m = {}; try { m = JSON.parse(buf.subarray(0, i).toString()); } catch { /* skipped */ }
+        buf = buf.subarray(i + 1);
+        handle(m);
+      }
+    }).on("close", () => process.exit(0));
+  }
 } else {
   setInterval(() => {}, 1 << 30); // a window with no control line stays until it is asked to end
 }

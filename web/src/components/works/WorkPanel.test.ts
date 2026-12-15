@@ -5,7 +5,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { workLabel } from "../../../../src/net/works/workLabel";
 const vue = readFileSync(join(import.meta.dir, "WorkPanel.vue"), "utf8");
-const menu = readFileSync(join(import.meta.dir, "../../next/ui/Menu.vue"), "utf8");
 
 describe("WorkPanel", () => {
   test("back and switch", () => {
@@ -24,7 +23,7 @@ describe("WorkPanel", () => {
   test("tool logo", () => {
     expect(vue).toContain('<Logo v-if="tool" :server="tool"');
     expect(vue).toContain("tool: toolOf(h)");
-    expect(menu).toContain('<Logo v-if="i.tool"');
+    // the switcher rows draw the logo through Menu.vue; that is rendered in next/ui/menuLogo.test.ts
   });
   test("a button that asks opens the text box, never a bare action (AGENT-722)", () => {
     expect(vue).toContain('@click="press(a)"');

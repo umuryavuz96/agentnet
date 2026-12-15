@@ -13,19 +13,35 @@ const runs: { quit(): Promise<void> }[] = [];
 afterAll(async () => { for (const r of runs) await r.quit().catch(() => {}); rmSync(s.browsersDir(), { recursive: true, force: true }); });
 async function start(name: string, shotMs = 30) {
   if (!s.getBrowser(name)) s.addBrowser({ name }); s.ensureFolders(name);
-  const raw = await chromeLauncher.start({ profile: s.profileDir(name), control: true, args: [], window: true }); // like the sign-in starts (holder.ts)
+  const raw = await chromeLauncher.start({ profile: s.profileDir(name), control: true, args: [], window: true, port: true }); // like the sign-in starts (holder.ts)
   const run = await nativeSignIn(raw, "http://shop.test/login", false, shotMs); runs.push(run);
   return { run, cdp: raw.cdp! };
 }
-const state = async (cdp: Awaited<ReturnType<typeof start>>["cdp"]) => await cdp.send("FakeChrome.state") as { inputs: { method: string; params: Record<string, any> }[]; targets: { targetId: string; url: string }[] };
+const state = async (cdp: Awaited<ReturnType<typeof start>>["cdp"]) => await cdp.send("FakeChrome.state") as { inputs: { method: string; params: Record<string, any> }[]; emulation: { method: string; params: Record<string, any>; sessionId?: string }[]; targets: { targetId: string; url: string }[] };
 
 test("the page is a hidden target: no window, the start page loads in it", async () => {
   const { cdp } = await start("n-hidden");
   const st = await state(cdp);
   expect(st.targets.map((t) => t.url).sort()).toEqual(["chrome://newtab/", "http://shop.test/login"]); // the minimized startup window stays (G1097)
   const log = (await Bun.file(`${s.profileDir("n-hidden")}/fake-chrome-args.json`).json()) as string[];
-  expect(log).toContain("--remote-debugging-pipe");
+  // G1152: with the pipe navigator.webdriver is true and Google refuses Next. The window uses a local port; no switch hides the mark.
+  // a named port: port 0 also sets the mark (Chrome 159, measured)
+  expect(log.filter((a) => /^--remote-debugging-port=[1-9]\d*$/.test(a)).length).toBe(1);
+  expect(log).not.toContain("--remote-debugging-pipe");
+  expect(log.some((a) => /AutomationControlled/.test(a))).toBe(false);
   expect(log.some((a) => a.startsWith("--headless"))).toBe(false); // no switch hides it: only the hidden target has no window
+});
+
+test("the hidden page is made visible and focused, or a page that waits for focus or frames ignores the owner's Next (G1152)", async () => {
+  // Measured on real Chrome 159: a hidden target has visibilityState "hidden", hasFocus() false, and requestAnimationFrame stalls until a screenshot is taken.
+  // Emulation.setFocusEmulationEnabled makes all three normal. Without it a service's Next gets the click and shows nothing.
+  const { cdp } = await start("n-focus");
+  const st = await state(cdp);
+  const main = st.targets.find((t) => t.url === "http://shop.test/login")!;
+  const on = st.emulation.find((e) => e.method === "Emulation.setFocusEmulationEnabled");
+  expect(on?.params).toEqual({ enabled: true });
+  expect(on?.sessionId).toBeDefined();
+  expect(main).toBeDefined();
 });
 
 test("the picture is a screenshot loop that runs only while somebody watches, and ends with the sign-in", async () => {

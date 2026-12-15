@@ -76,7 +76,8 @@ export function contextShare(a: Pick<AgentRow, "context"> & { compactWindow?: nu
 }
 
 /** A model as the snapshot row carries it (src/runtime/modelInfo.ts): the id, a short label, the family and the maker. */
-export interface ModelInfo { id: string; label: string; family: string; vendor?: string }
+export type { Mark } from "../../../../src/runtime/types";
+export interface ModelInfo { id: string; label: string; family: string; vendor?: string; /** The maker's mark of the runtime that made the model, when the catalog or the registry sends it. */ mark?: import("../../../../src/runtime/types").Mark }
 export { setCatalog, catalogFamilies, familySlot, type CatalogRow } from "./catalog";
 /** The one reader of a model's text. The row's `modelInfo` (made by the adapter of its provider) wins. A row with none (an old
  *  snapshot, or a place that has only an id) gets a neutral read of the id: a vendor word before the family is dropped, a date and a
@@ -87,7 +88,7 @@ export function modelInfoOf(model: string | null | undefined, info?: ModelInfo |
   if (info && info.id === model) return info;
   const bare = model.replace(/\[.*\]$/, "").trim(), rest = bare.replace(/^[a-z]+-(?=[a-z])/, ""), row = rowOfId(bare);
   const [fam = "", ...parts] = rest.replace(/-\d{8}$/, "").split("-");
-  const own = row ? { family: row.family, ...(row.vendor ? { vendor: row.vendor } : {}) } : { family: fam };
+  const own = row ? { family: row.family, ...(row.vendor ? { vendor: row.vendor } : {}), ...(row.mark ? { mark: row.mark } : {}) } : { family: fam };
   if (rest === bare && parts.length) return { id: model, label: bare, ...own };
   const nums = parts.slice(0, 2).filter((p) => /^\d{1,2}$/.test(p));
   return { id: model, label: nums.length ? `${fam} ${nums.join(".")}` : fam, ...own };

@@ -9,6 +9,7 @@ import type { Page } from "../router";
 import { accountInitial, capsulePath, ringColor } from "../sidebar";
 import BrandLockup from "../brand/BrandLockup.vue";
 import UsageGauge from "./UsageGauge.vue";
+import VendorMark from "./VendorMark.vue";
 import { NO_READING, providerUsage, sideBlocksOf, useProviderUsage } from "../next/pagekit/providerUsage";
 import UpdatePill from "./UpdatePill.vue";
 import SidekickButton from "../next/chat/SidekickButton.vue";
@@ -90,7 +91,7 @@ onBeforeUnmount(() => { ro.disconnect(); closeMenu(); stopProviders(); });
         </template>
       </nav>
       <div v-if="blocks.length" class="gz" role="group" aria-label="Usage by provider">
-        <template v-for="b in blocks" :key="b.kind"><h6>{{ b.label }}</h6><p v-if="b.none" class="gn">{{ NO_READING }}</p><UsageGauge v-for="g in b.gauges" :key="g.id" :g="g" compact /></template>
+        <template v-for="b in blocks" :key="b.kind"><h6 class="gh"><VendorMark :mark="b.mark" :size="12" />{{ b.label }}</h6><p v-if="b.none" class="gn">{{ NO_READING }}</p><UsageGauge v-for="g in b.gauges" :key="g.id" :g="g" compact /></template>
       </div>
       <a class="ni" :class="{ on: page === 'settings' }" href="#/settings" :aria-current="page === 'settings' ? 'page' : undefined"><Icon :name="nav.settings[1]" :size="16" /><span>{{ nav.settings[0] }}</span></a>
       <UpdatePill />
@@ -170,7 +171,7 @@ h6{margin:0;padding:12px 10px 5px;font:600 12px/1.2 var(--body);color:var(--mute
 .cnt{margin-left:auto;min-width:18px;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--ink) 9%,transparent);color:var(--muted);font:600 11px/18px var(--mono);font-style:normal;text-align:center}
 .cnt.hot{background:var(--ink);color:var(--bg)}
 .gz{flex:none;display:flex;flex-direction:column;gap:7px;max-height:38%;overflow-y:auto;scrollbar-width:none;padding:2px 10px 8px;border-top:1px solid var(--glass-b)}
-.gz h6{padding:6px 0 0}
+.gz h6{display:flex;align-items:center;gap:6px;padding:6px 0 0}
 .gz .gn{margin:0;font:500 12px/1.3 var(--body);color:var(--muted)}
 .side :deep(.up){margin:4px 0 0;justify-content:center}
 .svc{display:flex;align-items:center;gap:8px;padding:8px 10px 2px;color:var(--muted);font:500 12.5px var(--body);white-space:nowrap}

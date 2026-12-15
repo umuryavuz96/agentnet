@@ -2,10 +2,11 @@
 // (label); the web never branches on a provider name. One gauge model feeds the Usage tab and the side menu.
 import { reactive } from "vue";
 import { url } from "../../ui/api";
+import type { Mark } from "../agents/agent";
 
 export interface ProviderWindow { key: string; label: string; pct: number | null; resetsAt: string | number | null }
 export interface ProviderUsage {
-  kind: string; label: string; connected: boolean;
+  kind: string; label: string; /** the maker's mark the runtime declares; null: none */ mark?: Mark | null; connected: boolean;
   caps: { accountWindows: boolean; requestCounter: boolean };
   windows: ProviderWindow[];
   requests: { today: number; cap: number | null } | null;
@@ -33,13 +34,15 @@ export function useProviderUsage() {
 }
 
 const tone = (p: number | null): Gauge["tone"] => (p == null ? "" : p > 90 ? "bad" : p > 75 ? "warn" : "");
-/** "resets 14:05" today, "resets Thu 09:00" later; null when the server sends no time. */
+/** "resets 14:05" today, "resets Thu 09:00" within 6 days, "resets 13 Jan" further away (a monthly window: a weekday alone reads as this week);
+ *  null when the server sends no time. */
 export function resetWords(at: string | number | null | undefined, now = Date.now()): string | null {
   const t = typeof at === "number" ? (at < 1e12 ? at * 1000 : at) : at ? Date.parse(at) : NaN;
   if (!Number.isFinite(t)) return null;
   const d = new Date(t), hm = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   if (t - now < 20 * 3600_000) return `resets ${hm}`;
-  return `resets ${d.toLocaleDateString("en-GB", { weekday: "short" })} ${hm}`;
+  if (t - now < 6 * 86_400_000) return `resets ${d.toLocaleDateString("en-GB", { weekday: "short" })} ${hm}`;
+  return `resets ${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
 }
 /** One gauge for each account window and one for the request counter, as the provider's caps allow. */
 export function gaugesOf(p: ProviderUsage, now = Date.now()): Gauge[] {
@@ -53,8 +56,8 @@ export function gaugesOf(p: ProviderUsage, now = Date.now()): Gauge[] {
 }
 /** The side menu's blocks: one per provider the server lists. A provider with no gauge yet (no window read, no request counter) still
  *  gets its block, with `none` set, so the menu says "no reading yet" and never drops the provider. */
-export const sideBlocksOf = (list: readonly ProviderUsage[] | null | undefined, now = Date.now()): { kind: string; label: string; gauges: Gauge[]; none: boolean }[] =>
-  (list ?? []).map((p) => { const gauges = gaugesOf(p, now); return { kind: p.kind, label: p.label, gauges, none: !gauges.length }; });
+export const sideBlocksOf = (list: readonly ProviderUsage[] | null | undefined, now = Date.now()): { kind: string; label: string; mark: Mark | null; gauges: Gauge[]; none: boolean }[] =>
+  (list ?? []).map((p) => { const gauges = gaugesOf(p, now); return { kind: p.kind, label: p.label, mark: p.mark ?? null, gauges, none: !gauges.length }; });
 export const NO_READING = "no reading yet";
 export const tokenWords = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(2).replace(/0$/, "") + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
 export const costWords = (n: number | null) => (n == null ? "–" : "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
