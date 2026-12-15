@@ -118,8 +118,8 @@ class Holder {
       await this.sleep();
       mustBrowser(this.name); ensureFolders(this.name);
       this.state = "sign-in";
-      // Native Chrome: the control pipe and a hidden page, the picture by screenshots (nativeSignin.ts). The one place that differs by method.
-      const run = await launcher.start({ profile: profileDir(this.name), control: true, args: [], window: true });
+      // Native Chrome: a local control port (the pipe makes navigator.webdriver true, G1152) and a hidden page, the picture by screenshots (nativeSignin.ts). The one place that differs by method.
+      const run = await launcher.start({ profile: profileDir(this.name), control: true, args: [], window: true, port: true });
       try { return await nativeSignIn(run, args.at(-1)!, process.platform === "darwin"); } catch (e) {
         await run.quit().catch(() => {});
         // A Chrome that refuses a call (CdpError) or ends at once is a plain Error: the owner gets the reason, not a 500.

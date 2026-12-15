@@ -86,7 +86,7 @@ export class CdpError extends Error { constructor(method: string, readonly cdp: 
 
 /** What a launcher gets. `profile` is always a folder in `$AGENTNET_HOME/browsers/`. `control`: with the pipe (the agents' browser), or
  *  without any control line (job 3's sign-in window). `args`: more switches (job 2's way out adds its proxy here). */
-export interface LaunchOptions { profile: string; control: boolean; args: string[]; /** a sign-in or agentnet's own check: a box may reach every public host for this run */ open?: boolean; /** a folder that is thrown away (a check page, a test): Chrome gets the mock keychain and never asks the real one */ throwaway?: boolean; /** a sign-in: Chrome opens its startup window, because without one a used profile refuses a hidden page (chrome.ts NO_WINDOW) */ window?: boolean }
+export interface LaunchOptions { profile: string; control: boolean; args: string[]; /** a sign-in or agentnet's own check: a box may reach every public host for this run */ open?: boolean; /** a folder that is thrown away (a check page, a test): Chrome gets the mock keychain and never asks the real one */ throwaway?: boolean; /** a sign-in: Chrome opens its startup window, because without one a used profile refuses a hidden page (chrome.ts NO_WINDOW) */ window?: boolean; /** the sign-in window: the control line is a local port, not the pipe. Chrome with the pipe sets navigator.webdriver, and a sign-in page then refuses the owner's Next (G1152) */ port?: boolean }
 /** One started Chrome. `cdp` is null without control. `quit` ends this one process by its id, never by a name, and lets it write its
  *  files first: a SIGTERM right after a sign-in loses it. */
 export interface Launched {

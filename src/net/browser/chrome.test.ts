@@ -101,7 +101,7 @@ test("a start waits while an old Chrome still holds the folder, and never ends i
 
 test("the quit goes to one process id, never to a name", () => {
   const src = readFileSync(join(import.meta.dir, "chrome.ts"), "utf8");
-  expect(src).not.toMatch(/killall|pkill|tell application|--remote-debugging-port/);
+  expect(src).not.toMatch(/killall|pkill|tell application|AutomationControlled/);
   expect(src).toContain("runningApplicationWithProcessIdentifier");
 });
 

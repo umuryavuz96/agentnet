@@ -13,7 +13,7 @@ const runs: { quit(): Promise<void> }[] = [];
 afterAll(async () => { for (const r of runs) await r.quit().catch(() => {}); rmSync(s.browsersDir(), { recursive: true, force: true }); });
 async function start(name: string, shotMs = 30) {
   if (!s.getBrowser(name)) s.addBrowser({ name }); s.ensureFolders(name);
-  const raw = await chromeLauncher.start({ profile: s.profileDir(name), control: true, args: [], window: true }); // like the sign-in starts (holder.ts)
+  const raw = await chromeLauncher.start({ profile: s.profileDir(name), control: true, args: [], window: true, port: true }); // like the sign-in starts (holder.ts)
   const run = await nativeSignIn(raw, "http://shop.test/login", false, shotMs); runs.push(run);
   return { run, cdp: raw.cdp! };
 }
@@ -24,7 +24,11 @@ test("the page is a hidden target: no window, the start page loads in it", async
   const st = await state(cdp);
   expect(st.targets.map((t) => t.url).sort()).toEqual(["chrome://newtab/", "http://shop.test/login"]); // the minimized startup window stays (G1097)
   const log = (await Bun.file(`${s.profileDir("n-hidden")}/fake-chrome-args.json`).json()) as string[];
-  expect(log).toContain("--remote-debugging-pipe");
+  // G1152: with the pipe navigator.webdriver is true and Google refuses Next. The window uses a local port; no switch hides the mark.
+  // a named port: port 0 also sets the mark (Chrome 159, measured)
+  expect(log.filter((a) => /^--remote-debugging-port=[1-9]\d*$/.test(a)).length).toBe(1);
+  expect(log).not.toContain("--remote-debugging-pipe");
+  expect(log.some((a) => /AutomationControlled/.test(a))).toBe(false);
   expect(log.some((a) => a.startsWith("--headless"))).toBe(false); // no switch hides it: only the hidden target has no window
 });
 
