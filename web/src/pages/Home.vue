@@ -17,6 +17,7 @@ import AgentnetTeamForm from "../components/AgentnetTeamForm.vue";
 import MapCreate from "../components/MapCreate.vue";
 import MapSettings from "../components/MapSettings.vue";
 import AnButton from "../next/ui/AnButton.vue";
+import BasePage from "../next/pagekit/BasePage.vue";
 import SetupModal from "../next/setup/SetupModal.vue";
 import RepoSheet from "../next/setup/RepoSheet.vue";
 import { openSetup } from "../next/setup/useSetup";
@@ -47,6 +48,7 @@ const stop = useAgentnet(), stopTeams = useTeams();
 const VIEW = "anv-view", SIZE = "anv-tree-size", GROUP = "anv-tree-group";
 const mode = ref<View>(viewOf(route.value.query.view) ?? (() => { try { return localStorage.getItem(VIEW) === "map" ? "map" : "tree"; } catch { return "tree"; } })());
 try { localStorage.removeItem("anv-mode"); localStorage.removeItem("anv-dim"); } catch { /* storage blocked */ }
+const modeIs = (m: View) => mode.value === m; // the toolbar of each view shows both view buttons
 function setMode(m: View) {
   mode.value = m;
   try { localStorage.setItem(VIEW, m); } catch { /* not remembered */ }
@@ -252,43 +254,35 @@ const TIP = "Terminal windows on the server Mac";
 
 <template>
   <ChatDock ref="dock" v-slot="slot" :agent="chatName" :full="chatFull" :inspected="inspected" :details="sel" @show="showChat" @close="closeChat" @full="setChatFull" @details="chatDetails">
-  <main class="anv" aria-label="Agents">
-    <header :class="['ph', 'anv-h', { ov: overMap }]" :style="{ '--cover': cover + 'px' }">
+  <Transition name="mode" mode="out-in">
+  <BasePage v-if="mode === 'tree'" key="tree" class="anv" :class="{ pushed: floating }" title="Agents">
+    <template #actions>
+      <div class="ph anv-h">
       <span v-if="net.lastFrameAt > 0" class="pill anv-pill num" :class="net.connected && !staleSince ? 'ok' : 'warn'" role="status">
         {{ !net.connected ? "Reconnecting…" : staleSince ? `Stale since ${time(staleSince)}` : `${liveCount} live` }}
       </span>
       <button v-if="pendingChecks.length" type="button" class="pill anv-wait" aria-haspopup="dialog" @click="checkUi.id = 0; checkUi.list = true">{{ pendingChecks.length }} waiting for you</button>
       <div class="seg" role="tablist" aria-label="View">
-        <button type="button" role="tab" aria-label="Tree" :aria-selected="mode === 'tree'" :class="{ on: mode === 'tree' }" @click="setMode('tree')"><Icon name="list-tree" :size="14" /><span class="sl">Tree</span></button>
-        <button type="button" role="tab" aria-label="Map" :aria-selected="mode === 'map'" :class="{ on: mode === 'map' }" @click="setMode('map')"><Icon name="network" :size="14" /><span class="sl">Map</span></button>
+        <button type="button" role="tab" aria-label="Tree" :aria-selected="modeIs('tree')" :class="{ on: modeIs('tree') }" @click="setMode('tree')"><Icon name="list-tree" :size="14" /><span class="sl">Tree</span></button>
+        <button type="button" role="tab" aria-label="Map" :aria-selected="modeIs('map')" :class="{ on: modeIs('map') }" @click="setMode('map')"><Icon name="network" :size="14" /><span class="sl">Map</span></button>
       </div>
-      <div v-if="mode === 'tree'" class="seg" role="radiogroup" aria-label="Row size">
+      <div class="seg" role="radiogroup" aria-label="Row size">
         <button type="button" role="radio" :aria-checked="!detailed" :class="{ on: !detailed }" @click="detailed = false">Compact</button>
         <button type="button" role="radio" :aria-checked="detailed" :class="{ on: detailed }" @click="detailed = true">Detailed</button>
       </div>
-      <div v-if="mode === 'tree'" class="seg grp-by" role="radiogroup" aria-label="Group by">
+      <div class="seg grp-by" role="radiogroup" aria-label="Group by">
         <span class="seg-l" aria-hidden="true">Group</span>
         <button v-for="g in GROUPINGS" :key="g.id" type="button" role="radio" :aria-checked="grouping === g.id" :class="{ on: grouping === g.id }" @click="grouping = g.id">{{ g.label }}</button>
       </div>
-      <template v-if="mode === 'map'">
-        <span class="ca"><AnButton small icon="plus" aria-label="Create agent" aria-haspopup="dialog" @click="newAgent = true"><span class="sl">Create agent</span></AnButton></span>
-        <MapSettings />
-      </template>
-      <button type="button" class="btn sm ghost nt" aria-label="Connect repo" @click="repoSheet = true"><Icon name="git-branch" :size="15" /><span class="sl">Connect repo</span></button>
-      <button type="button" class="btn sm ghost nt" aria-label="New team" @click="newTeam = true"><Icon name="plus" :size="15" /><span class="sl">New team</span></button>
+      <button type="button" class="btn sm ghost nt" aria-label="Connect repo" title="Connect repo" @click="repoSheet = true"><Icon name="git-branch" :size="15" /><span class="sl">Connect repo</span></button>
+      <button type="button" class="btn sm ghost nt" aria-label="New team" title="New team" @click="newTeam = true"><Icon name="plus" :size="15" /><span class="sl">New team</span></button>
       <button type="button" class="btn sm ghost cl" aria-label="Close all windows" :disabled="!windows.available || !!windows.busy" :title="windows.available ? `Closes every agent window (${TIP}); agents keep running` : `${TIP} arrive with M8`" @click="closeAll">
         <Icon name="x" :size="15" /><span class="sl">Close all windows</span>
       </button>
-    </header>
-
-    <CheckSheet />
-    <TriageTip :class="{ ov: overMap }" :style="{ '--cover': cover + 'px' }" :director="!!rootRow" :refresh="tipN" @add="triageSheet = true" @inset="tipInset = $event" />
-    <HookAddSheet :open="triageSheet" template="agentnet-triage" @close="triageSheet = false" @added="triageAdded" />
-
-    <div :class="['anv-b', { pushed: floating, frozen: mode === 'map' && net.lastFrameAt > 0 && !net.connected }]">
-      <Transition name="mode" mode="out-in">
-      <AgentnetFiberMap v-if="mode === 'map'" key="map" :reveal="made" :selected="ringed" :cover="cover" :inset="tipInset" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" @drawn="mapDrawn = true" />
-      <HomeTree v-else key="tree" :detailed="detailed" :grouping="grouping" :selected="ringed" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun"
+      </div>
+    </template>
+    <TriageTip :director="!!rootRow" :refresh="tipN" @add="triageSheet = true" @inset="tipInset = $event" />
+      <HomeTree :detailed="detailed" :grouping="grouping" :selected="ringed" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun"
         @select="openChat" @details="details" @open="openWin" @close="closeWin" @resume="startRoot(true)" @fresh="startRoot(false)">
         <div v-if="net.connected && !count" class="empty">
           <p>No live agents. Start one and it shows here within seconds.</p>
@@ -296,10 +290,56 @@ const TIP = "Terminal windows on the server Mac";
             <button type="button" class="cp" :aria-label="copied ? 'Copied' : 'Copy command'" @click="copyCmd"><Icon :name="copied ? 'check' : 'copy'" :size="14" /> {{ copied ? "Copied" : "Copy" }}</button></div>
         </div>
       </HomeTree>
+    <template #over>
+      <!-- docked: in the split's right pane, which slides as one (the panel has no motion of its own there) -->
+      <Teleport :to="!phone && slot.dock ? slot.dock : 'body'" :disabled="!phone && !slot.dock">
+      <Transition :name="phone ? 'sheet' : 'side'" :css="!slot.docked">
+        <AgentnetTeamPanel v-if="slot.held?.startsWith('team:')" ref="panel" :key="'t' + (phone ? 'sheet' : 'side')" :id="slot.held.slice(5)" :sheet="phone" @close="sel = null" @select="(id: string, tab?: 'trail') => { startTab = tab; pick(id); }" />
+        <AgentnetPanel v-else-if="slot.held" ref="panel" :key="phone ? 'sheet' : 'side'" :row="rowFor(slot.held)" :name="slot.held === directorName() ? directorName() : rowFor(slot.held)?.name ?? ''" :sheet="phone" :start-tab="startTab"
+          @close="sel = null" @chat="sel && openChat(sel)" @open="rowFor(sel) && openWin(rowFor(sel)!.name)" @close-win="rowFor(sel) && closeWin(rowFor(sel)!.name)" />
       </Transition>
+      </Teleport>
+    </template>
+  </BasePage>
+  <main v-else key="map" class="anv" aria-label="Agents">
+    <header :class="['ph', 'anv-h', { ov: overMap }]" :style="{ '--cover': cover + 'px' }">
+      <span v-if="net.lastFrameAt > 0" class="pill anv-pill num" :class="net.connected && !staleSince ? 'ok' : 'warn'" role="status">
+        {{ !net.connected ? "Reconnecting…" : staleSince ? `Stale since ${time(staleSince)}` : `${liveCount} live` }}
+      </span>
+      <button v-if="pendingChecks.length" type="button" class="pill anv-wait" aria-haspopup="dialog" @click="checkUi.id = 0; checkUi.list = true">{{ pendingChecks.length }} waiting for you</button>
+      <div class="seg" role="tablist" aria-label="View">
+        <button type="button" role="tab" aria-label="Tree" :aria-selected="modeIs('tree')" :class="{ on: modeIs('tree') }" @click="setMode('tree')"><Icon name="list-tree" :size="14" /><span class="sl">Tree</span></button>
+        <button type="button" role="tab" aria-label="Map" :aria-selected="modeIs('map')" :class="{ on: modeIs('map') }" @click="setMode('map')"><Icon name="network" :size="14" /><span class="sl">Map</span></button>
+      </div>
+      <template v-if="mode === 'map'">
+        <span class="ca"><AnButton small icon="plus" aria-label="Create agent" aria-haspopup="dialog" @click="newAgent = true"><span class="sl">Create agent</span></AnButton></span>
+        <MapSettings />
+      </template>
+      <button type="button" class="btn sm ghost nt" aria-label="Connect repo" title="Connect repo" @click="repoSheet = true"><Icon name="git-branch" :size="15" /><span class="sl">Connect repo</span></button>
+      <button type="button" class="btn sm ghost nt" aria-label="New team" title="New team" @click="newTeam = true"><Icon name="plus" :size="15" /><span class="sl">New team</span></button>
+      <button type="button" class="btn sm ghost cl" aria-label="Close all windows" :disabled="!windows.available || !!windows.busy" :title="windows.available ? `Closes every agent window (${TIP}); agents keep running` : `${TIP} arrive with M8`" @click="closeAll">
+        <Icon name="x" :size="15" /><span class="sl">Close all windows</span>
+      </button>
+    </header>
 
+    <TriageTip :class="{ ov: overMap }" :style="{ '--cover': cover + 'px' }" :director="!!rootRow" :refresh="tipN" @add="triageSheet = true" @inset="tipInset = $event" />
+    <div :class="['anv-b', { frozen: net.lastFrameAt > 0 && !net.connected }]">
+      <AgentnetFiberMap key="map" :reveal="made" :selected="ringed" :cover="cover" :inset="tipInset" :had-root="hadRoot" :stopped="rootStopped" :last="lastRun" @select="openChat" @details="details" @resume="startRoot(true)" @fresh="startRoot(false)" @drawn="mapDrawn = true" />
       <MapState v-if="mode === 'map'" :count="count" :cmd="SPAWN_CMD" :waiting="!mapDrawn" />
+      <!-- docked: in the split's right pane, which slides as one (the panel has no motion of its own there) -->
+      <Teleport :to="!phone && slot.dock ? slot.dock : 'body'" :disabled="!phone && !slot.dock">
+      <Transition :name="phone ? 'sheet' : 'side'" :css="!slot.docked">
+        <AgentnetTeamPanel v-if="slot.held?.startsWith('team:')" ref="panel" :key="'t' + (phone ? 'sheet' : 'side')" :id="slot.held.slice(5)" :sheet="phone" @close="sel = null" @select="(id: string, tab?: 'trail') => { startTab = tab; pick(id); }" />
+        <AgentnetPanel v-else-if="slot.held" ref="panel" :key="phone ? 'sheet' : 'side'" :row="rowFor(slot.held)" :name="slot.held === directorName() ? directorName() : rowFor(slot.held)?.name ?? ''" :sheet="phone" :start-tab="startTab"
+          @close="sel = null" @chat="sel && openChat(sel)" @open="rowFor(sel) && openWin(rowFor(sel)!.name)" @close-win="rowFor(sel) && closeWin(rowFor(sel)!.name)" />
+      </Transition>
+      </Teleport>
+    </div>
+  </main>
+  </Transition>
 
+    <CheckSheet />
+    <HookAddSheet :open="triageSheet" template="agentnet-triage" @close="triageSheet = false" @added="triageAdded" />
       <Teleport to="body"><dialog v-if="moveAsk" v-modal class="mv-scrim" @click.self="moveAsk = false" @keydown.esc="moveAsk = false">
         <div class="mv" role="alertdialog" aria-label="Move the director into an agentnet window?">
           <h3>Move the director into an agentnet window?</h3>
@@ -313,16 +353,6 @@ const TIP = "Terminal windows on the server Mac";
       <StopSheet />
       <Teleport to="body"><MapCreate v-if="newAgent" @close="newAgent = false" @created="made = $event" /></Teleport>
       <Teleport to="body"><AgentnetTeamForm v-if="newTeam" @close="newTeam = false" @created="(id) => (sel = 'team:' + id)" /></Teleport>
-      <!-- docked: in the split's right pane, which slides as one (the panel has no motion of its own there) -->
-      <Teleport :to="!phone && slot.dock ? slot.dock : 'body'" :disabled="!phone && !slot.dock">
-      <Transition :name="phone ? 'sheet' : 'side'" :css="!slot.docked">
-        <AgentnetTeamPanel v-if="slot.held?.startsWith('team:')" ref="panel" :key="'t' + (phone ? 'sheet' : 'side')" :id="slot.held.slice(5)" :sheet="phone" @close="sel = null" @select="(id: string, tab?: 'trail') => { startTab = tab; pick(id); }" />
-        <AgentnetPanel v-else-if="slot.held" ref="panel" :key="phone ? 'sheet' : 'side'" :row="rowFor(slot.held)" :name="slot.held === directorName() ? directorName() : rowFor(slot.held)?.name ?? ''" :sheet="phone" :start-tab="startTab"
-          @close="sel = null" @chat="sel && openChat(sel)" @open="rowFor(sel) && openWin(rowFor(sel)!.name)" @close-win="rowFor(sel) && closeWin(rowFor(sel)!.name)" />
-      </Transition>
-      </Teleport>
-    </div>
-  </main>
   </ChatDock>
 </template>
 
@@ -372,9 +402,15 @@ const TIP = "Terminal windows on the server Mac";
 .anv-b > :deep(.fm){margin-top:calc(-1 * var(--pad-y,16px));margin-bottom:calc(-1 * var(--pad-y,16px));border-top:0;border-bottom:0;border-radius:0}
 .anv-b.frozen :deep(.fm){filter:grayscale(1);opacity:.55;pointer-events:none}
 /* the tree makes room for a floating panel, as the map does */
-.anv-b > .ht{transition:margin-right .3s cubic-bezier(.2,.8,.2,1)}
-.anv-b.pushed > .ht{margin-right:452px}
-@media (prefers-reduced-motion:reduce){.anv-b > .ht{transition:none}}
+.anv.sx{transition:padding-right .3s cubic-bezier(.2,.8,.2,1)}
+.anv.sx.pushed{padding-right:452px}
+.anv.sx .anv-h{margin:0;justify-content:flex-end}
+/* the tree toolbar is wider than the 960 column beside the title: it wraps under it, the head row grows */
+.anv.sx > :deep(.sx-top){height:auto;min-height:44px;flex-wrap:wrap;margin-block:0}
+/* the tree toolbar fits one line under the title at 1920 (938 of 960 px, measured; shots toolbar-a/b): the three actions are icon buttons and the Group seg drops its label (each keeps its aria-label and title) */
+.anv.sx .anv-h .nt .sl,.anv.sx .anv-h .cl .sl,.anv.sx .anv-h .seg-l{display:none}
+.anv.sx .anv-h .nt,.anv.sx .anv-h .cl{width:36px;padding:0;justify-content:center}
+@media (prefers-reduced-motion:reduce){.anv.sx{transition:none}}
 .empty{margin:16px 0 0 20px;color:var(--muted)}
 .empty p{margin:0 0 10px}
 .cmd{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}

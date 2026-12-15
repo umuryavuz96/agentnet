@@ -1,0 +1,106 @@
+// What an Antigravity agent's own home gets: the agentnet MCP server, the lifecycle hooks, the login link and the first-run marker.
+// Shapes are from a signed-in probe (agy 1.5.31, the probe notes of AGENT-1232): `agy mcp add` writes `<home>/.gemini/config/mcp_config.json` as
+// `{"mcpServers":{name:{command,args,env,disabled}}}`; a hook file holds NAMED hooks at the top level, each with events whose tool events
+// (PreToolUse, PostToolUse) are `{matcher, hooks:[handler]}` groups and whose other events are flat handler lists; the timeout is in seconds.
+// The hooks file sits in `<workspace>/.agents/hooks.json` (the user-level folder is not proven; round 2 proved the workspace one).
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import { ASK_HOOK_TIMEOUT_S, TABLES } from "../../plugin/bridge/hook";
+import { EVENTS, MATCHER_EVENTS } from "../net/hook-templates";
+
+type Json = Record<string, any>;
+/** The name of our hook in hooks.json; the file may hold the owner's hooks beside it. */
+export const HOOK_NAME = "agentnet";
+/** The one event only agy has (before every model call). Every other name is one of the shared lists of src/net/hook-templates.ts. */
+export const AGY_ONLY_EVENT = "PreInvocation";
+/** The events agy fires are the keys of its table in plugin/bridge/hook.ts (the probe notes name them). Tool events carry a matcher group (MATCHER_EVENTS); the rest are flat. */
+const AGY_EVENTS = Object.keys(TABLES.antigravity!.events).filter((e) => e === AGY_ONLY_EVENT || (EVENTS as readonly string[]).includes(e));
+export const TOOL_EVENTS = AGY_EVENTS.filter((e) => MATCHER_EVENTS.includes(e));
+export const FLAT_EVENTS = AGY_EVENTS.filter((e) => !MATCHER_EVENTS.includes(e));
+/** PreToolUse may wait for the owner's answer: a long timeout, in seconds. */
+const TIMEOUT: Record<string, number> = { PreToolUse: ASK_HOOK_TIMEOUT_S };
+const DEFAULT_TIMEOUT = 5;
+
+export interface ConfigPaths { bun: string; /** the plugin/bridge folder */ bridge: string; /** the hook script's provider argument */ hookArg?: string }
+export const configDir = (home: string): string => join(home, ".gemini", "config");
+
+/** The `agentnet` entry of mcp_config.json: the bridge MCP server as a stdio command. */
+export function mcpServer(p: ConfigPaths): Json {
+  return { command: p.bun, args: [join(p.bridge, "mcp.ts")], disabled: false, env: { AGENTNET_URL: "$AGENTNET_URL", AGENTNET_TOKEN_FILE: "$AGENTNET_TOKEN_FILE" } };
+}
+/** The named hook: every event runs the bridge hook script. */
+export function hooksJson(p: ConfigPaths): Json {
+  const command = `${p.bun} ${join(p.bridge, "hook.ts")} ${p.hookArg ?? "antigravity"}`, h = (e: string) => ({ type: "command", command, timeout: TIMEOUT[e] ?? DEFAULT_TIMEOUT });
+  return { [HOOK_NAME]: { enabled: true,
+    ...Object.fromEntries(TOOL_EVENTS.map((e) => [e, [{ matcher: "*", hooks: [h(e)] }]])),
+    ...Object.fromEntries(FLAT_EVENTS.map((e) => [e, [h(e)]])) } };
+}
+
+const readJson = (f: string): Json => { try { const j = JSON.parse(readFileSync(f, "utf8")); return j && typeof j === "object" && !Array.isArray(j) ? j : {}; } catch { return {}; } };
+const put = (f: string, j: Json) => { writeFileSync(f, JSON.stringify(j, null, 2) + "\n", { mode: 0o600 }); chmodSync(f, 0o600); };
+
+/** The login lives in the agentnet account folder, never in the owner's Keychain: the CLI runs with AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 and keeps its token
+ *  in a file under `$HOME/.gemini` (STORE.md of the round 2 probe). It also wants the empty marker `.gemini/antigravity-unified-session`. */
+export const MARKER = join(".gemini", "antigravity-unified-session");
+/** What the CLI writes in `.gemini` and `.gemini/config` is ours when it is one of these; every other regular file there is the login. */
+const OWN = new Set(["antigravity-unified-session", "mcp_config.json", "hooks.json", "settings.json", "projects.json"]);
+const loginFiles = (account: string): string[] => {
+  const out: string[] = [];
+  for (const rel of [".gemini", join(".gemini", "config")]) {
+    let names: string[] = [];
+    try { names = readdirSync(join(account, rel)); } catch { continue; }
+    for (const n of names) {
+      if (OWN.has(n) || n.endsWith(".tmp")) continue;
+      try { if (lstatSync(join(account, rel, n)).isFile()) out.push(join(rel, n)); } catch { /* gone */ }
+    }
+  }
+  return out;
+};
+/** The account folder holds the marker (made at Connect). */
+export function markAccount(account: string): void {
+  mkdirSync(join(account, ".gemini"), { recursive: true, mode: 0o700 });
+  const marker = join(account, MARKER);
+  if (!existsSync(marker)) writeFileSync(marker, "", { mode: 0o600 });
+}
+/** An agent's home gets the marker and one link for each login file of the account folder, so a token refresh lands in one place. Nothing under `~/Library` is made or linked. */
+export function linkLogin(home: string, account: string): void {
+  mkdirSync(join(home, ".gemini", "config"), { recursive: true, mode: 0o700 });
+  const marker = join(home, MARKER);
+  if (!existsSync(marker)) writeFileSync(marker, "", { mode: 0o600 });
+  if (home === account) return;
+  for (const rel of loginFiles(account)) {
+    const target = join(account, rel), link = join(home, rel);
+    try { if (lstatSync(link).isSymbolicLink() && readlinkSync(link) === target) continue; rmSync(link, { force: true }); } catch { /* no link yet */ }
+    symlinkSync(target, link);
+  }
+}
+
+/** The hooks file of an agent: `<workspace>/.agents/hooks.json`, the only place that fired in the probe (hooks-proof.md of round 2). */
+export const hooksFile = (workspace: string): string => join(workspace, ".agents", "hooks.json");
+const EXCLUDE = ".agents/hooks.json";
+/** Keep the hooks file out of the repo's status: one line in the repo's own `info/exclude`, never in a tracked .gitignore. A folder that is no repo is left alone. */
+export function excludeHooks(workspace: string): string | null {
+  const r = Bun.spawnSync(["git", "-C", workspace, "rev-parse", "--git-path", "info/exclude"], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+  if (r.exitCode !== 0) return null;
+  const rel = r.stdout.toString().trim(), file = isAbsolute(rel) ? rel : join(workspace, rel);
+  let old = "";
+  try { old = readFileSync(file, "utf8"); } catch { /* none yet */ }
+  if (old.split("\n").includes(EXCLUDE)) return file;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, old + (old && !old.endsWith("\n") ? "\n" : "") + EXCLUDE + "\n");
+  return file;
+}
+
+/** The MCP file goes into the agent's home. The hooks file goes into the workspace (`.agents/hooks.json`) and its repo excludes it. Entries the agent or the owner added stay: only `agentnet` is set. */
+export function writeConfig(home: string, p: ConfigPaths, workspace?: string | null): { mcp: string; hooks: string | null } {
+  const dir = configDir(home);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const mcp = join(dir, "mcp_config.json"), m = readJson(mcp);
+  put(mcp, { ...m, mcpServers: { ...(m.mcpServers ?? {}), agentnet: mcpServer(p) } });
+  if (!workspace) return { mcp, hooks: null };
+  const hooks = hooksFile(workspace);
+  mkdirSync(dirname(hooks), { recursive: true });
+  put(hooks, { ...readJson(hooks), ...hooksJson(p) });
+  excludeHooks(workspace);
+  return { mcp, hooks };
+}

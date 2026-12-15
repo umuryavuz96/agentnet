@@ -3,7 +3,7 @@
 import { labelOf } from "./providerMeta";
 import { db } from "../core/db";
 import { registerProviderDirs } from "../core/layout";
-import { antigravityConnect, ANTIGRAVITY_KIND } from "./antigravity";
+import { antigravityRuntime, ANTIGRAVITY_KIND } from "./antigravity";
 import { apiRuntime, API_KIND } from "./api";
 import { claudeRuntime, CLAUDE_KIND } from "./claude";
 import { codexRuntime, CODEX_KIND } from "./codex";
@@ -13,18 +13,16 @@ import { modelCatalog, modelViewOf, priceNote, priceViewOf, type CatalogRow, typ
 import type { Caps, Mark, ModelInfo, Runtime } from "./types";
 
 export * from "./types";
-export type { Connect, ConnectKind, ConnectMethod, ConnectStatus } from "./connect";
+export { openUrl, tryOpenUrl, automationBrowser, readPs, type OpenTry, type PsReader, catchOpen, webUrl, openCommand, type OpenCatch, type UrlOpener } from "./openUrl";
+export { plain } from "./connect";
+export type { PastePrompts, Connect, ConnectKind, ConnectMethod, ConnectStatus } from "./connect";
 export const DEFAULT_PROVIDER = CLAUDE_KIND;
 
-const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()], [CODEX_KIND, codexRuntime()], [GEMINI_KIND, geminiRuntime()]]);
+const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()], [CODEX_KIND, codexRuntime()], [GEMINI_KIND, geminiRuntime()], [ANTIGRAVITY_KIND, antigravityRuntime()]]);
 
 export const runtimes = (): Runtime[] => [...adapters.values()];
 /** What the Connections page may connect: the `connect` description of each runtime. */
-export const connectProviders = (): Connect[] => {
-  const list = runtimes().flatMap((r) => (r.connect ? [r.connect] : []));
-  // Antigravity has a row before it has an adapter: its connect description stands in until a runtime of that kind registers.
-  return adapters.has(ANTIGRAVITY_KIND) ? list : [...list, antigravityConnect];
-};
+export const connectProviders = (): Connect[] => runtimes().flatMap((r) => (r.connect ? [r.connect] : []));
 export function registerRuntime(rt: Runtime): void { adapters.set(rt.kind, rt); if (rt.dirs) registerProviderDirs(rt.kind, rt.dirs); }
 for (const rt of adapters.values()) if (rt.dirs) registerProviderDirs(rt.kind, rt.dirs);
 export function unregisterRuntime(kind: string): void {
@@ -68,7 +66,10 @@ export function runtimeOfName(name: string): Runtime {
 /** The models of every adapter, one list. The first row that matches a model id wins, so an earlier adapter's rows come first. */
 export const allModels = (): ModelInfo[] => runtimes().flatMap((r) => r.models());
 /** What the web reads to place a model id that has no row of its own (usage feed `catalog`): who made it, its family, its hue slot. */
-export const allCatalog = (): CatalogRow[] => runtimes().flatMap(modelCatalog);
+export const allCatalog = (): CatalogRow[] => runtimes().flatMap((rt) => modelCatalog(rt, makerMark));
+/** The mark a model row of `vendor` draws: the mark of the kind that is that maker's own CLI (`maker`), else the mark of the kind that lists the row.
+ *  One maker then has one mark, whichever kind runs its models. */
+function makerMark(vendor: string, rt: Runtime): Mark | undefined { return runtimes().find((r) => r.maker === vendor && r.mark)?.mark ?? rt.mark; }
 
 /** What a snapshot row adds for the UI: the caps of the row's adapter, its model as the adapter labels it (null when unknown) and the adapter's label.
  *  An unknown provider gives the default adapter's answer, so a row never fails to render. */

@@ -2,6 +2,7 @@
 // Search past work (design file "Search"): the kinds with their counts in the page head, the search bar, the hits, and the
 // picked hit in the pane at the right (a half sheet on a phone). Data: GET v1/panel/trails/search, notes and commits first
 // (fts), past sessions (cass) after typing stops. Kinds, merging and word marks: next/pagekit/search.ts.
+import BasePage from "../next/pagekit/BasePage.vue";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import Seg from "../next/ui/Seg.vue";
@@ -101,8 +102,10 @@ async function copy(t: string) { try { await navigator.clipboard.writeText(t); t
 </script>
 
 <template>
-  <div class="sx sr">
-    <div class="sx-top"><h1>Search</h1><div class="acts"><Seg v-model="cat" class="cats" :items="cats" label="Kind" fill /></div></div>
+  <BasePage class="sr" title="Search">
+    <template #actions>
+<Seg v-model="cat" class="cats" :items="cats" label="Kind" fill />
+    </template>
     <div class="pg-q" :class="{ busy: loading }" role="search">
       <Icon name="search" :size="14" />
       <input ref="input" v-model="q" type="text" role="combobox" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"
@@ -167,7 +170,7 @@ async function copy(t: string) { try { await navigator.clipboard.writeText(t); t
     <p class="sx-foot">
       <template v-if="ms != null && !short"><span>Notes and commits in <span class="mono">{{ secs(ms) }}</span></span><span v-if="sLoading">sessions …</span><span v-else-if="sessionsNote">{{ sessionsNote }}</span><span v-else-if="sMs != null">sessions in <span class="mono">{{ secs(sMs) }}</span></span></template>
     </p>
-  </div>
+  </BasePage>
 </template>
 
 <style scoped>

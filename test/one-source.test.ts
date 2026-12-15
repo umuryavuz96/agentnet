@@ -14,7 +14,8 @@ const REPO = join(import.meta.dir, "..");
 const tmp = mkdtempSync(join(tmpdir(), "one-source-"));
 const prevHome = process.env.AGENTNET_HOME; // later files in the run read it with ??=: give them back a folder that still exists
 process.env.AGENTNET_HOME = join(tmp, "home");
-afterAll(() => { rmSync(tmp, { recursive: true, force: true }); if (prevHome) process.env.AGENTNET_HOME = prevHome; else delete process.env.AGENTNET_HOME; });
+// The routes above opened the records database under `tmp`: the folder goes, so the handle moves to memory, else a later file in the run hits SQLITE_IOERR_VNODE.
+afterAll(async () => { const { useDatabase } = await import("../src/core/db"), { Database } = await import("bun:sqlite"); useDatabase(new Database(":memory:")); rmSync(tmp, { recursive: true, force: true }); if (prevHome) process.env.AGENTNET_HOME = prevHome; else delete process.env.AGENTNET_HOME; });
 
 // ---------- the tree grep ----------
 const SKIP = new Set(["node_modules", "dist", "build", ".git"]);

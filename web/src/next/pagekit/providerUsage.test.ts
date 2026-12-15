@@ -64,9 +64,10 @@ describe("no provider name in the usage views", () => {
 });
 describe("Usage tab keeps all content reachable and names its period", () => {
   const read = (f: string) => readFileSync(new URL(`../../${f}`, import.meta.url), "utf8");
-  test("the page scrolls inside and its sections do not shrink", () => {
+  test("the page scrolls inside the base page's .sx-fill and its sections do not shrink", () => {
     const src = read("pages/Usage.vue");
-    expect(src).toMatch(/\.ug\{[^}]*overflow-y:auto/); expect(src).toMatch(/\.ug>\*\{flex:none\}/);
+    expect(src).toContain("<BasePage"); expect(src).not.toMatch(/\.ug>\*\{flex:none\}/);
+    expect(src).toMatch(/\.ug \.sx-page>\*\{flex:none\}/);
   });
   test("each provider card shows the period the server sends", () => {
     expect(read("components/ProviderUsageCard.vue")).toMatch(/p\.period/);

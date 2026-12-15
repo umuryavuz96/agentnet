@@ -3,6 +3,7 @@
 // stop line per window with the mode in words, the model mix, the live costs, and one ranked list. The page stays put;
 // the columns and the list scroll inside. Data: the usage poll (net.ts), the mode from GET v1/panel/routing and the stop
 // lines (pagekit/stopLines.ts).
+import BasePage from "../next/pagekit/BasePage.vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import StateMark from "../ui/StateMark.vue";
@@ -82,8 +83,10 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
 </script>
 
 <template>
-  <section class="page fp sx pgb ug" aria-label="Usage">
-    <div class="sx-top"><h1>Usage</h1><div class="acts"><Seg v-model="win" :items="WINS" fill label="Usage window" class="seg-w" /></div></div>
+  <BasePage class="pgb ug" title="Usage">
+    <template #actions>
+<Seg v-model="win" :items="WINS" fill label="Usage window" class="seg-w" />
+    </template>
 
     <div v-if="usage.err && !d" class="sx-ban" role="status"><Icon name="triangle-alert" :size="16" /><p>Usage not available ({{ usage.err }}). Showing nothing until it answers.</p></div>
 
@@ -100,7 +103,7 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
             </div>
             <span v-if="weekSt" class="sx-st" :class="weekSt.tone === 'ok' ? '' : weekSt.tone">{{ weekSt.text }}</span>
           </template>
-          <span v-else-if="d" class="clip" :title="noReading">{{ noReading }}</span>
+          <span v-else-if="d" class="clip" data-clamp :title="noReading">{{ noReading }}</span>
         </div>
       </div>
       <div class="sx-tile" style="--th:150">
@@ -209,15 +212,14 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
         </section>
       </div>
     </div>
-  </section>
+  </BasePage>
 </template>
 
 <style src="../next/pagekit/pgb.css"></style>
 <style scoped>
 .seg-w{width:148px}
 .prov{flex:none}
-.ug{overflow-y:auto;overscroll-behavior:contain;padding-bottom:24px}
-.ug>*{flex:none}
+.ug .sx-page>*{flex:none}
 .ug>.two{flex:1 0 520px}
 .pcs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:12px}
 .ug .two{grid-template-columns:minmax(0,5fr) minmax(0,8fr)}

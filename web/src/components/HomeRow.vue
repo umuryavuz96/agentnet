@@ -175,7 +175,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
 /* one line: 34 px; the columns keep their width on every row, so the eye reads down a column */
 .hr{--sc:var(--off);position:relative;display:grid;min-width:0;color:var(--ink);font-size:13px}
 .hr[data-s="working"]{--sc:var(--on)}.hr[data-s="waiting"]{--sc:var(--warn)}.hr[data-s="blocked"]{--sc:var(--bad)}.hr[data-s="setup"]{--sc:var(--on)}
-.hr-1{display:grid;grid-template-columns:14px 18px minmax(9ch,max-content) auto minmax(0,max-content) minmax(0,1fr) auto 176px 40px 26px;align-items:center;column-gap:8px;height:34px;min-width:0}
+.hr-1{display:grid;grid-template-columns:14px 18px minmax(9ch,max-content) auto minmax(0,max-content) minmax(34px,1fr) auto 176px 40px 26px;align-items:center;column-gap:8px;height:34px;min-width:0}
 .hr-st{display:grid;place-items:center;width:14px;height:14px}
 .hr-spin{display:block;width:11px;height:11px;box-sizing:border-box;border-radius:50%;border:1.6px solid color-mix(in srgb,var(--sc) 30%,transparent);border-top-color:var(--sc)}
 .hr-spin.turn{animation:hr-spin .9s linear infinite}

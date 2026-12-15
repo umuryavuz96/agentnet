@@ -214,6 +214,7 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
   const rt: Runtime = {
     kind: CODEX_KIND,
     mark: CODEX_MARK,
+    maker: "openai",
     dirs: { agent: "codex", home: "codex-config" },
     caps: CAPS,
     ownBoot: true,

@@ -155,7 +155,7 @@ test("gemini SessionEnd fires more than once per exit: one bye", async () => {
 
 describe("tables are data", () => {
   test("every provider has a table with distinct tool prefix", () => {
-    expect(Object.keys(TABLES).sort()).toEqual(["codex", "gemini"]);
+    expect(Object.keys(TABLES).sort()).toEqual(["antigravity", "codex", "gemini"]);
     expect(TABLES.codex.agentnetPrefix).toBe("mcp__agentnet__");
     expect(TABLES.gemini.agentnetPrefix).toBe("mcp_agentnet_");
   });

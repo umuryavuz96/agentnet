@@ -1,5 +1,5 @@
 // The Connect rows of Claude, the API endpoint and Antigravity (AGENT-1231). Claude's CLI is a fake program: a real `claude auth login` is never run.
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,11 +12,12 @@ const p = await import("./providers");
 
 const tmp = mkdtempSync(join(tmpdir(), "an-conn-all-")), cfg = join(tmp, "claude-cfg"), fake = join(tmp, "fake-claude.sh"), flag = join(tmp, "login-ran");
 const KEY = "sk-test-FAKE-0123456789abcdef";
-// `auth status --json` prints $FAKE_STATUS_OUT; `auth login` writes a marker file and exits 0.
-writeFileSync(fake, `#!/bin/sh\nif [ "$2" = "status" ]; then printf '%s' "$FAKE_STATUS_OUT"; exit 0; fi\nif [ "$2" = "login" ]; then touch "${flag}"; exit 0; fi\nexit 2\n`);
+// `auth status --json` prints $FAKE_STATUS_OUT; `auth login` writes a marker file, calls `open <link>` like the real CLI, waits 1 s and exits 0.
+writeFileSync(fake, `#!/bin/sh\nif [ "$2" = "status" ]; then printf '%s' "$FAKE_STATUS_OUT"; exit 0; fi\nif [ "$2" = "login" ]; then touch "${flag}"; open "https://sign.example.test/x"; sleep 1; exit 0; fi\nexit 2\n`);
 chmodSync(fake, 0o755);
 const saved = { ...process.env };
 beforeAll(() => { process.env.AGENTNET_CLAUDE_BIN = fake; mkdirSync(cfg, { recursive: true }); process.env.CLAUDE_CONFIG_DIR = cfg; process.env.AGENTNET_RUNTIMES_FILE = join(tmp, "runtimes.json"); process.env.PATH = `${tmp}/empty:${process.env.PATH}`; });
+beforeEach(() => { p._setOpener(async () => true); p._setPs(async () => ""); });
 afterEach(async () => { p.stopLogins(); p._resetSignIn(); await p.disconnectProvider("api"); });
 afterAll(() => { for (const k of ["AGENTNET_CLAUDE_BIN", "CLAUDE_CONFIG_DIR", "AGENTNET_RUNTIMES_FILE", "PATH", "FAKE_STATUS_OUT"]) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
 
@@ -38,11 +39,11 @@ test("the list has the five kinds, each with a method; Claude has no Disconnect;
   expect(kinds.length).toBe(5);
   expect(connectProviders().every((c) => c.methods.length > 0)).toBe(true);
   expect(claudeConnect.disconnect).toBe(false);
-  expect(claudeConnect.methods.map((m) => m.kind)).toEqual(["oauth-browser"]);
+  expect(claudeConnect.methods.map((m) => m.kind)).toEqual(["paste-code", "oauth-browser"]);
   expect(claudeConnect.key).toBeUndefined();
-  expect(antigravityConnect.methods[0]!.manual).toBe(true);
+  expect(antigravityConnect.methods[0]!.manual).toBeUndefined();
   expect(apiConnect.methods.map((m) => m.kind)).toEqual(["endpoint"]);
-  expect(antigravityConnect.browser).toBeUndefined();
+  expect(antigravityConnect.browser!.argv({})).toEqual(["agy", "login"]);
 });
 
 test("the Claude view: disconnect false, status from the fake CLI, no e-mail in the list", async () => {
@@ -57,7 +58,7 @@ test("the Claude view: disconnect false, status from the fake CLI, no e-mail in 
 test("the Claude browser sign-in runs the fake program and ends done when status says connected", async () => {
   process.env.FAKE_STATUS_OUT = JSON.stringify({ loggedIn: false });
   const v = await p.startProvider("claude-code", { method: "oauth-browser" });
-  expect(v.login).toMatchObject({ method: "oauth-browser", state: "waiting", url: null, code: null });
+  expect(v.login).toMatchObject({ method: "oauth-browser", state: "waiting", url: "https://sign.example.test/x", code: null });
   expect(v.login!.expiresAt! - Date.now()).toBeGreaterThan(9 * 60_000);
   // the fake exits 0 at once; its status still says not signed in, so the sign-in ends failed
   for (let i = 0; i < 50 && !existsSync(flag); i++) await Bun.sleep(50);
@@ -72,14 +73,13 @@ test("a Claude browser sign-in leaves the owner's config folder mode as it was (
   expect(claudeConnect.sharedHome).toBe(true);
 });
 
-test("the Antigravity row: no agy on PATH gives missing and the install command; a start gives 501", async () => {
+test("the Antigravity row: no agy on PATH gives missing and the install command", async () => {
   process.env.PATH = join(tmp, "empty");
   try {
     const v = (await p.listProviders()).find((x) => x.kind === "antigravity")!;
     expect(v.status.missing).toBe("agy");
     expect(v.install).toEqual({ command: "brew install --cask antigravity-cli", url: "https://antigravity.google/docs/getting-started" });
     expect(v.status.connected).not.toBe(true);
-    expect(await p.startProvider("antigravity", { method: "oauth-browser" }).catch((e: { status: number }) => e.status)).toBe(501);
   } finally { process.env.PATH = saved.PATH; }
 });
 

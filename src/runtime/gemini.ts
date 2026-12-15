@@ -168,6 +168,7 @@ export function geminiRuntime(): Runtime {
   const rt: Runtime = {
     kind: GEMINI_KIND,
     mark: GEMINI_MARK,
+    maker: "google",
     dirs: { agent: "gemini", home: "gemini-config" },
     caps: CAPS,
     cmd: geminiCommand,

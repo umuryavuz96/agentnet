@@ -152,6 +152,8 @@ export interface Runtime {
   readonly label?: string;
   /** The mark of the maker of this kind's models. Absent: no mark is drawn. */
   readonly mark?: Mark;
+  /** The vendor this kind is the own CLI of ("google" for Gemini's CLI). A catalog row of that vendor draws this kind's mark, even when another kind runs the same maker's models. Absent: the kind owns no vendor. */
+  readonly maker?: string;
   readonly caps: Caps;
   /** True: the adapter writes its own boot script and has a folder of its own made by prepareConfig (spawn-agent.sh asks `launch-plan --info`). Absent: spawn-agent.sh builds the command itself. */
   readonly ownBoot?: boolean;

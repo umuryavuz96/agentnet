@@ -6,6 +6,7 @@ import { chmodSync, readFileSync, renameSync, writeFileSync, mkdirSync } from "n
 import { join } from "node:path";
 import { logEvent } from "../../core/logger";
 import { browsersDir } from "./store";
+import { ACK_LIMIT_MS, castParams, Pace, sizeFor, type Size } from "./pace";
 import type { Cdp } from "./types";
 
 export type Did = "opened" | "clicked" | "typed" | "pressed" | "scrolled";
@@ -18,7 +19,10 @@ export type OwnerEvent =
   | { kind: "key"; action: "down" | "up"; key: string; code?: string; text?: string; modifiers?: number }
   | { kind: "text"; text: string };
 
-const STEPS_KEPT = 50, TYPED_JOIN_MS = 3000, QUIET_MS = 1000;
+const STEPS_KEPT = 50, TYPED_JOIN_MS = 3000, QUIET_MS = 1000, QUIET_FAST_MS = 100;
+/** A viewer. `paced`: it calls `sent` when the frame left its queue, and Chrome gets the next frame only then. `size`: its picture box. */
+interface Viewer { frame: (jpeg: Uint8Array, sent?: () => void) => void; end: () => void; paced: boolean; size: Size | null }
+export interface WatchOptions { paced?: boolean; size?: Size | null }
 
 // ---- the owner's keys, as Chrome's own keyboard sends them ----
 // A key event needs its Windows key code, or Chrome does not do Backspace, Delete, Tab or the arrows; Enter needs the text "\r" to
@@ -124,13 +128,17 @@ export class TabWatch {
   held: "agent" | "owner" = "agent";
   closed = false;
   private steps: Step[] = [];
-  private viewers = new Set<{ frame: (jpeg: Uint8Array) => void; end: () => void }>();
+  private viewers = new Set<Viewer>();
+  private pace = new Pace();
+  private castSize = "";
+  private pending: { acks: Array<() => void>; timer: ReturnType<typeof setTimeout>; gen: number } | null = null;
   private casting: Promise<unknown> | null = null;
   /** A minimised window paints nothing, so the screencast is still: then a picture each second, sent only when it changed. */
   private quiet: ReturnType<typeof setInterval> | null = null;
   private lastFrame = 0;
   private lastSent = "";
   private shooting = false;
+  private fastStills = 0;
   private back: { done: Promise<void>; go: () => void } | null = null;
   private handBackTimer: ReturnType<typeof setTimeout> | null = null;
   constructor(readonly browser: string, readonly id: string, readonly agent: string, private cdp: Cdp, private session: string) {
@@ -157,42 +165,83 @@ export class TabWatch {
   // ---- pictures ----
   /** A frame of Chrome's screencast on the gate's session: acknowledged at once, given to each viewer, kept nowhere. */
   frame(p: Record<string, unknown>): void {
-    void this.cdp.send("Page.screencastFrameAck", { sessionId: p.sessionId }, this.session).catch(() => {});
-    if (typeof p.data === "string") this.send(p.data);
+    const sid = p.sessionId, ack = () => void this.cdp.send("Page.screencastFrameAck", { sessionId: sid }, this.session).catch(() => {});
+    if (!(typeof p.data === "string" && this.send(p.data, ack))) ack();
   }
-  private send(b64: string) {
+  /** Ack every frame that waits for its viewers. */
+  private release() {
+    const w = this.pending; if (!w) return;
+    this.pending = null; clearTimeout(w.timer); for (const a of w.acks) a();
+  }
+  /** Gives the frame to each viewer. True when paced viewers hold the ack: Chrome makes the next frame when they took this one.
+   *  Chrome has a few frames out at once. A frame that comes while an older one waits takes its place at the viewer, and the acks of
+   *  both go together when the newest left: so Chrome makes frames at the rate the viewers take them, and each one is fresh. */
+  private send(b64: string, ack: () => void): boolean {
     this.lastFrame = Date.now();
-    if (!this.viewers.size || b64 === this.lastSent) return;
+    if (!this.viewers.size || b64 === this.lastSent) return false;
     this.lastSent = b64;
-    const jpeg = Buffer.from(b64, "base64");
-    for (const v of this.viewers) v.frame(jpeg);
+    const jpeg = Buffer.from(b64, "base64"), t0 = Date.now(), paced = [...this.viewers].filter((v) => v.paced).length;
+    if (!paced) { for (const v of this.viewers) v.frame(jpeg); return false; }
+    let w = this.pending;
+    if (!w) { w = this.pending = { acks: [], timer: setTimeout(() => this.release(), ACK_LIMIT_MS), gen: 0 }; (w.timer as { unref?: () => void }).unref?.(); }
+    w.acks.push(ack); const gen = ++w.gen; let left = paced;
+    const sent = () => {
+      if (--left > 0) return;
+      if (this.pace.drained(Date.now() - t0, Date.now()) !== null) this.recast(); // the time this frame needed to leave, kept or not
+      if (this.pending === w && w.gen === gen) this.release(); // else a newer frame took its place: that one releases
+    };
+    for (const v of this.viewers) { if (v.paced) v.frame(jpeg, sent); else v.frame(jpeg); }
+    return true;
   }
   private async still() {
     if (this.shooting || !this.viewers.size || Date.now() - this.lastFrame < QUIET_MS) return;
     this.shooting = true;
-    try { const r = await this.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 70 }, this.session); if (typeof r.data === "string") this.send(r.data); }
-    catch { /* the tab ends; its close ends the viewers */ } finally { this.shooting = false; }
+    try {
+      const r = await this.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: this.pace.quality }, this.session);
+      if (typeof r.data === "string") { const before = this.lastSent; this.send(r.data, () => {}); this.fastStills = this.lastSent !== before ? 30 : Math.max(0, this.fastStills - 1); }
+    } catch { /* the tab ends; its close ends the viewers */ } finally { this.shooting = false; }
+    this.again();
+  }
+  /** A page that moves with no screencast (a window Chrome does not paint): pictures follow each other fast while they change, slow when they do not. */
+  private again() {
+    if (!this.quiet || !this.fastStills) return;
+    this.lastFrame = 0; // the next one is due now
+    setTimeout(() => void this.still(), QUIET_FAST_MS).unref?.();
   }
   /** A viewer. The first starts the screencast, the last stops it: nobody watches, no pictures are made. Returns the end of this viewer. */
-  watch(frame: (jpeg: Uint8Array) => void, end: () => void): () => void {
+  watch(frame: (jpeg: Uint8Array, sent?: () => void) => void, end: () => void, o: WatchOptions = {}): () => void {
     if (this.closed) { end(); return () => {}; }
-    const v = { frame, end };
+    const v: Viewer = { frame, end, paced: !!o.paced, size: o.size ?? null };
     this.viewers.add(v); this.noHandBack();
-    if (this.viewers.size === 1) this.cast(true);
+    if (this.viewers.size === 1) this.cast(true); else this.recast();
     this.changed();
     return () => {
       if (!this.viewers.delete(v)) return;
-      if (!this.viewers.size) { this.cast(false); if (this.held === "owner") this.handBackLater(); }
+      if (!this.viewers.size) { this.cast(false); this.release(); if (this.held === "owner") this.handBackLater(); } else this.recast();
       this.changed();
     };
   }
   private cast(on: boolean) {
-    if (on && !this.quiet) { this.lastFrame = 0; this.lastSent = ""; this.quiet = setInterval(() => void this.still(), QUIET_MS); (this.quiet as { unref?: () => void }).unref?.(); }
+    if (on && !this.quiet) { this.lastFrame = 0; this.lastSent = ""; this.fastStills = 0; this.pace.reset(); this.castSize = ""; this.quiet = setInterval(() => void this.still(), QUIET_MS); (this.quiet as { unref?: () => void }).unref?.(); }
     if (!on && this.quiet) { clearInterval(this.quiet); this.quiet = null; }
+    const size = sizeFor([...this.viewers].map((v) => v.size)), key = on ? `${this.pace.quality} ${size.w} ${size.h}` : "";
+    this.castSize = key;
     const prev = this.casting ?? Promise.resolve();
-    this.casting = prev.then(() => (on
-      ? this.cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: 1600, maxHeight: 1000, everyNthFrame: 1 }, this.session)
-      : this.cdp.send("Page.stopScreencast", {}, this.session))).catch((e) => logEvent("warn", "browser picture not " + (on ? "started" : "stopped"), { browser: this.browser, error: (e as Error).name }));
+    // Focus emulation: a window that is minimised, or in a hidden app, is "hidden" to its page and paints about twice a second (measured: 2.2 fps).
+    // With it on, the page paints as for a window in front. Only while somebody watches: the agent's page sees no change otherwise.
+    this.casting = prev.then(async () => {
+      if (on) { await this.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, this.session).catch(() => {}); await this.cdp.send("Page.startScreencast", castParams(this.pace.quality, size), this.session); }
+      else { await this.cdp.send("Page.stopScreencast", {}, this.session); await this.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false }, this.session).catch(() => {}); }
+    }).catch((e) => logEvent("warn", "browser picture not " + (on ? "started" : "stopped"), { browser: this.browser, error: (e as Error).name }));
+  }
+  /** The quality or the viewers' size changed: Chrome gets the new parameters (Chrome keeps the first parameters of a started screencast: stop, then start; measured). */
+  private recast() {
+    if (!this.quiet || this.closed) return;
+    const size = sizeFor([...this.viewers].map((v) => v.size));
+    if (`${this.pace.quality} ${size.w} ${size.h}` === this.castSize) return;
+    this.castSize = `${this.pace.quality} ${size.w} ${size.h}`;
+    const prev = this.casting ?? Promise.resolve();
+    this.casting = prev.then(async () => { await this.cdp.send("Page.stopScreencast", {}, this.session); await this.cdp.send("Page.startScreencast", castParams(this.pace.quality, size), this.session); }).catch(() => {});
   }
 
   // ---- take over ----
@@ -237,6 +286,7 @@ export class TabWatch {
     this.closed = true;
     for (const v of [...this.viewers]) { this.viewers.delete(v); try { v.end(); } catch { /* gone */ } }
     if (this.quiet) { clearInterval(this.quiet); this.quiet = null; }
+    this.release();
     this.handBack();
     tabs.get(this.browser)?.delete(this.id);
     this.changed();
@@ -271,25 +321,30 @@ export function ownerEvents(body: unknown): OwnerEvent[] | null {
  *  reader goes. Each part ends with the next boundary and the next part's headers at once: a browser shows a part only when the next
  *  part's headers are complete (measured in Chrome 159: the boundary alone shows nothing), and a still page
  *  sends no next frame. */
-export function pictureResponse(tab: Pick<TabWatch, "watch">, signal: AbortSignal): Response {
-  let stop = () => {}, waiting: Uint8Array | null = null;
+export function pictureResponse(tab: Pick<TabWatch, "watch">, signal: AbortSignal, size: Size | null = null): Response {
+  // The reader's queue holds one part. `inflight` is the part the reader has not taken yet: when the reader asks for more (pull), the
+  // part before has left, and that tells the tab (`sent`) so Chrome makes the next frame, not before.
+  let stop = () => {}, waiting: { jpeg: Uint8Array; sent?: () => void } | null = null, inflight: (() => void) | undefined;
   const enc = new TextEncoder(), next = enc.encode("\r\n--frame\r\ncontent-type: image/jpeg\r\n\r\n"); // no content-length: not known ahead
   const part = (jpeg: Uint8Array) => { const out = new Uint8Array(jpeg.length + next.length); out.set(jpeg); out.set(next, jpeg.length); return out; };
   const body = new ReadableStream<Uint8Array>({
     start(ctl) {
       let open = true;
       ctl.enqueue(enc.encode("--frame\r\ncontent-type: image/jpeg\r\n\r\n"));
-      const end = () => { if (!open) return; open = false; waiting = null; stop(); try { ctl.close(); } catch { /* closed */ } };
-      stop = tab.watch((jpeg) => {
+      const end = () => { if (!open) return; open = false; waiting = null; inflight = undefined; stop(); try { ctl.close(); } catch { /* closed */ } };
+      stop = tab.watch((jpeg, sent) => {
         if (!open) return;
-        if ((ctl.desiredSize ?? 1) <= 0) { waiting = jpeg; return; }
-        waiting = null; ctl.enqueue(part(jpeg));
-      }, end);
+        if ((ctl.desiredSize ?? 1) <= 0) { waiting = { jpeg, sent }; return; }
+        waiting = null; inflight = sent; ctl.enqueue(part(jpeg));
+      }, end, { paced: true, size });
       signal.addEventListener("abort", end, { once: true });
     },
-    pull(ctl) { if (waiting) { const jpeg = waiting; waiting = null; ctl.enqueue(part(jpeg)); } },
-    cancel() { waiting = null; stop(); },
-  }, { highWaterMark: 2 });
+    pull(ctl) {
+      const done = inflight; inflight = undefined; done?.();
+      if (waiting) { const w = waiting; waiting = null; inflight = w.sent; ctl.enqueue(part(w.jpeg)); }
+    },
+    cancel() { waiting = null; inflight = undefined; stop(); },
+  }, { highWaterMark: 1 });
   return new Response(body, { headers: { "content-type": "multipart/x-mixed-replace; boundary=frame", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 

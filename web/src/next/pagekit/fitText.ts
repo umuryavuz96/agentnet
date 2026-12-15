@@ -27,7 +27,12 @@ function draw(el: HTMLElement) {
   const { text, on, room } = s.v, cs = getComputedStyle(el);
   const px = room === "max" ? parseFloat(cs.maxWidth) : el.clientWidth;
   // 1 px of air: a canvas width and a laid-out width can differ by a fraction
-  el.textContent = on && px > 0 ? fitText(text, px - 1, measure(cs.font)) : text;
+  const w = measure(cs.font);
+  if (!on) { el.textContent = text; return; }
+  // no room at all (a collapsed box): draw nothing, the page keeps the whole text in its title
+  el.textContent = px > 0 ? fitText(text, px - 1, w) : "";
+  // a grid or flex parent may give less room than the max-width: fit again to the real width (a few passes settle it)
+  for (let i = 0; i < 4 && room === "max" && el.scrollWidth > el.clientWidth && el.clientWidth > 0; i++) el.textContent = fitText(text, el.clientWidth - 1, w);
 }
 /** v-fit="{ text, on, room? }": the element shows `text`, shortened to its room while `on`. It renders no children of its
  *  own. Its width must not come from its text (flex: 1 1 0, a grid cell), unless room is "max" and it has a max-width. */
@@ -35,7 +40,7 @@ export const vFit: Directive<HTMLElement, Fit> = {
   mounted(el, b) {
     const ro = new ResizeObserver(() => draw(el));
     state.set(el, { v: b.value, ro });
-    if (b.value.room !== "max") ro.observe(el); // a max-width room does not change with the box, and its text sizes the box
+    ro.observe(el); // a max-width box takes its width from its text and its parent: draw again when it changes (a draw that ends the same changes nothing)
     draw(el);
     void document.fonts?.ready.then(() => draw(el));
   },

@@ -10,7 +10,7 @@ import { readUsage } from "./claudeUsage";
 import { developmentAsk, pressPermission } from "./paneDialog";
 import type { AgentDeps } from "../net/agentRestart";
 import { bin as claudeBin, claudeCommand, launch, transcriptSlug } from "./claudeStart";
-import type { Connect } from "./connect";
+import { firstUrl, plain, type Connect, type PastePrompts } from "./connect";
 import { defaultConfigDir } from "../core/layout";
 import { CONFIG_DIR_ENV } from "./claudeEnv";
 import { claudeJsonPath, preAnswerProject } from "./claude-trust";
@@ -34,10 +34,22 @@ export const CLAUDE_KIND = "claude-code";
 /** How the owner connects Claude (connect.ts): the folder is the owner's own Claude config folder (the one the CLI reads), never an agent's.
  *  The status reads only `loggedIn` and `authMethod` of `claude auth status --json`: no e-mail, no org, no token.
  *  No Disconnect: a sign-out would sign every Claude agent out. */
+/** `claude auth login` 2.1.346 (strings of its binary): after the code it asks nothing. It ends with "Login successful." or with a refusal:
+ *  "That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier sign-in attempt." (AuthCodeRefusedError),
+ *  "Failed to start OAuth callback server", "No authorization code received", "Invalid state parameter". No numbered prompt: `choice` never matches. */
+const CLAUDE_PROMPTS: PastePrompts = {
+  noun: "Option",
+  choice: /(?!)/,
+  choices: () => [],
+  refused: /(That code wasn't accepted[^\n]*|Failed to start OAuth callback server[^\n]*|No authorization code received[^\n]*|Invalid state parameter[^\n]*)/,
+};
 export const claudeConnect: Connect = {
   kind: CLAUDE_KIND,
   label: "Claude",
-  methods: [{ kind: "oauth-browser", label: "Sign in with Claude", hint: "A browser window opens on this Mac. Sign in there." }],
+  methods: [
+    { kind: "paste-code", label: "Sign in with Claude", hint: "A sign-in page opens in your browser. Copy the code it shows and paste it here." },
+    { kind: "oauth-browser", label: "Sign in with Claude (this Mac only)", hint: "A browser window opens on this Mac. Sign in there." },
+  ],
   sharedHome: true,
   home: () => process.env[CONFIG_DIR_ENV] || defaultConfigDir(homedir()),
   env: () => ({}),
@@ -53,6 +65,7 @@ export const claudeConnect: Connect = {
     },
   },
   browser: { argv: (env) => [claudeBin(env), "auth", "login"] },
+  paste: { argv: (env) => [claudeBin(env), "auth", "login"], parse: (screen) => { const s = plain(screen), at = s.search(/visit:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: CLAUDE_PROMPTS }, // "If the browser didn't open, visit:" then the link; it reads the code on stdin
   disconnect: false,
 };
 
@@ -130,6 +143,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
     dirs: { agent: "claude", home: "config" },
     label: "Claude Code",
     mark: CLAUDE_MARK,
+    maker: "anthropic",
     caps: CAPS,
     cmd: claudeCommand,
     connect: claudeConnect,

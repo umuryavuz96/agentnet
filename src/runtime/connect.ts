@@ -3,13 +3,17 @@
 // A runtime carries it in its `connect` field (codex.ts `codexConnect`).
 // No function here reads or returns a secret: `parse` keeps a fixed word (a method), never the CLI's own text.
 /** `device-code`: the CLI prints a link and a one-time code. `api-key`: the owner gives a key. `oauth-browser`: a browser sign-in.
+ *  `paste-code`: the CLI's own remote flow: it prints a sign-in page link, the owner signs in on any device and pastes the code the page shows.
  *  `endpoint`: the owner gives a base URL, a model id and a key for an OpenAI-compatible chat endpoint. */
-export type ConnectKind = "device-code" | "api-key" | "oauth-browser" | "endpoint";
+export type ConnectKind = "device-code" | "api-key" | "oauth-browser" | "endpoint" | "paste-code";
 /** `manual`: agentnet cannot start this sign-in; the owner does it in Terminal and the page only checks again. */
 export interface ConnectMethod { kind: ConnectKind; label: string; hint?: string; manual?: true }
 /** `connected: null` = cannot tell (a missing program, a hang); it never blocks. `account`: what the owner sees on the badge.
  *  `missing`: the program a start of this provider runs, when the service cannot find it (no agent of it can start). */
 export interface ConnectStatus { connected: boolean | null; account: string | null; missing?: string | null }
+/** What a paste-code CLI asks AFTER the code, as data (the server reads it and names no provider).
+ *  `noun`: the word for one option when no option line parses ("Plan" gives "Plan 1"). `choice`: the numbered prompt; group 1 is the highest number, and it alone says how many options there are. `choices`: the printed options (text above the prompt). `refused`: a line that says the CLI turned something down. */
+export interface PastePrompts { noun: string; choice: RegExp; choices(screen: string): { n: number; label: string }[]; refused: RegExp }
 export interface DeviceScreen { url: string; code: string; minutes: number | null }
 
 export interface Connect {
@@ -29,8 +33,12 @@ export interface Connect {
   device?: { argv(env: Record<string, string | undefined>): string[]; parse(screen: string): DeviceScreen | null };
   /** an api-key method: the file in the account folder, the variable the CLI reads, and the test of a key's form (no network) */
   key?: { file: string; env: string; accept(k: string): boolean };
-  /** an oauth-browser method: the command that opens the browser sign-in on this machine (program first) */
-  browser?: { argv(env: Record<string, string | undefined>): string[] };
+  /** an oauth-browser method: the command of the browser sign-in (program first). `parse` reads the sign-in link from its screen (ANSI removed);
+   *  null or no `parse`: the link the CLI passes to `open` is used. The server opens the link itself (openUrl.ts) and shows it with Open and Copy. */
+  browser?: { argv(env: Record<string, string | undefined>): string[]; parse?(screen: string): string | null };
+  /** a paste-code method: the command (program first) and how its screen gives the sign-in page link (ANSI removed; null until it is there).
+   *  The CLI reads the code from stdin. It opens no window on this machine: the server puts a shim first in its PATH (catchOpen). */
+  paste?: { argv(env: Record<string, string | undefined>): string[]; parse(screen: string): string | null; prompts?: PastePrompts };
   /** the program the row checks when no Runtime of the kind exists yet (a provider with a Connect row and no adapter) */
   program?: string;
   /** how to install `program` or the runtime's CLI: the command to copy and the page that explains it. The page shows it when the program is missing. */
@@ -63,3 +71,9 @@ export function codexDeviceScreen(screen: string): DeviceScreen | null {
   const min = /expires in (\d+) minutes?/i.exec(s)?.[1];
   return { url, code, minutes: min ? Number(min) : null };
 }
+
+/** The first web link of a screen, without the signs a sentence puts after it. */
+export const firstUrl = (screen: string): string | null => {
+  const m = /https?:\/\/[^\s"'<>]+/.exec(plain(screen));
+  return m ? m[0].replace(/[.,;)\]]+$/, "") : null;
+};

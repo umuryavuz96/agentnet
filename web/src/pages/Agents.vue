@@ -7,6 +7,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { api } from "../ui/api";
 import Icon from "../ui/Icon.vue";
 import Seg from "../next/ui/Seg.vue";
+import BasePage from "../next/pagekit/BasePage.vue";
 import AnButton from "../next/ui/AnButton.vue";
 import { AGENTS_KEYS, AGENTS_TABS, route, toHash, type AgentsTab } from "../router";
 import Identities from "./Identities.vue";
@@ -138,12 +139,9 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
     <template #body="{ card, done }"><IdentityDetail :card="idCard(card.id)" :taken="brainRows.map((r) => r.brain.name)" @added="added(card.id, done)" /></template>
     <template #none="{ q: text }"><p>No identity matches "{{ text }}". Try a kind of work, such as "review" or "design".</p></template>
   </Discover>
-  <div class="sx ap">
-    <div class="col sx-page">
-      <div class="sx-top">
-        <h1>Agents</h1>
-        <Seg :model-value="tab" :items="TABS" label="Agents or identities" @update:model-value="setTab" />
-        <div class="acts">
+  <BasePage title="Agents">
+    <template #head><Seg :model-value="tab" :items="TABS" label="Agents or identities" @update:model-value="setTab" /></template>
+    <template #actions>
           <template v-if="tab === 'agents'">
             <span v-if="standing.rows.length" class="sum"><b>{{ standing.rows.length }}</b> set up</span>
             <button type="button" class="sx-b pri" :disabled="!defaults.length" @click="newAgent()"><Icon name="plus" :size="14" />New agent</button>
@@ -152,8 +150,7 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
             <button type="button" class="sx-b" :disabled="ids?.scanning" @click="ids?.scan()"><Icon name="refresh-cw" :size="14" />Scan again</button>
             <button type="button" class="sx-b pri" @click="discover"><Icon name="plus" :size="14" />Add identity</button>
           </template>
-        </div>
-      </div>
+    </template>
       <p class="sub">{{ tab === "agents" ? AGENTS_SUB : IDENTITY_WORD }}</p>
 
       <template v-if="tab === 'agents'">
@@ -198,7 +195,7 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
         </div>
       </template>
       <Identities v-else ref="ids" :data="data" :err="brainsErr" :loading="brainsLoading" :current="modal?.level === 'agent' ? '' : modal?.key ?? ''" @reload="loadBrains" @pick="(k) => setQuery({ tab: 'identities', identity: k })" @base="go('base', '')" />
-    </div>
+  </BasePage>
 
     <AgentSetup v-if="modal" :open="!!modal" :level="modal.level" :id="modal.id" :no-setup="noSetup" @close="close" @go="go" @new-from="newAgent">
       <template v-if="brainOf" #about>
@@ -208,14 +205,12 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
     </AgentSetup>
     <MakeChangeable :name="adopting" @close="adopting = ''" @done="adopted" />
     <NewAgent :open="making" :identities="defaults" :identity="makeFrom" @close="making = false" @made="made" />
-  </div>
 </template>
 
 <style scoped>
 /* the owner's page shape for Agents (like the Claude app's connectors): a centred column, not the full width */
 /* the same header place and size as Connections: a switch between the two pages moves nothing */
-.col{flex:1;min-height:0}
-.sub{margin:-16px 0 0;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
+.sub{margin:-8px 0 0;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
 .sum{min-width:0;font:var(--an-font-sx-k);font-weight:400;color:var(--an-muted);white-space:nowrap}
 .sum b{font-family:var(--an-mono);font-weight:600;color:var(--an-ink);font-variant-numeric:tabular-nums}
 .msg{display:grid;justify-items:center;gap:8px;margin:0;padding:48px 16px;text-align:center;font:var(--an-font-sx-v);color:var(--an-sx-soft)}

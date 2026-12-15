@@ -26,12 +26,14 @@ export const catalogIcon = (file: string) => url(`v1/panel/catalog/services/icon
 /** A site's own icon, found on its home page by agentnet (src/net/siteIcon.ts), by host. */
 export const siteIconUrl = (host: string) => url(`v1/panel/catalog/site-icons/${encodeURIComponent(host)}`);
 type Pictured = { id: string; logo?: boolean; icon?: string; color?: string; host?: string; home?: string; url?: string | null; browser?: { start?: string } };
+/** A host the public cannot reach: a number address (IPv4 or IPv6), localhost, or a local-network name. agentnet asks no site icon for it. */
+export const isLocalHost = (h: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.startsWith("[") || h.includes(":") || /(^|\.)(localhost|local|home|lan|internal|localdomain|home\.arpa)$/.test(h);
 /** The host of a row's site, from what the row already has: its own `host` (a typed site), the maker's page, the browser's first page,
  *  else the service's address. null when none is a web address. */
 export function siteHostOf(s: Pictured | undefined | null): string | null {
   for (const a of [s?.host, s?.home, s?.browser?.start, s?.url]) {
     if (!a) continue;
-    try { const h = new URL(a.includes("://") ? a : `https://${a}`).hostname.toLowerCase(); if (h.includes(".")) return h; } catch { /* next */ }
+    try { const h = new URL(a.includes("://") ? a : `https://${a}`).hostname.toLowerCase(); if (h.includes(".") && !isLocalHost(h)) return h; } catch { /* next */ }
   }
   return null;
 }

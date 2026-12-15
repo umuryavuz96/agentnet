@@ -22,6 +22,7 @@ import { api, toast, writeRefused } from "../ui/api";
 import { decidePair, pairRequests } from "../pairs";
 import { useUpdate } from "../ui/useUpdate";
 import { useAppUpdate } from "../ui/useAppUpdate";
+import BasePage from "../next/pagekit/BasePage.vue";
 import { vMore } from "../next/pagekit/more";
 import { hint as pluginHint, load as loadPlugin, mainButton, pill as pluginPill, run as runPlugin, tp } from "../next/pagekit/terminalPlugin";
 const pluginTone = computed(() => ({ ok: "", warn: "warn", neutral: "off" } as const)[pluginPill(tp.status).tone]);
@@ -156,10 +157,7 @@ async function copyDiagnostics() {
 </script>
 
 <template>
-  <section class="st sx" aria-labelledby="st-h">
-    <div v-more class="hub sx-fill">
-      <div class="sx-page">
-        <div class="sx-top"><h1 id="st-h">Settings</h1></div>
+  <BasePage class="st" title="Settings">
         <div class="sx-hero">
           <div class="sx-tile" style="--th:150">
             <span class="t"><Icon name="circle-arrow-down" :size="14" />Version</span>
@@ -311,18 +309,13 @@ async function copyDiagnostics() {
           <button v-if="local" type="button" class="sx-b" :disabled="!service" @click="call('openLog')">Open logs</button>
           <button type="button" class="sx-b" @click="copyDiagnostics">Copy diagnostics</button>
         </div>
-      </div>
-    </div>
+  </BasePage>
     <UpdateSheet :open="sheetOpen" :m="u.m.value" :now="clock" :can-check="u.canCheck.value" :checking="u.checking.value"
       @close="sheetOpen = false" @ask="u.dispatch({ type: 'ask' })" @cancel="u.dispatch({ type: 'cancel' })" @start="u.start()" @check="u.check()"
       @dismiss="u.dispatch({ type: 'dismiss' })" @reload="reload" />
-  </section>
 </template>
 
 <style scoped>
-.st{width:100%}
-/* one centred column (the shared .sx-page): it scrolls as a whole inside the page, the page never scrolls */
-.hub{flex:1;min-height:0}
 /* the tiles are 312 px wide: the check time has its own line, the name shows whole; the row of tiles keeps its height */
 .st .sx-tile .f{flex-wrap:wrap}
 .st .sx-tile .chk{flex:1 0 100%;min-width:0}
