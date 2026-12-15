@@ -2,7 +2,7 @@
 // value gets the default. The core asks here and never names a provider.
 import { labelOf } from "./providerMeta";
 import { db } from "../core/db";
-import { registerProviderDirs } from "../core/layout";
+import { registerFlatAccountKind, registerProviderDirs } from "../core/layout";
 import { antigravityRuntime, ANTIGRAVITY_KIND } from "./antigravity";
 import { apiRuntime, API_KIND } from "./api";
 import { claudeRuntime, CLAUDE_KIND } from "./claude";
@@ -17,6 +17,7 @@ export { openUrl, tryOpenUrl, automationBrowser, readPs, type OpenTry, type PsRe
 export { plain, KIND_ALIAS } from "./connect";
 export type { PastePrompts, Connect, ConnectKind, ConnectMethod, ConnectStatus } from "./connect";
 export const DEFAULT_PROVIDER = CLAUDE_KIND;
+registerFlatAccountKind(DEFAULT_PROVIDER); // the default provider keeps accounts/<id>; the others are accounts/<kind>-<id> (accountDir)
 
 const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()], [CODEX_KIND, codexRuntime()], [GEMINI_KIND, geminiRuntime()], [ANTIGRAVITY_KIND, antigravityRuntime()]]);
 

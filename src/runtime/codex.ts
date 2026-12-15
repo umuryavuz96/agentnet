@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { ROOT } from "../core/config";
-import { providerDir } from "../core/layout";
+import { accountDir, providerDir } from "../core/layout";
 import { codexAccount, codexDeviceScreen, type Connect } from "./connect";
 import MODELS from "./codexModels.json";
 import type { AgentDeps } from "../net/agentRestart";
@@ -199,7 +199,7 @@ export const codexConnect: Connect = {
   kind: CODEX_KIND,
   label: "Codex",
   method: { kind: "device-code", label: "Sign in with ChatGPT", hint: "Open the link on any device and enter the code. No key is typed here." },
-  home: () => configuredAccountHome() ?? join(ROOT, "accounts", "codex-main"),
+  home: () => configuredAccountHome() ?? accountDir(CODEX_KIND, "main"),
   remember: (home) => rememberCodexMachine(home, process.env.AGENTNET_CODEX_BIN || Bun.which("codex")),
   env: (dir) => ({ CODEX_HOME: dir }),
   status: {
