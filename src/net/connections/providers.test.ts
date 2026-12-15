@@ -135,7 +135,8 @@ test("a Codex account folder named in config/codex.json is the folder that statu
   try {
     writeFileSync(join(other, "auth.json"), "{}");
     expect((await p.listProviders()).find((x) => x.kind === "codex")!.status).toEqual({ connected: true, account: "ChatGPT" });
-  } finally { rmSync(file, { force: true }); }
+    expect(p.lastSignIn("codex")).toBe(true); // the usage gauges read the last answer and never wait for the CLI (live run: connected false while signed in)
+  } finally { rmSync(file, { force: true }); p._resetSignIn(); }
 });
 
 test("a provider whose program is missing says which one; a found program says nothing", () => {

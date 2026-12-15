@@ -14,6 +14,7 @@ import { costUsd, priceFor } from "../core/prices";
 import { providerOf, resolveRuntime, runtimes, type AccountWindow, type Runtime, type Tok } from "../runtime";
 import { DEFAULT_REQUEST_CAP, labelOf } from "../runtime/providerMeta";
 import { stopLines } from "./routing";
+import { lastSignIn } from "./connections/providers";
 import { all, live } from "./store";
 import { ensureUsageTable, tailAll } from "./transcriptTail";
 
@@ -82,7 +83,7 @@ export function providerUsage(now = Date.now()): { providers: ProviderUsage[] } 
     const hasAccount = windows.length > 0 || requests !== null || (rt.caps.accountWindows && !!rt.account && rt.account(now / 1000).readAt !== null);
     if (!agents && !hasAccount && !everBy.get(rt.kind)) continue;
     const t = s?.tok ?? [0, 0, 0, 0, 0, 0];
-    providers.push({ kind: rt.kind, label: labelOf(rt), connected: windows.length > 0 || requests !== null || agents > 0,
+    providers.push({ kind: rt.kind, label: labelOf(rt), connected: windows.length > 0 || requests !== null || agents > 0 || lastSignIn(rt.kind, now) === true, // signed in with no reading yet still counts
       caps: { accountWindows: rt.caps.accountWindows, requestCounter: !!rt.requestsToday }, windows, requests,
       tokens: { input: t[0]! + t[3]! + t[4]!, cachedInput: t[2]!, output: t[1]! }, costUsd: Math.round((s?.cost ?? 0) * 1e6) / 1e6, agents, period: SPEND_PERIOD });
   }

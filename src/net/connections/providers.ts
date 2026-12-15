@@ -42,8 +42,19 @@ export function missingProgram(kind: string, env: Record<string, string | undefi
 /** The status of one provider now: its command, or its files, plus the program it starts when that is missing. */
 export async function statusOf(c: Connect): Promise<ConnectStatus> {
   const s = await signInOf(c), missing = missingProgram(c.kind);
+  signedIn.set(c.kind, { connected: s.connected, at: Date.now() });
   return missing ? { ...s, missing } : s;
 }
+/** The last sign-in answer of each provider, for readers that cannot wait for the CLI (the usage gauges). */
+const signedIn = new Map<string, { connected: boolean | null; at: number }>(), asking = new Set<string>();
+export const SIGNIN_TTL_MS = 5 * 60_000;
+/** The last known sign-in of a provider (null: never asked, or the ask failed). An old or missing answer starts a new check in the background. */
+export function lastSignIn(kind: string, now = Date.now()): boolean | null {
+  const e = signedIn.get(kind), c = connectProviders().find((x) => x.kind === kind);
+  if (c && (!e || now - e.at > SIGNIN_TTL_MS) && !asking.has(kind)) { asking.add(kind); void statusOf(c).catch(() => null).finally(() => asking.delete(kind)); }
+  return e?.connected ?? null;
+}
+export const _resetSignIn = (): void => { signedIn.clear(); asking.clear(); };
 /** The sign-in alone: its command, or its files. A failure to ask is `connected: null`. */
 async function signInOf(c: Connect): Promise<ConnectStatus> {
   const d = dirOf(c), env = c.env(d);

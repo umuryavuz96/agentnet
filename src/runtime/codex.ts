@@ -166,9 +166,18 @@ export function codexModels(): ModelInfo[] {
 /** The model a Codex agent starts on when nothing names one: the first model the CLI lists, else the first fallback row. */
 export const codexDefaultModel = (): string | null => codexListed()?.[0]?.id ?? (MODELS as { models: ModelInfo[] }).models.find((m) => m.id)?.id ?? null;
 
-/** The newest rate_limits of the newest rollout that has one (the last such line of a file). */
-function newestLimits(home: string): { windows: ReturnType<typeof windowsOf>; at: number; plan: string | null } | null {
-  for (const f of rolloutFiles(home).reverse()) {
+/** Every Codex home whose rollouts carry the account's rate_limits: the account home, each agent's own home (agents/<name>/codex), and the
+ *  machine home. AGENTNET_CODEX_HOME (a scratch service or a test) names the one home. */
+export function allCodexHomes(root: string = ROOT): string[] {
+  if (process.env.AGENTNET_CODEX_HOME) return [process.env.AGENTNET_CODEX_HOME];
+  let names: string[] = []; try { names = readdirSync(join(root, "agents")); } catch { /* no agents yet */ }
+  const own = names.map((n) => providerDir(n, CODEX_KIND, { root })).filter((d) => existsSync(d));
+  return [...new Set([configuredAccountHome(), ...own, codexHome()].filter((h): h is string => !!h))];
+}
+/** The newest rate_limits of the newest rollout that has one (the last such line of a file), over all the homes. */
+export function newestLimits(homes: string[]): { windows: ReturnType<typeof windowsOf>; at: number; plan: string | null } | null {
+  const files = homes.flatMap((h) => rolloutFiles(h)).flatMap((f) => { try { return [{ f, m: statSync(f).mtimeMs }]; } catch { return []; } }).sort((a, b) => a.m - b.m).map((x) => x.f);
+  for (const f of files.reverse()) {
     let text: string, at = 0;
     try { text = readFileSync(f, "utf8"); at = statSync(f).mtimeMs / 1000; } catch { continue; }
     const lines = text.split("\n");
@@ -257,7 +266,7 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     parseTranscript: parseRolloutLine,
     account(now = Date.now() / 1000): AccountState {
       const base = { readAt: null as number | null, source: "rollout", plan: null as string | null, noSessionLimit: false };
-      const found = newestLimits(codexHome());
+      const found = newestLimits(allCodexHomes()); // the live lines are in each agent's own home, not in the machine home
       if (!found) return { ...base, windows: [], reason: "No Codex usage reading yet. The numbers arrive with the first reply of a Codex session." };
       const live = found.windows.filter((w) => !(w.resetsAt && w.resetsAt < now));
       const common = { ...base, readAt: found.at, plan: found.plan };
