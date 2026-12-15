@@ -7,7 +7,7 @@ import type { Connect } from "./connect";
 export const ANTIGRAVITY_KIND = "antigravity";
 export const ANTIGRAVITY_BIN = "agy";
 
-/** `agy login --status` exits 0 when signed in. The sign-in itself runs in Terminal for now (no `browser` command, so a start gives 501). */
+/** No route runs agy: its status is unknown until the probe ticket AGENT-1232 says how to read it. The sign-in itself runs in Terminal for now (no `browser` command, so a start gives 501). */
 export const antigravityConnect: Connect = {
   kind: ANTIGRAVITY_KIND,
   label: "Antigravity",
@@ -17,8 +17,9 @@ export const antigravityConnect: Connect = {
   home: () => join(ROOT, "accounts", "antigravity-main"),
   env: () => ({}),
   status: {
-    argv: () => [ANTIGRAVITY_BIN, "login", "--status"],
-    parse: (_o, exit) => (exit === null ? { connected: null, account: null } : exit === 0 ? { connected: true, account: "Google login" } : { connected: false, account: null }),
+    // agy hangs with no terminal (seen 2026-12-15); the probe ticket AGENT-1232 settles how to read its sign-in
+    argv: null,
+    parse: () => ({ connected: null, account: null }),
   },
   disconnect: false,
 };

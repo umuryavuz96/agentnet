@@ -15,7 +15,7 @@ export interface LoginView { id: string; method: ConnectKind; state: LoginState;
 /** `disconnect`: false hides the Disconnect button. `install`: how to get the program, only while it is missing. `mark`: the maker's mark of the runtime, if it has one. */
 export interface ProviderView { kind: string; label: string; methods: ConnectMethod[]; status: ConnectStatus; login: LoginView | null; disconnect: boolean; install: { command: string; url: string } | null; mark: Mark | null }
 
-const CHECK_MS = 10_000, SHOW_MS = 12_000, DEFAULT_MIN = 15, BROWSER_MIN = 10;
+const CHECK_MS = 3_000, LIST_MS = 800, SHOW_MS = 12_000, DEFAULT_MIN = 15, BROWSER_MIN = 10;
 const dirOf = (c: Connect): string => c.home();
 const find = (kind: string): Connect => {
   const c = connectProviders().find((x) => x.kind === kind);
@@ -45,11 +45,21 @@ export function missingProgram(kind: string, env: Record<string, string | undefi
 /** The status of one provider now: its command, or its files, plus the program it starts when that is missing. */
 export async function statusOf(c: Connect): Promise<ConnectStatus> {
   const s = await signInOf(c), missing = missingProgram(c.kind);
+  const full = missing ? { ...s, missing } : s;
   signedIn.set(c.kind, { connected: s.connected, at: Date.now() });
-  return missing ? { ...s, missing } : s;
+  lastStatus.set(c.kind, { status: full, at: Date.now() });
+  return full;
 }
 /** The last sign-in answer of each provider, for readers that cannot wait for the CLI (the usage gauges). */
 const signedIn = new Map<string, { connected: boolean | null; at: number }>(), asking = new Set<string>();
+/** The last full status of each provider with its time: the list shows it when a provider answers late. */
+const lastStatus = new Map<string, { status: ConnectStatus; at: number }>(), pending = new Map<string, Promise<ConnectStatus>>();
+/** One status run per provider at a time: a second caller shares the run that goes on. */
+const askOnce = (c: Connect): Promise<ConnectStatus> => {
+  let p = pending.get(c.kind);
+  if (!p) { p = statusOf(c).finally(() => pending.delete(c.kind)); pending.set(c.kind, p); }
+  return p;
+};
 export const SIGNIN_TTL_MS = 5 * 60_000;
 /** The last known sign-in of a provider (null: never asked, or the ask failed). An old or missing answer starts a new check in the background. */
 export function lastSignIn(kind: string, now = Date.now()): boolean | null {
@@ -57,7 +67,7 @@ export function lastSignIn(kind: string, now = Date.now()): boolean | null {
   if (c && (!e || now - e.at > SIGNIN_TTL_MS) && !asking.has(kind)) { asking.add(kind); void statusOf(c).catch(() => null).finally(() => asking.delete(kind)); }
   return e?.connected ?? null;
 }
-export const _resetSignIn = (): void => { signedIn.clear(); asking.clear(); };
+export const _resetSignIn = (): void => { signedIn.clear(); asking.clear(); lastStatus.clear(); pending.clear(); };
 /** The sign-in alone: its command, or its files. A failure to ask is `connected: null`. */
 async function signInOf(c: Connect): Promise<ConnectStatus> {
   const d = dirOf(c), env = c.env(d);
@@ -171,9 +181,19 @@ function writeEndpoint(c: Connect, b: Record<string, unknown>): void {
 }
 
 // ---------- the API ----------
-/** Every provider the page may connect, with its status now. */
+/** Every provider the page may connect, with its status. A provider that takes over LIST_MS answers with its last status (or unknown); its run goes on and fills the cache. */
 export async function listProviders(): Promise<ProviderView[]> {
-  return Promise.all(connectProviders().map(async (c) => viewOfProvider(c, await statusOf(c))));
+  return Promise.all(connectProviders().map(async (c) => {
+    const run = askOnce(c); run.catch(() => null); // a late run that fails has no reader
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), LIST_MS); });
+    const got = await Promise.race([run, late]).catch(() => null);
+    clearTimeout(timer);
+    if (got) return viewOfProvider(c, got);
+    const missing = missingProgram(c.kind), last = lastStatus.get(c.kind)?.status ?? { connected: null, account: null };
+    const { missing: _old, ...rest } = last;
+    return viewOfProvider(c, missing ? { ...rest, missing } : rest);
+  }));
 }
 const markOf = (kind: string): Mark | null => { try { return resolveRuntime({ provider: kind }).mark ?? null; } catch { return null; } };
 const viewOfProvider = (c: Connect, status: ConnectStatus): ProviderView => {
