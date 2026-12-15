@@ -2,19 +2,21 @@
 // from the runtime registry (`Runtime.connect`, runtime/connect.ts); this file runs it: the status command, a device-code login that lives
 // in memory, an API key written to a 0600 file, and the disconnect. The secret stays in the account folder (accounts/<dir>/, 0700): no
 // answer, event, log or error holds a key, a token or a path of one. The device code is one-time and is shown on purpose.
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { logEvent } from "../../core/logger";
-import { connectProviders, resolveRuntime, type Connect, type ConnectKind, type ConnectMethod, type ConnectStatus } from "../../runtime";
+import { apiConfig, runtimesFile } from "../../runtime/api";
+import { connectProviders, resolveRuntime, type Connect, type ConnectKind, type ConnectMethod, type ConnectStatus, type Mark } from "../../runtime";
 import { ownKeys } from "./store";
 import { ConnectionError } from "./types";
 
 /** `starting`: the CLI runs, no code yet. `waiting`: the code is shown. `done`: signed in. `failed`, `cancelled`, `timeout`: ended. */
 export type LoginState = "starting" | "waiting" | "done" | "failed" | "cancelled" | "timeout";
 export interface LoginView { id: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null }
-export interface ProviderView { kind: string; label: string; methods: ConnectMethod[]; status: ConnectStatus; login: LoginView | null }
+/** `disconnect`: false hides the Disconnect button. `install`: how to get the program, only while it is missing. `mark`: the maker's mark of the runtime, if it has one. */
+export interface ProviderView { kind: string; label: string; methods: ConnectMethod[]; status: ConnectStatus; login: LoginView | null; disconnect: boolean; install: { command: string; url: string } | null; mark: Mark | null }
 
-const CHECK_MS = 10_000, SHOW_MS = 12_000, DEFAULT_MIN = 15;
+const CHECK_MS = 10_000, SHOW_MS = 12_000, DEFAULT_MIN = 15, BROWSER_MIN = 10;
 const dirOf = (c: Connect): string => c.home();
 const find = (kind: string): Connect => {
   const c = connectProviders().find((x) => x.kind === kind);
@@ -36,7 +38,9 @@ async function run(argv: string[], env: Record<string, string>): Promise<{ out: 
 
 /** The program a start of this provider runs (its Command.bin), when the service cannot find it: a path that does not exist, or a name not on PATH. */
 export function missingProgram(kind: string, env: Record<string, string | undefined> = process.env): string | null {
-  let bin: string; try { bin = resolveRuntime({ provider: kind }).cmd.bin(env); } catch { return null; }
+  let bin: string;
+  try { bin = resolveRuntime({ provider: kind }).cmd.bin(env); }
+  catch { const p = connectProviders().find((x) => x.kind === kind)?.program; if (!p) return null; bin = p; } // no Runtime yet: the row's own program
   return (bin.includes("/") ? existsSync(bin) : Bun.which(bin, { PATH: env.PATH ?? "" }) != null) ? null : bin;
 }
 /** The status of one provider now: its command, or its files, plus the program it starts when that is missing. */
@@ -59,7 +63,7 @@ export const _resetSignIn = (): void => { signedIn.clear(); asking.clear(); };
 async function signInOf(c: Connect): Promise<ConnectStatus> {
   const d = dirOf(c), env = c.env(d);
   if (!c.status.argv) return c.status.parse("", 0, d, hasFile(c));
-  if (!existsSync(d)) return { connected: false, account: null }; // nothing was ever connected: no need to start the program
+  if (!c.program && !existsSync(d)) return { connected: false, account: null }; // nothing was ever connected: no need to start the program (a row with its own program keeps its login elsewhere)
   const r = await run(c.status.argv(process.env), env);
   return c.status.parse(r.out, r.exit, d, hasFile(c));
 }
@@ -89,18 +93,20 @@ function endLogin(l: Login, state: LoginState, reason: string | null): void {
   logEvent(state === "done" ? "info" : "warn", "provider login ended", { id: l.id, state });
 }
 
-async function startDevice(c: Connect): Promise<LoginView> {
-  if (!c.device) throw new ConnectionError(`${c.label} has no device-code sign-in`, 422);
+/** A sign-in that runs a command: `device-code` reads a link and a code from its screen; `oauth-browser` opens the browser itself, so it only waits. */
+async function startDevice(c: Connect, method: "device-code" | "oauth-browser" = "device-code"): Promise<LoginView> {
+  const argv = method === "device-code" ? c.device?.argv : c.browser?.argv;
+  if (!argv) throw new ConnectionError(method === "device-code" ? `${c.label} has no device-code sign-in` : `${c.label}: ${method} is not built yet`, method === "device-code" ? 422 : 501);
   // the CLI clears the login of its folder when a new sign-in starts (seen live), so a connected account is never signed in over
   if ((await statusOf(c)).connected === true) throw new ConnectionError(`${c.label} is connected already. Disconnect it first`, 409);
   const old = logins.get(c.kind);
   if (old && live(old)) endLogin(old, "cancelled", "a new sign-in started");
   const d = dirOf(c);
   ensureHome(c);
-  const l: Login = { id: `l${++counter}-${Date.now().toString(36)}`, method: "device-code", state: "starting", url: null, code: null, expiresAt: null, reason: null, pid: null, timer: null };
+  const l: Login = { id: `l${++counter}-${Date.now().toString(36)}`, method, state: "starting", url: null, code: null, expiresAt: null, reason: null, pid: null, timer: null };
   logins.set(c.kind, l);
   let p: ReturnType<typeof Bun.spawn>;
-  try { p = Bun.spawn(c.device.argv(process.env), { env: { ...(process.env as Record<string, string>), ...c.env(d), NO_COLOR: "1" }, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" }); }
+  try { p = Bun.spawn(argv(process.env), { env: { ...(process.env as Record<string, string>), ...c.env(d), NO_COLOR: "1" }, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" }); }
   catch { endLogin(l, "failed", `${c.label} could not be started`); return viewOf(l); }
   l.pid = p.pid;
   let screen = "";
@@ -109,7 +115,7 @@ async function startDevice(c: Connect): Promise<LoginView> {
     const dec = new TextDecoder();
     for await (const chunk of s as unknown as AsyncIterable<Uint8Array>) {
       screen = (screen + dec.decode(chunk)).slice(-20_000);
-      if (l.state === "starting") {
+      if (l.state === "starting" && method === "device-code") {
         const got = c.device!.parse(screen);
         if (got) { l.url = got.url; l.code = got.code; l.expiresAt = Date.now() + (got.minutes ?? DEFAULT_MIN) * 60_000; l.state = "waiting"; l.timer = setTimeout(() => endLogin(l, "timeout", "the code expired"), l.expiresAt - Date.now()); }
       }
@@ -123,10 +129,11 @@ async function startDevice(c: Connect): Promise<LoginView> {
     const s = await statusOf(c);
     endLogin(l, s.connected ? "done" : "failed", s.connected ? null : code === 0 ? "the sign-in ended without a login" : `${c.label} ended the sign-in`);
   });
+  if (method === "oauth-browser") { l.expiresAt = Date.now() + BROWSER_MIN * 60_000; l.state = "waiting"; l.timer = setTimeout(() => endLogin(l, "timeout", "the sign-in took too long"), BROWSER_MIN * 60_000); } // no code to wait for: the browser opened
   const until = Date.now() + SHOW_MS; // the first answer carries the code
   while (l.state === "starting" && Date.now() < until) await Bun.sleep(100);
   if (l.state === "starting") endLogin(l, "failed", `${c.label} printed no code in ${SHOW_MS / 1000} seconds`);
-  logEvent("info", "provider login started", { kind: c.kind, method: "device-code", state: l.state });
+  logEvent("info", "provider login started", { kind: c.kind, method, state: l.state });
   return viewOf(l);
 }
 
@@ -147,18 +154,44 @@ function writeKey(c: Connect, key: string): void {
   writeFileSync(tmp, key, { mode: 0o600 }); chmodSync(tmp, 0o600); renameSync(tmp, file);
 }
 
+// ---------- an endpoint (base URL, model, key) ----------
+/** Is this URL one the owner may point a provider at: https, or http on this machine? */
+export function endpointUrl(u: unknown): string | null {
+  if (typeof u !== "string" || u.length > 500) return null;
+  try { const x = new URL(u.trim()); return x.protocol === "https:" || (x.protocol === "http:" && (x.hostname === "127.0.0.1" || x.hostname === "localhost")) ? x.toString().replace(/\/$/, "") : null; } catch { return null; }
+}
+/** Write the endpoint entry of runtimes.json (the other keys of the file stay) and the key, if there is one, to the account folder (0600). */
+function writeEndpoint(c: Connect, b: Record<string, unknown>): void {
+  const baseUrl = endpointUrl(b.baseUrl), model = typeof b.model === "string" ? b.model.trim() : "";
+  if (!baseUrl) throw new ConnectionError("the base URL must start with https:// (or http://127.0.0.1 or http://localhost)", 422);
+  if (!/^[\x21-\x7e]{1,200}$/.test(model)) throw new ConnectionError("the model id must be 1 to 200 letters, digits or signs, with no spaces", 422);
+  const key = typeof b.key === "string" && b.key.trim() ? keyFrom(c, { key: b.key }) : null, file = runtimesFile();
+  let all: Record<string, unknown> = {};
+  try { const j = JSON.parse(readFileSync(file, "utf8")) as unknown; if (j && typeof j === "object" && !Array.isArray(j)) all = j as Record<string, unknown>; } catch { /* no file yet */ }
+  const old = apiConfig(file);
+  all[c.kind] = { ...(old ?? {}), baseUrl, keyEnv: c.key!.env, models: [{ id: model }] };
+  mkdirSync(join(file, ".."), { recursive: true });
+  const tmp = `${file}.tmp`; writeFileSync(tmp, JSON.stringify(all, null, 2) + "\n"); renameSync(tmp, file);
+  if (key) writeKey(c, key);
+}
+
 // ---------- the API ----------
 /** Every provider the page may connect, with its status now. */
 export async function listProviders(): Promise<ProviderView[]> {
   return Promise.all(connectProviders().map(async (c) => viewOfProvider(c, await statusOf(c))));
 }
-const viewOfProvider = (c: Connect, status: ConnectStatus): ProviderView => { const l = logins.get(c.kind); return { kind: c.kind, label: c.label, methods: c.methods, status, login: l ? viewOf(l) : null }; };
+const markOf = (kind: string): Mark | null => { try { return resolveRuntime({ provider: kind }).mark ?? null; } catch { return null; } };
+const viewOfProvider = (c: Connect, status: ConnectStatus): ProviderView => {
+  const l = logins.get(c.kind);
+  return { kind: c.kind, label: c.label, methods: c.methods, status, login: l ? viewOf(l) : null, disconnect: c.disconnect !== false, install: status.missing && c.install ? c.install : null, mark: markOf(c.kind) };
+};
 
 /** Start a method. `device-code`: the answer has the link and the code. `api-key`: the key is written and the answer has the status. */
 export async function startProvider(kind: string, body: Record<string, unknown>): Promise<ProviderView> {
   const c = find(kind), method = typeof body.method === "string" ? body.method : c.methods[0]?.kind;
   if (!c.methods.some((m) => m.kind === method)) throw new ConnectionError(`${c.label} has no method ${String(method).slice(0, 40)}`, 422);
-  if (method === "device-code") await startDevice(c);
+  if (method === "device-code" || method === "oauth-browser") await startDevice(c, method);
+  else if (method === "endpoint") { writeEndpoint(c, body); logEvent("info", "provider endpoint set", { kind: c.kind }); }
   else if (method === "api-key") { writeKey(c, keyFrom(c, body)); logEvent("info", "provider key set", { kind: c.kind, ...(body.from ? { from: "env" } : {}) }); }
   else throw new ConnectionError(`${c.label}: ${String(method)} is not built yet`, 501);
   return viewOfProvider(c, await statusOf(c));

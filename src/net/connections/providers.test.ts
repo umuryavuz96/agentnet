@@ -140,7 +140,7 @@ test("a Codex account folder named in config/codex.json is the folder that statu
 });
 
 test("a provider whose program is missing says which one; a found program says nothing", () => {
-  const kind = connectProviders()[0]!.kind, rt = connectProviders()[0]!;
+  const rt = connectProviders().find((x) => x.kind === "codex")!, kind = rt.kind;
   expect(rt).toBeTruthy();
   expect(p.missingProgram(kind, { ...process.env, AGENTNET_CODEX_BIN: "/nonexistent/cli", AGENTNET_GEMINI_BIN: "/nonexistent/cli" })).toBe("/nonexistent/cli");
   expect(p.missingProgram(kind, { ...process.env, AGENTNET_CODEX_BIN: FAKE, AGENTNET_GEMINI_BIN: FAKE })).toBeNull();

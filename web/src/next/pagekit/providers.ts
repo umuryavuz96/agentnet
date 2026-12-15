@@ -8,8 +8,9 @@ export type { ProviderView };
 type Login = NonNullable<ProviderView["login"]>;
 
 /** The badge: connected (with the account word), not connected, or unknown (the CLI could not be asked). */
-export function badgeOf(p: Pick<ProviderView, "status">): Pick<Status, "tone" | "word" | "note"> {
+export function badgeOf(p: Pick<ProviderView, "status"> & Partial<Pick<ProviderView, "install">>): Pick<Status, "tone" | "word" | "note"> {
   const s = p.status;
+  if (s.missing && p.install) return { tone: "bad", word: "Not installed", note: "Install it with the command below." };
   if (s.missing) return { tone: "bad", word: "CLI not found", note: `agentnet cannot find ${s.missing}. Install it, or set its path in the service settings.` };
   if (s.connected === true) return { tone: "ok", word: "Connected", note: s.account ?? "" };
   if (s.connected === false) return { tone: "", word: "Not connected", note: "" };
@@ -30,3 +31,7 @@ export function leftText(at: number | null, now: number): string {
 }
 /** The first method of a kind, or null. */
 export const methodOf = (p: Pick<ProviderView, "methods">, kind: string) => p.methods.find((m) => m.kind === kind) ?? null;
+/** True when the list has rows and none of them is signed in: the page shows the empty state above the rows. */
+export const noneConnected = (list: readonly Pick<ProviderView, "status">[] | null | undefined): boolean => !!list && list.length > 0 && !list.some((p) => p.status.connected === true);
+/** The line under a provider's name: the first hint of its methods, else the first method's label. */
+export const hintOf = (p: Pick<ProviderView, "methods">): string => p.methods.find((m) => m.hint)?.hint ?? p.methods[0]?.label ?? "";

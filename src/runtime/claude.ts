@@ -9,7 +9,10 @@ import PRICES from "../core/modelPrices.json";
 import { readUsage } from "./claudeUsage";
 import { developmentAsk, pressPermission } from "./paneDialog";
 import type { AgentDeps } from "../net/agentRestart";
-import { claudeCommand, launch, transcriptSlug } from "./claudeStart";
+import { bin as claudeBin, claudeCommand, launch, transcriptSlug } from "./claudeStart";
+import type { Connect } from "./connect";
+import { defaultConfigDir } from "../core/layout";
+import { CONFIG_DIR_ENV } from "./claudeEnv";
 import { claudeJsonPath, preAnswerProject } from "./claude-trust";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
 import type { AccountState, Caps, Handle, Mark, ModelInfo, Runtime, Tok, Usage } from "./types";
@@ -27,6 +30,35 @@ export const claudeParts: ClaudeParts = {
 };
 
 export const CLAUDE_KIND = "claude-code";
+
+/** How the owner connects Claude (connect.ts): the folder is the owner's own Claude config folder (the one the CLI reads), never an agent's.
+ *  The status reads only `loggedIn` and `authMethod` of `claude auth status --json`: no e-mail, no org, no token. A key goes to a 0600 file.
+ *  No Disconnect: a sign-out would sign every Claude agent out. */
+export const CLAUDE_KEY_FILE = "anthropic.key";
+export const claudeConnect: Connect = {
+  kind: CLAUDE_KIND,
+  label: "Claude",
+  methods: [
+    { kind: "oauth-browser", label: "Sign in with Claude", hint: "A browser window opens on this Mac. Sign in there." },
+    { kind: "api-key", label: "Use an API key", hint: "A key from the Anthropic Console." },
+  ],
+  home: () => process.env[CONFIG_DIR_ENV] || defaultConfigDir(homedir()),
+  env: () => ({}),
+  status: {
+    argv: (env) => [claudeBin(env), "auth", "status", "--json"],
+    parse: (out) => {
+      try {
+        const j = JSON.parse(out) as { loggedIn?: unknown; authMethod?: unknown };
+        if (j.loggedIn === true) return { connected: true, account: typeof j.authMethod === "string" ? (/^[A-Za-z0-9 _.-]{1,40}$/.exec(j.authMethod)?.[0] ?? "Signed in") : "Signed in" };
+        if (j.loggedIn === false) return { connected: false, account: null };
+      } catch { /* not JSON */ }
+      return { connected: null, account: null };
+    },
+  },
+  browser: { argv: (env) => [claudeBin(env), "auth", "login"] },
+  key: { file: CLAUDE_KEY_FILE, env: "ANTHROPIC_API_KEY", accept: (k) => /^[\x21-\x7e]{8,4096}$/.test(k) },
+  disconnect: false,
+};
 
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 /** Does the pane (`capture-pane -e`) show an empty input box? Keys typed over a dialog would answer it, and over a draft
@@ -104,6 +136,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
     mark: CLAUDE_MARK,
     caps: CAPS,
     cmd: claudeCommand,
+    connect: claudeConnect,
     launch,
     prepareConfig: (agent, setup) => agentConfig().prepareConfig(agent, setup),
     beforeStart(spec) {

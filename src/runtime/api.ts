@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { db } from "../core/db";
 import { DEFAULT_HOST, PORT, ROOT } from "../core/config";
+import type { Connect } from "./connect";
 import type { Caps, Command, Handle, HistoryItem, ModelInfo, Runtime, StartResult, Tok, Usage } from "./types";
 
 export const API_KIND = "api";
@@ -19,6 +20,33 @@ export const runtimesFile = () => process.env.AGENTNET_RUNTIMES_FILE ?? join(ROO
 export function apiConfig(file = runtimesFile()): ApiConfig | null {
   try { const c = (JSON.parse(readFileSync(file, "utf8")) as { api?: ApiConfig }).api; return c?.baseUrl ? { ...c, models: c.models ?? [] } : null; } catch { return null; }
 }
+/** The account folder of the API row (accounts/api-main, 0700): `api.key` holds the endpoint's key (0600). The endpoint itself is the `api` entry of runtimes.json. */
+export const apiAccountHome = (): string => join(ROOT, "accounts", "api-main");
+export const API_KEY_FILE = "api.key";
+/** The key of the endpoint: the variable the config names, else the account's key file. Never logged. */
+export function apiKey(c: ApiConfig, env: Record<string, string | undefined> = process.env, dir = apiAccountHome()): string | undefined {
+  const v = c.keyEnv ? env[c.keyEnv] : undefined;
+  if (v) return v;
+  try { return readFileSync(join(dir, API_KEY_FILE), "utf8").trim() || undefined; } catch { return undefined; }
+}
+/** How the owner connects the API row (connect.ts): one `endpoint` method (base URL, model, key). Connected when an endpoint is set and a key is there. */
+export const apiConnect: Connect = {
+  kind: API_KIND,
+  label: "API endpoint",
+  methods: [{ kind: "endpoint", label: "Add an endpoint", hint: "Any OpenAI-compatible chat endpoint." }],
+  home: apiAccountHome,
+  env: () => ({}),
+  status: {
+    argv: null,
+    parse: (_o, _e, _d, has) => {
+      const c = apiConfig();
+      return c && (has(API_KEY_FILE) || (c.keyEnv && process.env[c.keyEnv])) ? { connected: true, account: "Endpoint" } : { connected: false, account: null };
+    },
+  },
+  key: { file: API_KEY_FILE, env: "AGENTNET_API_KEY", accept: (k) => /^[\x21-\x7e]{8,4096}$/.test(k) },
+  logout: { files: [API_KEY_FILE] },
+};
+
 /** The agentnet tools an api agent gets, unless the config names its own list. */
 export const API_TOOLS = ["send", "inbox", "report", "set_status", "plan_set", "step_done", "step_add"];
 const DEFAULT_TURNS = 8;
@@ -71,7 +99,7 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
     let answer: string | null = null, reason = "answer";
     try {
       for (let i = 0; i < (c.maxTurns ?? DEFAULT_TURNS); i++) {
-        const key = c.keyEnv ? env[c.keyEnv] : undefined;
+        const key = apiKey(c, env);
         const r = await http(c.baseUrl.replace(/\/$/, "") + "/chat/completions", { method: "POST", signal: l.stop.signal, headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify({ model: l.model, messages: l.messages, tools: fns }) });
         // A failed turn ends as reason "error" with a fixed phrase: the status or the shape. The body is never copied (it may echo a key).
         if (!r.ok) { reason = "error"; answer = `endpoint ${r.status}`; break; }
@@ -141,7 +169,7 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
   const cmd: Command = { bin: () => "", passEnv: [], withStatus: (a) => a, statusSettings: none, argvHead: () => 0, keptArgs: (a) => a, freshArgv: (a) => a, resumeArgv: (a) => a, setFlag: (a) => a, launcherArgs: (a) => a, directorFlags: () => [], startScript: none, directorCommand: none, authStatus: "", hasConversation: () => true, ensureConversation: () => true };
 
   const rt: Runtime & { loops: Map<string, Loop> } = {
-    kind: API_KIND, label: "API endpoint", caps: CAPS, cmd, loops,
+    kind: API_KIND, label: "API endpoint", caps: CAPS, cmd, loops, connect: apiConnect,
     launch: none,
     prepareConfig: () => { throw new Error("The api runtime has no config folder."); },
     beforeStart: () => ({}),

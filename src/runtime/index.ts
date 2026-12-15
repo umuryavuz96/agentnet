@@ -3,6 +3,7 @@
 import { labelOf } from "./providerMeta";
 import { db } from "../core/db";
 import { registerProviderDirs } from "../core/layout";
+import { antigravityConnect, ANTIGRAVITY_KIND } from "./antigravity";
 import { apiRuntime, API_KIND } from "./api";
 import { claudeRuntime, CLAUDE_KIND } from "./claude";
 import { codexRuntime, CODEX_KIND } from "./codex";
@@ -19,7 +20,11 @@ const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_
 
 export const runtimes = (): Runtime[] => [...adapters.values()];
 /** What the Connections page may connect: the `connect` description of each runtime. */
-export const connectProviders = (): Connect[] => runtimes().flatMap((r) => (r.connect ? [r.connect] : []));
+export const connectProviders = (): Connect[] => {
+  const list = runtimes().flatMap((r) => (r.connect ? [r.connect] : []));
+  // Antigravity has a row before it has an adapter: its connect description stands in until a runtime of that kind registers.
+  return adapters.has(ANTIGRAVITY_KIND) ? list : [...list, antigravityConnect];
+};
 export function registerRuntime(rt: Runtime): void { adapters.set(rt.kind, rt); if (rt.dirs) registerProviderDirs(rt.kind, rt.dirs); }
 for (const rt of adapters.values()) if (rt.dirs) registerProviderDirs(rt.kind, rt.dirs);
 export function unregisterRuntime(kind: string): void {
