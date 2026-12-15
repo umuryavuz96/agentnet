@@ -175,10 +175,14 @@ function workTrailer(repo: string, sha: string, values: string) {
  *  Stops when a test swaps the database. */
 async function sliced<T>(d: Database, items: T[], each: (x: T) => void) {
   for (let i = 0; i < items.length && handle === d;) {
-    d.transaction(() => { const end = performance.now() + SLICE_MS; do each(items[i++]!); while (i < items.length && performance.now() < end); })();
+    const start = performance.now();
+    d.transaction(() => { const end = start + SLICE_MS; do each(items[i++]!); while (i < items.length && performance.now() < end); })();
+    const took = performance.now() - start; sliceStats.count++; sliceStats.worst = Math.max(sliceStats.worst, took);
     await new Promise((turn) => setImmediate(turn));
   }
 }
+/** How long the longest slice held the loop (its transaction and commit), and how many slices ran: tests read it, nothing else. */
+export const sliceStats = { worst: 0, count: 0 };
 async function indexRepo(d: Database, repo: string, r: Resolver) {
   if (!existsSync(join(repo, ".git"))) return;
   const refs = new Map((await gitLong(repo, "for-each-ref", "--format=%(objectname) %(refname)", "refs/entire/checkpoints/")).trim().split("\n").filter(Boolean)

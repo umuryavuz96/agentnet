@@ -1,0 +1,41 @@
+// A menu row draws the maker's mark when the item has one, else the tool's logo, else its icon (Menu.vue). Rendered, not read as source.
+import { describe, expect, test } from "bun:test";
+import { plugin } from "bun";
+import { readFileSync } from "node:fs";
+import { compileScript, parse } from "vue/compiler-sfc";
+import { createSSRApp, h } from "vue";
+import { renderToString } from "vue/server-renderer";
+plugin({
+  name: "vue-ssr-menu",
+  setup(b) {
+    // the popover is a floating layer; here it only draws its slot
+    b.onLoad({ filter: /Popover\.vue$/ }, () => ({ contents: "import { defineComponent } from 'vue'; export default defineComponent({ props: ['open', 'anchor', 'at', 'place', 'width', 'label', 'look'], setup(p, { slots }) { return () => (p.open ? slots.default?.() : null); } });", loader: "ts" }));
+    // the tool logo reads its pictures with a Vite glob; here it draws a tagged element
+    b.onLoad({ filter: /Logos\/Logo\.vue$/ }, () => ({ contents: "import { defineComponent, h } from 'vue'; export default defineComponent({ props: ['server'], setup(p) { return () => h('i', { 'data-logo': p.server }); } });", loader: "ts" }));
+    b.onLoad({ filter: /\.vue$/ }, ({ path }) => {
+      const { descriptor } = parse(readFileSync(path, "utf8"), { filename: path });
+      const c = compileScript(descriptor, { id: "t", inlineTemplate: true, templateOptions: { ssr: true, ssrCssVars: [] } });
+      return { contents: c.content, loader: "ts" };
+    });
+  },
+});
+(globalThis as { location?: URL }).location ??= new URL("http://page.test/");
+const Menu = (await import("./Menu.vue")).default;
+const mark = { viewBox: "0 0 24 24", paths: [{ d: "M0 0h24v24H0z", fill: "#123456" }] };
+const html = (items: object[]) => renderToString(createSSRApp({ render: () => h(Menu, { open: true, items }) }));
+
+describe("menu row logo", () => {
+  test("a row with a mark draws the mark, not the tool's logo", async () => {
+    const out = await html([{ label: "Codex", mark, tool: "github", run() {} }]);
+    expect(out).toContain('class="vm"'); // the one mark component (VendorMark.vue)
+    expect(out).toContain("#123456");
+    expect(out).not.toContain("data-logo");
+  });
+  test("a row with only a tool draws a logo; a plain row draws neither", async () => {
+    const withTool = await html([{ label: "GitHub", tool: "github", run() {} }]);
+    const plain = await html([{ label: "Plain", run() {} }]);
+    expect(withTool).toContain('data-logo="github"');
+    expect(plain).not.toContain("data-logo");
+    expect(plain).toContain("Plain");
+  });
+});

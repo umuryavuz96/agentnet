@@ -96,9 +96,17 @@ test("the turns of the windows are read from an index alone, never by a scan of 
   expect(plan).toContain("USING COVERING INDEX agent_events_turns");
 });
 
-test("the usage feed carries the adapters' catalog: maker, family and hue slot, no prices", () => {
+test("the usage feed carries the adapters' catalog: maker, family, hue slot and the maker's mark, no prices", () => {
   const u = usageByAgent(NOW);
   expect(u.catalog.length).toBeGreaterThan(5);
-  expect(u.catalog.find((r) => r.match === "sonnet-5")).toEqual({ match: "sonnet-5", family: "sonnet", vendor: "anthropic", slot: 2 });
+  const row = u.catalog.find((r) => r.match === "sonnet-5")!;
+  expect(row).toMatchObject({ match: "sonnet-5", family: "sonnet", vendor: "anthropic", slot: 2 });
+  // every row of one maker carries that maker's one mark (the runtime declares it), or none when the runtime has no mark
+  for (const r of u.catalog) {
+    const mark = (r as { mark?: { viewBox: string; paths: unknown[] } | null }).mark;
+    if (mark) { expect(typeof mark.viewBox).toBe("string"); expect(mark.paths.length).toBeGreaterThan(0); }
+    const same = u.catalog.filter((x) => x.vendor === r.vendor).map((x) => JSON.stringify((x as { mark?: unknown }).mark ?? null));
+    expect(new Set(same).size).toBe(1);
+  }
   expect(u.catalog.every((r) => !("in" in r) && !("out" in r))).toBe(true);
 });
