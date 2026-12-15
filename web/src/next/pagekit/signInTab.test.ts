@@ -41,7 +41,7 @@ test("Providers.vue opens the tab before the first await and sends clientOpens o
   expect(fn.indexOf("openBlank()")).toBeGreaterThan(-1);
   expect(fn.indexOf("openBlank()")).toBeLessThan(fn.indexOf("await"));
   expect(fn).toContain("clientOpens: true");
-  expect(src).toContain(`@click="connect(p.kind, m.kind)"`);
+  expect(src).toContain(`@click="connect(p.kind, startFor(p, host)!.start)"`);
   expect(src).toContain("moveTab(v)");
 });
 

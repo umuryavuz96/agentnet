@@ -46,10 +46,7 @@ const CLAUDE_PROMPTS: PastePrompts = {
 export const claudeConnect: Connect = {
   kind: CLAUDE_KIND,
   label: "Claude",
-  methods: [
-    { kind: "paste-code", label: "Sign in with Claude", hint: "A sign-in page opens in your browser. Copy the code it shows and paste it here." },
-    { kind: "oauth-browser", label: "Sign in with Claude (this Mac only)", hint: "A browser window opens on this Mac. Sign in there." },
-  ],
+  method: { kind: "paste-code", label: "Sign in with Claude", hint: "A sign-in page opens in your browser. Copy the code it shows and paste it here." },
   sharedHome: true,
   home: () => process.env[CONFIG_DIR_ENV] || defaultConfigDir(homedir()),
   env: () => ({}),
@@ -64,8 +61,7 @@ export const claudeConnect: Connect = {
       return { connected: null, account: null };
     },
   },
-  browser: { argv: (env) => [claudeBin(env), "auth", "login"] },
-  paste: { argv: (env) => [claudeBin(env), "auth", "login"], parse: (screen) => { const s = plain(screen), at = s.search(/visit:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: CLAUDE_PROMPTS }, // "If the browser didn't open, visit:" then the link; it reads the code on stdin
+  paste: { argv: (env) => [claudeBin(env), "auth", "login"], localBrowser: { argv: (env) => [claudeBin(env), "auth", "login"] }, parse: (screen) => { const s = plain(screen), at = s.search(/visit:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: CLAUDE_PROMPTS }, // "If the browser didn't open, visit:" then the link; it reads the code on stdin
   disconnect: false,
 };
 

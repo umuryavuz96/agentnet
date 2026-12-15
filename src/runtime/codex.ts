@@ -198,7 +198,7 @@ export const CODEX_MARK: Mark = { viewBox: "0 0 24 24", paths: [{ d: "M22.2819 9
 export const codexConnect: Connect = {
   kind: CODEX_KIND,
   label: "Codex",
-  methods: [{ kind: "device-code", label: "Sign in with ChatGPT", hint: "Open the link on any device and enter the code. No key is typed here." }],
+  method: { kind: "device-code", label: "Sign in with ChatGPT", hint: "Open the link on any device and enter the code. No key is typed here." },
   home: () => configuredAccountHome() ?? join(ROOT, "accounts", "codex-main"),
   remember: (home) => rememberCodexMachine(home, process.env.AGENTNET_CODEX_BIN || Bun.which("codex")),
   env: (dir) => ({ CODEX_HOME: dir }),

@@ -5,16 +5,18 @@
 import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { logEvent } from "../../core/logger";
-import { catchOpen, connectProviders, plain, openUrl, tryOpenUrl, type PsReader, resolveRuntime, type Connect, type OpenCatch, type UrlOpener, type ConnectKind, type ConnectMethod, type ConnectStatus, type Mark } from "../../runtime";
+import { catchOpen, connectProviders, KIND_ALIAS, plain, openUrl, tryOpenUrl, type PsReader, resolveRuntime, type Connect, type OpenCatch, type UrlOpener, type ConnectKind, type ConnectMethod, type ConnectStatus, type Mark } from "../../runtime";
 import { ownKeys } from "./store";
 import { ConnectionError } from "./types";
 
 /** `starting`: the CLI runs, no code yet. `waiting`: the code is shown. `done`: signed in. `failed`, `cancelled`, `timeout`: ended. */
 export type LoginState = "starting" | "waiting" | "waiting-choice" | "done" | "failed" | "cancelled" | "timeout";
 /** `opened`: for a browser sign-in, whether the server opened `url` in the default browser (null: not tried yet). */
-export interface LoginView { id: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; clientOpens: boolean; needsCode: boolean; choices: { n: number; label: string }[] | null; noun: string | null; note: string | null }
+/** How a running sign-in works. `oauth-browser` is the local-browser sign-in of a paste-code description (no method of its own). */
+export type LoginMethod = ConnectKind | "oauth-browser";
+export interface LoginView { id: string; method: LoginMethod; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; clientOpens: boolean; needsCode: boolean; choices: { n: number; label: string }[] | null; noun: string | null; note: string | null }
 /** `disconnect`: false hides the Disconnect button. `install`: how to get the program, only while it is missing. `mark`: the maker's mark of the runtime, if it has one. */
-export interface ProviderView { kind: string; label: string; methods: ConnectMethod[]; status: ConnectStatus; login: LoginView | null; disconnect: boolean; install: { command: string; url: string } | null; mark: Mark | null }
+export interface ProviderView { kind: string; label: string; method: ConnectMethod; localBrowser: boolean; methods: ConnectMethod[]; status: ConnectStatus; login: LoginView | null; disconnect: boolean; install: { command: string; url: string } | null; mark: Mark | null }
 
 const CHECK_MS = 3_000, LIST_MS = 800, SHOW_MS = 12_000, DEFAULT_MIN = 15, BROWSER_MIN = 10;
 const dirOf = (c: Connect): string => c.home();
@@ -79,7 +81,7 @@ async function signInOf(c: Connect): Promise<ConnectStatus> {
 }
 
 // ---------- device-code logins: one per provider, in memory ----------
-interface Login { id: string; kind: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; clientOpens: boolean; needsCode: boolean; codeSent: boolean; secret: string | null; handledTo: number; autoPicks: number; maxChoice: number; noun: string | null; choices: { n: number; label: string }[] | null; refused: string | null; stdin: { write(s: string): unknown; flush(): unknown; end(): unknown } | null; pid: number | null; timer: ReturnType<typeof setTimeout> | null; grab: OpenCatch | null }
+interface Login { id: string; kind: string; method: LoginMethod; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; clientOpens: boolean; needsCode: boolean; codeSent: boolean; secret: string | null; handledTo: number; autoPicks: number; maxChoice: number; noun: string | null; choices: { n: number; label: string }[] | null; refused: string | null; stdin: { write(s: string): unknown; flush(): unknown; end(): unknown } | null; pid: number | null; timer: ReturnType<typeof setTimeout> | null; grab: OpenCatch | null }
 const logins = new Map<string, Login>();
 let counter = 0;
 const viewOf = (l: Login): LoginView => ({ id: l.id, method: l.method, state: l.state, url: l.url, code: l.code, expiresAt: l.expiresAt, reason: l.reason, opened: l.opened, clientOpens: l.clientOpens, needsCode: l.needsCode && !l.codeSent, choices: l.state === "waiting-choice" ? l.choices : null, noun: l.state === "waiting-choice" ? l.noun : null, note: live(l) ? l.refused : null });
@@ -124,7 +126,7 @@ function browserLink(l: Login, url: string): void {
 
 /** A sign-in that runs a command: `device-code` reads a link and a code from its screen; `oauth-browser` reads the sign-in link from the CLI and the server opens it (browserLink). */
 async function startDevice(c: Connect, method: "device-code" | "oauth-browser" | "paste-code" = "device-code", clientOpens = false): Promise<LoginView> {
-  const argv = method === "device-code" ? c.device?.argv : method === "paste-code" ? c.paste?.argv : c.browser?.argv;
+  const argv = method === "device-code" ? c.device?.argv : method === "paste-code" ? c.paste?.argv : c.paste?.localBrowser?.argv;
   if (!argv) throw new ConnectionError(method === "device-code" ? `${c.label} has no device-code sign-in` : `${c.label}: ${method} is not built yet`, method === "device-code" ? 422 : 501);
   // the CLI clears the login of its folder when a new sign-in starts (seen live), so a connected account is never signed in over
   if ((await statusOf(c)).connected === true) throw new ConnectionError(`${c.label} is connected already. Disconnect it first`, 409);
@@ -155,7 +157,7 @@ async function startDevice(c: Connect, method: "device-code" | "oauth-browser" |
         const u = c.paste!.parse(screen);
         if (u) { l.url = u; l.state = "waiting"; l.expiresAt = Date.now() + BROWSER_MIN * 60_000; l.timer = setTimeout(() => endLogin(l, "timeout", "the sign-in took too long"), BROWSER_MIN * 60_000); }
       }
-      if (l.state === "starting" && method === "oauth-browser") { const u = c.browser!.parse?.(screen) ?? null; if (u) browserLink(l, u); }
+      if (l.state === "starting" && method === "oauth-browser") { const u = c.paste?.localBrowser?.parse?.(screen) ?? null; if (u) browserLink(l, u); }
     }
   };
   void read(p.stdout as ReadableStream<Uint8Array>); void read(p.stderr as ReadableStream<Uint8Array>);
@@ -231,16 +233,17 @@ export async function listProviders(): Promise<ProviderView[]> {
 const markOf = (kind: string): Mark | null => { try { return resolveRuntime({ provider: kind }).mark ?? null; } catch { return null; } };
 const viewOfProvider = (c: Connect, status: ConnectStatus): ProviderView => {
   const l = logins.get(c.kind);
-  return { kind: c.kind, label: c.label, methods: c.methods, status, login: l ? viewOf(l) : null, disconnect: c.disconnect !== false, install: status.missing && c.install ? c.install : null, mark: markOf(c.kind) };
+  return { kind: c.kind, label: c.label, method: c.method, localBrowser: !!c.paste?.localBrowser, methods: [c.method], status, login: l ? viewOf(l) : null, disconnect: c.disconnect !== false, install: status.missing && c.install ? c.install : null, mark: markOf(c.kind) };
 };
 
-/** Start a method. `device-code`: the answer has the link and the code. `api-key`: the key is written and the answer has the status. */
+/** Start a method. `device-code`: the answer has the link and the code. `key`: the key is written and the answer has the status. */
 export async function startProvider(kind: string, body: Record<string, unknown>): Promise<ProviderView> {
-  const c = find(kind), method = typeof body.method === "string" ? body.method : c.methods[0]?.kind;
-  if (!c.methods.some((m) => m.kind === method)) throw new ConnectionError(`${c.label} has no method ${String(method).slice(0, 40)}`, 422);
+  const c = find(kind), asked: string = typeof body.method === "string" ? body.method : c.method.kind, method: string = (KIND_ALIAS as Record<string, string | undefined>)[asked] ?? asked;
+  // the one declared method, or the local browser of a paste-code description (the page offers it to a viewer on this machine)
+  if (method !== c.method.kind && !(method === "oauth-browser" && c.paste?.localBrowser)) throw new ConnectionError(`${c.label} has no method ${String(asked).slice(0, 40)}`, 422);
   if (method === "device-code" || method === "oauth-browser" || method === "paste-code") await startDevice(c, method, body.clientOpens === true);
   else if (method === "endpoint") { writeEndpoint(c, body); logEvent("info", "provider endpoint set", { kind: c.kind }); }
-  else if (method === "api-key") { writeKey(c, keyFrom(c, body)); logEvent("info", "provider key set", { kind: c.kind, ...(body.from ? { from: "env" } : {}) }); }
+  else if (method === "key") { writeKey(c, keyFrom(c, body)); logEvent("info", "provider key set", { kind: c.kind, ...(body.from ? { from: "env" } : {}) }); }
   else throw new ConnectionError(`${c.label}: ${String(method)} is not built yet`, 501);
   return viewOfProvider(c, await statusOf(c));
 }
