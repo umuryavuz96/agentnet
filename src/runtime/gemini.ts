@@ -12,6 +12,7 @@ import * as proc from "./geminiStart";
 import { dayOf, parseGeminiLine, readSession, tokOf } from "./geminiTranscript";
 import { wait } from "./terminal";
 import type { Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Runtime, Usage } from "./types";
+import { GEMINI_SETUP, unwritten } from "./setup";
 
 export const GEMINI_KIND = proc.GEMINI_KIND;
 /** The default cap of requests a day (plan Q3), owner-editable later. The adapter only counts; a reader of the count applies the cap. */
@@ -170,7 +171,7 @@ export function geminiRuntime(): Runtime {
     mark: GEMINI_MARK,
     maker: "google",
     dirs: { agent: "gemini", home: "gemini-config" },
-    caps: CAPS,
+    caps: CAPS, ...unwritten(GEMINI_SETUP),
     cmd: geminiCommand,
     connect: geminiConnect,
     launch,

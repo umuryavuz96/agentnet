@@ -131,8 +131,9 @@ export async function startSession(o: { id: string; name: string; session: strin
     const from = next ? { ...o.launch, argv: withChannelArgv(o.launch.argv, was, next) } : o.launch;
     const built = startFromDef(next ? { ...row!, channel: JSON.stringify(next) } : row, from), launch = built?.launch ?? from;
     if (next) keepChannel(id, was, next); // after the start was made: a refusal above leaves the old record // an agent with a setup of its own: its folder is made again (agentStart.ts)
+    if (built?.setup) await runtimeFor(id).applySetup(name, built.setup); // AGENT-1262: another kind writes its setup again at every start, as the default kind builds its folder
     if (built?.missing.length) (await import("./sleep")).tellBoss(byName(name)!, `${name} starts with its last good folder, because its setup cannot be used now: ${built.missing.join(", ")}`);
-    const had = channel && !built && !next ? withChannelEnv(channel, launch.env) : launch.env;
+    const had = channel && !(built && !built.setup) && !next ? withChannelEnv(channel, launch.env) : launch.env;
     const env = had.AGENTNET_MOD ? { ...had, AGENTNET_MOD: outOfBundle(had.AGENTNET_MOD) } : had; // the manual is read from there
     const cmd = runtimeFor(id).cmd, launcher = o.conversation == null ? launcherOf(row) : null; // a start of the same conversation replays the command; a fresh one may run the owner's own start command
     let command: string;

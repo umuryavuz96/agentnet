@@ -65,6 +65,8 @@ import { usesOwnDir } from "./agent-config";
 import { defaultDef, readDef, startFields } from "./agentEnv";
 import { choose } from "./defRuntime";
 import { makePlace, workOf, DefError } from "./agentHome";
+import { prepareWithSetup, setupReportOf } from "./setupApply";
+import { setupLine } from "../runtime/setup";
 import { checkEnv, envDefOf, envOfBody, extrasOf, prepareEnv, signInFirst, type EnvDef } from "./agentStart";
 import { aboveSaid, readReport } from "./loaded";
 import { sessionList, sessionRead, sessionSearch } from "./sessions";
@@ -562,7 +564,7 @@ export async function launchRoute(c: Context, b: Record<string, unknown>, a: Age
   const rr = isDirector(a) && b.kind !== "member" ? rootRule(b, project ?? str(b.project), brief, [type, role]) : null; // lead-layer spec 5: the rule that applied (warn mode lets case 0 through)
   const r = await launchSpawn(b, launcher, isLead(a) && !isDirector(a) ? a.token_file ?? undefined : undefined); // a lead's launcher registers with the lead's own token: spawned_by = the lead
   audit(`agent:${a.name}`, "agentnet.spawn.launch", String(b.name ?? b.role ?? ""), r.ok ? "ok" : "failed", c.get("trace"));
-  return r.ok ? c.json({ started: true, state: "started", output: r.output, ...(rr ? { root_rule: rr.rule, spawn_reason: rr.say } : {}) }) : problem(c, 502, "Not started", r.output || "the launcher failed");
+  return r.ok ? c.json({ started: true, state: "started", output: r.output, ...(rr ? { root_rule: rr.rule, spawn_reason: rr.say } : {}), ...(typeof b.name === "string" && setupReportOf(b.name) ? { setup: setupReportOf(b.name) } : {}) }) : problem(c, 502, "Not started", r.output || "the launcher failed");
 }
 /** The map's Create button: the owner spawns through the same plan, limits and launcher as the spawn tool. The agent starts with no
  *  boss on the map (`orphan`); the router picks the model. */
@@ -1205,9 +1207,9 @@ export function agentnetRoutes(api: Hono<Env>) {
       const rr = b.kind === "member" ? null : rootRule(b, p.project, brief, [p.brain?.name, p.role]), m = hierarchyConfig().leads.root_rule; // lead-layer spec 5: the rule that applied
       let landed: { provider: string; model: string | null } = { provider: str(b.provider) ?? DEFAULT_PROVIDER, model: p.model ?? null }, defLine: string[] = []; // where it runs: argument, definition, router (defRuntime.ts)
       try {
-        const eb = { ...b }, ef = envOfBody(eb)?.def ?? (b.kind === "member" || sharedOf(b) || (str(b.provider) ?? DEFAULT_PROVIDER) !== DEFAULT_PROVIDER ? null : defaultDef(str(eb.lead_type) ?? p.brain?.name, str(b.account) ?? DEFAULT_ACCOUNT));
+        const eb = { ...b }, ef = envOfBody(eb)?.def ?? (b.kind === "member" || sharedOf(b) ? null : defaultDef(str(eb.lead_type) ?? p.brain?.name, str(b.account) ?? DEFAULT_ACCOUNT));
         const ch = choose({ provider: str(b.provider), model: str(b.model) }, ef ? readDef(ef) : null);
-        landed = { provider: ch.provider, model: ch.model ?? p.model ?? null }; defLine = [`provider ${ch.provider}: ${ch.providerFrom}`, ...(ch.model && ch.model !== p.model ? [`model ${ch.model}: ${ch.modelFrom}`] : [])];
+        landed = { provider: ch.provider, model: ch.model ?? p.model ?? null }; defLine = [`provider ${ch.provider}: ${ch.providerFrom}`, ...(ch.model && ch.model !== p.model ? [`model ${ch.model}: ${ch.modelFrom}`] : []), ...(ef && ch.provider !== DEFAULT_PROVIDER ? [setupLine(resolveRuntime({ provider: ch.provider }).setup)] : [])];
       } catch (e) { defLine = [`setup: ${(e as Error).message}`]; }
       const own = ownAgents(str(b.job) ?? "", a.name), fixed = fixedChoice(b), ownLine = `owner's agents: ${own.line}${own.pick && fixed ? ` Not followed: the spawn names its ${fixed}.` : ""}`;
       return c.json({ plan: { ...p, provider: landed.provider, model: landed.model ?? undefined, reasons: [...p.reasons, ...defLine, ownLine, ...(rr ? [`root rule (${m}): ${rr.rule}`] : []), no ? `refused: ${no.error}` : "spawn rule and limits: pass"], root_rule: rr?.rule ?? null, permissionMode: str(b.permissionMode) ?? null, own_agents: own } });
@@ -1299,14 +1301,13 @@ export function agentnetRoutes(api: Hono<Env>) {
       const members = b.lead === true && str(b.lead_type) ? spawnableTypes(hierarchyConfig(), str(b.lead_type)!) : null; // AGENT-1165: the member types a lead may use
       const acct = str(b.account) ?? DEFAULT_ACCOUNT;
       if (!ACCOUNT_ID.test(acct)) return bad(c, "account must be 1-32 lowercase letters, digits or dashes");
-      const envGiven = !!env; // a setup the spawn named (--def, a standing agent's file) stays; only the type's default is built here
-      const type = env || sharedOf(b) || kind === "member" || provider !== DEFAULT_PROVIDER ? null : defaultDef(str(b.lead_type) ?? plan?.brain?.name, acct); if (type) env = { def: type, ...extrasOf(b) }; // its role says what it gets (agentEnv.ts)
+      const type = env || sharedOf(b) || kind === "member" ? null : defaultDef(str(b.lead_type) ?? plan?.brain?.name, acct); if (type) env = { def: type, ...extrasOf(b) }; // its role says what it gets (agentEnv.ts)
       if (!env && Object.keys(extrasOf(b)).length) return problem(c, 422, "Setup", "--add-mcp and --add-skill come on top of the setup of a type: this agent has the shared one (name a file with --def)");
       let providerFrom: string = argProvider ? "argument" : "default";
       if (kind === "agent" && plan) { // the definition's provider and model: argument, then definition, then the router's pick (defRuntime.ts)
         const ch = choose({ provider: argProvider, model: str(b.model) }, env ? readDef(env.def) : null);
         providerFrom = ch.providerFrom;
-        if (ch.provider !== provider) { provider = ch.provider; prt = resolveRuntime({ provider }); if (provider !== DEFAULT_PROVIDER && env && !envGiven) env = null; } // the type's own default setup is built for the default kind: another provider starts as an explicit --provider does
+        if (ch.provider !== provider) { provider = ch.provider; prt = resolveRuntime({ provider }); } // AGENT-1262: the setup of the type stays for another provider: its adapter takes it as a SetupBundle (Runtime.applySetup)
         if (ch.model && ch.model !== plan.model) plan = { ...plan, model: ch.model, reasons: [...plan.reasons, `provider ${ch.provider}: ${ch.providerFrom}`, `model ${ch.model}: ${ch.modelFrom}`] };
       }
       if (kind === "agent") { // AGENT-1260: the owner's effort must fit the model; the router's own pick is clamped to the model's levels
@@ -1469,7 +1470,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       }
     }
     if (!usesOwnDir(row) && providerOf(row.id) === DEFAULT_PROVIDER) return c.json({ own: false, dir: null }); // no account secret or no complete base: ~/.claude as before
-    try { const p = await runtimeFor(row.id).prepareConfig(row.name, { project, mcp, account: row.account, model: row.model, effort: row.effort, permissionMode: row.permission_mode }); return c.json({ own: p.own, dir: p.dir, env: p.env ?? null, file: p.file ?? null, enabled: p.enabled, mcp_servers: p.mcpServers }); }
+    try { const { p, setup } = await prepareWithSetup(row, project, runtimeFor(row.id), { project, mcp, account: row.account, model: row.model, effort: row.effort, permissionMode: row.permission_mode }); return c.json({ own: p.own, dir: p.dir, env: p.env ?? null, file: p.file ?? null, enabled: p.enabled, mcp_servers: p.mcpServers, ...(setup ? { setup_report: setup.report, setup_caps: setup.caps } : {}) }); } // AGENT-1262: another provider with a setup of its own gets it as a bundle
     catch (e) { return bad(c, (e as Error).message); }
   });
   r.get("/review", (c: Ctx) => { // root: the auto grades waiting for review (finish.ts)

@@ -16,6 +16,7 @@ import { CONFIG_DIR_ENV } from "./claudeEnv";
 import { claudeJsonPath, preAnswerProject } from "./claude-trust";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
 import type { AccountState, Caps, Handle, Mark, ModelInfo, Runtime, Tok, Usage } from "./types";
+import { CLAUDE_SETUP } from "./setup";
 
 /** The modules the adapter delegates to, loaded on the first call. A test hands in fakes; the real set is `claudeParts`. */
 export interface ClaudeParts {
@@ -140,7 +141,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
     label: "Claude Code",
     mark: CLAUDE_MARK,
     maker: "anthropic",
-    caps: CAPS,
+    caps: CAPS, ...CLAUDE_SETUP,
     cmd: claudeCommand,
     connect: claudeConnect,
     launch,

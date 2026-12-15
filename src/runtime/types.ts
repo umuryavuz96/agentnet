@@ -2,6 +2,7 @@
 // docs/research/provider-agnostic.md). The core calls this interface and never a provider's process, folder or key names.
 // Step 1 of the migration: the types are neutral, and the one adapter (claude.ts) delegates to the code that exists today.
 import type { Connect } from "./connect";
+import type { SetupBundle, SetupCaps, SetupReport } from "./setup";
 
 /** The events an adapter reports, one vocabulary for every provider. The plugin posts them to POST /v1/events (routes.ts). */
 export const NEUTRAL_EVENT_TYPES = [
@@ -138,7 +139,7 @@ export interface Command {
 
 /** What `prepareConfig` made: the folder, and what it holds. */
 export interface Prepared { dir: string; own: boolean; account: string; kind?: string; env?: string; file?: string; enabled: string[]; mcpServers: string[] }
-export interface ConfigSetup { project: string; mcp?: string[]; account?: string | null; /** what the provider's own config file needs (Codex config.toml): the spawn's model, effort and permission mode */ model?: string | null; effort?: string | null; permissionMode?: string | null }
+export interface ConfigSetup { project: string; /** the neutral setup of the agent (AGENT-1262): set for an agent with a setup.json on a kind that is not the default */ setup?: SetupBundle; mcp?: string[]; account?: string | null; /** what the provider's own config file needs (Codex config.toml): the spawn's model, effort and permission mode */ model?: string | null; effort?: string | null; permissionMode?: string | null }
 /** What `beforeStart` needs: the start folder, the env the process gets (it names the config dir) and where a backup of a changed file goes. */
 export interface BeforeStart { cwd: string; env: Record<string, string | undefined>; backupDir?: string }
 /** What `env` needs: the settings of the agent that have an environment form. */
@@ -157,6 +158,10 @@ export interface Runtime {
   /** The vendor this kind is the own CLI of ("google" for Gemini's CLI). A catalog row of that vendor draws this kind's mark, even when another kind runs the same maker's models. Absent: the kind owns no vendor. */
   readonly maker?: string;
   readonly caps: Caps;
+  /** What part of a setup.json this kind can carry: one level per part, a note for each part that is not full. */
+  readonly setup: SetupCaps;
+  /** Write the setup bundle in the agent's own folders, after prepareConfig. Returns what it applied and what it dropped. The default kind writes its setup in buildEnv: it does nothing here. */
+  applySetup(agent: string, bundle: SetupBundle, deps?: unknown): SetupReport | Promise<SetupReport>;
   /** True: the adapter writes its own boot script and has a folder of its own made by prepareConfig (spawn-agent.sh asks `launch-plan --info`). Absent: spawn-agent.sh builds the command itself. */
   readonly ownBoot?: boolean;
   /** The names of the adapter's folders (core/layout.ts providerDir). Absent: <kind> and <kind>-config. */
