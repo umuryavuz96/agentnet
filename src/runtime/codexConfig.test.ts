@@ -18,6 +18,25 @@ function world(n: string, signedIn = true) {
   return { root, account, dir, log, deps, runs: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []) };
 }
 
+describe("two prepares on one home", () => {
+  test("never overlap: each runs its three commands before the next begins (0 failures in 20 runs)", async () => {
+    process.env.FAKE_CODEX_SLOW = "15";
+    try {
+      for (let i = 0; i < 20; i++) {
+        const w = world(`race-${i}`), go = () => prepareCodexConfig("dev-1", { project: "/work/demo" }, w.deps);
+        const res = await Promise.allSettled([go(), go()]);
+        expect(res.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+        expect(w.runs().map((r) => r.args.slice(0, 2).join(" "))).toEqual(["plugin marketplace", "plugin add", "app-server", "plugin marketplace", "plugin add", "app-server"]);
+      }
+    } finally { delete process.env.FAKE_CODEX_SLOW; }
+  });
+  test("a failed prepare does not block the next one", async () => {
+    const w = world("race-fail", false);
+    await expect(prepareCodexConfig("dev-1", { project: "/p" }, w.deps)).rejects.toThrow("not signed in");
+    writeFileSync(join(w.account, "auth.json"), "{}");
+    await expect(prepareCodexConfig("dev-1", { project: "/p" }, w.deps)).resolves.toMatchObject({ kind: "codex" });
+  });
+});
 describe("prepareCodexConfig", () => {
   test("makes the folder, links the login, writes config.toml and installs the plugin with CODEX_HOME of the agent", async () => {
     const w = world("a"), p = await prepareCodexConfig("dev-1", { project: "/work/demo", model: "gpt-6-luna", effort: "high", permissionMode: null }, w.deps);

@@ -150,7 +150,7 @@ export interface Snapshot {
   /** Where it runs (paneOf.ts): from the agents row; absent on folds from before it existed (originOf reads the roles). */ origin?: AgentOrigin;
   /** The tmux target recorded at spawn and at hello (`=<session>:` or a pane id); null = none known. paneOf.ts reads it. */ pane?: string | null;
   spawnedAt: number; session: string | null; pid: number | null; version: string | null; /** The agentnet plugin version this session loaded (hello); null = it predates the report, so it is old. */ plugin?: string | null; connectedAt: number | null;
-  life: Life; lifeSince: number; goneReason: string | null;
+  life: Life; lifeSince: number; goneReason: string | null; /** Why a start failed, in words: the host and its output. Set with AgentGone (restart_failed). */ goneDetail: string | null;
   state: Activity; stateSince: number;
   /** Asleep since (sleep.ts): `life` stays live, no process runs, a message resumes the same conversation. */
   asleepAt?: number | null;
@@ -221,7 +221,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
   if (!s) {
     if (e.type !== "AgentSpawned") return null;
     return { id: String(d.id), name: String(d.name), gen: num(d.gen) ?? 1, ...(d.director ? { director: true } : {}), ...(d.protected ? { protected: true } : {}), ...(d.scan ? { scan: true } : {}), ...(isOrigin(d.origin) ? { origin: d.origin } : {}), ...(str(d.pane) ? { pane: str(d.pane) } : {}), job: str(d.job), boss: str(d.boss), model: str(d.model), effort: str(d.effort), soul: str(d.soul), goal: str(d.goal), audit: str(d.audit), compactWindow: num(d.compactWindow), project: str(d.project), permissionMode: str(d.permissionMode),
-      spawnedAt: at, session: null, pid: null, version: null, connectedAt: null, life: "starting", lifeSince: at, goneReason: null, state: "idle", stateSince: at,
+      spawnedAt: at, session: null, pid: null, version: null, connectedAt: null, life: "starting", lifeSince: at, goneReason: null, goneDetail: null, state: "idle", stateSince: at,
       turn: null, turns: 0, action: null, lastTool: null, reported: null, tasks: [], context: null, cost: null, weekly: null, lastMsg: null, lastReport: null, window: null, lastEventAt: at, seq: 0, v: 0 };
   }
   const n: Snapshot = { ...s, lastEventAt: Math.max(s.lastEventAt, at) };
@@ -242,21 +242,21 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
   switch (e.type) {
     case "ChannelChecked": n.channel = d as unknown as ChannelView; break;
     case "AgentSlept": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; n.pid = null; n.asleepAt = at; state("idle"); break;
-    case "AgentWoke": n.asleepAt = null; if (s.life === "gone" || s.life === "failed") { life("live"); n.goneReason = null; } break; // a gone one is started again (sleep.ts startAgent)
+    case "AgentWoke": n.asleepAt = null; if (s.life === "gone" || s.life === "failed") { life("live"); n.goneReason = null; n.goneDetail = null; } break; // a gone one is started again (sleep.ts startAgent)
     case "AgentConnected": {
       if (s.asleepAt) n.asleepAt = null;
       const pid = num(d.pid);
       if (s.pid && pid && pid !== s.pid) n.bg = endSession(n.bg, at); // a new process: what the old one ran is not watched any more
       else if (pid && pid === s.pid) n.bg = n.bg?.map(({ lost, ...b }) => (lost ? { ...b, state: "running", endedAt: null } : b)); // gone in error: the same process is back
-      n.session = str(d.session) ?? n.session; n.pid = pid ?? n.pid; if (str(d.pane)) n.pane = str(d.pane); n.version = str(d.version) ?? n.version; n.plugin = str(d.plugin) ?? n.plugin ?? null; n.connectedAt = at; n.model = str(d.model) ?? n.model; life("live"); break;
+      n.session = str(d.session) ?? n.session; n.pid = pid ?? n.pid; if (str(d.pane)) n.pane = str(d.pane); n.version = str(d.version) ?? n.version; n.plugin = str(d.plugin) ?? n.plugin ?? null; n.connectedAt = at; n.goneReason = null; n.goneDetail = null; n.model = str(d.model) ?? n.model; life("live"); break;
     }
     case "AgentStopping": life("stopping"); break;
     case "FreshChanged": n.fresh = typeof d.state === "string" ? { state: d.state as NonNullable<Snapshot["fresh"]>["state"], since: num(d.since) ?? at } : null; break;
     case "FinishAtChanged": n.finishAt = num(d.until) ?? null; break;
     case "AgentRestarted": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; state("idle"); break; // its process was replaced
     case "AgentGone": if (s.asleepAt) n.asleepAt = null; if (s.needs) n.needs = []; // a process that is gone needs nothing; a refused start says it again
-      n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.turn = null; n.action = null; state("idle"); break;
-    case "AgentFailed": life("failed"); n.goneReason = str(d.reason) ?? "no hello"; break;
+      n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.goneDetail = str(d.detail); n.turn = null; n.action = null; state("idle"); break;
+    case "AgentFailed": life("failed"); n.goneReason = str(d.reason) ?? "no hello"; n.goneDetail = null; break;
     case "DesiredChanged": if (d.desired === "retired" && s.needs) n.needs = []; break; // it never starts again
     case "TurnStarted": n.turn = { id: String(d.turn ?? at), startedAt: at, snippet: str(d.snippet), tools: 0 }; n.turns = s.turns + 1; n.model = str(d.model) ?? n.model; state("working"); break;
     case "ToolStarted": n.action = { tool: String(d.tool), target: str(d.target), at }; if (n.turn) n.turn.tools++; if (!n.reported?.blockedOn) state("working"); break;
