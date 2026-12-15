@@ -12,7 +12,7 @@ import { ConnectionError } from "./types";
 /** `starting`: the CLI runs, no code yet. `waiting`: the code is shown. `done`: signed in. `failed`, `cancelled`, `timeout`: ended. */
 export type LoginState = "starting" | "waiting" | "waiting-choice" | "done" | "failed" | "cancelled" | "timeout";
 /** `opened`: for a browser sign-in, whether the server opened `url` in the default browser (null: not tried yet). */
-export interface LoginView { id: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; clientOpens: boolean; needsCode: boolean; choices: { n: number; label: string }[] | null; note: string | null }
+export interface LoginView { id: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; clientOpens: boolean; needsCode: boolean; choices: { n: number; label: string }[] | null; noun: string | null; note: string | null }
 /** `disconnect`: false hides the Disconnect button. `install`: how to get the program, only while it is missing. `mark`: the maker's mark of the runtime, if it has one. */
 export interface ProviderView { kind: string; label: string; methods: ConnectMethod[]; status: ConnectStatus; login: LoginView | null; disconnect: boolean; install: { command: string; url: string } | null; mark: Mark | null }
 
@@ -79,10 +79,10 @@ async function signInOf(c: Connect): Promise<ConnectStatus> {
 }
 
 // ---------- device-code logins: one per provider, in memory ----------
-interface Login { id: string; kind: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; clientOpens: boolean; needsCode: boolean; codeSent: boolean; secret: string | null; handledTo: number; autoPicks: number; maxChoice: number; choices: { n: number; label: string }[] | null; refused: string | null; stdin: { write(s: string): unknown; flush(): unknown; end(): unknown } | null; pid: number | null; timer: ReturnType<typeof setTimeout> | null; grab: OpenCatch | null }
+interface Login { id: string; kind: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; clientOpens: boolean; needsCode: boolean; codeSent: boolean; secret: string | null; handledTo: number; autoPicks: number; maxChoice: number; noun: string | null; choices: { n: number; label: string }[] | null; refused: string | null; stdin: { write(s: string): unknown; flush(): unknown; end(): unknown } | null; pid: number | null; timer: ReturnType<typeof setTimeout> | null; grab: OpenCatch | null }
 const logins = new Map<string, Login>();
 let counter = 0;
-const viewOf = (l: Login): LoginView => ({ id: l.id, method: l.method, state: l.state, url: l.url, code: l.code, expiresAt: l.expiresAt, reason: l.reason, opened: l.opened, clientOpens: l.clientOpens, needsCode: l.needsCode && !l.codeSent, choices: l.state === "waiting-choice" ? l.choices : null, note: live(l) ? l.refused : null });
+const viewOf = (l: Login): LoginView => ({ id: l.id, method: l.method, state: l.state, url: l.url, code: l.code, expiresAt: l.expiresAt, reason: l.reason, opened: l.opened, clientOpens: l.clientOpens, needsCode: l.needsCode && !l.codeSent, choices: l.state === "waiting-choice" ? l.choices : null, noun: l.state === "waiting-choice" ? l.noun : null, note: live(l) ? l.refused : null });
 const live = (l: Login) => l.state === "starting" || l.state === "waiting" || l.state === "waiting-choice";
 
 /** The account folder, 0700, and the record of where a spawn finds the login (the adapter's `remember`). Returns the folder. */
@@ -132,7 +132,7 @@ async function startDevice(c: Connect, method: "device-code" | "oauth-browser" |
   if (old && live(old)) endLogin(old, "cancelled", "a new sign-in started");
   const d = dirOf(c);
   ensureHome(c);
-  const l: Login = { id: `l${++counter}-${Date.now().toString(36)}`, kind: c.kind, method, state: "starting", url: null, code: null, expiresAt: null, reason: null, opened: null, clientOpens, needsCode: method === "paste-code", codeSent: false, secret: null, handledTo: 0, autoPicks: 0, maxChoice: 0, choices: null, refused: null, stdin: null, pid: null, timer: null, grab: method !== "device-code" ? catchOpen() : null };
+  const l: Login = { id: `l${++counter}-${Date.now().toString(36)}`, kind: c.kind, method, state: "starting", url: null, code: null, expiresAt: null, reason: null, opened: null, clientOpens, needsCode: method === "paste-code", codeSent: false, secret: null, handledTo: 0, autoPicks: 0, maxChoice: 0, noun: null, choices: null, refused: null, stdin: null, pid: null, timer: null, grab: method !== "device-code" ? catchOpen() : null };
   logins.set(c.kind, l);
   let p: ReturnType<typeof Bun.spawn>;
   try { p = Bun.spawn(argv(process.env), { env: { ...(process.env as Record<string, string>), ...c.env(d), NO_COLOR: "1", ...(l.grab ? { PATH: l.grab.path(process.env.PATH) } : {}) }, detached: true, stdin: method === "paste-code" ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe" }); }
@@ -270,7 +270,9 @@ function afterCode(l: Login, c: Connect, screen: string, total: number): void {
   l.handledTo = from + start + m.index + m[0].length;
   const max = Number(m[1]) || 0, shown = pr.choices(screen.slice(0, start + m.index)).filter((x) => x.n >= 1 && x.n <= max);
   if (max === 1 && l.autoPicks < 3) { l.autoPicks++; if (writeLine(l, "1")) logEvent("info", "provider choice auto", { kind: c.kind, size: "1" }); return; }
-  l.maxChoice = max; l.choices = shown.length ? shown : Array.from({ length: Math.min(max, 20) }, (_, i) => ({ n: i + 1, label: `${pr.noun} ${i + 1}` }));
+  // N is the number in the prompt. Only a parse that found exactly 1..N is trusted; any other result shows all N, named by the provider's noun
+  const whole = shown.length === max && shown.every((x, i) => x.n === i + 1);
+  l.maxChoice = max; l.noun = pr.noun; l.choices = whole ? shown : Array.from({ length: Math.min(max, 20) }, (_, i) => ({ n: i + 1, label: `${pr.noun} ${i + 1}` }));
   l.state = "waiting-choice";
 }
 /** The owner's pick of a many-option prompt: one write for each prompt. n is a whole number from 1 to the highest option. */
