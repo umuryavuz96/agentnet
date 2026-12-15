@@ -11,7 +11,7 @@ import { accountDir, bridgeDir, providerDir } from "../core/layout";
 import { linkLogin, markAccount, writeConfig } from "./antigravityConfig";
 import { parseAntigravityLine, readRecords } from "./antigravityTranscript";
 import { keptLimits, usageOf } from "./antigravityUsage";
-import type { Connect } from "./connect";
+import { firstUrl, plain, type Connect } from "./connect";
 import { argvHead, setFlag, startScript } from "./gemini";
 import * as gstart from "./geminiStart";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
@@ -44,7 +44,7 @@ export const antigravityConnect: Connect = {
     argv: (env) => [bin(env), "login", "--status"],
     parse: (out, exit) => (exit === 0 ? { connected: true, account: antigravityAccount(out) ?? "Signed in" } : exit === 1 ? { connected: false, account: null } : { connected: null, account: null }),
   },
-  browser: { argv: (env) => [bin(env), "login"] },
+  browser: { argv: (env) => [bin(env), "login"], parse: (screen) => (/visit:/i.test(plain(screen)) ? firstUrl(plain(screen).slice(plain(screen).search(/visit:/i))) : null) }, // "If the browser doesn't open automatically, visit: <url>"
   disconnect: false,
 };
 

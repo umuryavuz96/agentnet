@@ -35,3 +35,10 @@ export const methodOf = (p: Pick<ProviderView, "methods">, kind: string) => p.me
 export const noneConnected = (list: readonly Pick<ProviderView, "status">[] | null | undefined): boolean => !!list && list.length > 0 && !list.some((p) => p.status.connected === true);
 /** The line under a provider's name: the first hint of its methods, else the first method's label. */
 export const hintOf = (p: Pick<ProviderView, "methods">): string => p.methods.find((m) => m.hint)?.hint ?? p.methods[0]?.label ?? "";
+/** The words above the sign-in link of a browser sign-in. A window is claimed only when the server's open answered ok. */
+export function browserWords(l: Pick<Login, "url" | "opened">): string {
+  if (!l.url) return "Starting the sign-in…";
+  if (l.opened === true) return "A browser window opened on the machine that runs agentnet. Sign in there, or open the link here.";
+  if (l.opened === false) return "agentnet could not open a browser on its machine. Open the link and sign in.";
+  return "Opening the sign-in link on the machine that runs agentnet…";
+}

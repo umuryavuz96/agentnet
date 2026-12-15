@@ -29,8 +29,9 @@ export interface Connect {
   device?: { argv(env: Record<string, string | undefined>): string[]; parse(screen: string): DeviceScreen | null };
   /** an api-key method: the file in the account folder, the variable the CLI reads, and the test of a key's form (no network) */
   key?: { file: string; env: string; accept(k: string): boolean };
-  /** an oauth-browser method: the command that opens the browser sign-in on this machine (program first) */
-  browser?: { argv(env: Record<string, string | undefined>): string[] };
+  /** an oauth-browser method: the command of the browser sign-in (program first). `parse` reads the sign-in link from its screen (ANSI removed);
+   *  null or no `parse`: the link the CLI passes to `open` is used. The server opens the link itself (openUrl.ts) and shows it with Open and Copy. */
+  browser?: { argv(env: Record<string, string | undefined>): string[]; parse?(screen: string): string | null };
   /** the program the row checks when no Runtime of the kind exists yet (a provider with a Connect row and no adapter) */
   program?: string;
   /** how to install `program` or the runtime's CLI: the command to copy and the page that explains it. The page shows it when the program is missing. */
@@ -63,3 +64,9 @@ export function codexDeviceScreen(screen: string): DeviceScreen | null {
   const min = /expires in (\d+) minutes?/i.exec(s)?.[1];
   return { url, code, minutes: min ? Number(min) : null };
 }
+
+/** The first web link of a screen, without the signs a sentence puts after it. */
+export const firstUrl = (screen: string): string | null => {
+  const m = /https?:\/\/[^\s"'<>]+/.exec(plain(screen));
+  return m ? m[0].replace(/[.,;)\]]+$/, "") : null;
+};

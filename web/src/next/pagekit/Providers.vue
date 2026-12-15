@@ -13,7 +13,7 @@ import Logo from "../chat/Logos/Logo.vue";
 import AnButton from "../ui/AnButton.vue";
 import Confirm from "./Confirm.vue";
 import { sentence } from "./connections";
-import { badgeOf, failedWhy, hintOf, leftText, methodOf, noneConnected, waiting, type ProviderView } from "./providers";
+import { badgeOf, browserWords, failedWhy, hintOf, leftText, methodOf, noneConnected, waiting, type ProviderView } from "./providers";
 
 const list = ref<ProviderView[] | null>(null), loadErr = ref("");
 const busy = reactive<Record<string, boolean>>({}), err = reactive<Record<string, string>>({});
@@ -106,6 +106,13 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
             <button type="button" class="lnk" :aria-label="`Copy the install command of ${p.label}`" @click="copyCode(p.install.command)"><Icon :name="copied === p.install.command ? 'check' : 'copy'" :size="13" />{{ copied === p.install.command ? "Copied" : "Copy" }}</button>
             <a class="lnk" :href="p.install.url" target="_blank" rel="noopener noreferrer">How to install<Icon name="external-link" :size="13" /></a></div>
         </div>
+        <div v-else-if="waiting(p) && waiting(p)!.method === 'oauth-browser'" class="sx-r pan" role="group" :aria-label="`Sign in to ${p.label}`">
+          <span class="bw">{{ browserWords(waiting(p)!) }}</span>
+          <div v-if="waiting(p)!.url" class="ins"><code class="cmd" :title="waiting(p)!.url ?? ''">{{ waiting(p)!.url }}</code>
+            <a class="lnk" :href="waiting(p)!.url ?? ''" target="_blank" rel="noopener noreferrer" :aria-label="`Open the sign-in link of ${p.label}`"><Icon name="external-link" :size="13" />Open</a>
+            <button type="button" class="lnk" :aria-label="`Copy the sign-in link of ${p.label}`" @click="copyCode(waiting(p)!.url!)"><Icon :name="copied === waiting(p)!.url ? 'check' : 'copy'" :size="13" />{{ copied === waiting(p)!.url ? "Copied" : "Copy" }}</button></div>
+          <div class="ft"><span class="s">Waiting for you · this ends in {{ leftText(waiting(p)!.expiresAt, now) }}</span><button type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Cancel the sign-in of ${p.label}`" @click="post(p.kind, 'disconnect')">Cancel</button></div>
+        </div>
         <div v-else-if="waiting(p) && !waiting(p)!.url" class="sx-r pan" role="group" :aria-label="`Sign in to ${p.label}`">
           <span>A browser window opened on the machine that runs agentnet. Sign in there.</span>
           <div class="ft"><span class="s">Waiting for you · this ends in {{ leftText(waiting(p)!.expiresAt, now) }}</span><button type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Cancel the sign-in of ${p.label}`" @click="post(p.kind, 'disconnect')">Cancel</button></div>
@@ -157,6 +164,7 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
 .s{color:var(--an-sx-soft)}
 .do{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;min-width:0}
 .rm{min-width:84px}
+.ins .cmd{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ins{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 .cmd{font:var(--an-font-stat);padding:6px 12px;border-radius:var(--an-r-in);background:var(--an-sx-fill);color:var(--an-ink);user-select:all}
 .empty{margin-bottom:12px}

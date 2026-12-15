@@ -13,6 +13,7 @@ import { modelCatalog, modelViewOf, priceNote, priceViewOf, type CatalogRow, typ
 import type { Caps, Mark, ModelInfo, Runtime } from "./types";
 
 export * from "./types";
+export { openUrl, catchOpen, webUrl, openCommand, type OpenCatch, type UrlOpener } from "./openUrl";
 export type { Connect, ConnectKind, ConnectMethod, ConnectStatus } from "./connect";
 export const DEFAULT_PROVIDER = CLAUDE_KIND;
 

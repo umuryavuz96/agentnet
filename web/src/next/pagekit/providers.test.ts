@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { badgeOf, failedWhy, hintOf, leftText, methodOf, noneConnected, waiting } from "./providers";
+import { badgeOf, browserWords, failedWhy, hintOf, leftText, methodOf, noneConnected, waiting } from "./providers";
 
 const p = (status: { connected: boolean | null; account?: string | null; missing?: string | null }, login: unknown = null) => ({ status: { account: null, ...status }, login, methods: [{ kind: "api-key", label: "k" }] }) as never;
 describe("providers", () => {
@@ -20,6 +20,13 @@ describe("providers", () => {
     expect(failedWhy(p({ connected: false }, { state: "failed", reason: "the sign-in ended" }))).toBe("The sign-in ended.");
     expect(failedWhy(p({ connected: true }, { state: "failed" }))).toBeNull();
     expect(failedWhy(p({ connected: false }, { state: "cancelled" }))).toBeNull();
+  });
+  test("browser sign-in words claim a window only when the server's open answered ok", () => {
+    expect(browserWords({ url: null, opened: null })).toBe("Starting the sign-in…");
+    expect(browserWords({ url: "https://a.test/x", opened: true })).toContain("A browser window opened");
+    expect(browserWords({ url: "https://a.test/x", opened: false })).not.toContain("window opened");
+    expect(browserWords({ url: "https://a.test/x", opened: false })).toContain("could not open");
+    expect(browserWords({ url: "https://a.test/x", opened: null })).not.toContain("window opened");
   });
   test("countdown", () => { expect(leftText(65_000, 0)).toBe("1:05"); expect(leftText(1000, 5000)).toBe("0:00"); expect(leftText(null, 0)).toBe("0:00"); });
   test("method by kind", () => { expect(methodOf(p({ connected: false }), "api-key")?.label).toBe("k"); expect(methodOf(p({ connected: false }), "device-code")).toBeNull(); });

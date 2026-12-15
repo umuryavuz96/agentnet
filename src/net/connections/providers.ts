@@ -5,13 +5,14 @@
 import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { logEvent } from "../../core/logger";
-import { connectProviders, resolveRuntime, type Connect, type ConnectKind, type ConnectMethod, type ConnectStatus, type Mark } from "../../runtime";
+import { catchOpen, connectProviders, openUrl, resolveRuntime, type Connect, type OpenCatch, type UrlOpener, type ConnectKind, type ConnectMethod, type ConnectStatus, type Mark } from "../../runtime";
 import { ownKeys } from "./store";
 import { ConnectionError } from "./types";
 
 /** `starting`: the CLI runs, no code yet. `waiting`: the code is shown. `done`: signed in. `failed`, `cancelled`, `timeout`: ended. */
 export type LoginState = "starting" | "waiting" | "done" | "failed" | "cancelled" | "timeout";
-export interface LoginView { id: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null }
+/** `opened`: for a browser sign-in, whether the server opened `url` in the default browser (null: not tried yet). */
+export interface LoginView { id: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null }
 /** `disconnect`: false hides the Disconnect button. `install`: how to get the program, only while it is missing. `mark`: the maker's mark of the runtime, if it has one. */
 export interface ProviderView { kind: string; label: string; methods: ConnectMethod[]; status: ConnectStatus; login: LoginView | null; disconnect: boolean; install: { command: string; url: string } | null; mark: Mark | null }
 
@@ -78,10 +79,10 @@ async function signInOf(c: Connect): Promise<ConnectStatus> {
 }
 
 // ---------- device-code logins: one per provider, in memory ----------
-interface Login { id: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; pid: number | null; timer: ReturnType<typeof setTimeout> | null }
+interface Login { id: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; pid: number | null; timer: ReturnType<typeof setTimeout> | null; grab: OpenCatch | null }
 const logins = new Map<string, Login>();
 let counter = 0;
-const viewOf = (l: Login): LoginView => ({ id: l.id, method: l.method, state: l.state, url: l.url, code: l.code, expiresAt: l.expiresAt, reason: l.reason });
+const viewOf = (l: Login): LoginView => ({ id: l.id, method: l.method, state: l.state, url: l.url, code: l.code, expiresAt: l.expiresAt, reason: l.reason, opened: l.opened });
 const live = (l: Login) => l.state === "starting" || l.state === "waiting";
 
 /** The account folder, 0700, and the record of where a spawn finds the login (the adapter's `remember`). Returns the folder. */
@@ -93,6 +94,7 @@ function ensureHome(c: Connect): string {
 }
 
 function killLogin(l: Login): void {
+  l.grab?.remove(); l.grab = null;
   if (l.timer) { clearTimeout(l.timer); l.timer = null; }
   if (l.pid !== null) { try { process.kill(-l.pid, "SIGTERM"); } catch { /* gone */ } l.pid = null; }
 }
@@ -102,7 +104,18 @@ function endLogin(l: Login, state: LoginState, reason: string | null): void {
   logEvent(state === "done" ? "info" : "warn", "provider login ended", { id: l.id, state });
 }
 
-/** A sign-in that runs a command: `device-code` reads a link and a code from its screen; `oauth-browser` opens the browser itself, so it only waits. */
+let opener: UrlOpener = openUrl;
+/** For tests: the function that opens a link. Call with no argument to restore the OS default. */
+export function _setOpener(f?: UrlOpener): void { opener = f ?? openUrl; }
+/** The sign-in link of a browser sign-in is known: show it, start the wait, and open it once with the OS default handler. */
+function browserLink(l: Login, url: string): void {
+  if (l.state !== "starting" || l.url) return;
+  l.url = url; l.state = "waiting"; l.expiresAt = Date.now() + BROWSER_MIN * 60_000;
+  l.timer = setTimeout(() => endLogin(l, "timeout", "the sign-in took too long"), BROWSER_MIN * 60_000);
+  void opener(url).then((ok) => { l.opened = ok; }, () => { l.opened = false; });
+}
+
+/** A sign-in that runs a command: `device-code` reads a link and a code from its screen; `oauth-browser` reads the sign-in link from the CLI and the server opens it (browserLink). */
 async function startDevice(c: Connect, method: "device-code" | "oauth-browser" = "device-code"): Promise<LoginView> {
   const argv = method === "device-code" ? c.device?.argv : c.browser?.argv;
   if (!argv) throw new ConnectionError(method === "device-code" ? `${c.label} has no device-code sign-in` : `${c.label}: ${method} is not built yet`, method === "device-code" ? 422 : 501);
@@ -112,10 +125,10 @@ async function startDevice(c: Connect, method: "device-code" | "oauth-browser" =
   if (old && live(old)) endLogin(old, "cancelled", "a new sign-in started");
   const d = dirOf(c);
   ensureHome(c);
-  const l: Login = { id: `l${++counter}-${Date.now().toString(36)}`, method, state: "starting", url: null, code: null, expiresAt: null, reason: null, pid: null, timer: null };
+  const l: Login = { id: `l${++counter}-${Date.now().toString(36)}`, method, state: "starting", url: null, code: null, expiresAt: null, reason: null, opened: null, pid: null, timer: null, grab: method === "oauth-browser" ? catchOpen() : null };
   logins.set(c.kind, l);
   let p: ReturnType<typeof Bun.spawn>;
-  try { p = Bun.spawn(argv(process.env), { env: { ...(process.env as Record<string, string>), ...c.env(d), NO_COLOR: "1" }, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" }); }
+  try { p = Bun.spawn(argv(process.env), { env: { ...(process.env as Record<string, string>), ...c.env(d), NO_COLOR: "1", ...(l.grab ? { PATH: l.grab.path(process.env.PATH) } : {}) }, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" }); }
   catch { endLogin(l, "failed", `${c.label} could not be started`); return viewOf(l); }
   l.pid = p.pid;
   let screen = "";
@@ -128,6 +141,7 @@ async function startDevice(c: Connect, method: "device-code" | "oauth-browser" =
         const got = c.device!.parse(screen);
         if (got) { l.url = got.url; l.code = got.code; l.expiresAt = Date.now() + (got.minutes ?? DEFAULT_MIN) * 60_000; l.state = "waiting"; l.timer = setTimeout(() => endLogin(l, "timeout", "the code expired"), l.expiresAt - Date.now()); }
       }
+      if (l.state === "starting" && method === "oauth-browser") { const u = c.browser!.parse?.(screen) ?? null; if (u) browserLink(l, u); }
     }
   };
   void read(p.stdout as ReadableStream<Uint8Array>); void read(p.stderr as ReadableStream<Uint8Array>);
@@ -138,10 +152,12 @@ async function startDevice(c: Connect, method: "device-code" | "oauth-browser" =
     const s = await statusOf(c);
     endLogin(l, s.connected ? "done" : "failed", s.connected ? null : code === 0 ? "the sign-in ended without a login" : `${c.label} ended the sign-in`);
   });
-  if (method === "oauth-browser") { l.expiresAt = Date.now() + BROWSER_MIN * 60_000; l.state = "waiting"; l.timer = setTimeout(() => endLogin(l, "timeout", "the sign-in took too long"), BROWSER_MIN * 60_000); } // no code to wait for: the browser opened
-  const until = Date.now() + SHOW_MS; // the first answer carries the code
-  while (l.state === "starting" && Date.now() < until) await Bun.sleep(100);
-  if (l.state === "starting") endLogin(l, "failed", `${c.label} printed no code in ${SHOW_MS / 1000} seconds`);
+  const until = Date.now() + SHOW_MS; // the first answer carries the code, or the sign-in link
+  while (l.state === "starting" && Date.now() < until) {
+    const u = method === "oauth-browser" ? l.grab?.url() : null; // a CLI with no parse: the link it passed to `open`
+    if (u) browserLink(l, u); else await Bun.sleep(100);
+  }
+  if (l.state === "starting") endLogin(l, "failed", `${c.label} printed no ${method === "oauth-browser" ? "sign-in link" : "code"} in ${SHOW_MS / 1000} seconds`);
   logEvent("info", "provider login started", { kind: c.kind, method, state: l.state });
   return viewOf(l);
 }
