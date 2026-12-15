@@ -8,9 +8,12 @@ import { readParts, type CtxPart } from "../../plugin/shared/ctxparts";
 // The DDL is registered only when the feature is mounted (AGENTNET=1) or a test asks for it: importing this module must
 // never add tables to the live DB (2026-11-07 incident).
 let registered = false;
+const migrated = new WeakSet<object>();
+// The ALTER columns below belong to one database: a test file that swaps the handle (useDatabase) gets them again at the next call, without a _reset.
 export function ensureSchema() {
-  if (registered) return; registered = true;
-  schema(
+  if (registered && migrated.has(db())) return;
+  const first = !registered; registered = true; migrated.add(db());
+  if (first) schema(
   `CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, gen INTEGER NOT NULL, job TEXT, boss TEXT, model TEXT, effort TEXT, soul TEXT,
      project TEXT, spawned_by TEXT, spawned_at INTEGER NOT NULL, token_hash TEXT UNIQUE, archived_at INTEGER, placement TEXT)`,
   "CREATE UNIQUE INDEX IF NOT EXISTS agents_live_name ON agents (name) WHERE archived_at IS NULL",
