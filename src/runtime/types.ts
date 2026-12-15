@@ -11,7 +11,8 @@ export type AgentEventType = (typeof NEUTRAL_EVENT_TYPES)[number];
 export interface AgentEvent { type: AgentEventType; data: Record<string, unknown>; ts?: number; dedup?: string }
 
 /** Tokens of one provider call or one window, in one shape. A provider with no cache reports zero. */
-export interface Usage { input: number; output: number; cacheRead: number; cacheWrite: number; turns: number }
+export interface Usage { input: number; output: number; cacheRead: number; cacheWrite: number; turns: number;
+  /** Requests the call counts against a request cap (Gemini: one per model response). Absent for a provider with no such cap. */ requests?: number }
 /** Tokens as the price math reads them: [input, output, cacheRead, cacheWrite5m, cacheWrite1h, messages]. */
 export type Tok = [number, number, number, number, number, number];
 
@@ -26,6 +27,8 @@ export interface Caps {
   channels: boolean; sleep: boolean; ownDir: boolean; transcript: boolean; accountWindows: boolean;
   /** The agent runs a process of its own (a pid, a launch spec). False: a loop inside the server, started and stopped through the adapter alone. */
   process: boolean;
+  /** Can the owner start an agent of this kind from the UI? Absent means yes; false lists the kind disabled (GET /v1/panel/runtimes). */
+  spawn?: boolean;
 }
 
 /** An agent's running session as the adapter knows it. */
@@ -128,7 +131,7 @@ export interface Command {
 
 /** What `prepareConfig` made: the folder, and what it holds. */
 export interface Prepared { dir: string; own: boolean; account: string; kind?: string; env?: string; file?: string; enabled: string[]; mcpServers: string[] }
-export interface ConfigSetup { project: string; mcp?: string[]; account?: string | null }
+export interface ConfigSetup { project: string; mcp?: string[]; account?: string | null; /** what the provider's own config file needs (Codex config.toml): the spawn's model, effort and permission mode */ model?: string | null; effort?: string | null; permissionMode?: string | null }
 /** What `beforeStart` needs: the start folder, the env the process gets (it names the config dir) and where a backup of a changed file goes. */
 export interface BeforeStart { cwd: string; env: Record<string, string | undefined>; backupDir?: string }
 /** What `env` needs: the settings of the agent that have an environment form. */
@@ -137,7 +140,11 @@ export interface EnvSpec { contextWindow?: number | null }
 export interface Runtime {
   /** The provider kind; the value of agents.provider. */
   readonly kind: string;
+  /** The name the UI shows for the kind. Absent: the kind. */
+  readonly label?: string;
   readonly caps: Caps;
+  /** True: the adapter writes its own boot script and has a folder of its own made by prepareConfig (spawn-agent.sh asks `launch-plan --info`). Absent: spawn-agent.sh builds the command itself. */
+  readonly ownBoot?: boolean;
   /** The names of the adapter's folders (core/layout.ts providerDir). Absent: <kind> and <kind>-config. */
   readonly dirs?: { agent: string; home: string };
   readonly cmd: Command;
@@ -148,7 +155,7 @@ export interface Runtime {
   /** The command and environment of a new start, from what the launcher knows. Pure: no file, no process. */
   launch(plan: LaunchPlan): LaunchOut;
   /** Make or refresh the agent's config folder (settings, trust, links). Throws for a kind without one. */
-  prepareConfig(agent: string, setup: ConfigSetup): Prepared;
+  prepareConfig(agent: string, setup: ConfigSetup): Prepared | Promise<Prepared>;
   /** Steps before a process starts: answer the questions the provider asks on a first run in a folder. `error` says why one failed (a warning, never a stop). */
   beforeStart(spec: BeforeStart): { error?: string };
   /** Variables this kind adds to a start, from the settings of the agent. Pure. */
@@ -157,6 +164,8 @@ export interface Runtime {
   send(h: Handle, msg: Inbound): Promise<SendResult>;
   /** Only when caps.interrupt. */
   interrupt?(h: Handle): Promise<boolean>;
+  /** Wake an idle agent that has mail: its mail is delivered by its own hooks, this only starts a turn so they run. Never carries the message. True: asked. */
+  nudge?(h: Handle): Promise<boolean>;
   /** Answer the start dialog that is on screen. Only when caps.screen. */
   answer?(choice: string): Promise<AnswerResult>;
   /** Press choice `n` (from 0) of the permission dialog `hash` names, when the terminal still shows it. "" = pressed; else why not. Only when caps.permissions. */
@@ -184,4 +193,6 @@ export interface Runtime {
   parseTranscript?(line: string): { history?: HistoryItem; tok?: Tok; model?: string; window?: AccountWindow[]; plan?: string } | null;
   /** Only when caps.accountWindows. */
   account?(now?: number): AccountState;
+  /** The requests the provider counted today (a calendar day of `now`, in seconds), for a provider with a request cap and no usage window. */
+  requestsToday?(now?: number): { day: string; count: number };
 }

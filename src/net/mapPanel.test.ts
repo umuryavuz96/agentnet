@@ -13,6 +13,7 @@ const st = await import("./store");
 const rt = await import("./routes");
 const mp = await import("./mapPanel");
 const teams = await import("./teams");
+const rtmod = await import("../runtime");
 type Env = import("../core/http").Env;
 
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); rt.agentnetRoutes(api); mp.mapPanelRoutes(api); app.route("/api/v1", api);
@@ -98,5 +99,33 @@ describe("the Create button", () => {
     expect(r.status).toBe(201);
     expect(boss("lone-1")).toBeNull();
     expect(((await r.json()) as { boss: string }).boss).toBe("root");
+  });
+});
+describe("the runtime registry for the dialog", () => {
+  test("GET /agentnet-panel/runtimes lists every kind with label, caps, spawn and models", async () => {
+    const r = await call("GET", "/agentnet-panel/runtimes"); expect(r.status).toBe(200);
+    const list = await r.json() as { kind: string; label: string; caps: Record<string, boolean>; spawn: { ok: boolean }; models: { id: string; label: string; family: string }[] }[];
+    expect(list.map((x) => x.kind)).toEqual(rtmod.runtimes().map((x) => x.kind));
+    expect(list[0]!.kind).toBe(rtmod.DEFAULT_PROVIDER); expect(list[0]!.label).toBe("Claude Code"); expect(list[0]!.models.length).toBeGreaterThan(0);
+    for (const m of list[0]!.models) { expect(m.id).toBeTruthy(); expect(m.label).toBeTruthy(); expect(m.family).toBeTruthy(); }
+    expect(list.every((x) => typeof x.caps.process === "boolean" && x.spawn.ok)).toBe(true);
+  });
+  test("a kind with caps.spawn false is listed with its reason, and the Create button refuses it", async () => {
+    rtmod.registerRuntime({ ...rtmod.resolveRuntime({}), kind: "fake-nospawn", label: "Fake", caps: { ...rtmod.resolveRuntime({}).caps, spawn: false } });
+    try {
+      const list = await (await call("GET", "/agentnet-panel/runtimes")).json() as { kind: string; spawn: { ok: boolean; reason: string | null } }[];
+      expect(list.find((x) => x.kind === "fake-nospawn")!.spawn).toEqual({ ok: false, reason: "Cannot start agents yet." });
+      let ran = false; rt._setLauncher(async () => { ran = true; return { ok: true, output: "" }; });
+      expect((await call("POST", "/agentnet-panel/map/spawn", { role: "web-dev", job: "j", goal: "hello is reported", provider: "fake-nospawn" })).status).toBe(422);
+      expect((await call("POST", "/agentnet-panel/map/spawn", { role: "web-dev", job: "j", goal: "hello is reported", provider: "nope" })).status).toBe(422);
+      expect(ran).toBe(false); rt._setLauncher();
+    } finally { rtmod.unregisterRuntime("fake-nospawn"); }
+  });
+  test("provider and model go to the launcher", async () => {
+    let argv: string[] = []; rt._setLauncher(async (a) => { argv = a; return { ok: true, output: "" }; });
+    const r = await call("POST", "/agentnet-panel/map/spawn", { role: "web-dev", job: "j", goal: "hello is reported", provider: rtmod.DEFAULT_PROVIDER, model: "opus" });
+    expect(r.status).toBe(200);
+    expect(argv[argv.indexOf("--provider") + 1]).toBe(rtmod.DEFAULT_PROVIDER); expect(argv[argv.indexOf("--model") + 1]).toBe("opus");
+    rt._setLauncher();
   });
 });

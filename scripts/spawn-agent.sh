@@ -129,8 +129,10 @@ for _d in "${_PD[@]}"; do [ -x "$_d/tmux" ] && [ ! -d "$_d/tmux" ] && ! [ "$_d/t
 # The program of the provider (the adapter's Command.bin: AGENTNET_CLAUDE_BIN for Claude Code, the default kind).
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUN_BIN="$(command -v bun || true)"; [ -n "$BUN_BIN" ] || BUN_BIN="$HOME/.bun/bin/bun"
-if [ -x "$BUN_BIN" ]; then PROVIDER_BIN="$("$BUN_BIN" "$REPO_DIR/src/cli.ts" launch-plan --provider "${PROVIDER:-claude-code}" --bin 2>&1)" || die "provider ${PROVIDER:-claude-code}: $PROVIDER_BIN"
+if [ -x "$BUN_BIN" ]; then PROVIDER_BIN="$("$BUN_BIN" "$REPO_DIR/src/cli.ts" launch-plan ${PROVIDER:+--provider "$PROVIDER"} --bin 2>&1)" || die "provider ${PROVIDER:-default}: $PROVIDER_BIN"
 else PROVIDER_BIN="${AGENTNET_CLAUDE_BIN:-claude}"; fi
+# does the adapter boot itself (its own script and folder)? Asked of the adapter, never decided by a kind name.
+OWN_BOOT=0; if [ -x "$BUN_BIN" ] && "$BUN_BIN" "$REPO_DIR/src/cli.ts" launch-plan ${PROVIDER:+--provider "$PROVIDER"} --info 2>/dev/null | grep -q '"ownBoot":true'; then OWN_BOOT=1; fi
 command -v "$PROVIDER_BIN" >/dev/null || die "$PROVIDER_BIN is not on PATH"
 
 # Optional pre-spawn check (e.g. a low-memory guard): a shell command that exits non-zero to refuse.
@@ -351,6 +353,12 @@ if r.get("own"): print("PROJECT=%s AT_BRANCH=%s CFG_DIR=%s CFG_ENV=%s CFG_FILE=%
   [ -n "$CHANNEL" ] || [ -z "$AT_BRANCH" ] || FIRST="$FIRST
 
 Your folder $PROJECT is a git worktree of $FROM on your own branch $AT_BRANCH. Work here, not in $FROM."
+elif [ "$OWN_BOOT" = 1 ]; then   # an adapter that boots itself always has a folder of its own, made by its adapter (prepareConfig)
+  PBODY="$(/usr/bin/python3 -c 'import json,sys; print(json.dumps({"project":sys.argv[1]}))' "$PROJECT")"
+  PRESP="$(curl -s -m 120 ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/agents/$NAME/prepare-config" -d "$PBODY" || true)"
+  CFG_DIR="$(printf '%s' "$PRESP" | /usr/bin/python3 -c 'import json,sys; r=json.load(sys.stdin); print(r.get("dir") or "") if r.get("own") else print("")' 2>/dev/null || true)"
+  [ -n "$CFG_DIR" ] || die "could not prepare the $PROVIDER folder of '$NAME': $PRESP"
+  echo "spawn-agent: $PROVIDER folder $CFG_DIR" >&2
 elif [ -n "$OWN_CONFIG" ]; then
   PBODY="$(/usr/bin/python3 -c 'import json,sys; print(json.dumps({"project":sys.argv[1],"mcp":sys.argv[2]}))' "$PROJECT" "$MCP")"
   PRESP="$(curl -s -m 10 ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/agents/$NAME/prepare-config" -d "$PBODY" || true)"
@@ -363,6 +371,18 @@ fi
 LEAN_FILE="" CHANNEL_FLAG=""
 case "$CHANNEL" in plugin:*) CHANNEL_FLAG=--channels ;; server:*) CHANNEL_FLAG=--dangerously-load-development-channels ;; esac   # a server of the folder itself: Claude Code asks at each start, agentnet answers
 if [ "$STRICT" = 1 ]; then LEAN_FILE="$LEAN_DIR/$NAME.mcp.json"; mv -f "$LEAN_TMP" "$LEAN_FILE"; echo "spawn-agent: lean: skills=${SKILLS:-none} plugins=${PLUGINS:-none} mcp=${LEAN_MCP:-none}" >&2; fi
+S="agentnet-$NAME"
+plan_json() {   # the launch plan as JSON (the adapter turns it into the command): for the boot script of another kind and for the launch record
+  NAME="$NAME" PROJECT="$PROJECT" FIRST="$FIRST" TOKEN_FILE="$TOKEN_FILE" JOB="$JOB" BOSS="$BOSS" URL="$URL" CFG_DIR="$CFG_DIR" SOUL_FILE="$SOUL_FILE" MOD="$MOD" MODEL_ID="$MODEL_ID" EFFORT="$EFFORT" PERM_MODE="$PERM_MODE" SPAWN_SETTINGS="$SPAWN_SETTINGS" LEAN_FILE="$LEAN_FILE" LEAN_CHROME="$LEAN_CHROME" CHANNEL="$CHANNEL" CHANNEL_FLAG="$CHANNEL_FLAG" S="$S" CW="${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}" /usr/bin/python3 - ${DEF_ARGS[@]+"${DEF_ARGS[@]}"}  <<'PYL'
+import json, os, sys
+e = os.environ
+print(json.dumps({"name": e["NAME"], "job": e["JOB"], "boss": e["BOSS"], "url": e["URL"], "tokenFile": e["TOKEN_FILE"], "mod": e["MOD"], "soulFile": e["SOUL_FILE"],
+  "model": e["MODEL_ID"], "effort": e["EFFORT"], "permissionMode": e["PERM_MODE"], "settings": e["SPAWN_SETTINGS"], "leanFile": e["LEAN_FILE"], "leanChrome": e["LEAN_CHROME"],
+  "channel": e["CHANNEL"], "channelFlag": e["CHANNEL_FLAG"], "extraArgs": sys.argv[1:], "compactWindow": e["CW"], "configDir": e["CFG_DIR"], "project": e["PROJECT"],
+  "firstPrompt": e["FIRST"], "session": e["S"], "lang": os.environ.get("LANG", "")}))
+PYL
+}
+
 # Boot script (private tmp dir; removes itself)
 BOOT_DIR="${TMPDIR:-/tmp}/agentnet-spawn"; mkdir -p "$BOOT_DIR"; chmod 700 "$BOOT_DIR"
 SHIM_DIR="$BOOT_DIR/bin"; mkdir -p "$SHIM_DIR"
@@ -387,29 +407,35 @@ BOOT="$(mktemp "$BOOT_DIR/boot-XXXXXX")"
   printf 'export PATH=%q:"$PATH"\n' "$SHIM_DIR"
   printf 'export AGENTNET_TOKEN_FILE=%q AGENTNET_AGENT=%q AGENTNET_JOB=%q AGENTNET_BOSS=%q AGENTNET_URL=%q\n' "$TOKEN_FILE" "$NAME" "$JOB" "$BOSS" "$URL"
   [ "$LEAN" = 0 ] && [ -z "$CHANNEL$DEF" ] || printf 'export AGENTNET_BIN=%q\n' "${AGENTNET_BIN:-$REPO_DIR/bin/agentnet}"   # the manual's `$AGENTNET_BIN context`; a direct run of this script has none
-  # Auto-compact early so agents never re-read 500k-1M contexts every turn (owner rule). Override: AGENT_COMPACT_WINDOW=200k
-  if [ -n "$CFG_DIR" ]; then
-    printf 'export CLAUDE_CONFIG_DIR=%q\n' "$CFG_DIR"
-    [ -z "$CFG_ENV" ] || printf 'export %s="$(cat %q)"\n' "$CFG_ENV" "$CFG_FILE"
+  if [ "$OWN_BOOT" = 1 ]; then   # its adapter writes the command and the environment (launch-plan --script)
+    printf 'export AGENTNET_BIN=%q\n' "${AGENTNET_BIN:-$REPO_DIR/bin/agentnet}"
+    SPAWN_SETTINGS=""
+    plan_json | "$BUN_BIN" "$REPO_DIR/src/cli.ts" launch-plan ${PROVIDER:+--provider "$PROVIDER"} --script || die "could not build the start of '$NAME' for $PROVIDER"
+  else
+    # Auto-compact early so agents never re-read 500k-1M contexts every turn (owner rule). Override: AGENT_COMPACT_WINDOW=200k
+    if [ -n "$CFG_DIR" ]; then
+      printf 'export CLAUDE_CONFIG_DIR=%q\n' "$CFG_DIR"
+      [ -z "$CFG_ENV" ] || printf 'export %s="$(cat %q)"\n' "$CFG_ENV" "$CFG_FILE"
+    fi
+    printf 'export CLAUDE_CODE_AUTO_COMPACT_WINDOW=%q\n' "${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}"
+    printf '%q' "$PROVIDER_BIN"   # the adapter's program (Claude Code: AGENTNET_CLAUDE_BIN, so a scratch service starts a stub instead of the real claude)
+    [ -n "$MODEL_ID" ] && printf ' --model %q' "$MODEL_ID"
+    [ -n "$EFFORT" ] && printf ' --effort %q' "$EFFORT"
+    [ -n "$PERM_MODE" ] && printf ' --permission-mode %q' "$PERM_MODE"
+    # --settings: thinking summaries on, and every installed channel plugin (Telegram, ...) off: a channel plugin starts a poller on a shared bot
+    # state dir and would take it from root. Same JSON from `agentnet spawn-settings`; without bun only the thinking key is passed.
+    SPAWN_SETTINGS=""
+    if [ -x "$BUN_BIN" ]; then SPAWN_SETTINGS="$(CLAUDE_CONFIG_DIR="${CFG_DIR:-${CLAUDE_CONFIG_DIR:-}}" "$BUN_BIN" "$REPO_DIR/src/cli.ts" spawn-settings $([ -n "$THINK_ARG" ] || echo --no-thinking) $([ -z "$DEF" ] || echo --own-setup) ${LEAN_ARGS[@]+"${LEAN_ARGS[@]}"} 2>/dev/null || true)"
+    elif [ -n "$THINK_ARG" ]; then SPAWN_SETTINGS='{"showThinkingSummaries":true}'; fi
+    [ "$LEAN" = 0 ] && [ -z "$CHANNEL" ] || [ -n "$SPAWN_SETTINGS" ] || die "no settings for '$NAME'; not started"   # without them every plugin would load
+    [ -z "$SPAWN_SETTINGS" ] || printf ' --settings %q' "$SPAWN_SETTINGS"
+    [ -z "$LEAN_FILE" ] || printf ' %s --strict-mcp-config --mcp-config %q' "$LEAN_CHROME" "$LEAN_FILE"   # before another flag: --mcp-config takes every word up to the next one
+    [ -z "$CHANNEL_FLAG" ] || printf ' %s %q' "$CHANNEL_FLAG" "$CHANNEL"   # before another flag: it takes every word up to the next one
+    [ ${#DEF_ARGS[@]} = 0 ] || printf ' %q' "${DEF_ARGS[@]}"
+    printf ' --plugin-dir %q --append-system-prompt-file %q -n %q %q\n' "$MOD" "$SOUL_FILE" "$NAME" "$FIRST"
+    echo 'rm -f "$0" 2>/dev/null'
+    [ "$CHANNEL" = none ] || echo 'exec "${SHELL:-/bin/bash}" -i'   # none: another program types here, and a shell would run its text
   fi
-  printf 'export CLAUDE_CODE_AUTO_COMPACT_WINDOW=%q\n' "${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}"
-  printf '%q' "$PROVIDER_BIN"   # the adapter's program (Claude Code: AGENTNET_CLAUDE_BIN, so a scratch service starts a stub instead of the real claude)
-  [ -n "$MODEL_ID" ] && printf ' --model %q' "$MODEL_ID"
-  [ -n "$EFFORT" ] && printf ' --effort %q' "$EFFORT"
-  [ -n "$PERM_MODE" ] && printf ' --permission-mode %q' "$PERM_MODE"
-  # --settings: thinking summaries on, and every installed channel plugin (Telegram, ...) off: a channel plugin starts a poller on a shared bot
-  # state dir and would take it from root. Same JSON from `agentnet spawn-settings`; without bun only the thinking key is passed.
-  SPAWN_SETTINGS=""
-  if [ -x "$BUN_BIN" ]; then SPAWN_SETTINGS="$(CLAUDE_CONFIG_DIR="${CFG_DIR:-${CLAUDE_CONFIG_DIR:-}}" "$BUN_BIN" "$REPO_DIR/src/cli.ts" spawn-settings $([ -n "$THINK_ARG" ] || echo --no-thinking) $([ -z "$DEF" ] || echo --own-setup) ${LEAN_ARGS[@]+"${LEAN_ARGS[@]}"} 2>/dev/null || true)"
-  elif [ -n "$THINK_ARG" ]; then SPAWN_SETTINGS='{"showThinkingSummaries":true}'; fi
-  [ "$LEAN" = 0 ] && [ -z "$CHANNEL" ] || [ -n "$SPAWN_SETTINGS" ] || die "no settings for '$NAME'; not started"   # without them every plugin would load
-  [ -z "$SPAWN_SETTINGS" ] || printf ' --settings %q' "$SPAWN_SETTINGS"
-  [ -z "$LEAN_FILE" ] || printf ' %s --strict-mcp-config --mcp-config %q' "$LEAN_CHROME" "$LEAN_FILE"   # before another flag: --mcp-config takes every word up to the next one
-  [ -z "$CHANNEL_FLAG" ] || printf ' %s %q' "$CHANNEL_FLAG" "$CHANNEL"   # before another flag: it takes every word up to the next one
-  [ ${#DEF_ARGS[@]} = 0 ] || printf ' %q' "${DEF_ARGS[@]}"
-  printf ' --plugin-dir %q --append-system-prompt-file %q -n %q %q\n' "$MOD" "$SOUL_FILE" "$NAME" "$FIRST"
-  echo 'rm -f "$0" 2>/dev/null'
-  [ "$CHANNEL" = none ] || echo 'exec "${SHELL:-/bin/bash}" -i'   # none: another program types here, and a shell would run its text
 } > "$BOOT"
 chmod 700 "$BOOT"
 
@@ -453,15 +479,7 @@ fi
 "${TMX[@]}" set-option -t "=$S" automatic-rename off >/dev/null 2>&1 || true
 # The launch record (lifecycle spec 3.2): how it was started, so a lost agent can be started again. Env is an allowlist (the server drops the rest);
 # a token is a file path, never a value. First prompt apart from argv. Best effort: the agent runs without it.
-LBODY="$(NAME="$NAME" PROJECT="$PROJECT" FIRST="$FIRST" TOKEN_FILE="$TOKEN_FILE" JOB="$JOB" BOSS="$BOSS" URL="$URL" CFG_DIR="$CFG_DIR" SOUL_FILE="$SOUL_FILE" MOD="$MOD" MODEL_ID="$MODEL_ID" EFFORT="$EFFORT" PERM_MODE="$PERM_MODE" SPAWN_SETTINGS="$SPAWN_SETTINGS" LEAN_FILE="$LEAN_FILE" LEAN_CHROME="$LEAN_CHROME" CHANNEL="$CHANNEL" CHANNEL_FLAG="$CHANNEL_FLAG" S="$S" CW="${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}" /usr/bin/python3 - ${DEF_ARGS[@]+"${DEF_ARGS[@]}"} <<'PYL' 2>/dev/null | "$BUN_BIN" "$REPO_DIR/src/cli.ts" launch-plan --provider "${PROVIDER:-claude-code}" 2>/dev/null || true
-import json, os, sys
-e = os.environ
-print(json.dumps({"name": e["NAME"], "job": e["JOB"], "boss": e["BOSS"], "url": e["URL"], "tokenFile": e["TOKEN_FILE"], "mod": e["MOD"], "soulFile": e["SOUL_FILE"],
-  "model": e["MODEL_ID"], "effort": e["EFFORT"], "permissionMode": e["PERM_MODE"], "settings": e["SPAWN_SETTINGS"], "leanFile": e["LEAN_FILE"], "leanChrome": e["LEAN_CHROME"],
-  "channel": e["CHANNEL"], "channelFlag": e["CHANNEL_FLAG"], "extraArgs": sys.argv[1:], "compactWindow": e["CW"], "configDir": e["CFG_DIR"], "project": e["PROJECT"],
-  "firstPrompt": e["FIRST"], "session": e["S"], "lang": os.environ.get("LANG", "")}))
-PYL
-)"
+LBODY="$(plan_json | "$BUN_BIN" "$REPO_DIR/src/cli.ts" launch-plan ${PROVIDER:+--provider "$PROVIDER"} 2>/dev/null || true)"
 [ -z "$LBODY" ] || curl -s -m 5 -o /dev/null ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/agents/$NAME/launch" -d "$LBODY" || true
 curl -s -m 3 -o /dev/null ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' \
   -X POST "$URL/agents/$NAME/placement" -d "$(printf '{"tmux":"%s"}' "$S")" || true

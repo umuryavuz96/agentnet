@@ -3,6 +3,7 @@
 // in a detached tmux session. The start route is root only (this machine or the root token), see mount.ts isPanelWrite.
 // The request body carries one thing, the project folder: it must be an existing absolute directory and is quoted
 // for the shell. No command text from a request ever reaches a shell.
+import type { Prepared } from "../runtime/types";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -224,7 +225,7 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
   const trusted = [...new Set([cwd, d.dir])];
   if (!own && !launcher && directorOwnDir()) { // its own config dir (agents/director/claude), logged in from the default account; the secret is read by the shell, never put in the command
     try {
-      const p = directorRuntime().prepareConfig(DIRECTOR_DIR, { project: cwd, account: DEFAULT_ACCOUNT });
+      const p = directorRuntime().prepareConfig(DIRECTOR_DIR, { project: cwd, account: DEFAULT_ACCOUNT }) as Prepared; // the director stays on Claude Code: its config is made at once
       if (p.env && p.file) cmd = withConfigEnv(cmd, p.dir, p.env, p.file);
       // clean mode runs in the director's home and attaches the picked folder with --add-dir: that folder is trusted too, or the first start stops at Claude Code's trust question
       if (d.dir !== cwd) { const tr = directorRuntime().beforeStart({ cwd: d.dir, env: { [CONFIG_DIR_ENV]: p.dir }, backupDir: join(ROOT, "backups") }); if (tr.error) logEvent("warn", "picked folder not pre-trusted", { error: tr.error }); }

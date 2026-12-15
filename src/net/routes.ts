@@ -33,6 +33,7 @@ import { redactText, sent } from "./feed";
 import { clearActivity, promptDropped, setActivity, turnEnded } from "./activity";
 import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
 import { helloFrom, isHeld } from "./restartHold";
+import { nudgeIdle } from "./nudge";
 import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatAnswers";
 import { cutEndsCommands, cutTurn, ownerHeld, ownerReady, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerCapable, setOwnerWaker } from "./ownerPlugin";
 import { loadedSaid, mcpReady, mcpReported, mcpTake, setMcpCapable, setMcpWaker } from "./mcpControl";
@@ -180,7 +181,7 @@ export function enqueueMessage(from: AgentRow, to: AgentRow, body: string, kind:
   // an answer proves that its sender handled the message: it counts as read everywhere. Old rows: store.ts ensureSchema.
   if (replyTo) for (const who of inboxIds(from)) db().run("UPDATE messages SET state = 'read', read_at = ? WHERE id = ? AND to_agent = ? AND state IN ('queued', 'delivered', 'held')", [now, replyTo, who]);
   emit({ agent: from.id, type: "MessageSent", data: { msg_id: id, peer: to.name, kind, snippet: snippet(body), ...(replyTo ? { reply_to: replyTo } : {}) }, source: "service", ts: now }); // reply_to closes the ask it answers (jobs.ts)
-  if (!held) { if (to.id !== ADMIN.id) emit({ agent: to.id, type: "MessageReceived", data: { msg_id: id, peer: from.name, ...(isDirector(from) ? { director: true } : {}), kind, subject, snippet: snippet(body) }, source: "service", ts: now }); wake(to.id); const live = directorRow<AgentRow>(); if (to.id === ADMIN.id && live) wake(live.id); }
+  if (!held) { if (to.id !== ADMIN.id) emit({ agent: to.id, type: "MessageReceived", data: { msg_id: id, peer: from.name, ...(isDirector(from) ? { director: true } : {}), kind, subject, snippet: snippet(body) }, source: "service", ts: now }); wake(to.id); nudgeIdle(to.id); const live = directorRow<AgentRow>(); if (to.id === ADMIN.id && live) wake(live.id); }
   for (const f of msgSubs) f(id);
   return { id, state: held ? "held" : "queued" };
 }
@@ -1278,7 +1279,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       const members = b.lead === true && str(b.lead_type) ? spawnableTypes(hierarchyConfig(), str(b.lead_type)!) : null; // AGENT-1165: the member types a lead may use
       const acct = str(b.account) ?? DEFAULT_ACCOUNT;
       if (!ACCOUNT_ID.test(acct)) return bad(c, "account must be 1-32 lowercase letters, digits or dashes");
-      const type = env || sharedOf(b) || kind === "member" ? null : defaultDef(str(b.lead_type) ?? plan?.brain?.name, acct); if (type) env = { def: type, ...extrasOf(b) }; // its role says what it gets (agentEnv.ts)
+      const type = env || sharedOf(b) || kind === "member" || provider !== DEFAULT_PROVIDER ? null : defaultDef(str(b.lead_type) ?? plan?.brain?.name, acct); if (type) env = { def: type, ...extrasOf(b) }; // its role says what it gets (agentEnv.ts)
       if (!env && Object.keys(extrasOf(b)).length) return problem(c, 422, "Setup", "--add-mcp and --add-skill come on top of the setup of a type: this agent has the shared one (name a file with --def)");
       // A respawn (the name's last run is lost or gone, not despawned) keeps that run's mode.
       const mode = str(b.permissionMode) ?? (kind === "agent" ? byName(name)?.permission_mode ?? undefined : undefined);
@@ -1428,8 +1429,8 @@ export function agentnetRoutes(api: Hono<Env>) {
         return bad(c, (e as Error).message);
       }
     }
-    if (!usesOwnDir(row)) return c.json({ own: false, dir: null }); // no account secret or no complete base: ~/.claude as before
-    try { const p = runtimeFor(row.id).prepareConfig(row.name, { project, mcp, account: row.account }); return c.json({ own: p.own, dir: p.dir, env: p.env ?? null, file: p.file ?? null, enabled: p.enabled, mcp_servers: p.mcpServers }); }
+    if (!usesOwnDir(row) && providerOf(row.id) === DEFAULT_PROVIDER) return c.json({ own: false, dir: null }); // no account secret or no complete base: ~/.claude as before
+    try { const p = await runtimeFor(row.id).prepareConfig(row.name, { project, mcp, account: row.account, model: row.model, effort: row.effort, permissionMode: row.permission_mode }); return c.json({ own: p.own, dir: p.dir, env: p.env ?? null, file: p.file ?? null, enabled: p.enabled, mcp_servers: p.mcpServers }); }
     catch (e) { return bad(c, (e as Error).message); }
   });
   r.get("/review", (c: Ctx) => { // root: the auto grades waiting for review (finish.ts)

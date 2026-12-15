@@ -79,15 +79,6 @@ test("launch: argv, CODEX_HOME in the env, first prompt last", () => {
   expect("CODEX_HOME" in rt.launch({ ...PLAN, configDir: "" }).env).toBe(false);
 });
 
-test("start/stop/send/interrupt/answer are not yet built (X3)", async () => {
-  const h: Handle = { agent: "a", session: "s", pid: 1, conversation: null, project: null };
-  await expect(rt.start({} as never)).rejects.toThrow(/not yet/);
-  await expect(rt.stop(h)).rejects.toThrow(/not yet/);
-  await expect(rt.send(h, { text: "x" })).rejects.toThrow(/not yet/);
-  await expect(rt.interrupt!(h)).rejects.toThrow(/not yet/);
-  await expect(rt.answer!("x")).rejects.toThrow(/not yet/);
-});
-
 // ---------- the parser, on the real fixture ----------
 const parsed = LINES.map((l) => parseRolloutLine(l));
 

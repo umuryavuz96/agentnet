@@ -40,6 +40,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/routing$/, () => "/api/v1/agent-routing"],
   [/^\/v1\/panel\/compact$/, () => "/api/v1/agent-compact"],
   [/^\/v1\/panel\/thinking$/, () => "/api/v1/agent-thinking"],
+  [/^\/v1\/panel\/runtimes$/, () => "/api/v1/agentnet-panel/runtimes"], // the registry for the spawn dialog (mapPanel.ts)
   [/^\/v1\/panel\/map(\/(?:boss|spawn))?$/, (m) => "/api/v1/agentnet-panel/map" + (m[1] ?? "")],
   [/^\/v1\/panel\/stop-lines$/, () => "/api/v1/usage/stop-lines"],
   [/^\/v1\/panel\/hooks((?:\/(?:nodes|stream|fires|rollback|templates|install-set|install|[A-Za-z0-9._:-]+\/enabled|[A-Za-z0-9._:-]+))?)$/, (m) => "/api/v1/agent-hooks" + m[1]],
@@ -98,7 +99,7 @@ export const V1_PATHS: string[] = [
   "/v1/panel/works/{id}/graph", "/v1/panel/works/{id}/graph/approve", "/v1/panel/works/{id}/objects", "/v1/panel/works/{id}/objects/check", "/v1/panel/works/drafts", "/v1/panel/works/{id}/draft", "/v1/panel/works/{id}/draft/action", "/v1/panel/works/{id}/draft/body", "/v1/panel/works/{id}/draft/close", "/v1/panel/works/{id}/draft/reopen", "/v1/panel/refs", "/v1/panel/refs/{id}", "/v1/panel/refs/{id}/crop", "/v1/panel/projects/sources",
   "/v1/agent/refs/{id}", "/v1/agent/works/capture", "/v1/agent/works/graph", "/v1/agent/works/draft", "/v1/agent/source-read",
   "/v1/panel/reviews", "/v1/panel/reviews/{id}", "/v1/panel/reviews/{id}/{op}", "/v1/panel/reviews/{id}/finding", "/v1/panel/reviews/{id}/finding/{key}", "/v1/panel/reviews/{id}/finding/{key}/comment",
-  "/v1/panel/summary", "/v1/panel/bgjobs", "/v1/panel/bgjobs/{id}", "/v1/panel/bgjobs/{id}/file",
+  "/v1/panel/runtimes", "/v1/panel/summary", "/v1/panel/bgjobs", "/v1/panel/bgjobs/{id}", "/v1/panel/bgjobs/{id}/file",
   "/v1/panel/arsenal", "/v1/panel/arsenal/agent", "/v1/panel/arsenal/roles", "/v1/panel/brains", "/v1/panel/brains/import", "/v1/panel/brains/scan", "/v1/panel/brains/accept", "/v1/panel/brains/location", "/v1/panel/brains/location/remove", "/v1/panel/post-update", "/v1/panel/post-update/dismiss", "/v1/panel/post-update/move-director", "/v1/panel/library", "/v1/panel/library/prompts", "/v1/panel/library/prompts/{id}", "/v1/panel/library/prompts/{id}/use", "/v1/panel/library/sources", "/v1/panel/events", "/v1/panel/events/sources", "/v1/panel/events/test", "/v1/events/plane", "/v1/panel/schedules", "/v1/panel/schedules/preview", "/v1/panel/schedules/{id}", "/v1/panel/schedules/{id}/{op}", "/v1/panel/packs", "/v1/panel/packs/check", "/v1/panel/packs/find", "/v1/panel/packs/refresh", "/v1/panel/packs/{name}", "/v1/panel/flows", "/v1/panel/flows/{id}", "/v1/panel/flows/{id}/stop", "/v1/panel/evals", "/v1/panel/routing", "/v1/panel/compact", "/v1/panel/thinking", "/v1/panel/map", "/v1/panel/map/boss", "/v1/panel/map/spawn", "/v1/panel/stop-lines", "/v1/panel/hooks",
   "/v1/panel/hooks/nodes", "/v1/panel/hooks/stream", "/v1/panel/hooks/fires", "/v1/panel/hooks/{id}/enabled", "/v1/panel/hooks/rollback", "/v1/panel/hooks/templates", "/v1/panel/hooks/install", "/v1/panel/hooks/install-set", "/v1/panel/hooks/{id}",
   "/v1/panel/update", "/v1/panel/update/check", "/v1/panel/update/run", "/v1/panel/update/stream",

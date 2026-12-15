@@ -1,0 +1,8 @@
+{
+  "_doc": "Google list prices in USD per million tokens for the Gemini adapter (docs/plans/codex-gemini-adapters.md §1 Prices, standard, short context). match = substring of the model id, first row wins, so flash-lite stays before flash. family = the tier. The Gemini cache price is not read yet: cacheRead is left out and the price math falls back to a tenth of the input price. Pro above 200k tokens costs more (4.00 in, 18.00 out) and is not modelled. Aliases (auto, pro, flash, flash-lite) resolve to a concrete id at run time, so cost uses the model field of each chat record. A later ticket refreshes these from the live page.",
+  "models": [
+    { "match": "flash-lite", "family": "flash-lite", "slot": 0, "in": 0.3, "out": 2.5 },
+    { "match": "flash", "family": "flash", "slot": 1, "in": 0.5, "out": 3 },
+    { "match": "-pro", "family": "pro", "slot": 2, "in": 2, "out": 12 }
+  ]
+}

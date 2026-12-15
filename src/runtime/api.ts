@@ -142,7 +142,7 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
   const cmd: Command = { bin: () => "", passEnv: [], withStatus: (a) => a, statusSettings: none, argvHead: () => 0, keptArgs: (a) => a, freshArgv: (a) => a, resumeArgv: (a) => a, setFlag: (a) => a, launcherArgs: (a) => a, directorFlags: () => [], startScript: none, directorCommand: none, authStatus: "", hasConversation: () => true, ensureConversation: () => true };
 
   const rt: Runtime & { loops: Map<string, Loop> } = {
-    kind: API_KIND, caps: CAPS, cmd, loops,
+    kind: API_KIND, label: "API endpoint", caps: CAPS, cmd, loops,
     launch: none,
     prepareConfig: () => { throw new Error("The api runtime has no config folder."); },
     beforeStart: () => ({}),

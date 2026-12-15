@@ -84,3 +84,17 @@ test("the effort of the last reply is the effort of the agent; a subagent's, an 
   appendFileSync(f, call("m3", "claude-sonnet-5-5", U(2, 1, 0, 0), { effort: "max", isSidechain: true }) + call("m4", "claude-sonnet-5-5", U(2, 1, 0, 0), { effort: "odd; x" }) + call("m5", "claude-sonnet-5-5", U(2, 1, 0, 0)));
   liveCostSync(T0 + 20_000, st.live(), true); st.flush(); expect(st.get("e#1")!.effort).toBe("medium");
 });
+
+test("a Codex rollout gives its tokens, its cost and its context through the adapter; a repeated token_count counts once", async () => {
+  const { codexRuntime } = await import("./codex");
+  const f = join(mkdtempSync(join(tmpdir(), "an-lc-cx-")), "rollout.jsonl");
+  const tc = (total: number, last: number) => JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { model_context_window: 258400, total_token_usage: { total_tokens: total }, last_token_usage: { input_tokens: last, cached_input_tokens: 0, output_tokens: 10, total_tokens: last + 10 } } } }) + "\n";
+  writeFileSync(f, JSON.stringify({ type: "turn_context", payload: { model: "gpt-6-luna" } }) + "\n" + tc(1010, 1000) + tc(1010, 1000) + tc(2030, 1000));
+  const sc = new UsageScan(f, undefined, codexRuntime()); sc.update();
+  const r = sc.read();
+  expect(r.calls).toBe(2);
+  expect(r.tokens).toBe(2 * 1010);
+  expect(r.model).toBe("gpt-6-luna");
+  expect(r.context).toBe(1010);
+  expect(r.window).toBe(258400);
+});

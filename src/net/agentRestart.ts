@@ -16,7 +16,7 @@ import { channelWanted, keepChannel, rowChannel, withChannelArgv } from "./chann
 import { channelOf, holderOf, withChannelEnv } from "./channels";
 import { holdUnread } from "./liveness";
 import { ownsRow, ownsSession } from "./owns";
-import { DEFAULT_PROVIDER, providerOf, resolveRuntime, runtimeFor } from "../runtime";
+import { resolveRuntime, runsNoProcess, runtimeFor } from "../runtime";
 import { newSession } from "../runtime/terminal";
 import { clearPermits } from "./permits";
 import { holdAgent, isHeld, releaseHold } from "./restartHold";
@@ -33,10 +33,10 @@ export const RESUME_PROMPT = autoPrompt("restart", "agentnet restarted your sess
 
 export interface AgentDeps {
   tmux: Tmux; ppid: (p: number) => number | null; alive: (pid: number) => boolean; proc: (pid: number) => Proc | null; cwd: (pid: number) => string | null;
-  transcript: (env: Record<string, string>, cwd: string, session: string) => boolean; force: (pid: number) => void; sleep: (ms: number) => Promise<unknown>; now: () => number;
+  transcript: (env: Record<string, string>, cwd: string, session: string, id?: string) => boolean; force: (pid: number) => void; sleep: (ms: number) => Promise<unknown>; now: () => number;
 }
 export const realDeps: AgentDeps = {
-  tmux: realTmux, ppid: parentOf, proc: readProc, cwd: cwdOf, transcript: (env, cwd, session) => resolveRuntime({}).cmd.hasConversation(env, cwd, session), sleep: (ms) => Bun.sleep(ms), now: Date.now,
+  tmux: realTmux, ppid: parentOf, proc: readProc, cwd: cwdOf, transcript: (env, cwd, session, id) => (id ? runtimeFor(id) : resolveRuntime({})).cmd.hasConversation(env, cwd, session), sleep: (ms) => Bun.sleep(ms), now: Date.now,
   alive: (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } },
   force: (pid) => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } },
 };
@@ -84,7 +84,7 @@ export function resumable(name: string, d: AgentDeps, needConversation = true) {
   if (!t.ok) return t;
   const conversation = t.snap.session, proc = d.proc(t.pid), cwd = d.cwd(t.pid);
   if (!proc || !cwd) return no("failed", "Could not read how the agent was started. Nothing was stopped.");
-  if (needConversation && (!conversation || !d.transcript(proc.env, cwd, conversation))) return no("no-conversation", `${name} has no saved conversation to resume yet. Nothing was stopped.`);
+  if (needConversation && (!conversation || !d.transcript(proc.env, cwd, conversation, t.id))) return no("no-conversation", `${name} has no saved conversation to resume yet. Nothing was stopped.`);
   return { ...t, conversation: conversation as string, launch: { argv: proc.argv, env: proc.env, cwd } as Launch };
 }
 
@@ -184,7 +184,7 @@ export function requeueUnhandled(id: string) {
 /** Check that the agent can be restarted, then do it in the background. `by` goes into the log; `host` moves it there. A running turn is cut only with `force`. */
 export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> = {}, host?: Host, force = false): { ok: true; session: string; done: Promise<Restarted> } | Refusal {
   const row = byName(name); // a row of another kind runs no process here: its adapter restarts it
-  if (row && providerOf(row.id) !== DEFAULT_PROVIDER) return { ok: true, session: "", done: runtimeFor(row.id).restart(name, { by, force }).then((r): Promise<Restarted> | Restarted => (r.ok ? r.done : { state: "failed", detail: r.detail })) };
+  if (row && runsNoProcess(row.id)) return { ok: true, session: "", done: runtimeFor(row.id).restart(name, { by, force }).then((r): Promise<Restarted> | Restarted => (r.ok ? r.done : { state: "failed", detail: r.detail })) };
   const d: AgentDeps = { ...realDeps, ...deps }, t = resumable(name, d);
   if (!t.ok) return t;
   const { id, pid, session, tokenFile, conversation, launch } = t;

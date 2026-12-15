@@ -29,3 +29,9 @@ export function launchRecord(provider: string, plan: LaunchPlan): { argv: string
 
 /** The program a start of this kind runs (`Command.bin` on the environment of the launcher). */
 export const programOf = (provider: string, env: Record<string, string | undefined> = process.env): string => resolveRuntime({ provider }).cmd.bin(env);
+
+/** The end of a boot script for a kind that is not Claude Code: its environment and its command, one `exec`. The script removes itself first. */
+export function startScriptOf(provider: string, plan: LaunchPlan): string {
+  const rt = resolveRuntime({ provider }), out = rt.launch(plan);
+  return rt.cmd.startScript(out.argv, out.env);
+}

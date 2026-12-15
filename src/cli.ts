@@ -18,7 +18,7 @@ const HELP = `agentnet: a local network for Claude Code agents
   council <project> <team> "<job>" "<name=angle,...>" "<roles>" [--go] [--ask T]   plan a council team (spawn it with --go)
   install-hooks [--write] [--target <file>]   print the triage hook snippet; --write merges it into the settings file the Hooks page uses (the director folder's, $AGENTNET_HOME/director/.claude/settings.json; backup first)
   plan-spawn --job TEXT [--project DIR] [--role R] ...   where a new agent would land (name, boss, team, model, soul); changes nothing
-  launch-plan [--provider KIND] [--bin]   the launch record of a start from a plan on stdin (spawn-agent.sh calls this)
+  launch-plan [--provider KIND] [--bin|--script|--info]   the launch record of a start from a plan on stdin (spawn-agent.sh calls this)
   spawn-settings [--no-thinking]   the --settings JSON for a spawned agent: channel plugins disabled (spawn does this itself)
   trust <dir> [--enable a,b]   answer Claude Code's trust + .mcp.json questions for a folder (spawn does this itself)
   despawn <name> [--reason R]
@@ -736,9 +736,11 @@ async function main(): Promise<number> {
     case "launch-plan": { // agentnet launch-plan [--provider KIND] [--bin] < plan.json: the launch record of a start (spawn-agent.sh posts it to /agents/<name>/launch); --bin: the program the kind runs
       const i = rest.indexOf("--provider");
       try {
-        const { DEFAULT_PROVIDER } = await import("./runtime"), provider = i >= 0 ? rest[i + 1] ?? "" : DEFAULT_PROVIDER;
-        const { launchRecord, parsePlan, programOf } = await import("./runtime/launchPlan");
+        const { DEFAULT_PROVIDER, resolveRuntime } = await import("./runtime"), provider = i >= 0 ? rest[i + 1] ?? "" : DEFAULT_PROVIDER;
+        const { launchRecord, parsePlan, programOf, startScriptOf } = await import("./runtime/launchPlan");
+        if (rest.includes("--info")) { console.log(JSON.stringify({ ownBoot: resolveRuntime({ provider }).ownBoot === true })); return 0; }
         if (rest.includes("--bin")) { console.log(programOf(provider)); return 0; }
+        if (rest.includes("--script")) { process.stdout.write(startScriptOf(provider, parsePlan(await Bun.stdin.text()))); return 0; } // the boot script's last lines of a kind that is not Claude Code
         console.log(JSON.stringify(launchRecord(provider, parsePlan(await Bun.stdin.text()))));
       } catch (e) { console.error(`agentnet: launch-plan: ${(e as Error).message}`); return 1; }
       return 0;

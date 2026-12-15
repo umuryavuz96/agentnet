@@ -5,13 +5,14 @@ import { registerProviderDirs } from "../core/layout";
 import { apiRuntime, API_KIND } from "./api";
 import { claudeRuntime, CLAUDE_KIND } from "./claude";
 import { codexRuntime, CODEX_KIND } from "./codex";
+import { geminiRuntime, GEMINI_KIND } from "./gemini";
 import { modelCatalog, modelViewOf, type CatalogRow, type ModelView } from "./modelInfo";
 import type { Caps, ModelInfo, Runtime } from "./types";
 
 export * from "./types";
 export const DEFAULT_PROVIDER = CLAUDE_KIND;
 
-const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()], [CODEX_KIND, codexRuntime()]]);
+const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()], [CODEX_KIND, codexRuntime()], [GEMINI_KIND, geminiRuntime()]]);
 
 export const runtimes = (): Runtime[] => [...adapters.values()];
 export function registerRuntime(rt: Runtime): void { adapters.set(rt.kind, rt); if (rt.dirs) registerProviderDirs(rt.kind, rt.dirs); }
@@ -59,9 +60,21 @@ export const allModels = (): ModelInfo[] => runtimes().flatMap((r) => r.models()
 /** What the web reads to place a model id that has no row of its own (usage feed `catalog`): who made it, its family, its hue slot. */
 export const allCatalog = (): CatalogRow[] => runtimes().flatMap(modelCatalog);
 
-/** What a snapshot row adds for the UI: the caps of the row's adapter and its model as the adapter labels it (null when unknown).
+/** What a snapshot row adds for the UI: the caps of the row's adapter, its model as the adapter labels it (null when unknown) and the adapter's label.
  *  An unknown provider gives the default adapter's answer, so a row never fails to render. */
-export function rowCaps(id: string, model: string | null): { caps: Caps; modelInfo: ModelView | null } {
+export function rowCaps(id: string, model: string | null): { caps: Caps; modelInfo: ModelView | null; providerLabel: string } {
   let rt: Runtime; try { rt = runtimeFor(id); } catch { rt = resolveRuntime({}); }
-  return { caps: rt.caps, modelInfo: modelViewOf(rt, model) };
+  return { caps: rt.caps, modelInfo: modelViewOf(rt, model), providerLabel: rt.label ?? rt.kind };
+}
+
+/** One kind as the spawn dialog reads it: the label, the caps, whether the owner can start one from the UI (and why not), its models. */
+export interface RuntimeView { kind: string; label: string; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: ModelView[] }
+/** The registry for the web (GET /v1/panel/runtimes): every adapter in registry order, the default first. A model has the id its
+ *  row matches ("opus"), the adapter's label and family. The web reads this and names no provider. */
+export function runtimeViews(): RuntimeView[] {
+  return runtimes().map((rt) => {
+    const label = rt.label ?? rt.kind, ok = rt.caps.spawn !== false, seen = new Set<string>(), models: ModelView[] = [];
+    for (const m of rt.models()) { if (seen.has(m.match)) continue; seen.add(m.match); const v = modelViewOf(rt, m.match); if (v) models.push(v); }
+    return { kind: rt.kind, label, caps: rt.caps, spawn: { ok, reason: ok ? null : "Cannot start agents yet." }, models };
+  });
 }

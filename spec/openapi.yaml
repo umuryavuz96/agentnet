@@ -2621,14 +2621,20 @@ paths:
           description: No such live agent
         "422":
           description: The director, a loop, or no agent name
+  /v1/panel/runtimes:
+    get:
+      summary: every runtime kind with its label, caps, spawn flag (ok and reason) and models, for the spawn dialog
+      responses:
+        "200":
+          description: OK
   /v1/panel/map/spawn:
     post:
-      summary: start an agent from the map, with no boss until the owner connects it
+      summary: start an agent from the map, with no boss until the owner connects it; optional provider and model
       responses:
         "200":
           description: OK
         "422":
-          description: Missing role or name, job or goal
+          description: Missing role or name, job or goal, an unknown provider, or a provider that cannot start agents
         "403":
           description: Forbidden (root only)
         "502":

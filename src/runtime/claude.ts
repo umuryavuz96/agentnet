@@ -97,6 +97,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
   return {
     kind: CLAUDE_KIND,
     dirs: { agent: "claude", home: "config" },
+    label: "Claude Code",
     caps: CAPS,
     cmd: claudeCommand,
     launch,

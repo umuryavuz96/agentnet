@@ -1,16 +1,47 @@
 // The Codex adapter (X1+X4 of docs/plans/codex-gemini-adapters.md §4.1): the command line, the launch record, the rollout file
-// (history, tokens, price rows) and the account window. Start, stop, send, interrupt and answer are X3 and throw "not yet".
+// (history, tokens, price rows) and the account window. X2 (config folder) is codexConfig.ts. X3: start, stop and restart are the shared
+// ones of net/agentRestart.ts (the same script and session as Claude, through agentd words); send, nudge and interrupt are here.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { providerDir } from "../core/layout";
 import MODELS from "./codexModels.json";
+import type { AgentDeps } from "../net/agentRestart";
+import { prepareCodexConfig } from "./codexConfig";
 import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
+import { press, sessionTarget, typeText } from "./terminal";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, ModelInfo, Runtime, Usage } from "./types";
 
 export const CODEX_KIND = "codex";
 const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: false, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true };
-const notYet = (what: string) => new Error(`codex ${what}: not yet built (ticket X3).`);
+/** The modules the adapter delegates to, loaded on the first call (the same shape as the Claude adapter's). A test hands in fakes. */
+export interface CodexParts { agentRestart: () => Promise<Pick<typeof import("../net/agentRestart"), "startSession" | "stopSession" | "restartAgent" | "realDeps">> }
+export const codexParts: CodexParts = { agentRestart: () => import("../net/agentRestart") };
+
+/** The fixed text `codex queue` carries to wake an idle agent. The message itself reaches it through its hooks (plugin/bridge/hook.ts): never typed. */
+export const NUDGE_TEXT = "agentnet: new message";
+const targetOf = (h: Handle): string => h.terminal ?? sessionTarget(h.session);
+/** Bracketed paste: the bytes a terminal sends for pasted text, so a long first prompt is one paste and its newlines do not submit. */
+export const pasteBytes = (text: string): string => `\x1b[200~${text}\x1b[201~`;
+/** Paste text into the pane as one paste, then Enter. False: the terminal refused. */
+export function pasteText(target: string, text: string): boolean { return typeText(target, pasteBytes(text)) && press(target, ["Enter"]); }
+
+/** Run `codex queue --thread <id> --message <fixed text>` on the agent's own CODEX_HOME (it opens a turn in the open session). */
+async function queueNudge(h: Handle): Promise<{ ok: boolean; detail: string }> {
+  if (!h.conversation) return { ok: false, detail: "no thread yet" };
+  const p = Bun.spawn([bin(process.env), "queue", "--thread", h.conversation, "--message", NUDGE_TEXT], { env: { ...process.env, CODEX_HOME: codexHome(h.agent) } as Record<string, string>, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const timer = setTimeout(() => p.kill(), 20_000);
+  try {
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    return { ok: (await p.exited) === 0, detail: `${out}\n${err}`.trim().slice(0, 200) };
+  } finally { clearTimeout(timer); }
+}
+/** End the app-server daemons Codex left in an agent's CODEX_HOME (their pid files): they outlive the TUI. */
+function endDaemons(home: string): void {
+  for (const f of ["daemon.pid", "daemon-updater.pid"]) {
+    try { const pid = Number(JSON.parse(readFileSync(join(home, "app-server-daemon", f), "utf8")).pid); if (pid > 1) process.kill(pid, "SIGTERM"); } catch { /* none, or gone */ }
+  }
+}
 
 // ---------- the command line ----------
 /** Codex flags that take one value. Anything else that starts with "-" is a switch (`--no-alt-screen`, `--search`). */
@@ -121,22 +152,36 @@ function newestLimits(home: string): { windows: ReturnType<typeof windowsOf>; at
   return null;
 }
 
-export function codexRuntime(): Runtime {
+export function codexRuntime(parts: CodexParts = codexParts): Runtime {
   const rt: Runtime = {
     kind: CODEX_KIND,
     dirs: { agent: "codex", home: "codex-config" },
     caps: CAPS,
+    ownBoot: true,
     cmd: codexCommand,
     launch,
-    prepareConfig() { throw notYet("prepareConfig"); },
+    prepareConfig: (agent, setup) => prepareCodexConfig(agent, setup),
     beforeStart: () => ({}),
     env: () => ({}),
-    async start() { throw notYet("start"); },
-    async stop() { throw notYet("stop"); },
-    async restart() { throw notYet("restart"); },
-    async send() { throw notYet("send"); },
-    async interrupt() { throw notYet("interrupt"); },
-    async answer() { throw notYet("answer"); },
+    async start(spec, deps) { const m = await parts.agentRestart(); return m.startSession(spec, (deps as AgentDeps | undefined) ?? m.realDeps); },
+    async stop(h, deps) {
+      if (!h.pid) return false;
+      const m = await parts.agentRestart(), ok = await m.stopSession(h.session, h.pid, (deps as AgentDeps | undefined) ?? m.realDeps);
+      if (ok) endDaemons(codexHome(h.agent));
+      return ok;
+    },
+    async restart(agent, o) { const m = await parts.agentRestart(); return m.restartAgent(agent, o.by, {}, o.host as "tmux" | "agentd" | undefined, o.force ?? false); },
+    // Delivery is by hooks. This wakes an idle session: it never types the text of the message.
+    async send(h) {
+      if (!h.conversation) return { ok: false, code: "no-conversation", detail: `${h.agent} has no thread yet, so nothing can be queued.` };
+      const r = await queueNudge(h);
+      return r.ok ? { ok: true, session: h.session } : { ok: false, code: "failed", detail: `codex queue failed: ${r.detail}` };
+    },
+    async nudge(h) { return (await queueNudge(h)).ok; },
+    // One Escape ends the turn; the Interrupt hook tells the server.
+    async interrupt(h) { return press(targetOf(h), ["Escape"]); },
+    // A permission is answered through the bridge (the PermissionRequest hook), never by a key press.
+    async answer() { return { ok: false, reason: "codex has no start dialog to answer: permissions go through the bridge" }; },
     async history(h: Handle, o): Promise<HistoryItem[]> {
       const path = rt.transcriptPath(h);
       if (!path) return [];
