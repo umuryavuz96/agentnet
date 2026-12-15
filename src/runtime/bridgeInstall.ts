@@ -84,7 +84,7 @@ async function listHooks(bin: string, home: string, pluginId: string): Promise<{
   try {
     send({ id: 1, method: "initialize", params: { clientInfo: { name: "agentnet-bridge-install", version: "1" } } });
     const dec = new TextDecoder(); let buf = "";
-    for await (const chunk of p.stdout) {
+    for await (const chunk of p.stdout as unknown as AsyncIterable<Uint8Array>) {
       buf += dec.decode(chunk, { stream: true });
       let i: number;
       while ((i = buf.indexOf("\n")) >= 0) {
