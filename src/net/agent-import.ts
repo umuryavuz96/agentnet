@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { HOST, PORT, ROOT } from "../core/config";
+import { rootTokenFile } from "../core/layout";
 import { db } from "../core/db";
 import { problem, type Env } from "../core/http";
 import { logEvent } from "../core/logger";
@@ -199,7 +200,7 @@ export const spawnArgs = (d: AgentDef): string[] => ["spawn", d.name, "--standin
 export const importSeams = {
   spawn: async (d: AgentDef): Promise<{ ok: boolean; error?: string }> => {
     const host = HOST === "0.0.0.0" ? "127.0.0.1" : HOST, repo = join(import.meta.dir, "..", "..");
-    const p = Bun.spawn([process.execPath, "run", join(repo, "src", "cli.ts"), ...spawnArgs(d)], { env: { ...process.env, AGENTNET_ROOT_TOKEN_FILE: join(ROOT, "run", "root.token"), AGENTNET_URL: `http://${host}:${PORT}/api/v1/agentnet` }, stdout: "pipe", stderr: "pipe" });
+    const p = Bun.spawn([process.execPath, "run", join(repo, "src", "cli.ts"), ...spawnArgs(d)], { env: { ...process.env, AGENTNET_ROOT_TOKEN_FILE: rootTokenFile(), AGENTNET_URL: `http://${host}:${PORT}/api/v1/agentnet` }, stdout: "pipe", stderr: "pipe" });
     const [err, code] = [await new Response(p.stderr).text(), await p.exited];
     return code === 0 ? { ok: true } : { ok: false, error: redactText(err.trim().split("\n").slice(-2).join(" ")).slice(0, 300) || `exit ${code}` };
   },

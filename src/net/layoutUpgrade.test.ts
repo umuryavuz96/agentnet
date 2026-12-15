@@ -79,3 +79,16 @@ test("a second run changes nothing", () => {
   expect(upgradeLayout().ran).toBe(false);
   expect([...tree(ROOT), ...tree(agents), ...tree(homes)].filter((l) => !l.includes("/logs/") && !l.endsWith(".db d") && !/agentnet\.db/.test(l))).toEqual(before);
 });
+
+// Root #20500: a spawn that names an account never runs on another one. No secret for "work": refused, not the owner's own sign-in.
+test("a spawn that names an account with no secret is refused and the error says to connect it", () => {
+  expect(existsSync(join(ROOT, "accounts", "work", "oauth-token"))).toBe(false);
+  let msg = ""; try { defaultDef("web-dev", "work"); } catch (e) { msg = (e as Error).message; }
+  expect(msg).toContain('"work"'); expect(msg).toContain("connect it in Connections");
+});
+test("an account with a secret gives its setup, and a spawn that names no account still uses the default", () => {
+  put(join(ROOT, "accounts", "work", "oauth-token"), "made-up\n");
+  expect(defaultDef("web-dev", "work")).toBe(join(agents, "types", "web-dev", "setup.json"));
+  expect(defaultDef("web-dev")).toBe(join(agents, "types", "web-dev", "setup.json"));
+  rmSync(join(ROOT, "accounts", "work"), { recursive: true });
+});

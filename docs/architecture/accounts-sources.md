@@ -43,8 +43,8 @@ Level 4 (code) is out of scope: the code is the diagram.
 | C2-4 | CLI to Server: login code | `src/cli.ts:164`, `src/net/login.ts:39` |
 | C2-5 | Web app to Server: `/api/v1` | `src/server.ts:110-112`, `src/core/access.ts:78-86` |
 | C2-6 | Desktop app to Server: pair | `desktop/src/servers.js:227`, `desktop/src/servers.js:189`, `src/net/pair.ts:73`, `src/net/pair.ts:88` |
-| C2-7 | Server to Database: sha256 | `src/core/auth.ts:79-83`, `src/net/pair.ts:50`, `src/core/db.ts:3` (SQLite via `bun:sqlite`) |
-| C2-8 | Server to Home folder: secret files | `src/net/accounts.ts:55-61`, `src/net/connections/store.ts:161-165`, `src/net/browser/store.ts:51-53`, `src/core/auth.ts:26-35` |
+| C2-7 | Server to Database: sha256 | `src/core/auth.ts:80-84`, `src/net/pair.ts:50`, `src/core/db.ts:3` (SQLite via `bun:sqlite`) |
+| C2-8 | Server to Home folder: secret files | `src/net/accounts.ts:55-61`, `src/net/connections/store.ts:161-165`, `src/net/browser/store.ts:51-53`, `src/core/auth.ts:27-36` |
 | C2-9 | Server spawns a login run | `src/net/connections/providers.ts:138`, `src/net/connections/providers.ts:89-94` |
 | C2-10 | Login run writes the login | `src/runtime/codex.ts:204` (`CODEX_HOME`), `src/runtime/antigravity.ts:25,57` (`HOME`, file store), `src/runtime/gemini.ts:158` |
 | C2-11 | Login run to provider | `src/net/connections/providers.ts:163-171` (the CLI ends when the owner finishes at the provider) |
@@ -61,9 +61,9 @@ Level 4 (code) is out of scope: the code is the diagram.
 |---|---|---|
 | C3-1 | Web app to Panel auth | `src/core/access.ts:65-86`, `src/server.ts:110-112` |
 | C3-2 | Web app to Login routes | `src/net/login.ts:54-57` |
-| C3-3 | Login routes to Panel auth | `src/net/login.ts:58-59`, `src/core/auth.ts:62,70,79` |
-| C3-4 | Panel auth to Database | `src/core/auth.ts:77-83,84-93` |
-| C3-5 | Panel auth to run tokens | `src/core/auth.ts:19-21,26-35,43-45` |
+| C3-3 | Login routes to Panel auth | `src/net/login.ts:58-59`, `src/core/auth.ts:63,71,80` |
+| C3-4 | Panel auth to Database | `src/core/auth.ts:78-84,85-94` |
+| C3-5 | Panel auth to run tokens | `src/core/auth.ts:20-22,27-36,44-46` |
 | C3-6 | Web app to Pairing | `src/net/pair.ts:101-112` |
 | C3-7 | Pairing to Database | `src/net/pair.ts:50-54` |
 | C3-8 | Web app to Claude accounts | `web/src/tokenSave.ts:14`, `src/net/accounts.ts:81-84` |
@@ -97,10 +97,10 @@ Level 4 (code) is out of scope: the code is the diagram.
 | 1-3 Settings adds `main` | `web/src/components/AgentnetImportAccount.vue:20` (the id is fixed to `main`), `web/src/tokenSave.ts:14`, `src/net/accounts.ts:17,48-64` |
 | 4-5 another id | `web/src/components/NeedSignIn.vue:37` (card), `src/net/accounts.ts:81-84` (API) |
 | 6-7 spawn with `account` (script or API, no web page) | `scripts/spawn-agent.sh:66` (`--account`), `src/net/routes.ts:1298-1299,344` |
-| 8-9 `defaultDef` checks only that `accounts/work` has a secret, then returns the type's `setup.json` | `src/net/routes.ts:1298,1301` (`acct`, `defaultDef(..., acct)`), `src/net/agentEnv.ts:223-228` (`defaultDef`), `src/net/accounts.ts:26-31` (`accountFile`) |
+| 8-9 `defaultDef` checks that `accounts/work` has a secret: none gives a `DefError` (422), else it returns the type's `setup.json` | `src/net/routes.ts:1298,1301` (`acct`, `defaultDef(..., acct)`), `src/net/agentEnv.ts:223-231` (`defaultDef`), `src/net/accounts.ts:26-31` (`accountFile`) |
 | 10 the def account is `main` | `src/net/agentEnv.ts:144` (`account: typeof fm.account === "string" ? fm.account : DEFAULT_ACCOUNT`; `setup.json` sets none) |
 | 11-13 start reads `main`, not `work` | `src/net/agent-config.ts:185` (`accountFile(d.account)` with the def account), `src/net/agent-config.ts:187` (token env and file) |
-| Fallback to `main` (today) | Same rows. By code reading; no spawn was run. The decided fix is in work. |
+| Fallback to `main` | Fixed in 74dd3b44: the 422 is `src/net/agentEnv.ts:226-228`. Tests: `test/layoutUpgrade`, `test/config-dir.test.ts`. |
 | Other table rows | one folder each: `src/runtime/gemini.ts:148`, `src/runtime/codex.ts:202`, `src/runtime/antigravity.ts:28`, `src/runtime/api.ts:23`. No live switch: only `src/net/routes.ts:344` writes `agents.account` (**inferred** from a search for `SET account`). `own`: `src/net/agentEnv.ts:78`. Removal refused: `src/net/accounts.ts:66-72`. Usage: `src/net/usage.ts:36-45`, `src/net/providerUsage.ts:45-48` (one reading, **inferred** no grouping by account). |
 
 ## S1: Claude account token
@@ -216,13 +216,13 @@ Built on `main` (merge `6d990bcc`).
 |---|---|
 | 1 `agentnet login` | `src/cli.ts:58,754` |
 | 2 `POST /api/v1/login/code` with the panel token | `src/cli.ts:159-166`, `src/net/login.ts:39-41` |
-| 3 one-time code, 60 s | `src/core/auth.ts:15,62-68` |
+| 3 one-time code, 60 s | `src/core/auth.ts:16,63-69` |
 | 4 link and `expiresIn` | `src/net/login.ts:44` |
 | 5-6 open the link, `GET /login` | `src/net/login.ts:54-57` |
-| 7 code used once | `src/core/auth.ts:70-75`, `src/net/login.ts:58` |
-| 8 session row, sha256 | `src/core/auth.ts:77-83` |
-| 9 302 with cookie | `src/net/login.ts:59-63`, `src/core/auth.ts:13-14` |
-| 10 every call with the cookie | `src/core/access.ts:72`, `src/core/auth.ts:84-96` |
+| 7 code used once | `src/core/auth.ts:71-76`, `src/net/login.ts:58` |
+| 8 session row, sha256 | `src/core/auth.ts:78-84` |
+| 9 302 with cookie | `src/net/login.ts:59-63`, `src/core/auth.ts:14-15` |
+| 10 every call with the cookie | `src/core/access.ts:72`, `src/core/auth.ts:85-97` |
 | Note: same origin, logout | `src/core/access.ts:82,93`, `src/net/login.ts:46-50` |
 
 ## S9: Device pairing
@@ -248,9 +248,9 @@ Built on `main` (merge `6d990bcc`).
 | Claude CLI login (shared home, Keychain not verified) | `src/runtime/claude.ts:53` |
 | Service secrets | `src/net/connections/store.ts:1-2,161-165` |
 | Browser profile | `src/net/browser/store.ts:1-2,16` |
-| Panel and root token | `src/core/auth.ts:1,19-21,26-35` |
-| Sessions, device tokens (hash) | `src/core/auth.ts:77-83`, `src/net/pair.ts:5,50-54` |
-| Agent token | `src/core/layout.ts:11` |
+| Panel and root token | `src/core/auth.ts:1,20-22,27-36` |
+| Sessions, device tokens (hash) | `src/core/auth.ts:78-84`, `src/net/pair.ts:5,50-54` |
+| Agent token | `src/core/layout.ts:15` |
 | Telegram token | `src/net/channels.ts:25-28,52` |
 | Owner env file | `src/net/connections/store.ts:40-46` |
 | Deny rules for agents (Read, Edit tools only) | `src/net/agent-config.ts:67-71` and the note at lines 56-66 |
