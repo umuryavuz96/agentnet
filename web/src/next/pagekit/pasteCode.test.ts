@@ -1,7 +1,7 @@
 // Paste-code Connect, page side: the method follows the host, the code field is cleared at the send, the row never shows the code back.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { failWords, isLoopback, pasteWords, signInMethods } from "./providers";
+import { failWords, isLoopback, pasteWords, signInMethods, waiting } from "./providers";
 
 const both = [{ kind: "paste-code" }, { kind: "oauth-browser" }];
 const kinds = (host: string, m: { kind: string; manual?: boolean }[] = both) => signInMethods(m, host).map((x) => x.kind);
@@ -65,4 +65,14 @@ test("the link and the field use the page's tokens, not the stat size (22px)", (
   expect(rule(".cmd")).not.toContain("--an-font-stat");
   expect(css).not.toContain(".cin");
   expect(readFileSync(new URL("./sx.css", import.meta.url), "utf8")).toContain(".sx-in{");
+});
+
+test("a waiting-choice login still counts as waiting; its words ask for a pick; the row has one button for each choice that sends the number", () => {
+  expect(waiting({ login: { state: "waiting-choice" } } as never)).not.toBeNull();
+  expect(pasteWords({ url: "https://a.test/x", needsCode: false, state: "waiting-choice" })).toBe("Choose one to go on.");
+  const src = readFileSync(new URL("./Providers.vue", import.meta.url), "utf8");
+  expect(src).toContain('v-for="c in waiting(p)!.choices"');
+  expect(src).toContain("pick(p.kind, c.n)");
+  expect(src).toContain('post(kind, "choice", { n })');
+  expect(src).toContain('what: "start" | "finish" | "disconnect" | "code" | "choice"');
 });

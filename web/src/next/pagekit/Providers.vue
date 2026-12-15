@@ -31,7 +31,7 @@ function take(v: ProviderView) {
   moveTab(v);
   if (v.status.connected === true && had && had.status.connected !== true) toast(`${v.label} is connected`);
 }
-async function post(kind: string, what: "start" | "finish" | "disconnect" | "code", body: Record<string, unknown> = {}) {
+async function post(kind: string, what: "start" | "finish" | "disconnect" | "code" | "choice", body: Record<string, unknown> = {}) {
   busy[kind] = true; if (what !== "finish") err[kind] = ""; // the 2 s check must not wipe the reason of a failed send
   try { take((await api<{ provider: ProviderView }>(`${BASE}/${kind}/${what}`, { method: "POST", body })).provider); return true; }
   catch (e) { err[kind] = failWords(sentence((e as Error).message)); return false; } finally { busy[kind] = false; }
@@ -81,6 +81,7 @@ onMounted(() => void load());
 onBeforeUnmount(() => { clearInterval(poll); clearInterval(tick); });
 // the pasted code: sent once, and the field is cleared at the same moment, whatever the answer is
 const codes = reactive<Record<string, string>>({}), host = location.hostname;
+async function pick(kind: string, n: number) { await post(kind, "choice", { n }); }
 async function sendCode(kind: string) {
   const code = (codes[kind] ?? "").trim(); codes[kind] = "";
   if (code) await post(kind, "code", { code });
@@ -128,10 +129,14 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
         </div>
         <div v-else-if="waiting(p) && waiting(p)!.method === 'paste-code'" class="sx-r pan" role="group" :aria-label="`Sign in to ${p.label}`">
           <span class="bw">{{ pasteWords(waiting(p)!) }}</span>
+          <span v-if="waiting(p)!.note" class="s" role="status">{{ waiting(p)!.note }}</span>
+          <div v-if="waiting(p)!.state === 'waiting-choice' && waiting(p)!.choices" class="do chs" role="group" :aria-label="`Choices of the sign-in of ${p.label}`">
+            <button v-for="c in waiting(p)!.choices" :key="c.n" type="button" class="sx-b pri" :disabled="busy[p.kind]" @click="pick(p.kind, c.n)">{{ c.label }}</button>
+          </div>
           <div v-if="waiting(p)!.url" class="ins"><code class="cmd" :title="waiting(p)!.url ?? ''">{{ waiting(p)!.url }}</code>
             <a class="lnk" :href="waiting(p)!.url ?? ''" target="_blank" rel="noopener noreferrer" :aria-label="`Open the sign-in link of ${p.label}`"><Icon name="external-link" :size="13" />Open</a>
             <button type="button" class="lnk" :aria-label="`Copy the sign-in link of ${p.label}`" @click="copyCode(waiting(p)!.url!)"><Icon :name="copied === waiting(p)!.url ? 'check' : 'copy'" :size="13" />{{ copied === waiting(p)!.url ? "Copied" : "Copy" }}</button></div>
-          <form v-if="waiting(p)!.url && waiting(p)!.needsCode" class="ins" @submit.prevent="sendCode(p.kind)">
+          <form v-if="waiting(p)!.url && waiting(p)!.needsCode && waiting(p)!.state === 'waiting'" class="ins" @submit.prevent="sendCode(p.kind)">
             <input v-model="codes[p.kind]" class="sx-in" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" :aria-label="`Code from the sign-in page of ${p.label}`" placeholder="Paste the code" />
             <button type="submit" class="sx-b pri sub" :disabled="busy[p.kind] || !(codes[p.kind] ?? '').trim()" :aria-label="`Send the code of ${p.label}`">Submit</button>
           </form>
@@ -196,6 +201,8 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
 .do{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;min-width:0}
 .rm{min-width:84px}
 .ins .cmd{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* the many-option prompt: buttons of the page's own style, one row that wraps */
+.chs{justify-content:flex-start}
 .ins .lnk,.ins .sub{flex:none;white-space:nowrap}
 /* .pan aligns its children to the start, so .ins stretches to the panel width: a long link then shrinks to an ellipsis and Open and Copy stay in view */
 .ins{display:flex;flex-wrap:nowrap;align-items:center;align-self:stretch;min-width:0;max-width:100%;gap:12px}

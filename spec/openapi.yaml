@@ -3717,6 +3717,27 @@ paths:
           description: No paste-code sign-in waits, or the code was sent already
         "422":
           description: The code is empty, over 4096 characters or has a newline
+  /v1/panel/connections/providers/{kind}/choice:
+    post:
+      summary: answer a numbered prompt the CLI of a paste-code sign-in asks after the code (for example a plan), once for each prompt
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                n:
+                  type: integer
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
+        "409":
+          description: No choice waits for an answer
+        "422":
+          description: n is not a whole number from 1 to the highest option
   /v1/panel/connections/finish:
     post:
       summary: panel end a sign-in with the pasted address, when the browser runs on another computer; owner only

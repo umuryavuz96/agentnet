@@ -11,7 +11,7 @@ import { accountDir, bridgeDir, providerDir } from "../core/layout";
 import { linkLogin, markAccount, writeConfig } from "./antigravityConfig";
 import { parseAntigravityLine, readRecords } from "./antigravityTranscript";
 import { keptLimits, usageOf } from "./antigravityUsage";
-import { firstUrl, plain, type Connect } from "./connect";
+import { firstUrl, plain, type Connect, type PastePrompts } from "./connect";
 import { argvHead, setFlag, startScript } from "./gemini";
 import * as gstart from "./geminiStart";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
@@ -31,6 +31,18 @@ export const accountHome = (): string => process.env.AGENTNET_ANTIGRAVITY_ACCOUN
 export const antigravityAccount = (out: string): string | null => (/Signed in as/i.test(out) ? (/google/i.test(out) ? "Google login" : "Signed in") : null);
 /** The login lives in the agentnet account folder (accounts/antigravity-main), the HOME of `agy login`. The owner's Keychain is never read or linked.
  *  No Disconnect: a sign-out here would sign every agent out. */
+/** What agy 1.5.31 asks after the code (strings of its binary): "Select a plan:", the numbered plans, "Enter plan number (1-N, or q to cancel): ".
+ *  "Invalid selection ..." and "Invalid callback URL ..." are its refusals. The plan line format is not in the strings: `1. name` and `1) name` both parse. */
+const AGY_PROMPTS: PastePrompts = {
+  noun: "Plan",
+  choice: /Enter plan number \(1-(\d+), or q to cancel\):/,
+  choices: (screen) => {
+    const s = plain(screen), at = s.lastIndexOf("Select a plan:"), out: { n: number; label: string }[] = [];
+    for (const line of (at < 0 ? "" : s.slice(at)).split("\n")) { const m = /^\s*(\d{1,3})[.)]\s+(\S.*)$/.exec(line); if (m) out.push({ n: Number(m[1]), label: m[2]!.trim().slice(0, 80) }); }
+    return out;
+  },
+  refused: /(Invalid selection[^\n]*|Invalid callback URL[^\n]*)/,
+};
 export const antigravityConnect: Connect = {
   kind: ANTIGRAVITY_KIND,
   label: "Antigravity",
@@ -48,7 +60,7 @@ export const antigravityConnect: Connect = {
     parse: (out, exit) => (exit === 0 ? { connected: true, account: antigravityAccount(out) ?? "Signed in" } : exit === 1 ? { connected: false, account: null } : { connected: null, account: null }),
   },
   browser: { argv: (env) => [bin(env), "login"], parse: (screen) => (/visit:/i.test(plain(screen)) ? firstUrl(plain(screen).slice(plain(screen).search(/visit:/i))) : null) }, // "If the browser doesn't open automatically, visit: <url>"
-  paste: { argv: (env) => [bin(env), "login", "--no-browser"], parse: (screen) => { const s = plain(screen), at = s.search(/sign in with Google:/i); return at < 0 ? null : firstUrl(s.slice(at)); } }, // "Open this URL in a browser to sign in with Google:" then the link
+  paste: { argv: (env) => [bin(env), "login", "--no-browser"], parse: (screen) => { const s = plain(screen), at = s.search(/sign in with Google:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: AGY_PROMPTS }, // "Open this URL in a browser to sign in with Google:" then the link
   disconnect: false,
 };
 

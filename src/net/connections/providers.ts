@@ -10,9 +10,9 @@ import { ownKeys } from "./store";
 import { ConnectionError } from "./types";
 
 /** `starting`: the CLI runs, no code yet. `waiting`: the code is shown. `done`: signed in. `failed`, `cancelled`, `timeout`: ended. */
-export type LoginState = "starting" | "waiting" | "done" | "failed" | "cancelled" | "timeout";
+export type LoginState = "starting" | "waiting" | "waiting-choice" | "done" | "failed" | "cancelled" | "timeout";
 /** `opened`: for a browser sign-in, whether the server opened `url` in the default browser (null: not tried yet). */
-export interface LoginView { id: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; clientOpens: boolean; needsCode: boolean }
+export interface LoginView { id: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; clientOpens: boolean; needsCode: boolean; choices: { n: number; label: string }[] | null; note: string | null }
 /** `disconnect`: false hides the Disconnect button. `install`: how to get the program, only while it is missing. `mark`: the maker's mark of the runtime, if it has one. */
 export interface ProviderView { kind: string; label: string; methods: ConnectMethod[]; status: ConnectStatus; login: LoginView | null; disconnect: boolean; install: { command: string; url: string } | null; mark: Mark | null }
 
@@ -79,11 +79,11 @@ async function signInOf(c: Connect): Promise<ConnectStatus> {
 }
 
 // ---------- device-code logins: one per provider, in memory ----------
-interface Login { id: string; kind: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; clientOpens: boolean; needsCode: boolean; codeSent: boolean; secret: string | null; stdin: { write(s: string): unknown; flush(): unknown; end(): unknown } | null; pid: number | null; timer: ReturnType<typeof setTimeout> | null; grab: OpenCatch | null }
+interface Login { id: string; kind: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; clientOpens: boolean; needsCode: boolean; codeSent: boolean; secret: string | null; handledTo: number; autoPicks: number; maxChoice: number; choices: { n: number; label: string }[] | null; refused: string | null; stdin: { write(s: string): unknown; flush(): unknown; end(): unknown } | null; pid: number | null; timer: ReturnType<typeof setTimeout> | null; grab: OpenCatch | null }
 const logins = new Map<string, Login>();
 let counter = 0;
-const viewOf = (l: Login): LoginView => ({ id: l.id, method: l.method, state: l.state, url: l.url, code: l.code, expiresAt: l.expiresAt, reason: l.reason, opened: l.opened, clientOpens: l.clientOpens, needsCode: l.needsCode && !l.codeSent });
-const live = (l: Login) => l.state === "starting" || l.state === "waiting";
+const viewOf = (l: Login): LoginView => ({ id: l.id, method: l.method, state: l.state, url: l.url, code: l.code, expiresAt: l.expiresAt, reason: l.reason, opened: l.opened, clientOpens: l.clientOpens, needsCode: l.needsCode && !l.codeSent, choices: l.state === "waiting-choice" ? l.choices : null, note: live(l) ? l.refused : null });
+const live = (l: Login) => l.state === "starting" || l.state === "waiting" || l.state === "waiting-choice";
 
 /** The account folder, 0700, and the record of where a spawn finds the login (the adapter's `remember`). Returns the folder. */
 function ensureHome(c: Connect): string {
@@ -132,19 +132,21 @@ async function startDevice(c: Connect, method: "device-code" | "oauth-browser" |
   if (old && live(old)) endLogin(old, "cancelled", "a new sign-in started");
   const d = dirOf(c);
   ensureHome(c);
-  const l: Login = { id: `l${++counter}-${Date.now().toString(36)}`, kind: c.kind, method, state: "starting", url: null, code: null, expiresAt: null, reason: null, opened: null, clientOpens, needsCode: method === "paste-code", codeSent: false, secret: null, stdin: null, pid: null, timer: null, grab: method !== "device-code" ? catchOpen() : null };
+  const l: Login = { id: `l${++counter}-${Date.now().toString(36)}`, kind: c.kind, method, state: "starting", url: null, code: null, expiresAt: null, reason: null, opened: null, clientOpens, needsCode: method === "paste-code", codeSent: false, secret: null, handledTo: 0, autoPicks: 0, maxChoice: 0, choices: null, refused: null, stdin: null, pid: null, timer: null, grab: method !== "device-code" ? catchOpen() : null };
   logins.set(c.kind, l);
   let p: ReturnType<typeof Bun.spawn>;
   try { p = Bun.spawn(argv(process.env), { env: { ...(process.env as Record<string, string>), ...c.env(d), NO_COLOR: "1", ...(l.grab ? { PATH: l.grab.path(process.env.PATH) } : {}) }, detached: true, stdin: method === "paste-code" ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe" }); }
   catch { endLogin(l, "failed", `${c.label} could not be started`); return viewOf(l); }
   l.pid = p.pid;
   if (method === "paste-code") l.stdin = (p as unknown as { stdin: Login["stdin"] }).stdin;
-  let screen = "";
+  let screen = "", total = 0;
   const read = async (s: ReadableStream<Uint8Array> | null | undefined) => {
     if (!s) return;
     const dec = new TextDecoder();
     for await (const chunk of s as unknown as AsyncIterable<Uint8Array>) {
-      screen = (screen + dec.decode(chunk)).slice(-20_000);
+      const text = dec.decode(chunk); total += text.length;
+      screen = (screen + text).slice(-20_000);
+      if (method === "paste-code") afterCode(l, c, screen, total);
       if (l.state === "starting" && method === "device-code") {
         const got = c.device!.parse(screen);
         if (got) { l.url = got.url; l.code = got.code; l.expiresAt = Date.now() + (got.minutes ?? DEFAULT_MIN) * 60_000; l.state = "waiting"; l.timer = setTimeout(() => endLogin(l, "timeout", "the code expired"), l.expiresAt - Date.now()); }
@@ -162,7 +164,8 @@ async function startDevice(c: Connect, method: "device-code" | "oauth-browser" |
     l.pid = null;
     if (!live(l)) return;
     const s = await statusOf(c);
-    const why = method === "paste-code" ? lastLine(screen, l.secret) : null; // the CLI's own last line, with the code removed
+    try { l.stdin?.end(); } catch { /* closed */ } // stdin stays open until the CLI exits: it may ask more after the code
+    const why = method === "paste-code" ? l.refused ?? lastLine(screen, l.secret) : null; // the CLI's own last line, with the code removed
     l.secret = null;
     endLogin(l, s.connected ? "done" : "failed", s.connected ? null : why ?? (code === 0 ? "the sign-in ended without a login" : `${c.label} ended the sign-in`));
   });
@@ -249,6 +252,38 @@ export function lastLine(screen: string, secret: string | null): string | null {
   t = t.replace(/\b[A-Za-z0-9_\-./~+=]{24,}\b/g, "…").replace(/https?:\/\/\S+/g, "…");
   return t ? t.slice(0, 200) : null;
 }
+/** A line of the CLI's screen as a short reason: control signs, the pasted code and long key-like words cut out. */
+const cleanLine = (t: string, secret: string | null): string => {
+  let x = plain(t).trim();
+  if (secret) x = x.split(secret).join("…");
+  return x.replace(/\b[A-Za-z0-9_\-./~+=]{24,}\b/g, "…").replace(/https?:\/\/\S+/g, "…").slice(0, 200);
+};
+const writeLine = (l: Login, s: string): boolean => { try { l.stdin?.write(`${s}\n`); l.stdin?.flush(); return !!l.stdin; } catch { return false; } };
+/** After the code: read what the CLI asks next, by the rules the provider gives as data (Connect.paste.prompts). A one-option prompt is answered
+ *  by itself (3 tries at most); a many-option prompt waits for the owner's pick. Neither the choice text nor the code is logged. */
+function afterCode(l: Login, c: Connect, screen: string, total: number): void {
+  const pr = c.paste?.prompts;
+  if (!pr || !l.codeSent || !live(l) || l.state === "waiting-choice") return;
+  const from = total - screen.length, start = Math.max(0, l.handledTo - from), tail = screen.slice(start);
+  const rf = pr.refused.exec(tail); if (rf) l.refused = cleanLine(rf[1] ?? rf[0], l.secret);
+  const m = pr.choice.exec(tail); if (!m) return;
+  l.handledTo = from + start + m.index + m[0].length;
+  const max = Number(m[1]) || 0, shown = pr.choices(screen.slice(0, start + m.index)).filter((x) => x.n >= 1 && x.n <= max);
+  if (max === 1 && l.autoPicks < 3) { l.autoPicks++; if (writeLine(l, "1")) logEvent("info", "provider choice auto", { kind: c.kind, size: "1" }); return; }
+  l.maxChoice = max; l.choices = shown.length ? shown : Array.from({ length: Math.min(max, 20) }, (_, i) => ({ n: i + 1, label: `${pr.noun} ${i + 1}` }));
+  l.state = "waiting-choice";
+}
+/** The owner's pick of a many-option prompt: one write for each prompt. n is a whole number from 1 to the highest option. */
+export async function sendChoice(kind: string, body: Record<string, unknown>): Promise<ProviderView> {
+  const c = find(kind), l = logins.get(c.kind);
+  if (!l || !live(l) || l.state !== "waiting-choice") throw new ConnectionError(`${c.label} has no choice that waits for an answer`, 409);
+  const n = body.n;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > l.maxChoice) throw new ConnectionError(`n must be a whole number from 1 to ${l.maxChoice}`, 422);
+  l.state = "waiting"; l.choices = null;
+  if (!writeLine(l, String(n))) endLogin(l, "failed", `${c.label} did not take the answer`);
+  logEvent("info", "provider choice sent", { kind: c.kind });
+  return viewOfProvider(c, await statusOf(c));
+}
 const sizeBucket = (n: number): string => (n <= 64 ? "1-64" : n <= 512 ? "65-512" : "513+");
 /** The one write of the pasted code to the CLI's stdin. Once for each login (a second call: 409). The code is never logged or shown: only its size bucket. */
 export async function sendCode(kind: string, body: Record<string, unknown>): Promise<ProviderView> {
@@ -259,7 +294,7 @@ export async function sendCode(kind: string, body: Record<string, unknown>): Pro
   if (!code || code.length > 4096) throw new ConnectionError("the code must be 1 to 4096 characters", 422);
   if (/[\r\n]/.test(code)) throw new ConnectionError("the code must be one line", 422);
   l.codeSent = true; l.secret = code;
-  try { l.stdin.write(`${code}\n`); l.stdin.flush(); l.stdin.end(); } catch { endLogin(l, "failed", `${c.label} did not take the code`); }
+  try { l.stdin.write(`${code}\n`); l.stdin.flush(); } catch { endLogin(l, "failed", `${c.label} did not take the code`); }
   logEvent("info", "provider code sent", { kind: c.kind, size: sizeBucket(code.length) });
   return viewOfProvider(c, await statusOf(c));
 }

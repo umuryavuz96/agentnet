@@ -15,7 +15,7 @@ import type { Caps, Mark, ModelInfo, Runtime } from "./types";
 export * from "./types";
 export { openUrl, tryOpenUrl, automationBrowser, readPs, type OpenTry, type PsReader, catchOpen, webUrl, openCommand, type OpenCatch, type UrlOpener } from "./openUrl";
 export { plain } from "./connect";
-export type { Connect, ConnectKind, ConnectMethod, ConnectStatus } from "./connect";
+export type { PastePrompts, Connect, ConnectKind, ConnectMethod, ConnectStatus } from "./connect";
 export const DEFAULT_PROVIDER = CLAUDE_KIND;
 
 const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()], [CODEX_KIND, codexRuntime()], [GEMINI_KIND, geminiRuntime()], [ANTIGRAVITY_KIND, antigravityRuntime()]]);

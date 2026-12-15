@@ -1,6 +1,6 @@
 // /v1/* paths are a URL rewrite in front of the existing handlers: one store, one waiters map, one auth rule.
 /** The actions of a provider sign-in on the panel. ONE list: the route regex and V1_PATHS both read it, so a new action cannot miss one. */
-export const PROVIDER_ACTIONS = ["start", "finish", "disconnect", "code"] as const;
+export const PROVIDER_ACTIONS = ["start", "finish", "disconnect", "code", "choice"] as const;
 const A = "/api/v1/agentnet/";
 const TEAM = "teams(?:/[a-z0-9-]+(?:/(?:archive|members|messages|tasks(?:/\\d+/(?:start|done|claim))?))?)?";
 const RULES: [RegExp, (m: RegExpExecArray) => string][] = [

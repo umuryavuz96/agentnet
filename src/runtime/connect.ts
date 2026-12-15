@@ -11,6 +11,9 @@ export interface ConnectMethod { kind: ConnectKind; label: string; hint?: string
 /** `connected: null` = cannot tell (a missing program, a hang); it never blocks. `account`: what the owner sees on the badge.
  *  `missing`: the program a start of this provider runs, when the service cannot find it (no agent of it can start). */
 export interface ConnectStatus { connected: boolean | null; account: string | null; missing?: string | null }
+/** What a paste-code CLI asks AFTER the code, as data (the server reads it and names no provider).
+ *  `noun`: the word for one option when no option line parses ("Plan" gives "Plan 1"). `choice`: the numbered prompt; group 1 is the highest number, and it alone says how many options there are. `choices`: the printed options (text above the prompt). `refused`: a line that says the CLI turned something down. */
+export interface PastePrompts { noun: string; choice: RegExp; choices(screen: string): { n: number; label: string }[]; refused: RegExp }
 export interface DeviceScreen { url: string; code: string; minutes: number | null }
 
 export interface Connect {
@@ -35,7 +38,7 @@ export interface Connect {
   browser?: { argv(env: Record<string, string | undefined>): string[]; parse?(screen: string): string | null };
   /** a paste-code method: the command (program first) and how its screen gives the sign-in page link (ANSI removed; null until it is there).
    *  The CLI reads the code from stdin. It opens no window on this machine: the server puts a shim first in its PATH (catchOpen). */
-  paste?: { argv(env: Record<string, string | undefined>): string[]; parse(screen: string): string | null };
+  paste?: { argv(env: Record<string, string | undefined>): string[]; parse(screen: string): string | null; prompts?: PastePrompts };
   /** the program the row checks when no Runtime of the kind exists yet (a provider with a Connect row and no adapter) */
   program?: string;
   /** how to install `program` or the runtime's CLI: the command to copy and the page that explains it. The page shows it when the program is missing. */
