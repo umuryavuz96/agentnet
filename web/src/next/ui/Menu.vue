@@ -58,7 +58,7 @@ button:disabled{opacity:.45;cursor:default}
 .grp{padding:8px 10px 2px;font:var(--an-font-card-title);color:var(--an-muted)}
 .hint{flex:none;margin-left:auto;padding-left:12px;font:var(--an-font-note);color:var(--an-muted);white-space:nowrap}
 .l{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-button.on:not(:disabled) .hint{color:inherit;opacity:.85}
+button.on:not(:disabled) .hint{color:inherit}
 kbd{font:var(--an-font-meta);opacity:.7}
 hr{width:calc(100% - 20px);margin:4px 10px;border:0;border-top:1px solid var(--an-ink-12)}
 </style>

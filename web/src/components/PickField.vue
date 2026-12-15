@@ -11,13 +11,15 @@ const props = defineProps<{ modelValue: string; options: PickOption[]; label: st
 const emit = defineEmits<{ "update:modelValue": [v: string] }>();
 const open = ref(false), btn = ref<HTMLElement | null>(null);
 const shown = computed(() => props.options.find((o) => o.value === props.modelValue)?.label ?? "");
+/** A menu whose rows carry a hint (a price) needs room for the label and the hint side by side; 300 px cut model names (AGENT-1226 P-3d-2). */
+const HINT_WIDTH = 360;
 const items = computed<MenuItem[]>(() => props.options.map((o) => ({ label: o.label, hint: o.hint, disabled: o.disabled, checked: o.value === props.modelValue, run: () => emit("update:modelValue", o.value) })));
 </script>
 
 <template>
   <span class="pf">
     <button ref="btn" type="button" class="pf-b" :disabled="disabled" :aria-label="label" aria-haspopup="menu" :aria-expanded="open" @click="open = !open"><span class="pf-v">{{ shown }}</span><Icon name="chevron-down" :size="14" /></button>
-    <Menu :open="open" :items="items" :anchor="btn" :label="label" :width="Math.max(300, btn?.offsetWidth ?? 0)" @close="open = false" />
+    <Menu :open="open" :items="items" :anchor="btn" :label="label" :width="Math.max(props.options.some((o) => o.hint) ? HINT_WIDTH : 300, btn?.offsetWidth ?? 0)" @close="open = false" />
   </span>
 </template>
 

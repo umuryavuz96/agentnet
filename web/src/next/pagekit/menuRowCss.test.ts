@@ -21,7 +21,14 @@ test("the label shrinks and cuts with an ellipsis before the hint", () => {
 });
 
 test("the hint on the cursor row takes the row colour, not the muted token", () => {
-  expect(menu).toMatch(/button\.on:not\(:disabled\) \.hint\{color:inherit/);
+  expect(menu).toMatch(/button\.on:not\(:disabled\) \.hint\{color:inherit\}/); // full colour: .85 opacity measured 3.97:1 on the accent (P-3d-3)
+});
+
+test("a pick menu whose rows carry a hint is wider than a plain one", () => {
+  const pick = read("../../components/PickField.vue");
+  expect(pick).toMatch(/const HINT_WIDTH = (\d+)/);
+  expect(Number(/const HINT_WIDTH = (\d+)/.exec(pick)![1])).toBeGreaterThan(300);
+  expect(pick).toMatch(/options\.some\(\(o\) => o\.hint\) \? HINT_WIDTH : 300/);
 });
 
 test("a page .fd box passes the wheel on", () => {
