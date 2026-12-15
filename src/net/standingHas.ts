@@ -124,7 +124,7 @@ function hasOf(level: Level, eff: Eff, o: { name?: string; own?: Json; id?: stri
 
   // rules and hooks add up: the work folder's, and the deny rules agentnet puts in for its own files
   const rules = (b: string) => named.filter((n) => n.kind === "permission" && n.name.startsWith(`${b} `)).map((n) => ({ name: n.name.slice(b.length + 1), from: from(n.from) }));
-  const ours = [...denyRules(), ...(o.name ? ownTranscriptDeny(o.name, relative(homesDir(), ownConfigDir(o.name)), homesDir()) : [])].map((name) => ({ name, from: "agentnet" as Source }));
+  const ours = [...denyRules(), ...(o.name ? ownTranscriptDeny(o.name, "claude-code", relative(homesDir(), ownConfigDir(o.name)), homesDir()) : [])].map((name) => ({ name, from: "agentnet" as Source }));
   const hooks = named.filter((n) => n.kind === "hook").map((n) => { const i = n.name.indexOf(": "); return { event: n.name.slice(0, i).split(" ")[0]!, run: n.name.slice(i + 2), from: from(n.from) }; });
 
   const usedSkills = new Set([...eff.skills.map((s) => s.name), ...skills.map((s) => s.name)]);

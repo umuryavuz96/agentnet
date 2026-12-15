@@ -11,9 +11,7 @@ import { logEvent } from "../core/logger";
 import { outOfBundle } from "../runtime/pluginDir";
 import { clearActivity } from "./activity";
 import { launcherCommand, launcherOf, scriptCommand, startFromDef } from "./agentStart";
-import { launchSettings } from "../runtime/statusLineSettings";
 import { markLaunch } from "./launch";
-import { preAnswerProject, claudeJsonPath } from "../runtime/claude-trust";
 import { channelWanted, keepChannel, rowChannel, withChannelArgv } from "./channelFile";
 import { channelOf, holderOf, withChannelEnv } from "./channels";
 import { holdUnread } from "./liveness";
@@ -23,7 +21,6 @@ import { newSession } from "../runtime/terminal";
 import { clearPermits } from "./permits";
 import { holdAgent, isHeld, releaseHold } from "./restartHold";
 import { readProc, type Proc } from "./procRead";
-import { claudeConfigDir, withStatusLine } from "../runtime/statusLineSettings";
 import { byName, NAME_RE, wakeByName } from "./routes";
 import { emit, flush, get } from "./store";
 import { isDirector, stays } from "./roles";
@@ -140,14 +137,14 @@ export async function startSession(o: { id: string; name: string; session: strin
     const cmd = runtimeFor(id).cmd, launcher = o.conversation == null ? launcherOf(row) : null; // a start of the same conversation replays the command; a fresh one may run the owner's own start command
     let command: string;
     if (launcher) { // it sets its own environment, flags and channels; it gets the old model and the prompt
-      const rest = cmd.launcherArgs(launch.argv, o.prompt ?? RESUME_PROMPT, launchSettings());
+      const rest = cmd.launcherArgs(launch.argv, o.prompt ?? RESUME_PROMPT, cmd.statusSettings());
       command = built ? scriptCommand(script, [launcher, ...built.args, ...rest], env) : launcherCommand(launcher, rest);
     } else {
-      writeFileSync(script, cmd.startScript(withStatusLine(cmd.resumeArgv(launch.argv, o.conversation, o.model, o.prompt ?? RESUME_PROMPT, get(id)?.effort ?? null), claudeConfigDir(env)), env), { mode: 0o600 });
+      writeFileSync(script, cmd.startScript(cmd.withStatus(cmd.resumeArgv(launch.argv, o.conversation, o.model, o.prompt ?? RESUME_PROMPT, get(id)?.effort ?? null), env), env), { mode: 0o600 });
       command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;
     }
     // A folder the agent never ran in stops at Claude Code's trust question: answer it ahead, in the config dir the process uses
-    const tr = preAnswerProject(launch.cwd, { file: claudeJsonPath(env), backupDir: join(ROOT, "backups") });
+    const tr = runtimeFor(id).beforeStart({ cwd: launch.cwd, env, backupDir: join(ROOT, "backups") });
     if (tr.error) logEvent("warn", "restart folder not pre-trusted", { error: tr.error });
     const target = `=${session}:`;
     const r = newSession(d.tmux, { session, name, cwd: launch.cwd, command, token: o.tokenFile });

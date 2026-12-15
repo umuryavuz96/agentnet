@@ -40,11 +40,21 @@ test("workDir equals the folder an agent starts in: repo, work, or none (layout 
   expect(lay.workDir(BW, { home: homeBW })).toBe(ac.workDirOf(BW)!);
   expect(lay.workDir(A)).toBeNull(); expect(lay.workDir(DIR)).toBeNull(); expect(ac.workDirOf(A)).toBeUndefined();
 });
+test("providerDir: each kind has its own folder, and the first kind keeps its path", () => {
+  expect(lay.providerDir(A, "other")).toBe(join(ROOT, "agents", A, "other"));
+  expect(lay.providerDir(A, "other")).not.toBe(lay.providerDir(A, "claude-code"));
+  expect(lay.providerDir(B, "other", { home: homeB })).toBe(join(homeB, "other-config"));
+  expect(lay.providerDir(B, "other", { home: homeB })).not.toBe(lay.providerDir(B, "claude-code", { home: homeB }));
+});
+test("ownTranscriptDeny names the folder of its kind", () => {
+  expect(ac.ownTranscriptDeny(A, "other")).not.toEqual(ac.ownTranscriptDeny(A, "claude-code"));
+  expect(ac.ownTranscriptDeny(A, "other").every((x) => x.includes("/agents/" + A + "/other/"))).toBe(true);
+});
 test("ownTranscriptDeny: the default and the explicit layout-B form are the same strings as built from providerDir", () => {
   const rel = (d: string, root: string) => d.slice(root.length + 1);
-  expect(ac.ownTranscriptDeny(A)).toEqual(ac.ownTranscriptDeny(A, rel(lay.providerDir(A, "claude-code"), ROOT)));
+  expect(ac.ownTranscriptDeny(A)).toEqual(ac.ownTranscriptDeny(A, "claude-code", rel(lay.providerDir(A, "claude-code"), ROOT)));
   const homes = ah.homesDir();
-  expect(ac.ownTranscriptDeny(B, rel(lay.providerDir(B, "claude-code", { home: homeB }), homes), homes)).toEqual(["projects/**", "sessions/**"].flatMap((r) => [join(homes, rel(homeB, homes), "config", r)]).flatMap((p) => [`Edit(//${p.slice(1)})`, `Write(//${p.slice(1)})`]));
+  expect(ac.ownTranscriptDeny(B, "claude-code", rel(lay.providerDir(B, "claude-code", { home: homeB }), homes), homes)).toEqual(["projects/**", "sessions/**"].flatMap((r) => [join(homes, rel(homeB, homes), "config", r)]).flatMap((p) => [`Edit(//${p.slice(1)})`, `Write(//${p.slice(1)})`]));
 });
 test("the transcript path (so --resume) is the same through the new functions as through the old helpers: layout A, layout B, director", () => {
   const cwd = "/some/work/dir", slug = cwd.replace(/[^a-zA-Z0-9]/g, "-");

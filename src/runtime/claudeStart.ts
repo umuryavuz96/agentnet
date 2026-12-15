@@ -6,7 +6,9 @@ import { copyFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { outOfBundle } from "./pluginDir";
-import type { Command, DirectorOpts } from "./types";
+// statusLineSettings reaches net/agent-config and so runtime/index.ts: read at call time, as claude.ts does for agent-config, or the first load fails
+const status = () => require("./statusLineSettings") as typeof import("./statusLineSettings");
+import type { Command, DirectorOpts, LaunchOut, LaunchPlan } from "./types";
 
 const RESUME_VALUE = new Set(["--resume", "-r", "--session-id"]), RESUME_BARE = new Set(["--continue", "-c", "--fork-session"]);
 /** Claude Code flags that take exactly one value, and those that take every following word. */
@@ -109,5 +111,23 @@ export function ensureConversation(dir: string, session: string, own: string | n
   try { mkdirSync(dirname(mine), { recursive: true, mode: 0o700 }); copyFileSync(legacy, mine); return true; } catch { return false; }
 }
 
+/** The program of a Claude Code start. AGENTNET_CLAUDE_BIN: a scratch service starts a stub instead of the real claude. */
+export const bin = (env: Record<string, string | undefined>): string => env.AGENTNET_CLAUDE_BIN || "claude";
+
+/** The first start of an agent: flags in the order the launcher always wrote them (spawn-agent.sh), and the variables it exports. Pure. */
+export function launch(p: LaunchPlan): LaunchOut {
+  const argv = ["claude"];
+  if (p.model) argv.push("--model", p.model);
+  if (p.effort) argv.push("--effort", p.effort);
+  if (p.permissionMode) argv.push("--permission-mode", p.permissionMode);
+  if (p.settings) argv.push("--settings", p.settings);
+  if (p.leanFile) argv.push(p.leanChrome, "--strict-mcp-config", "--mcp-config", p.leanFile); // before another flag: --mcp-config takes every word up to the next one
+  if (p.channelFlag) argv.push(p.channelFlag, p.channel);
+  argv.push(...p.extraArgs, "--plugin-dir", p.mod, "--append-system-prompt-file", p.soulFile, "-n", p.name);
+  const env: Record<string, string> = { AGENTNET_AGENT: p.name, AGENTNET_JOB: p.job, AGENTNET_BOSS: p.boss, AGENTNET_URL: p.url, AGENTNET_TOKEN_FILE: p.tokenFile, AGENTNET_MOD: p.mod, CLAUDE_CODE_AUTO_COMPACT_WINDOW: p.compactWindow, LANG: p.lang };
+  if (p.configDir) env.CLAUDE_CONFIG_DIR = p.configDir;
+  return { argv, env, files: [p.soulFile] };
+}
+
 /** The command-line half of the Claude Code adapter. */
-export const claudeCommand: Command = { argvHead, keptArgs, freshArgv, resumeArgv, setFlag, launcherArgs, directorFlags, startScript, directorCommand, authStatus: AUTH_STATUS, hasConversation, ensureConversation };
+export const claudeCommand: Command = { bin, passEnv: ["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], withStatus: (argv, env) => status().withStatusLine(argv, status().claudeConfigDir(env)), statusSettings: (dir) => status().launchSettings(dir), argvHead, keptArgs, freshArgv, resumeArgv, setFlag, launcherArgs, directorFlags, startScript, directorCommand, authStatus: AUTH_STATUS, hasConversation, ensureConversation };

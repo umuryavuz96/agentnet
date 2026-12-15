@@ -27,7 +27,7 @@ die() { echo "spawn-agent: $*" >&2; exit 1; }
 NAME=$1; shift; ROLE=""
 if [ "${NAME#@}" != "$NAME" ]; then ROLE="${NAME#@}"; NAME=""; fi   # @role: the service picks the number
 case "$NAME$ROLE" in ''|*[!a-z0-9-]*|-*) die "name must be lowercase letters, digits, dashes: $NAME$ROLE" ;; esac
-TERMINAL="" PROJECT=$PWD PROJECT_SET=0 PROJECT_OK=0 BRIEF="" MAX_STEPS="" MODEL_ID="" BRAIN="" SOUL="" COMPACT="" EFFORT="" RISK="" NEED="" ASK="" PROMPT="" JOB="" GOAL="" BOSS="" FORCE_MEM=0 WAIT=1 READY_TIMEOUT=60 ACCOUNT="" STANDING=0 PRINT_BOOT=0 PERM_MODE="" MCP="${AGENTNET_SPAWN_MCP:-playwright}" LEAN=0 STRICT=0 LEAN_MCP="" MCP_SET=0 SKILLS="" PLUGINS="" CHANNEL="" CHANNEL_STATE="" ENV_FILE="" DEF="" SHARED="" ADD_MCP="" ADD_SKILL=""
+TERMINAL="" PROJECT=$PWD PROJECT_SET=0 PROJECT_OK=0 BRIEF="" MAX_STEPS="" MODEL_ID="" BRAIN="" SOUL="" COMPACT="" EFFORT="" RISK="" NEED="" ASK="" PROMPT="" JOB="" GOAL="" BOSS="" FORCE_MEM=0 WAIT=1 READY_TIMEOUT=60 ACCOUNT="" STANDING=0 PRINT_BOOT=0 PERM_MODE="" MCP="${AGENTNET_SPAWN_MCP:-playwright}" LEAN=0 STRICT=0 LEAN_MCP="" MCP_SET=0 SKILLS="" PLUGINS="" CHANNEL="" CHANNEL_STATE="" ENV_FILE="" DEF="" SHARED="" ADD_MCP="" ADD_SKILL="" PROVIDER=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --role) ROLE="${2:?--role needs a role}"; shift 2 ;;   # the role of a named agent: the service picks the brain from it before the name
@@ -55,6 +55,7 @@ while [ $# -gt 0 ]; do
     --channel-state) CHANNEL_STATE="${2:?--channel-state needs the channel state folder}"; CHANNEL_STATE="${CHANNEL_STATE/#\~/$HOME}"; shift 2 ;;
     --env-file) ENV_FILE="${2:?--env-file needs a file}"; ENV_FILE="${ENV_FILE/#\~/$HOME}"; shift 2 ;;
     --def) DEF="${2:?--def needs a setup file}"; DEF="${DEF/#\~/$HOME}"; shift 2 ;;
+    --provider) PROVIDER="${2:?--provider needs a kind}"; shift 2 ;;   # which adapter starts it (src/runtime); empty: the default kind
     --shared) SHARED="${2:?--shared needs the reason}"; shift 2 ;;
     --add-mcp) ADD_MCP="${2:?--add-mcp needs a comma list}"; shift 2 ;;
     --add-skill) ADD_SKILL="${2:?--add-skill needs a comma list}"; shift 2 ;;
@@ -125,7 +126,12 @@ SHIM_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shims/tmux" TMUXBIN=""
 IFS=: read -ra _PD <<< "$PATH"
 for _d in "${_PD[@]}"; do [ -x "$_d/tmux" ] && [ ! -d "$_d/tmux" ] && ! [ "$_d/tmux" -ef "$SHIM_SRC" ] && { TMUXBIN="$_d/tmux"; break; }; done
 [ -n "$TMUXBIN" ] || die "tmux is not on PATH"
-command -v "${AGENTNET_CLAUDE_BIN:-claude}" >/dev/null || die "claude is not on PATH"
+# The program of the provider (the adapter's Command.bin: AGENTNET_CLAUDE_BIN for Claude Code, the default kind).
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUN_BIN="$(command -v bun || true)"; [ -n "$BUN_BIN" ] || BUN_BIN="$HOME/.bun/bin/bun"
+if [ -x "$BUN_BIN" ]; then PROVIDER_BIN="$("$BUN_BIN" "$REPO_DIR/src/cli.ts" launch-plan --provider "${PROVIDER:-claude-code}" --bin 2>&1)" || die "provider ${PROVIDER:-claude-code}: $PROVIDER_BIN"
+else PROVIDER_BIN="${AGENTNET_CLAUDE_BIN:-claude}"; fi
+command -v "$PROVIDER_BIN" >/dev/null || die "$PROVIDER_BIN is not on PATH"
 
 # Optional pre-spawn check (e.g. a low-memory guard): a shell command that exits non-zero to refuse.
 if [ "$FORCE_MEM" != 1 ] && [ -n "${AGENTNET_PRESPAWN_CHECK:-}" ]; then
@@ -142,8 +148,6 @@ AUTH=(); if [ -n "$KEYF" ] && [ -r "$KEYF" ]; then AUTH=(-H "Authorization: Bear
 [ -n "$JOB" ] || JOB="${PROMPT:0:160}"
 [ -n "$JOB" ] || JOB="(no job given)"
 
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUN_BIN="$(command -v bun || true)"; [ -n "$BUN_BIN" ] || BUN_BIN="$HOME/.bun/bin/bun"
 # --lean, and --mcp of a channel agent: check the names and write the MCP file before the service registers the agent, so a typo leaves nothing behind.
 LEAN_ARGS=() LEAN_TMP="" LEAN_CHROME=--no-chrome
 [ -z "$CHANNEL" ] || [ -x "$BUN_BIN" ] || die "--channel needs bun"
@@ -159,7 +163,7 @@ fi
 case "$CHANNEL" in ""|none) ;; *) LEAN_ARGS=(--channel "$CHANNEL" --channel-state "$CHANNEL_STATE") ;; esac
 
 # Register with agentnet
-BODY="$(/usr/bin/python3 -c 'import json,sys; a=sys.argv; i=lambda x: int(x) if x else None; print(json.dumps({"name":a[1] or None,"role":a[15] or None,"job":a[2],"boss":a[3] or None,"model":a[4] or None,"brain":a[5] or None,"project":a[6],"team":a[7] or None,"risk":i(a[10]),"need":a[11] or None,"ask":a[12] or None,"goal":a[13] or None,"project_default":a[14]=="0","brief":a[16] or None,"max_steps":i(a[17]),"account":a[18] or None,"standing":a[19]=="1","permissionMode":a[20] or None,"goal_id":a[21] or None,**({"lead":True} if a[22]=="1" else {}),"lead_type":a[23] or None,"product":a[24] or None,"copy_of":a[25] or None,"unlike":a[27] or None,**({"orphan":True} if a[28]=="1" else {}),**({"channel":{"spec":a[29],"state":a[30],**({"env_file":a[31]} if a[31] else {})}} if a[29] else {}),**({"env":{"def":a[32] or None,"env_file":a[31] or None,"add_servers":[x for x in a[33].split(",") if x],"add_skills":[x for x in a[34].split(",") if x]}} if a[32] or a[33] or a[34] else {}),**({"shared":a[35]} if a[35] else {}),**({"edits_code":a[26]=="yes"} if a[26] in ("yes","no") else {})}))' "$NAME" "$JOB" "$BOSS" "$MODEL_ID" "$BRAIN" "$PROJECT" "${TEAM:-}" "" "" "$RISK" "$NEED" "$ASK" "$GOAL" "$PROJECT_SET" "$ROLE" "$BRIEF" "$MAX_STEPS" "$ACCOUNT" "$STANDING" "$PERM_MODE" "${GOAL_ID:-}" "${LEAD:-}" "${LEAD_TYPE:-}" "${PRODUCT:-}" "${COPY_OF:-}" "${EDITS_CODE:-}" "${UNLIKE:-}" "${ORPHAN:-}" "$CHANNEL" "$CHANNEL_STATE" "$ENV_FILE" "$DEF" "$ADD_MCP" "$ADD_SKILL" "$SHARED")"
+BODY="$(/usr/bin/python3 -c 'import json,sys; a=sys.argv; i=lambda x: int(x) if x else None; print(json.dumps({"name":a[1] or None,"role":a[15] or None,"job":a[2],"boss":a[3] or None,"model":a[4] or None,"brain":a[5] or None,"project":a[6],"team":a[7] or None,"risk":i(a[10]),"need":a[11] or None,"ask":a[12] or None,"goal":a[13] or None,"project_default":a[14]=="0","brief":a[16] or None,"max_steps":i(a[17]),"account":a[18] or None,"standing":a[19]=="1","permissionMode":a[20] or None,"goal_id":a[21] or None,**({"lead":True} if a[22]=="1" else {}),"lead_type":a[23] or None,"product":a[24] or None,"copy_of":a[25] or None,"unlike":a[27] or None,**({"orphan":True} if a[28]=="1" else {}),**({"channel":{"spec":a[29],"state":a[30],**({"env_file":a[31]} if a[31] else {})}} if a[29] else {}),**({"env":{"def":a[32] or None,"env_file":a[31] or None,"add_servers":[x for x in a[33].split(",") if x],"add_skills":[x for x in a[34].split(",") if x]}} if a[32] or a[33] or a[34] else {}),**({"shared":a[35]} if a[35] else {}),**({"provider":a[36]} if a[36] else {}),**({"edits_code":a[26]=="yes"} if a[26] in ("yes","no") else {})}))' "$NAME" "$JOB" "$BOSS" "$MODEL_ID" "$BRAIN" "$PROJECT" "${TEAM:-}" "" "" "$RISK" "$NEED" "$ASK" "$GOAL" "$PROJECT_SET" "$ROLE" "$BRIEF" "$MAX_STEPS" "$ACCOUNT" "$STANDING" "$PERM_MODE" "${GOAL_ID:-}" "${LEAD:-}" "${LEAD_TYPE:-}" "${PRODUCT:-}" "${COPY_OF:-}" "${EDITS_CODE:-}" "${UNLIKE:-}" "${ORPHAN:-}" "$CHANNEL" "$CHANNEL_STATE" "$ENV_FILE" "$DEF" "$ADD_MCP" "$ADD_SKILL" "$SHARED" "$PROVIDER")"
 # -m 30: the service reads the size of the job before it answers (complexity.timeout_s, 25 s at most)
 RESP="$(curl -s -m 30 ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/spawn" -d "$BODY")" \
   || die "service not answering at $URL (is agentnet running? try: agentnet status)"
@@ -389,7 +393,7 @@ BOOT="$(mktemp "$BOOT_DIR/boot-XXXXXX")"
     [ -z "$CFG_ENV" ] || printf 'export %s="$(cat %q)"\n' "$CFG_ENV" "$CFG_FILE"
   fi
   printf 'export CLAUDE_CODE_AUTO_COMPACT_WINDOW=%q\n' "${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}"
-  printf '%q' "${AGENTNET_CLAUDE_BIN:-claude}"   # AGENTNET_CLAUDE_BIN: a scratch service starts a stub instead of the real claude
+  printf '%q' "$PROVIDER_BIN"   # the adapter's program (Claude Code: AGENTNET_CLAUDE_BIN, so a scratch service starts a stub instead of the real claude)
   [ -n "$MODEL_ID" ] && printf ' --model %q' "$MODEL_ID"
   [ -n "$EFFORT" ] && printf ' --effort %q' "$EFFORT"
   [ -n "$PERM_MODE" ] && printf ' --permission-mode %q' "$PERM_MODE"
@@ -449,20 +453,13 @@ fi
 "${TMX[@]}" set-option -t "=$S" automatic-rename off >/dev/null 2>&1 || true
 # The launch record (lifecycle spec 3.2): how it was started, so a lost agent can be started again. Env is an allowlist (the server drops the rest);
 # a token is a file path, never a value. First prompt apart from argv. Best effort: the agent runs without it.
-LBODY="$(NAME="$NAME" PROJECT="$PROJECT" FIRST="$FIRST" TOKEN_FILE="$TOKEN_FILE" JOB="$JOB" BOSS="$BOSS" URL="$URL" CFG_DIR="$CFG_DIR" SOUL_FILE="$SOUL_FILE" MOD="$MOD" MODEL_ID="$MODEL_ID" EFFORT="$EFFORT" PERM_MODE="$PERM_MODE" SPAWN_SETTINGS="$SPAWN_SETTINGS" LEAN_FILE="$LEAN_FILE" LEAN_CHROME="$LEAN_CHROME" CHANNEL="$CHANNEL" CHANNEL_FLAG="$CHANNEL_FLAG" S="$S" CW="${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}" /usr/bin/python3 - ${DEF_ARGS[@]+"${DEF_ARGS[@]}"} <<'PYL' 2>/dev/null || true
+LBODY="$(NAME="$NAME" PROJECT="$PROJECT" FIRST="$FIRST" TOKEN_FILE="$TOKEN_FILE" JOB="$JOB" BOSS="$BOSS" URL="$URL" CFG_DIR="$CFG_DIR" SOUL_FILE="$SOUL_FILE" MOD="$MOD" MODEL_ID="$MODEL_ID" EFFORT="$EFFORT" PERM_MODE="$PERM_MODE" SPAWN_SETTINGS="$SPAWN_SETTINGS" LEAN_FILE="$LEAN_FILE" LEAN_CHROME="$LEAN_CHROME" CHANNEL="$CHANNEL" CHANNEL_FLAG="$CHANNEL_FLAG" S="$S" CW="${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}" /usr/bin/python3 - ${DEF_ARGS[@]+"${DEF_ARGS[@]}"} <<'PYL' 2>/dev/null | "$BUN_BIN" "$REPO_DIR/src/cli.ts" launch-plan --provider "${PROVIDER:-claude-code}" 2>/dev/null || true
 import json, os, sys
 e = os.environ
-argv = ["claude"]
-if e["MODEL_ID"]: argv += ["--model", e["MODEL_ID"]]
-if e["EFFORT"]: argv += ["--effort", e["EFFORT"]]
-if e["PERM_MODE"]: argv += ["--permission-mode", e["PERM_MODE"]]
-if e["SPAWN_SETTINGS"]: argv += ["--settings", e["SPAWN_SETTINGS"]]
-if e["LEAN_FILE"]: argv += [e["LEAN_CHROME"], "--strict-mcp-config", "--mcp-config", e["LEAN_FILE"]]
-if e["CHANNEL_FLAG"]: argv += [e["CHANNEL_FLAG"], e["CHANNEL"]]
-argv += sys.argv[1:] + ["--plugin-dir", e["MOD"], "--append-system-prompt-file", e["SOUL_FILE"], "-n", e["NAME"]]
-env = {"AGENTNET_AGENT": e["NAME"], "AGENTNET_JOB": e["JOB"], "AGENTNET_BOSS": e["BOSS"], "AGENTNET_URL": e["URL"], "AGENTNET_TOKEN_FILE": e["TOKEN_FILE"], "AGENTNET_MOD": e["MOD"], "CLAUDE_CODE_AUTO_COMPACT_WINDOW": e["CW"], "LANG": os.environ.get("LANG", "")}
-if e["CFG_DIR"]: env["CLAUDE_CONFIG_DIR"] = e["CFG_DIR"]
-print(json.dumps({"argv": argv, "first_prompt": e["FIRST"], "cwd": e["PROJECT"], "env": env, "files": [e["SOUL_FILE"]], "tmux_session": e["S"]}))
+print(json.dumps({"name": e["NAME"], "job": e["JOB"], "boss": e["BOSS"], "url": e["URL"], "tokenFile": e["TOKEN_FILE"], "mod": e["MOD"], "soulFile": e["SOUL_FILE"],
+  "model": e["MODEL_ID"], "effort": e["EFFORT"], "permissionMode": e["PERM_MODE"], "settings": e["SPAWN_SETTINGS"], "leanFile": e["LEAN_FILE"], "leanChrome": e["LEAN_CHROME"],
+  "channel": e["CHANNEL"], "channelFlag": e["CHANNEL_FLAG"], "extraArgs": sys.argv[1:], "compactWindow": e["CW"], "configDir": e["CFG_DIR"], "project": e["PROJECT"],
+  "firstPrompt": e["FIRST"], "session": e["S"], "lang": os.environ.get("LANG", "")}))
 PYL
 )"
 [ -z "$LBODY" ] || curl -s -m 5 -o /dev/null ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/agents/$NAME/launch" -d "$LBODY" || true

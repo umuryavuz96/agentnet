@@ -11,7 +11,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Hono } from "hono";
 import { MANUAL_FILE, houseRules, renderDirectorTools } from "../core/capabilities";
 import { HOST, PORT, ROOT } from "../core/config";
-import { claudeStateFile, soulsDir } from "../core/layout";
+import { soulsDir } from "../core/layout";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { problem, type Env } from "../core/http";
 import { db } from "../core/db";
@@ -32,10 +32,9 @@ import { installSet, listHooks, readHookLog } from "./hooks";
 import { templates } from "./hook-templates";
 import { precheck } from "./adopt-scan";
 import { clearLaunch, launchBusy, launchView, markLaunch, type Launch } from "./launch";
-import { acceptTrust, preAnswerProject } from "../runtime/claude-trust";
+import { acceptTrust } from "../runtime/claude-trust";
 import { ACCOUNT_ENV, accountFile, DEFAULT_ACCOUNT } from "./accounts";
-import { agentConfigDir, prepareConfig, shq, usesOwnDir } from "./agent-config";
-import { launchSettings } from "../runtime/statusLineSettings";
+import { agentConfigDir, shq, usesOwnDir } from "./agent-config";
 import { pluginDir } from "../runtime/pluginDir";
 import { checkSignIn, EXPIRED, lastSignIn, NOT_SIGNED_IN, pendingSignIn, refreshSignIn, SIGNED_IN_NOW, startSignInWatch, type SignIn } from "../runtime/signin";
 
@@ -64,7 +63,7 @@ export const SCAN_PROMPT = autoPrompt("scan", "Begin the scan.");
  *  AGENTNET_URL goes inside the substitution (a prefix before eval would apply too late for it) and always, so a scratch instance never points at the real one and the command never guesses a port. */
 export function directorCommand(dir: string, o: CommandOpts = {}): string {
   const { repo = REPO, port = PORT, host = HOST, home = join(ROOT, "director"), rootToken = join(ROOT, "run", "root.token"), mode } = o;
-  return directorRuntime().cmd.directorCommand(dir, { ...o, repo, port, host, home, rootToken, mod: pluginDir(repo), settings: launchSettings(), ...(mode === "scan" ? { scan: { agent: SCAN_AGENT, job: SCAN_JOB, prompt: SCAN_PROMPT } } : {}) });
+  return directorRuntime().cmd.directorCommand(dir, { ...o, repo, port, host, home, rootToken, mod: pluginDir(repo), settings: directorRuntime().cmd.statusSettings(), ...(mode === "scan" ? { scan: { agent: SCAN_AGENT, job: SCAN_JOB, prompt: SCAN_PROMPT } } : {}) });
 }
 
 /** The manual every agent reads first: it ships in the plugin folder, beside the plugin the director loads. */
@@ -212,7 +211,7 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
     else resume = opts.resume;
   }
   let cmd: string, cwd = d.dir;
-  const script = join(opts.root ?? ROOT, "director", "handoff", "start.sh"), rest = directorRuntime().cmd.directorFlags(resume, launchSettings());
+  const script = join(opts.root ?? ROOT, "director", "handoff", "start.sh"), rest = directorRuntime().cmd.directorFlags(resume, directorRuntime().cmd.statusSettings());
   if (launcher) cmd = own ? scriptCommand(script, [launcher, ...own.args, ...rest], own.env) : launcherCommand(launcher, rest);
   else {
     const promptFile = writeDirectorPrompt({ mode: "clean", workspace: d.dir, repos: opts.repos, souls: opts.souls }, root);
@@ -225,10 +224,10 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
   const trusted = [...new Set([cwd, d.dir])];
   if (!own && !launcher && directorOwnDir()) { // its own config dir (agents/director/claude), logged in from the default account; the secret is read by the shell, never put in the command
     try {
-      const p = prepareConfig(DIRECTOR_DIR, { project: cwd, account: DEFAULT_ACCOUNT });
+      const p = directorRuntime().prepareConfig(DIRECTOR_DIR, { project: cwd, account: DEFAULT_ACCOUNT });
       if (p.env && p.file) cmd = withConfigEnv(cmd, p.dir, p.env, p.file);
       // clean mode runs in the director's home and attaches the picked folder with --add-dir: that folder is trusted too, or the first start stops at Claude Code's trust question
-      if (d.dir !== cwd) { const tr = preAnswerProject(d.dir, { file: claudeStateFile(p.dir), backupDir: join(ROOT, "backups") }); if (tr.error) logEvent("warn", "picked folder not pre-trusted", { error: tr.error }); }
+      if (d.dir !== cwd) { const tr = directorRuntime().beforeStart({ cwd: d.dir, env: { [CONFIG_DIR_ENV]: p.dir }, backupDir: join(ROOT, "backups") }); if (tr.error) logEvent("warn", "picked folder not pre-trusted", { error: tr.error }); }
     } catch (e) { logEvent("warn", "director config dir not prepared", { error: (e as Error).message }); }
   } else if (!own) {
     const tr = acceptTrust(trusted); // the start folder and the picked one; no account or no complete base: ~/.claude as before (removed at step 6)

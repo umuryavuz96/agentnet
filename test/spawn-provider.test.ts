@@ -1,0 +1,56 @@
+// C1: `provider` on POST /spawn. Default claude-code, a kind that is not registered is a 400 with the list, the kind is stored in agents.provider
+// and comes back in the reply; a kind with no channels refuses a channel.
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LOOP } from "./helpers";
+
+const home = mkdtempSync(join(tmpdir(), "an-prov-"));
+process.env.AGENTNET_HOME ??= home;
+const ENV = ["AGENTNET_USAGE_FILE", "USAGE_GUARD_FILE", "USAGE_OVERRIDE_FILE"];
+beforeAll(() => {
+  writeFileSync(join(home, "usage.json"), JSON.stringify({ last: { fetchedAt: Date.now() / 1000, windows: [{ key: "five_hour", pct: 10, resetsAt: null, hours: 5 }] } }));
+  process.env.AGENTNET_USAGE_FILE = join(home, "usage.json"); process.env.USAGE_GUARD_FILE = join(home, "none"); process.env.USAGE_OVERRIDE_FILE = join(home, "none2");
+});
+const { buildApp, makeFetch } = await import("../src/server");
+const runtime = await import("../src/runtime");
+const { apiRuntime } = await import("../src/runtime/api");
+const { db } = await import("../src/core/db");
+const HOME = (await import("../src/core/config")).ROOT;
+const store = await import("../src/net/store");
+{ const { Database } = await import("bun:sqlite"); const { useDatabase } = await import("../src/core/db"); useDatabase(new Database(":memory:")); store._reset(); }
+const CLI = "fake-process", LOOPKIND = "fake-loop";
+runtime.registerRuntime({ ...apiRuntime({ config: () => null }), kind: CLI, caps: { ...apiRuntime({ config: () => null }).caps, process: true, channels: false } });
+runtime.registerRuntime({ ...apiRuntime({ config: () => null }), kind: LOOPKIND, async start() { return { state: "done" }; } });
+afterAll(() => { for (const k of ENV) delete process.env[k]; runtime.unregisterRuntime(CLI); runtime.unregisterRuntime(LOOPKIND); });
+const f = makeFetch(buildApp());
+const ROOT_T = readFileSync(join(HOME, "run/root.token"), "utf8").trim();
+const spawn = (b: Record<string, unknown>) => f(new Request("http://x/v1/admin/spawn", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${ROOT_T}` }, body: JSON.stringify({ job: "j", goal: "provider check done", ...b }) }), LOOP);
+const rowProvider = (name: string) => (db().query("SELECT provider FROM agents WHERE name = ?").get(name) as { provider: string | null } | null)?.provider;
+afterEach(() => { delete process.env.AGENTNET_LOOPBACK_ROOT; });
+
+describe("provider on POST /spawn", () => {
+  test("no provider: the default kind, in the reply", async () => {
+    const r = await spawn({ name: "prov-default" }); expect(r.status).toBe(201);
+    expect(await r.json()).toMatchObject({ provider: "claude-code" });
+  });
+  test("an unknown kind is a 400 that lists the registered kinds, and nothing is made", async () => {
+    const r = await spawn({ name: "prov-unknown", provider: "nope" }); expect(r.status).toBe(400);
+    const text = JSON.stringify(await r.json()); expect(text).toContain("nope"); expect(text).toContain("claude-code"); expect(text).toContain("api");
+    expect(rowProvider("prov-unknown")).toBeUndefined();
+  });
+  test("a kind with a process of its own is stored and answered", async () => {
+    const r = await spawn({ name: "prov-proc", provider: CLI }); expect(r.status).toBe(201);
+    expect(await r.json()).toMatchObject({ provider: CLI }); expect(rowProvider("prov-proc")).toBe(CLI);
+  });
+  test("a kind that is a loop in the server is stored and answered too", async () => {
+    const r = await spawn({ name: "prov-loop", provider: LOOPKIND }); expect(r.status).toBe(201);
+    expect(await r.json()).toMatchObject({ provider: LOOPKIND }); expect(rowProvider("prov-loop")).toBe(LOOPKIND);
+  });
+  test("a channel on a kind with no channels is refused with a clear text; nothing is made", async () => {
+    const r = await spawn({ name: "prov-chan", provider: CLI, channel: { spec: "server:x", state: "/tmp/x" } });expect(r.status).toBe(400);
+    const text = JSON.stringify(await r.json()); expect(text).toContain("no channels"); expect(text).toContain(CLI);
+    expect(rowProvider("prov-chan")).toBeUndefined();
+  });
+});

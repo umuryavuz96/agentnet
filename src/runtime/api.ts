@@ -139,10 +139,14 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
   };
   const handleOf = (l: Loop): Handle => ({ agent: l.name, session: "", pid: null, conversation: l.id, project: l.spec.launch.cwd });
   const none = (): never => { throw new Error("The api runtime runs no command line."); };
-  const cmd: Command = { argvHead: () => 0, keptArgs: (a) => a, freshArgv: (a) => a, resumeArgv: (a) => a, setFlag: (a) => a, launcherArgs: (a) => a, directorFlags: () => [], startScript: none, directorCommand: none, authStatus: "", hasConversation: () => true, ensureConversation: () => true };
+  const cmd: Command = { bin: () => "", passEnv: [], withStatus: (a) => a, statusSettings: none, argvHead: () => 0, keptArgs: (a) => a, freshArgv: (a) => a, resumeArgv: (a) => a, setFlag: (a) => a, launcherArgs: (a) => a, directorFlags: () => [], startScript: none, directorCommand: none, authStatus: "", hasConversation: () => true, ensureConversation: () => true };
 
   const rt: Runtime & { loops: Map<string, Loop> } = {
     kind: API_KIND, caps: CAPS, cmd, loops,
+    launch: none,
+    prepareConfig: () => { throw new Error("The api runtime has no config folder."); },
+    beforeStart: () => ({}),
+    env: () => ({}),
     async start(spec): Promise<StartResult> {
       const c = cfg(); if (!c) return { state: "failed", detail: `No api entry in ${runtimesFile()}.` };
       const old = loops.get(spec.name); if (old) await rt.stop(handleOf(old));

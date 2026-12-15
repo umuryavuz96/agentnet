@@ -10,7 +10,7 @@ import { answerCapabilities, MANUAL_FILE } from "../core/capabilities";
 import { ownFolder, pluginDir } from "../runtime/pluginDir";
 import { ensureDirectorHome } from "./director";
 import { launchSpawn, type Runner } from "./spawnLaunch";
-import { DEFAULT_PROVIDER, NEUTRAL_EVENT_TYPES, providerOf, resolveRuntime, rowCaps } from "../runtime";
+import { DEFAULT_PROVIDER, NEUTRAL_EVENT_TYPES, providerOf, resolveRuntime, rowCaps, runtimeFor, type Runtime } from "../runtime";
 import { checksResult, goalForChild, mayGrade, mayManage, maySpawn, refusal, rootRule, rowFacts, spawnLimit, spawnReading } from "./leads";
 import { hierarchyConfig, markLead, spawnableTypes } from "./hierarchy";
 import { takeTrustNote } from "./launch";
@@ -57,7 +57,7 @@ import { confirmGrade, grade, recordJob, scoreDb } from "./scores";
 import { saveEstimate } from "./estimate";
 import { finishAgent, finishOnGrade, handoverFor, holdFinish, isStanding, reachableMin, recomputeGoalsOf, reviewList } from "./finish";
 import { ACCOUNT_ID, DEFAULT_ACCOUNT } from "./accounts";
-import { prepareConfig, usesOwnDir } from "./agent-config";
+import { usesOwnDir } from "./agent-config";
 import { defaultDef, startFields } from "./agentEnv";
 import { makePlace, workOf, DefError } from "./agentHome";
 import { checkEnv, envDefOf, envOfBody, extrasOf, prepareEnv, signInFirst, type EnvDef } from "./agentStart";
@@ -1242,6 +1242,13 @@ export function agentnetRoutes(api: Hono<Env>) {
   };
   const spawnRoute = async (c: Ctx, b: Record<string, unknown>, own: OwnAgents | null) => {
     const a = c.get("agent");
+    const provider = str(b.provider) ?? DEFAULT_PROVIDER; // which adapter runs it (src/runtime); a kind that is not registered is a 400 that lists the kinds
+    let prt: Runtime; try { prt = resolveRuntime({ provider }); } catch (e) { return problem(c, 400, "Bad Request", (e as Error).message); }
+    if (provider !== DEFAULT_PROVIDER) {
+      if (b.kind === "member") return problem(c, 400, "Bad Request", `provider ${provider} runs agents only`);
+      if (b.channel != null && !prt.caps.channels) return problem(c, 400, "Bad Request", `provider ${provider} has no channels: an agent with a channel runs on ${DEFAULT_PROVIDER}`);
+      if (!prt.caps.process) b.launch = false; // a loop inside the server: no launcher, it is started below
+    }
     let env: EnvDef | null; try { env = envOfBody(b); } catch (e) { return problem(c, 422, "Setup", (e as Error).message); }
     if (env?.env_file && !isDirector(a)) return problem(c, 403, "Forbidden", "only the director gives an agent an env file"); // it can name secrets
     if (b.channel != null) return spawnChannel(c, a, b, env);
@@ -1253,8 +1260,6 @@ export function agentnetRoutes(api: Hono<Env>) {
     const standingRow = b.kind !== "member" && b.copy_of == null && typeof b.name === "string" ? byName(b.name) : null; // G903: a live standing agent of that name takes the work: a new job and a message that wakes it, no second agent
     if (standingRow?.standing && !["gone", "failed"].includes(get(standingRow.id)?.life ?? "gone")) return openJobRoute(c, { agent: standingRow.name, goal: str(b.goal) ?? str(b.job), job: b.job, brief: b.brief, goal_id: b.goal_id, steps: b.steps, max_steps: b.max_steps, work: b.work });
     if (isLead(a) && !b.boss) b.boss = a.name; // a lead's member reports to the lead (leads.ts refuses any other boss)
-    const provider = str(b.provider) ?? DEFAULT_PROVIDER; // which adapter runs it (src/runtime); only the default kind has a launcher
-    if (provider !== DEFAULT_PROVIDER) { try { resolveRuntime({ provider }); } catch (e) { return bad(c, (e as Error).message); } if (b.kind === "member" || b.channel != null) return bad(c, `provider ${provider} runs agents only`); b.launch = false; }
     if (b.launch === true) { const lim = b.kind === "member" ? null : spawnLimit(a, await spawnReading()); if (lim) return problem(c, lim.status, "Limit", lim.error, { rule: lim.rule }); return launchRoute(c, b); } // the spawn tool: run the launcher, which registers the agent through this route again without `launch`
     try {
       const kind = b.kind === "member" ? "member" : "agent";
@@ -1289,7 +1294,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       const wt = !env && !sf && cp && kind === "agent" ? copyWorktree(name, cp.orig, home, edits ?? editsCode(cp.orig), goalNum(b.goal_id) || null) : null; // a job agent: only when another of its family edits code in that repo
       const rw = !env && !sf && !wt && kind === "agent" && (edits ?? true) ? repoWorktree(name, home, false, goalNum(b.goal_id) || null) : null; // a job agent in a connected repo (repos.ts): its own worktree
       const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: b.orphan === true && isDirector(a) ? undefined : plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul ?? cp?.orig.soul ?? undefined) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: sf?.path ?? wt?.path ?? rw?.path ?? home, by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode, origin, envDef, copy_of: cp?.orig.id, edits_code: edits, ...(b.lead === true ? { lead: true, product: str(b.product) ?? plan?.project ?? undefined, lead_type: str(b.lead_type) } : {}), ...(rr ? { spawn_reason: rr.say } : {}), ...(members ? { member_types: members } : {}) });
-      if (provider !== DEFAULT_PROVIDER) { db().run("UPDATE agents SET provider = ? WHERE id = ?", [provider, made.id]); void resolveRuntime({ provider }).start({ id: made.id, name, session: "", tokenFile: made.tokenFile, conversation: null, model: plan?.model ?? str(b.model) ?? null, launch: { argv: [], env: {}, cwd: sf?.path ?? wt?.path ?? rw?.path ?? home ?? "" }, by: a.name }).then((r) => { if (r.state === "failed") logEvent("error", "agentnet: start failed", { agent: name, provider, detail: r.detail }); }); }
+      if (provider !== DEFAULT_PROVIDER) { db().run("UPDATE agents SET provider = ? WHERE id = ?", [provider, made.id]); if (!prt.caps.process) void prt.start({ id: made.id, name, session: "", tokenFile: made.tokenFile, conversation: null, model: plan?.model ?? str(b.model) ?? null, launch: { argv: [], env: {}, cwd: sf?.path ?? wt?.path ?? rw?.path ?? home ?? "" }, by: a.name }).then((r) => { if (r.state === "failed") logEvent("error", "agentnet: start failed", { agent: name, provider, detail: r.detail }); }); }
       if (plan && !isDirector(a) && ownerAsksOn()) { // the spawner sets the goal: made after the row, so a refused spawn leaves no goal behind
         const x = goalForChild(a, b, readBrief(str(b.brief) ?? undefined), cp?.type ?? plan.brain?.name ?? plan.role);
         if ("under" in x) b.goal_id = childGoal(x.under, str(b.job) ?? name, str(b.goal) ?? str(b.job) ?? name, a.name);
@@ -1302,7 +1307,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       // the first job: its plan comes from the brief's `## Steps` (or the given steps); no brief = the agent sets the plan
       const job1 = kind === "agent" && (str(b.brief) || cleanSteps(b.steps).length || goalNum(b.goal_id)) ? startJob(made.id, { by: a.name, goal: str(b.goal)?.trim().slice(0, 500), brief: str(b.brief), steps: b.steps, maxSteps: b.max_steps, goalId: b.goal_id, work: b.work }) : null;
       audit(`agent:${a.name}`, "agentnet.spawn", made.id, "ok", c.get("trace"));
-      return c.json({ plan_steps: job1?.steps ?? 0, plan_warnings: job1?.warnings ?? [], goal_ids: job1 ? goalsOfAgent(made.id) : [], agent: made.id, token_file: made.tokenFile, state: "starting", name, lead: b.lead === true, lead_type: b.lead === true ? str(b.lead_type) ?? null : null, member_types: members, boss: plan?.boss ?? null, team: tm?.id ?? null, model: plan?.model ?? null, effort: plan?.effort ?? null, soul: plan?.soul ?? null, brain: plan?.brain?.id ?? null, def: env?.def ?? null, brain_text: plan?.brain?.text || null, project: plan?.project ?? null, worktree: sf?.path ?? wt?.path ?? null, branch: sf?.branch ?? wt?.branch ?? null, goal: str(b.goal) ?? null, audit: plan?.audit ?? null, compact_window: plan?.compactWindow ?? null, reasons: plan?.reasons ?? [], warnings: [...(plan?.warnings ?? []), ...(rr?.case === 0 ? [`root rule: ${rr.rule}`] : [])], root_rule: rr?.rule ?? null, spawn_reason: rr?.say ?? null, account: acct, permissionMode: mode ?? null, own_config: usesOwnDir({ account: acct }), show_thinking: showThinking() }, 201); // M6: spawn.sh launches it with this file
+      return c.json({ plan_steps: job1?.steps ?? 0, plan_warnings: job1?.warnings ?? [], goal_ids: job1 ? goalsOfAgent(made.id) : [], agent: made.id, token_file: made.tokenFile, state: "starting", name, lead: b.lead === true, lead_type: b.lead === true ? str(b.lead_type) ?? null : null, member_types: members, boss: plan?.boss ?? null, team: tm?.id ?? null, model: plan?.model ?? null, effort: plan?.effort ?? null, soul: plan?.soul ?? null, brain: plan?.brain?.id ?? null, def: env?.def ?? null, brain_text: plan?.brain?.text || null, project: plan?.project ?? null, worktree: sf?.path ?? wt?.path ?? null, branch: sf?.branch ?? wt?.branch ?? null, goal: str(b.goal) ?? null, audit: plan?.audit ?? null, compact_window: plan?.compactWindow ?? null, reasons: plan?.reasons ?? [], warnings: [...(plan?.warnings ?? []), ...(rr?.case === 0 ? [`root rule: ${rr.rule}`] : [])], root_rule: rr?.rule ?? null, spawn_reason: rr?.say ?? null, account: acct, permissionMode: mode ?? null, provider, own_config: usesOwnDir({ account: acct }), show_thinking: showThinking() }, 201); // M6: spawn.sh launches it with this file
     } catch (e) { return e instanceof RouteBlocked ? problem(c, 409, "Reserve mode", e.message) : e instanceof DefError ? problem(c, 422, "Setup", e.message) : bad(c, (e as Error).message); }
   };
   r.post("/agents/:name/placement", async (c: Ctx) => { // spawn.sh after launch: where the pane is ("session:@win.%pane")
@@ -1424,7 +1429,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       }
     }
     if (!usesOwnDir(row)) return c.json({ own: false, dir: null }); // no account secret or no complete base: ~/.claude as before
-    try { const p = prepareConfig(row.name, { project, mcp, account: row.account }); return c.json({ own: p.own, dir: p.dir, env: p.env ?? null, file: p.file ?? null, enabled: p.enabled, mcp_servers: p.mcpServers }); }
+    try { const p = runtimeFor(row.id).prepareConfig(row.name, { project, mcp, account: row.account }); return c.json({ own: p.own, dir: p.dir, env: p.env ?? null, file: p.file ?? null, enabled: p.enabled, mcp_servers: p.mcpServers }); }
     catch (e) { return bad(c, (e as Error).message); }
   });
   r.get("/review", (c: Ctx) => { // root: the auto grades waiting for review (finish.ts)

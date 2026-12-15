@@ -37,6 +37,30 @@ export interface Handle {
 
 /** The command to run, as the launcher built it: argument list, environment, working folder. */
 export interface LaunchSpec { argv: string[]; env: Record<string, string>; cwd: string }
+/** What the launcher knows when it starts an agent (scripts/spawn-agent.sh): every field is a string, "" for none. The adapter turns it into a command line. */
+export interface LaunchPlan {
+  name: string; job: string; boss: string; url: string; tokenFile: string;
+  /** The agentnet plugin folder, and the file with the rules the agent gets appended to its system prompt. */
+  mod: string; soulFile: string;
+  model: string; effort: string; permissionMode: string;
+  /** The settings JSON text the launcher made. */
+  settings: string;
+  /** The lean MCP file; with it, `leanChrome` (the provider's flag for the browser seat). */
+  leanFile: string; leanChrome: string;
+  /** The channel spec, and the flag that loads it (the launcher chose it from the spec). */
+  channel: string; channelFlag: string;
+  /** The flags of the agent's own setup, put before the agentnet flags. */
+  extraArgs: string[];
+  /** The context window the provider compacts at, as the provider reads it ("300k"). */
+  compactWindow: string;
+  /** The provider's config folder of this agent; "" for the shared one. */
+  configDir: string;
+  project: string; firstPrompt: string; session: string;
+  /** The locale of the launcher's own environment. */
+  lang: string;
+}
+/** The pure answer of `Runtime.launch`: the argument list (program first), the environment the agent gets, and the files the record keeps. */
+export interface LaunchOut { argv: string[]; env: Record<string, string>; files: string[] }
 export interface StartSpec { id: string; name: string; session: string; tokenFile: string; conversation: string | null; model: string | null; launch: LaunchSpec; prompt?: string; by: string }
 export type StartResult = { state: "done" } | { state: "failed"; detail: string };
 
@@ -68,6 +92,8 @@ export interface DirectorOpts {
 /** The command line of the adapter's process and where its conversation is kept. Pure: nothing here starts a process.
  *  The core builds no flag and no path of a provider; it asks here. */
 export interface Command {
+  /** The program a start runs, from the environment of the launcher (an override such as a scratch stub). */
+  bin(env: Record<string, string | undefined>): string;
   /** How many leading words of an argv are the program itself. */
   argvHead(argv: string[]): number;
   /** The flags of a command with their values, without anything that brings a conversation back and without the first prompt. */
@@ -88,11 +114,25 @@ export interface Command {
   directorCommand(dir: string, o: DirectorOpts): string;
   /** The command that asks the provider whether it is signed in. */
   readonly authStatus: string;
+  /** Names of the variables the provider reads, which a start with a setup of its own passes on beside agentnet's. */
+  readonly passEnv: readonly string[];
+  /** The argv with agentnet's status line in the provider's settings flag, for the config dir that `env` names. Pure. */
+  withStatus(argv: string[], env: Record<string, string | undefined>): string[];
+  /** The settings flag value of the director start, for a config dir. */
+  statusSettings(configDir?: string): string;
   /** Is the conversation saved where a restart of the process with this env and working folder looks? */
   hasConversation(env: Record<string, string>, cwd: string, conversation: string): boolean;
   /** Make the conversation findable in the config folder `own` (copied from the default folder when it is only there); `own` null: the default folder. */
   ensureConversation(dir: string, conversation: string, own: string | null, home?: string): boolean;
 }
+
+/** What `prepareConfig` made: the folder, and what it holds. */
+export interface Prepared { dir: string; own: boolean; account: string; kind?: string; env?: string; file?: string; enabled: string[]; mcpServers: string[] }
+export interface ConfigSetup { project: string; mcp?: string[]; account?: string | null }
+/** What `beforeStart` needs: the start folder, the env the process gets (it names the config dir) and where a backup of a changed file goes. */
+export interface BeforeStart { cwd: string; env: Record<string, string | undefined>; backupDir?: string }
+/** What `env` needs: the settings of the agent that have an environment form. */
+export interface EnvSpec { contextWindow?: number | null }
 
 export interface Runtime {
   /** The provider kind; the value of agents.provider. */
@@ -103,6 +143,14 @@ export interface Runtime {
   start(spec: StartSpec, deps?: unknown): Promise<StartResult>;
   stop(h: Handle, deps?: unknown): Promise<boolean>;
   restart(agent: string, o: RestartOpts): Promise<RestartResult>;
+  /** The command and environment of a new start, from what the launcher knows. Pure: no file, no process. */
+  launch(plan: LaunchPlan): LaunchOut;
+  /** Make or refresh the agent's config folder (settings, trust, links). Throws for a kind without one. */
+  prepareConfig(agent: string, setup: ConfigSetup): Prepared;
+  /** Steps before a process starts: answer the questions the provider asks on a first run in a folder. `error` says why one failed (a warning, never a stop). */
+  beforeStart(spec: BeforeStart): { error?: string };
+  /** Variables this kind adds to a start, from the settings of the agent. Pure. */
+  env(spec: EnvSpec): Record<string, string>;
   /** Type text into the agent's session. Refused when the session shows a dialog. */
   send(h: Handle, msg: Inbound): Promise<SendResult>;
   /** Only when caps.interrupt. */

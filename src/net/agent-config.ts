@@ -6,11 +6,12 @@ import { constants, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { join, relative } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
-import { agentRecordsDir, claudeStateFile, providerDir, transcriptsDir } from "../core/layout";
+import { agentRecordsDir, claudeStateFile, providerDir, transcriptsDir, type ProviderKind } from "../core/layout";
 import { assertInHome } from "../core/paths";
 import { agentHome, homeNames, homesDir, makeHome, DefError } from "./agentHome";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
 import { baseFile, browserText, namedBy, namesIn, readDef, resolveDef, withLinks, type Named } from "./agentEnv";
+import type { Prepared } from "../runtime/types";
 import { mcpJsonServers, preAnswerProject } from "../runtime/claude-trust";
 import { claudeHome } from "./feed";
 import { showThinking, THINKING_KEY } from "../runtime/thinking";
@@ -70,7 +71,7 @@ export function denyRules(): string[] {
 }
 /** Step 8 proof fix: the agent's file tools may not rewrite its own transcripts (projects/) or session files (sessions/), which
  *  the server reads to check upgrade proofs. A shell command still can (SECURITY.md, the one-OS-user limit). */
-export const ownTranscriptDeny = (name: string, dir = relative(ROOT, providerDir(name, "claude-code")), root = ROOT): string[] =>
+export const ownTranscriptDeny = (name: string, kind: ProviderKind = "claude-code", dir = relative(ROOT, providerDir(name, kind)), root = ROOT): string[] =>
   ["projects/**", "sessions/**"].flatMap((rel) => absPats(join(dir, rel), root)).flatMap((p) => [`Edit(${p})`, `Write(${p})`]);
 const LINKS = ["CLAUDE.md", "rules", "skills", "agents", "commands"];
 
@@ -86,7 +87,7 @@ export function statusLine(theirs: unknown): Record<string, unknown> {
   return { ...o, type: "command", command: `AGENTNET_HOME=${shq(ROOT)} python3 ${shq(STATUS_SCRIPT)}${cmd ? ` ${shq(cmd)}` : ""}` };
 }
 
-export interface Prepared { dir: string; own: boolean; account: string; kind?: string; env?: string; file?: string; enabled: string[]; mcpServers: string[] }
+export type { Prepared };
 /** Make (or refresh) agents/<name>/claude: settings.json from the base plus the deny rules and no auto-update, .claude.json with trust
  *  for the project and the base's user-scope MCP servers, and links to the base CLAUDE.md, rules, skills, agents and commands.
  *  Re-running keeps what Claude Code wrote there (projects/, history, its own .claude.json keys): only our keys are merged. */
@@ -197,7 +198,7 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
   writeFileSync(join(dir, "CLAUDE.md"), head + texts.join("\n\n") + browserText(d), { mode: 0o600 });
   const settings = {
     $comment: note, ...ACCOUNT_DEFAULTS, ...r.settings, ...(showThinking() ? { [THINKING_KEY]: true } : {}), hooks: r.hooks, statusLine: statusLine(r.settings.statusLine), autoMemoryDirectory: r.settings.autoMemoryDirectory === "$PROJECT_MEMORY" ? memoryDir(o.project) : r.settings.autoMemoryDirectory ?? join(agentHome(name), "memory"),
-    permissions: { ...r.permissions, deny: [...new Set([...r.permissions.deny, ...denyRules(), ...ownTranscriptDeny(name, relative(root, dir), root)])] },
+    permissions: { ...r.permissions, deny: [...new Set([...r.permissions.deny, ...denyRules(), ...ownTranscriptDeny(name, "claude-code", relative(root, dir), root)])] },
     env: { ...(r.settings.env as Record<string, unknown> | undefined), DISABLE_AUTOUPDATER: "1" },
     enableAllProjectMcpServers: true, // the repo's own .mcp.json belongs to the project; without an answer the start stops at a question
     ...offInRepo(Object.keys(d.connections).filter((n) => n in r.mcpServers), work, r.settings.disabledMcpjsonServers),

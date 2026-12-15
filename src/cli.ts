@@ -18,6 +18,7 @@ const HELP = `agentnet: a local network for Claude Code agents
   council <project> <team> "<job>" "<name=angle,...>" "<roles>" [--go] [--ask T]   plan a council team (spawn it with --go)
   install-hooks [--write] [--target <file>]   print the triage hook snippet; --write merges it into the settings file the Hooks page uses (the director folder's, $AGENTNET_HOME/director/.claude/settings.json; backup first)
   plan-spawn --job TEXT [--project DIR] [--role R] ...   where a new agent would land (name, boss, team, model, soul); changes nothing
+  launch-plan [--provider KIND] [--bin]   the launch record of a start from a plan on stdin (spawn-agent.sh calls this)
   spawn-settings [--no-thinking]   the --settings JSON for a spawned agent: channel plugins disabled (spawn does this itself)
   trust <dir> [--enable a,b]   answer Claude Code's trust + .mcp.json questions for a folder (spawn does this itself)
   despawn <name> [--reason R]
@@ -730,6 +731,15 @@ async function main(): Promise<number> {
         console.log(rest.includes("--lean") ? JSON.stringify({ ...JSON.parse(j), ...leanSettings({ project, skills: list("--skills"), plugins: list("--plugins") }) }) : j);
         if (val("--mcp-file")) writeFileSync(val("--mcp-file"), JSON.stringify(leanMcp(project, list("--mcp"))), { mode: 0o600 }); // 0600: a definition can hold a key
       } catch (e) { console.error(`agentnet: lean: ${(e as Error).message}`); return 1; }
+      return 0;
+    }
+    case "launch-plan": { // agentnet launch-plan [--provider KIND] [--bin] < plan.json: the launch record of a start (spawn-agent.sh posts it to /agents/<name>/launch); --bin: the program the kind runs
+      const i = rest.indexOf("--provider"), provider = i >= 0 ? rest[i + 1] ?? "" : "claude-code";
+      try {
+        const { launchRecord, parsePlan, programOf } = await import("./runtime/launchPlan");
+        if (rest.includes("--bin")) { console.log(programOf(provider)); return 0; }
+        console.log(JSON.stringify(launchRecord(provider, parsePlan(await Bun.stdin.text()))));
+      } catch (e) { console.error(`agentnet: launch-plan: ${(e as Error).message}`); return 1; }
       return 0;
     }
     case "context": return context(rest);

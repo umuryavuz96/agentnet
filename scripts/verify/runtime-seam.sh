@@ -21,7 +21,7 @@ cd "$(dirname "$0")/../.." || exit 2
 COUNT_FILE=scripts/verify/runtime-seam.count
 # one regex per moved symbol, matched as a whole word in a non-test source file outside src/runtime/. A call on the adapter (`.cmd.argvHead(`, `rt.cmd.x`)
 # is the way in, so a word that follows a dot is no use of the moved function. Moved in move 5 (start, stop, resume): the claude command line and the tmux new-session.
-MOVED=("loadPrices" "tokOf" "transcriptFor" "inputReady" "resumeArgv" "freshArgv" "keptArgs" "argvHead" "launcherArgs" "startScript" "hasConversation" "ensureConversation" "ensureTranscript" "transcriptSlug" "directorFlags" "setFlag")
+MOVED=("loadPrices" "tokOf" "transcriptFor" "inputReady" "resumeArgv" "freshArgv" "keptArgs" "argvHead" "launcherArgs" "startScript" "hasConversation" "ensureConversation" "ensureTranscript" "transcriptSlug" "directorFlags" "setFlag" "launchSettings" "withStatusLine")
 
 PATH_ALLOWED=()
 
