@@ -8,6 +8,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { Context } from "hono";
 import { getCookie } from "hono/cookie";
 import { ROOT } from "./config";
+import { panelTokenFile, rootTokenFile } from "./layout";
 import { db, schema } from "./db";
 
 export const SESSION_COOKIE = "agentnet_session";
@@ -17,8 +18,8 @@ export const CODE_TTL_S = 60;
 export const authClock = { now: () => Date.now(), codeTtlMs: CODE_TTL_S * 1000 };
 
 const runDir = () => join(ROOT, "run");
-const rootFile = () => join(runDir(), "root.token");
-const panelFile = () => join(runDir(), "panel.token");
+const rootFile = () => rootTokenFile();
+const panelFile = () => panelTokenFile();
 const random = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 const sha = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex");
 

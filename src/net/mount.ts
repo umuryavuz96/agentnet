@@ -1,6 +1,11 @@
 // /v1/* paths are a URL rewrite in front of the existing handlers: one store, one waiters map, one auth rule.
 /** The actions of a provider sign-in on the panel. ONE list: the route regex and V1_PATHS both read it, so a new action cannot miss one. */
 export const PROVIDER_ACTIONS = ["start", "finish", "disconnect", "code", "choice"] as const;
+/** The per-agent panel actions that change state. ONE list: the route regex, V1_PATHS and isPanelWrite (root only) all read it, so a new write cannot be routed and left open to a non-root caller. */
+export const AGENT_WRITE_ACTIONS = ["message", "open", "close", "stop", "resume", "despawn", "run-schedule", "prompt", "send-now", "cancel", "image", "mcp", "permission", "answer", "reload", "restart", "desired"] as const;
+/** The per-agent panel actions that only read or have their own rule (never in isPanelWrite). */
+export const AGENT_OTHER_ACTIONS = ["score", "tasks", "schedules", "feed", "file", "ref", "history", "loaded"] as const;
+const AGENT_ACTIONS = [...AGENT_OTHER_ACTIONS, ...AGENT_WRITE_ACTIONS];
 const A = "/api/v1/agentnet/";
 const TEAM = "teams(?:/[a-z0-9-]+(?:/(?:archive|members|messages|tasks(?:/\\d+/(?:start|done|claim))?))?)?";
 const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
@@ -17,7 +22,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/admin\/(agent-lines(?:\/[a-z0-9-]+)?)$/, (m) => A + m[1]],
   [/^\/v1\/panel\/lines((?:\/[a-z0-9-]+(?:\/[a-z0-9-]+\/[a-z]+|\/[a-z]+)?)?)$/, (m) => "/api/v1/agentnet-panel/lines" + m[1]],
   [/^\/v1\/panel\/(snapshot|stream|watch|usage|scores(?:\/grades)?|discipline|metrics|link|link-sites|avatar|hooks-live|terminal|windows\/close-all|plugin-stale\/reload|plugin-install(?:\/uninstall)?)$/, (m) => A + m[1]],
-  [/^\/v1\/panel\/(agents\/[a-z0-9-]+\/(?:score|tasks|message|open|close|schedules|stop|resume|despawn|run-schedule|prompt|send-now|cancel|feed|image|file|ref|history|mcp|loaded|permission|answer|reload|restart|desired))$/, (m) => A + m[1]],
+  [new RegExp(`^\\/v1\\/panel\\/(agents\\/[a-z0-9-]+\\/(?:${AGENT_ACTIONS.join("|")}))$`), (m) => A + m[1]],
   [/^\/v1\/panel\/agents\/([a-z0-9-]+)\/proof$/, (m) => `/api/v1/agentnet-panel/agents/${m[1]}/proof`], // the owner's session (proofPanel.ts); the agent path keeps its token rule
   [/^\/v1\/panel\/standing((?:\/[a-z0-9][a-z0-9-]{0,39}(?:\/(?:start|adopt))?)?)$/, (m) => "/api/v1/agentnet-panel/standing" + m[1]], // standing agents made from an identity (standing.ts)
   [/^\/v1\/panel\/identities\/([a-z0-9][a-z0-9-]{0,39})\/setup$/, (m) => `/api/v1/agentnet-panel/identities/${m[1]}/setup`],
@@ -90,7 +95,7 @@ export const V1_PATHS: string[] = [
   "/v1/admin/projects/{ref}/folders", "/v1/admin/projects/{ref}/archive", "/v1/admin/projects/{ref}/epics", "/v1/admin/goals/{id}/assign", "/v1/admin/goals/{id}/project",
   "/v1/panel/lines", "/v1/panel/lines/proposals", "/v1/panel/lines/proposals/{id}/{op}", "/v1/panel/lines/{line}", "/v1/panel/lines/{line}/{op}",
   ...["snapshot", "stream", "watch", "usage", "scores", "scores/grades", "discipline", "metrics", "link", "link-sites", "avatar", "hooks-live"].map((x) => `/v1/panel/${x}`), "/v1/panel/windows/close-all", "/v1/panel/terminal", "/v1/panel/commits/{sha}", "/v1/panel/work-commits/{ref}",
-  ...["score", "tasks", "message", "open", "close", "schedules", "stop", "resume", "despawn", "run-schedule", "prompt", "send-now", "cancel", "feed", "image", "file", "ref", "history", "mcp", "loaded", "permission", "answer", "reload", "restart", "desired", "proof"].map((x) => `/v1/panel/agents/{name}/${x}`),
+  ...[...AGENT_ACTIONS, "proof"].map((x) => `/v1/panel/agents/{name}/${x}`),
   "/v1/panel/teams", "/v1/panel/teams/{id}", "/v1/panel/standing", "/v1/panel/standing/{name}", "/v1/panel/standing/{name}/start", "/v1/panel/standing/{name}/adopt", "/v1/panel/identities/{id}/setup", "/v1/panel/base/setup",
   ...["archive", "members", "messages", "tasks"].map((x) => `/v1/panel/teams/${"{id}"}/${x}`),
   "/v1/panel/teams/{id}/tasks/{tid}/{op}",
@@ -123,9 +128,10 @@ export const V1_PATHS: string[] = [
   "/v1/pair/start", "/v1/pair/poll", "/v1/panel/pair/requests", "/v1/panel/pair/approve", "/v1/panel/pair/deny", "/v1/panel/devices", "/v1/panel/devices/{id}",
 ];
 
+const AGENT_WRITE_RE = new RegExp(`^/api/v1/agentnet/(agents/[a-z0-9-]+/(${AGENT_WRITE_ACTIONS.join("|")})|terminal|windows/close-all|plugin-stale/reload|plugin-install(?:/uninstall)?)$`);
 /** Legacy panel paths that change state. They are open to the page, so the server makes them root only (access.ts rootOnly). */
 export const isPanelWrite = (method: string, path: string): boolean =>
   (method === "POST" || method === "PUT" || method === "PATCH") && (
-    /^\/api\/v1\/agentnet\/(agents\/[a-z0-9-]+\/(message|open|close|stop|resume|despawn|run-schedule|prompt|send-now|cancel|image|mcp|permission|answer|reload|restart|desired)|terminal|windows\/close-all|plugin-stale\/reload|plugin-install(?:\/uninstall)?)$/.test(path) ||
+    AGENT_WRITE_RE.test(path) ||
     path.startsWith("/api/v1/agentnet-panel/") ||
     path === "/api/v1/arsenal/roles" || path === "/api/v1/brains/import" || path === "/api/v1/brains/accept" || path.startsWith("/api/v1/brains/location") || path.startsWith("/api/v1/post-update/") || path.startsWith("/api/v1/library/") || path === "/api/v1/agent-routing" || path === "/api/v1/usage/stop-lines" || path === "/api/v1/agent-compact" || path === "/api/v1/agent-thinking" || path.startsWith("/api/v1/agent-hooks/") || path.startsWith("/api/v1/agent-update/") || path === "/api/v1/agent-director/start" || path === "/api/v1/agent-director/move" || path === "/api/v1/agent-director/restart" || path === "/api/v1/agent-director/pick-folder" || path === "/api/v1/agent-director/reset" || path === "/api/v1/agent-director/answer" || path === "/api/v1/agent-setup/install" || path === "/api/v1/agent-repos" || path.startsWith("/api/v1/agent-adopt/") || path.startsWith("/api/v1/agent-import/"));

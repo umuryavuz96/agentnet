@@ -219,10 +219,14 @@ export function browserText(def: Pick<Def, "browser">): string {
 }
 
 
-/** The setup of a type, once the base says `"default": true` (the shipped base does). A type with no file gets an empty identity (readDef). Null: the start is as before. Also null while the spawn's account has no secret: the shared path then uses the owner's own sign-in. */
+/** The setup of a type, once the base says `"default": true` (the shipped base does). A type with no file gets an empty identity (readDef). Null: the start is as before. Also null while the default account has no secret (a named account with no secret is an error): the shared path then uses the owner's own sign-in. */
 export function defaultDef(type: string | null | undefined, account: string = DEFAULT_ACCOUNT): string | null {
   if (baseBroken()) throw new DefError(`${baseFile()} is no JSON object`); // it may say that this is the default
-  if (baseSetup().default !== true || !accountFile(account)) return null;
+  if (baseSetup().default !== true) return null;
+  if (!accountFile(account)) { // a spawn that names an account never runs on another one: only the default account may fall back to the shared path
+    if (account !== DEFAULT_ACCOUNT) throw new DefError(`the account "${account}" has no sign-in: connect it in Connections, then spawn again`);
+    return null;
+  }
   const t = type || "misc"; // no type: the folder type `misc` (agentHome.ts), an empty identity
   if (!plain(t)) throw new DefError(`no setup for the type ${t}: it is no name`);
   return join(typeDir(t), "setup.json");

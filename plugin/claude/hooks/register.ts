@@ -8,6 +8,7 @@ import { pictureLink } from "./shared/pictures";
 import { detectArtifacts } from "./shared/artifacts";
 import { descriptionOf, isDeferredOf, readRule, MANUAL_FILE, type CapRole } from "./shared/capabilities.gen";
 import { providerById } from "./shared/providers";
+import { SCAN_DENY_HOME, SCAN_DENY_NAMES } from "./shared/scanDeny";
 import { partsOf } from "./shared/ctxparts";
 import { ROUTES, SCHEMAS, WORK_KINDS, guardAnswer } from "./shared/tools";
 import { apiBlocks, applyToolsets, heldName } from "./toolsets";
@@ -599,9 +600,8 @@ async function poll($: $) {
   }
 }
 
-/** Adopt scan phase (env AGENTNET_ADOPT_PHASE=scan, set by the scan command): the director may only read inside the scan roots and use the adopt/task tools. A test keeps DENY equal to src/net/adopt-safe.ts. */
-export const SCAN_DENY_NAMES: RegExp[] = [/^\.env(\..*)?$/i, /\.pem$/i, /\.key$/i, /\.p12$/i, /^id_rsa/i, /^id_ed25519/i, /\.kdbx$/i, /credentials/i, /secret/i, /token/i];
-export const SCAN_DENY_HOME = [".ssh", ".aws", ".gnupg", "Library/Keychains", ".config/gcloud", ".docker/config.json", ".npmrc", ".netrc"];
+/** Adopt scan phase (env AGENTNET_ADOPT_PHASE=scan, set by the scan command): the director may only read inside the scan roots and use the adopt/task tools. The deny lists are plugin/shared/scanDeny.ts. */
+export { SCAN_DENY_NAMES, SCAN_DENY_HOME };
 const SCAN_OK = new Set(["mcp__agentnet__adopt_facts", "mcp__agentnet__adopt_report", "mcp__agentnet__adopt_apply", "mcp__agentnet__set_status", "mcp__agentnet__plan_set", "mcp__agentnet__step_done", "mcp__agentnet__step_add", "mcp__agentnet__step_drop", "mcp__agentnet__task_add", "mcp__agentnet__task_start", "mcp__agentnet__task_done", "mcp__agentnet__agentnet_chat_guide", "ToolSearch"]);
 const norm = (p: string) => { const out: string[] = []; for (const s of p.split("/")) { if (s === "..") out.pop(); else if (s && s !== ".") out.push(s); } return "/" + out.join("/"); };
 /** Null when the call may run during a scan, else the reason. Lexical on purpose: the plugin has no realpath. */
