@@ -1,0 +1,11 @@
+#!/bin/sh
+# A fake agy for tests: records its argv and environment, answers `login --status`, `usage --json` and a headless turn from fixtures. Never the real CLI.
+d="$(dirname "$0")"
+[ -n "$FAKE_AGY_OUT" ] && { printf '%s\n' "$@" > "$FAKE_AGY_OUT/argv"; printf '%s\n' "$AGY_CLI_DISABLE_AUTO_UPDATE" > "$FAKE_AGY_OUT/env"; printf '%s\n' "$HOME" > "$FAKE_AGY_OUT/home"; printf '%s\n' "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" > "$FAKE_AGY_OUT/store"; }
+case "$1 $2" in
+  "login --status")
+    if [ "$FAKE_AGY_SIGNED" = "no" ]; then echo "Error: not signed in; run 'antigravity login' to sign in" >&2; exit 1; fi
+    echo "Signed in as someone@example.test (Google OAuth)."; exit 0 ;;
+  "usage --json") cat "$d/usage-real.json"; exit 0 ;;
+esac
+cat "$d/envelope.json"

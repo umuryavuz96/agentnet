@@ -36,6 +36,8 @@ export const agentnetDir = (name: string, root: string = ROOT): string => agentD
 /** The provider's folder (for claude-code: its CLAUDE_CONFIG_DIR), named by its adapter's `dirs` (claude-code: layout B <home>/config; layout A and the director agents/<name>/claude). */
 export const providerDir = (name: string, kind: ProviderKind, o: Place & { root?: string } = {}): string =>
   o.home ? join(o.home, dirsOf(kind).home) : join(agentDir(name, o.root ?? ROOT), dirsOf(kind).agent);
+/** accounts/<name>: the account folder of one provider login (its own HOME or config home). Agents link only into it, never into the owner's home. */
+export const accountDir = (name: string, root: string = ROOT): string => join(root, "accounts", name);
 /** The folder the agent starts in: <home>/repo (a git worktree) when it exists, else <home>/work. Null for layout A and the director: they start in their project. */
 export const workDir = (_name: string, o: Place = {}): string | null => o.home ? (existsSync(join(o.home, "repo")) ? join(o.home, "repo") : join(o.home, "work")) : null;
 /** <config dir>/projects: Claude Code's transcripts, one folder per start folder. */

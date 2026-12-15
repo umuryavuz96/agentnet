@@ -2,7 +2,7 @@
 // agentnet-hook: the one command hook for Codex and Gemini. One hook JSON on stdin, neutral agentnet events out
 // (POST /events), the answer the CLI expects on stdout. It never blocks the CLI: a service that is down or slow
 // gives an empty answer and exit 0 inside 3 s. Only the work gate may deny, and only when the service says so.
-// Design: docs/plans/codex-gemini-adapters.md section 3. Usage: bun hook.ts <codex|gemini>.
+// Design: docs/plans/codex-gemini-adapters.md section 3. Usage: bun hook.ts <codex|gemini|antigravity>.
 // Ideas (not code) from emdash (Apache-2.0): write each CLI's own hooks once, map them to one status vocabulary.
 // Delivery (B6): the plugin's poll, hand and ack loop (plugin/claude/hooks/register.ts), split by hook. A busy turn gets the messages as
 // additionalContext (tool end, prompt start); a turn end gets them as a block with the text as the reason. /ack goes after the print.
@@ -13,7 +13,7 @@ import { join } from "node:path";
 
 type Json = Record<string, any>;
 type Kind = "hello" | "turnStart" | "toolPre" | "toolPost" | "turnEnd" | "interrupt" | "awaiting" | "bye";
-type Provider = "codex" | "gemini";
+type Provider = "codex" | "gemini" | "antigravity";
 
 /** One table per provider: data, not branches. */
 export interface Table {
@@ -43,8 +43,14 @@ export interface Table {
   /** the answers to a permission ask (allow prints nothing when null) */
   askAllow: ((message: string) => Json) | null;
   askDeny: (message: string) => Json;
+  /** the hook payload in the keys this file reads (session_id, hook_event_name, tool_name, tool_input, timestamp, model, prompt, stop_hook_active); absent: the payload is read as it is */
+  normalize?: (ev: Json) => Json;
+  /** the answer that hands `text` to the model at this event, or null when the event cannot carry text (nothing is polled then); absent: additionalContext */
+  inject?: (event: string, text: string) => Json | null;
+  /** the answer that keeps a stopping turn going with `reason`; absent: decision block */
+  block?: (reason: string) => Json;
 }
-export const TABLES: Record<Provider, Table> = {
+export const TABLES: Partial<Record<Provider, Table>> & Record<"codex" | "gemini", Table> = {
   codex: {
     events: { SessionStart: "hello", UserPromptSubmit: "turnStart", PreToolUse: "toolPre", PostToolUse: "toolPost", Stop: "turnEnd", Interrupt: "interrupt", PermissionRequest: "awaiting" },
     agentnetPrefix: "mcp__agentnet__", gateFree: [], turnId: "turn_id", toolUseId: "tool_use_id", answerKey: "last_assistant_message", awaitingType: null,
@@ -66,6 +72,27 @@ export const TABLES: Record<Provider, Table> = {
     askAllow: null,
     askDeny: (reason) => ({ decision: "deny", reason }),
   },
+};
+
+const AGY_TOOLS = ["write_to_file", "replace_file_content", "multi_replace_file_content", "sed_file"];
+const agyInject = (event: string, text: string): Json | null => (event === "PreInvocation" || event === "SessionStart" ? { injectSteps: [{ systemMessage: { systemMessage: text } }] } : null);
+/** Antigravity (agy 1.5.31, probed): camelCase payloads; a hook with no decision allows. PreInvocation fires before every model call: only the first of a turn (invocationNum 0) starts a turn here. */
+TABLES.antigravity = {
+  events: { SessionStart: "hello", PreInvocation: "turnStart", PreToolUse: "toolPre", PostToolUse: "toolPost", Stop: "turnEnd" },
+  // MCP tools go through call_mcp_tool whose args were not seen: all of them skip the gate, so agentnet's plan_set can never be denied by it
+  agentnetPrefix: "mcp_agentnet_", gateFree: ["call_mcp_tool", "view_file", "list_dir", "grep_search", "find_by_name", "read_url_content", "command_status"], turnId: null, toolUseId: "call_id", answerKey: "last_assistant_message", awaitingType: null,
+  caps: ["hooks", "mcp"],
+  deny: (reason) => ({ decision: "deny", reason }),
+  askOn: "toolPre", askTools: ["run_command", ...AGY_TOOLS], askMcpPrefix: null,
+  askAllow: null,
+  askDeny: (reason) => ({ decision: "deny", reason }),
+  normalize: (ev) => {
+    const first = ev.hookEventName !== "PreInvocation" || !ev.invocationNum;
+    return { hook_event_name: first ? ev.hookEventName : "PreInvocationLater", session_id: ev.conversationId, tool_name: ev.toolCall?.name, tool_input: ev.toolCall?.args, call_id: ev.toolCall?.id,
+      timestamp: `${ev.conversationId}:${ev.hookEventName === "Stop" ? `stop${ev.executionNum ?? 0}` : ev.stepIdx ?? ev.initialNumSteps ?? ""}`, model: ev.modelName, prompt: ev.lastUserInput, cwd: ev.cwd, stop_hook_active: ev.continuationActive === true };
+  },
+  inject: agyInject,
+  block: (reason) => ({ decision: "continue", reason }),
 };
 
 export interface Deps {
@@ -122,8 +149,9 @@ export function unclaimFile(key: string) { try { unlinkSync(join(tmpdir(), `agen
 /** Does this Gemini tool call need the owner? */
 const needsOwner = (t: Table, tool: string) => t.askTools.includes(tool) || (!!t.askMcpPrefix && tool.startsWith(t.askMcpPrefix) && !tool.startsWith(t.agentnetPrefix));
 
-export async function runHook(provider: Provider, ev: Json, deps: Deps): Promise<Result> {
-  const none: Result = { out: "", exit: 0 }, t = TABLES[provider], kind = t.events[String(ev.hook_event_name)];
+export async function runHook(provider: Provider, raw: Json, deps: Deps): Promise<Result> {
+  const t = TABLES[provider]!, ev = t.normalize ? t.normalize(raw) : raw;
+  const none: Result = { out: "", exit: 0 }, kind = t.events[String(ev.hook_event_name)];
   if (!kind || !deps.token) return none;
   const http = deps.fetch ?? fetch, signal = AbortSignal.timeout(deps.budgetMs ?? 2500);
   const call = async (method: string, path: string, body?: Json, sig: AbortSignal = signal): Promise<{ ok: boolean; json: Json | null }> => {
@@ -206,12 +234,13 @@ export async function runHook(provider: Provider, ev: Json, deps: Deps): Promise
     return { text: parts.join("\n\n"), after };
   };
   /** The hook's answer for what waits: `form(text)` is the JSON of this event, empty text prints nothing. */
-  const delivery = async (form: (text: string) => Json): Promise<Result> => {
+  const delivery = async (form: (text: string) => Json | null): Promise<Result> => {
+    if (!form("x")) return none; // this event cannot carry text: leave the mail queued
     const d = await deliver();
     if (!d) return none;
     return { out: d.text ? JSON.stringify(form(d.text)) : "", exit: 0, ...(d.after ? { after: d.after } : {}) };
   };
-  const inject = (text: string) => ({ hookSpecificOutput: { hookEventName: String(ev.hook_event_name), additionalContext: text } });
+  const inject = (text: string): Json | null => (t.inject ? t.inject(String(ev.hook_event_name), text) : { hookSpecificOutput: { hookEventName: String(ev.hook_event_name), additionalContext: text } });
 
   switch (kind) {
     case "hello":
@@ -239,7 +268,7 @@ export async function runHook(provider: Provider, ev: Json, deps: Deps): Promise
     case "turnEnd":
       await post("TurnEnded", { turn, reason: "answer", text: clip(ev[t.answerKey], 400), usage: null }, `turn:${session}:${turn}:end`); // usage comes from the transcript
       // A block starts the turn again; the next Stop says stop_hook_active and must end it, or the turn never ends.
-      return ev.stop_hook_active === true ? none : delivery((reason) => ({ decision: "block", reason }));
+      return ev.stop_hook_active === true ? none : delivery((reason) => t.block?.(reason) ?? { decision: "block", reason });
     case "interrupt":
       await post("TurnEnded", { turn, reason: "interrupted", text: null, usage: null }, `turn:${session}:${turn}:end`);
       return none;
@@ -258,7 +287,7 @@ export async function runHook(provider: Provider, ev: Json, deps: Deps): Promise
 /** The process: stdin → runHook → stdout. Any failure is an empty answer and exit 0. */
 async function main() {
   const provider = process.argv[2] as Provider;
-  if (!(provider in TABLES)) { process.stderr.write("usage: hook.ts <codex|gemini>\n"); return; }
+  if (!(provider in TABLES)) { process.stderr.write("usage: hook.ts <codex|gemini|antigravity>\n"); return; }
   try {
     const url = process.env.AGENTNET_URL ?? "", file = process.env.AGENTNET_TOKEN_FILE ?? "";
     if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url) || !file) return; // the bearer token only ever goes to this machine

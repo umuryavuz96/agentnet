@@ -40,9 +40,9 @@ test("the list has the five kinds, each with a method; Claude has no Disconnect;
   expect(claudeConnect.disconnect).toBe(false);
   expect(claudeConnect.methods.map((m) => m.kind)).toEqual(["oauth-browser"]);
   expect(claudeConnect.key).toBeUndefined();
-  expect(antigravityConnect.methods[0]!.manual).toBe(true);
+  expect(antigravityConnect.methods[0]!.manual).toBeUndefined();
   expect(apiConnect.methods.map((m) => m.kind)).toEqual(["endpoint"]);
-  expect(antigravityConnect.browser).toBeUndefined();
+  expect(antigravityConnect.browser!.argv({})).toEqual(["agy", "login"]);
 });
 
 test("the Claude view: disconnect false, status from the fake CLI, no e-mail in the list", async () => {
@@ -72,14 +72,13 @@ test("a Claude browser sign-in leaves the owner's config folder mode as it was (
   expect(claudeConnect.sharedHome).toBe(true);
 });
 
-test("the Antigravity row: no agy on PATH gives missing and the install command; a start gives 501", async () => {
+test("the Antigravity row: no agy on PATH gives missing and the install command", async () => {
   process.env.PATH = join(tmp, "empty");
   try {
     const v = (await p.listProviders()).find((x) => x.kind === "antigravity")!;
     expect(v.status.missing).toBe("agy");
     expect(v.install).toEqual({ command: "brew install --cask antigravity-cli", url: "https://antigravity.google/docs/getting-started" });
     expect(v.status.connected).not.toBe(true);
-    expect(await p.startProvider("antigravity", { method: "oauth-browser" }).catch((e: { status: number }) => e.status)).toBe(501);
   } finally { process.env.PATH = saved.PATH; }
 });
 

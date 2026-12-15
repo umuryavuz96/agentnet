@@ -1,4 +1,4 @@
-// The providers list answers fast (AGENT-1231): a status program that hangs gives unknown, then the cached answer; no route runs agy.
+// The providers list answers fast (AGENT-1231): a status program that hangs gives unknown, then the cached answer.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -55,15 +55,15 @@ test("a timeout is unknown, not missing", async () => {
   expect(s.missing).toBeFalsy();
 }, 10_000);
 
-test("the antigravity row runs no program; missing still comes from PATH", async () => {
+test("the antigravity row asks `agy login --status`; a hanging agy is unknown, a missing one is missing", async () => {
   const bin = join(tmp, "bin"); mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "agy"), `#!/bin/sh\ntouch "${mark}"\nsleep 30\n`); chmodSync(join(bin, "agy"), 0o755);
   process.env.PATH = `${bin}:${saved.PATH}`;
-  const a = (await p.listProviders()).find((x) => x.kind === "antigravity")!;
+  const t = Date.now(), a = (await p.listProviders()).find((x) => x.kind === "antigravity")!;
+  expect(Date.now() - t).toBeLessThan(4_500);
   expect(a.status).toEqual({ connected: null, account: null });
-  expect(existsSync(mark)).toBe(false);
+  expect(existsSync(mark)).toBe(true);
   process.env.PATH = join(tmp, "empty");
   const b = (await p.listProviders()).find((x) => x.kind === "antigravity")!;
   expect(b.status.missing).toBe("agy");
-  expect(existsSync(mark)).toBe(false);
-});
+}, 10_000);
