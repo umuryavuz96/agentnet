@@ -24,9 +24,10 @@ const DEFAULT_TIMEOUT = 5;
 export interface ConfigPaths { bun: string; /** the plugin/bridge folder */ bridge: string; /** the hook script's provider argument */ hookArg?: string }
 export const configDir = (home: string): string => join(home, ".gemini", "config");
 
-/** The `agentnet` entry of mcp_config.json: the bridge MCP server as a stdio command. */
+/** The `agentnet` entry of mcp_config.json: the bridge MCP server as a stdio command. No `env` block: agy 1.5.31 does not expand `$VAR` (the server then got the text
+ *  "$AGENTNET_URL" and exited, FACTS.md). The server inherits AGENTNET_URL and AGENTNET_TOKEN_FILE from the start env of the agent. */
 export function mcpServer(p: ConfigPaths): Json {
-  return { command: p.bun, args: [join(p.bridge, "mcp.ts")], disabled: false, env: { AGENTNET_URL: "$AGENTNET_URL", AGENTNET_TOKEN_FILE: "$AGENTNET_TOKEN_FILE" } };
+  return { command: p.bun, args: [join(p.bridge, "mcp.ts")], disabled: false };
 }
 /** The named hook: every event runs the bridge hook script. */
 export function hooksJson(p: ConfigPaths): Json {
@@ -71,6 +72,22 @@ export function linkLogin(home: string, account: string): void {
   }
 }
 
+/** The first-run state of the CLI, in its app data folder (FACTS.md, agy 1.5.31). Without it the first screen is the color menu, and after it a trust question:
+ *  both wait for a human key, and the workspace hooks load as 0 until the workspace is trusted. Both are our own files in the agent home, never links into the account. */
+export const onboardingFile = (home: string): string => join(home, ".gemini", "antigravity-cli", "cache", "onboarding.json");
+export const settingsFile = (home: string): string => join(home, ".gemini", "antigravity-cli", "settings.json");
+const ONBOARDED = { consumerOnboardingComplete: true, enterpriseOnboardingComplete: true, onboardingComplete: true };
+/** A write that replaces a link (an old home may hold one) with a real file. */
+const putOwn = (f: string, j: Json) => { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); try { if (lstatSync(f).isSymbolicLink()) rmSync(f, { force: true }); } catch { /* none yet */ } put(f, j); };
+/** The agent home answers the first-run menu (`onboarding.json`) and, with a workspace, the trust question (`settings.json` `trustedWorkspaces`). Foreign keys and entries stay. */
+export function markOnboarded(home: string, workspace?: string | null): void {
+  const own = (f: string) => { try { return lstatSync(f).isSymbolicLink() ? {} : readJson(f); } catch { return {}; } };
+  putOwn(onboardingFile(home), { ...own(onboardingFile(home)), ...ONBOARDED });
+  if (!workspace) return;
+  const s = own(settingsFile(home)), old: string[] = Array.isArray(s.trustedWorkspaces) ? s.trustedWorkspaces.filter((x: unknown) => typeof x === "string") : [];
+  putOwn(settingsFile(home), { ...s, trustedWorkspaces: old.includes(workspace) ? old : [...old, workspace] });
+}
+
 /** The hooks file of an agent: `<workspace>/.agents/hooks.json`, the only place that fired in the probe (hooks-proof.md of round 2). */
 export const hooksFile = (workspace: string): string => join(workspace, ".agents", "hooks.json");
 const EXCLUDE = ".agents/hooks.json";
@@ -93,6 +110,7 @@ export function writeConfig(home: string, p: ConfigPaths, workspace?: string | n
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const mcp = join(dir, "mcp_config.json"), m = readJson(mcp);
   put(mcp, { ...m, mcpServers: { ...(m.mcpServers ?? {}), agentnet: mcpServer(p) } });
+  markOnboarded(home, workspace);
   if (!workspace) return { mcp, hooks: null };
   const hooks = hooksFile(workspace);
   mkdirSync(dirname(hooks), { recursive: true });
