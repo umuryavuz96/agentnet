@@ -23,21 +23,21 @@ Every fact below has a source. A claim with no source is marked **not verified**
 | process | tmux window, pid | yes, same host (tmux) | yes, same host |
 | resume | `--resume <id>`, caller sets id with `--session-id` | yes: `codex resume [SESSION_ID] [PROMPT]` takes flags (`-m`, `--no-alt-screen`) in one line (**verified S0**, `codex resume --help`). Id is made by Codex; read it from the SessionStart hook or `thread.started`. | yes: `--resume` takes `latest`, an index or an id; `--session-id <uuid>` starts a new session with our id (**verified S0**, `gemini --help`) |
 | interrupt | Esc | yes: `Esc` is the default `chat.interrupt_turn` (keymap, rebindable) | work: `Ctrl+C` cancels the request, quits when input is empty (keyboard-shortcuts.md). Hook `Interrupt` does not exist. Esc only dismisses. |
-| screen | pane scrape | yes (same tmux). First-run frame seen (**verified S0**, §12); permission dialog not verified. | yes. First-run frame seen (**verified S0**, §12); permission dialog not verified. |
-| permissions | pane scrape + plugin `permit` | work: `PermissionRequest` hook (long-poll the owner, as the plugin does). Fallback keys `y/a/p/d/Esc` (default keymap). | work: no permission hook. Use policy engine `allow` for all plus a `BeforeTool` hook as the one gate. **Not verified** that a hook deny beats a policy allow. Fallback: arrows + Enter in the dialog. |
+| screen | pane scrape | yes (same tmux). First-run frame seen (**verified S0**, §12); permission dialog seen (**verified S0b**, §13). | yes. First-run frame seen (**verified S0**, §12); permission dialog seen (**verified S0b**, §13). |
+| permissions | pane scrape + plugin `permit` | work: `PermissionRequest` hook (long-poll the owner, as the plugin does). Fallback keys `y/a/p/d/Esc` (default keymap). | work: no permission hook. Use policy engine `allow` for all plus a `BeforeTool` hook as the one gate. **Verified S0b**: a `BeforeTool` hook `deny` beats a policy `allow` (§13). Gemini also fires a `Notification` hook (`ToolPermission`) when its dialog opens: a second signal. Fallback: arrows + Enter in the dialog. |
 | mcp | `.mcp.json`, `--mcp-config` | yes: `[mcp_servers.<id>]` in `config.toml`, `codex mcp add` | yes: `mcpServers` in `settings.json`, `gemini mcp add`. Tool name `mcp_<server>_<tool>`. |
 | plugin | Claude module (in-process) | gap: no module API. Replace with MCP server + hooks (the bridge). `codex plugin` exists but is a Codex plugin bundle: not checked. | gap: same. `gemini hooks migrate` converts Claude Code hooks to Gemini hooks (**verified S0** in `--help`): a shortcut for B2. Extensions (`gemini-extension.json`) can bundle mcpServers, hooks, skills: a good packaging unit. |
 | channels | `--channels` pushes owner chat | gap: no channel (S0 found `codex queue`: "Queue a message for an existing session": a candidate delivery route, see §12). `codex app-server --remote` is the only push route (not verified for a TUI in tmux). Work: `send()` types into the TUI. | gap. ACP is the only programmatic route. Work: `send()` types. |
 | sleep | stop process, `--resume` later | yes, via resume | yes, via resume |
 | ownDir | `CLAUDE_CONFIG_DIR` per agent | yes: `CODEX_HOME` per agent (**verified S0**: sqlite state, `config.toml`, `skills/` appear there, no `auth.json` while signed out) | yes: `GEMINI_CLI_HOME` (**verified S0**: it holds `.gemini/` with `projects.json`, `state.json`, `history/`) |
-| transcript | `projects/<slug>/<id>.jsonl` | yes: `$CODEX_HOME/sessions/.../rollout-<ts>-<id>.jsonl`. Line types **not verified**. | yes: `~/.gemini/tmp/<project_hash>/chats/session-<ts>-<id8>.jsonl` (main branch; older `.json`). Hash algorithm not verified. |
+| transcript | `projects/<slug>/<id>.jsonl` | yes: `$CODEX_HOME/sessions/.../rollout-<ts>-<id>.jsonl`. Line types **verified S0b** (§13). | yes: `~/.gemini/tmp/<project_slug>/chats/session-<ts>-<id8>.jsonl` (**verified S0b**: the folder is the slug from `projects.json`, e.g. `work-gemini`, not the hash; the hash `sha256(cwd)` is a field in the header line). The hook payload carries the full `transcript_path`. Older `.json` not seen. |
 | accountWindows | status line `rate_limits` | yes: rollout `token_count.rate_limits` (`primary`, `secondary`: `used_percent`, `window_minutes`, `resets_at`). `app-server` type `RateLimitWindow {usedPercent, windowDurationMins, resetsAt}` and `GetAccountRateLimitsResponse` (`account/rateLimits/read`) match these fields (camelCase; **verified S0** from `generate-ts`). 5h/weekly mapping **not verified**. | gap: only a daily request quota in docs (1,000/day with a Google account; 250/day with a free API key); no file or API found. Work: count requests locally. |
 | auth status | `claude auth status` | yes: `codex login status` prints `Not logged in`, exit 1 when signed out (**verified S0**); signed-in text not seen | gap: no status command (**verified S0**: `gemini --help` lists none). Work: `oauth_creds.json` exists in `GEMINI_CLI_HOME/.gemini` or an API key env is set (inference). |
 | model + effort flag | `--model`, `--effort` | `-m`; effort only as `-c model_reasoning_effort=<v>` | `-m` (aliases auto/pro/flash/flash-lite); effort has no flag, only `thinkingBudget` in settings `modelConfigs` |
 | instruction file | `CLAUDE.md` + `--append-system-prompt-file` | `AGENTS.md` (32 KiB cap), `AGENTS.override.md`, `model_instructions_file` replaces built-ins | `GEMINI.md`, `context.fileName` can add `AGENTS.md` |
 | skills | `.claude/skills` | `.agents/skills/<n>/SKILL.md` (sources conflict on `~/.codex/skills`) | `.gemini/skills` or `.agents/skills` |
-| events in | plugin module hooks | hooks (`features.hooks` is `stable true` in 0.177.4, **verified S0**): preModelRequest, postModelRequest, preToolUse, permissionRequest, postToolUse, preCompact, postCompact, sessionStart, sessionEnd, userPromptSubmit, subagentStart, subagentStop, stop, interrupt (`HookEventName.ts`, **verified S0**). Handler types: `command`, `mcp_tool` (a hook can call an MCP tool directly), `prompt`, `agent`; trust status `managed|untrusted|trusted|modified`. Stdin schema still **not verified** (needs a model turn). Also `notify` (only `agent-turn-complete`). | hooks: SessionStart/End, BeforeAgent, AfterAgent, BeforeTool, AfterTool, Notification, PreCompress, model hooks. Stdin schema documented (see §4.3). |
-| usage in event | TurnEnded usage | not in hooks (**not verified**); read from rollout `token_count` | not in hooks; read from chat file `tokens{input,output,cached,thoughts,tool,total}` |
+| events in | plugin module hooks | hooks (`features.hooks` is `stable true` in 0.177.4, **verified S0**): preModelRequest, postModelRequest, preToolUse, permissionRequest, postToolUse, preCompact, postCompact, sessionStart, sessionEnd, userPromptSubmit, subagentStart, subagentStop, stop, interrupt (`HookEventName.ts`, **verified S0**). Handler types: `command`, `mcp_tool` (a hook can call an MCP tool directly), `prompt`, `agent`; trust status `managed|untrusted|trusted|modified`. Stdin schema **verified S0b** (§13). Also `notify` (only `agent-turn-complete`). | hooks: SessionStart/End, BeforeAgent, AfterAgent, BeforeTool, AfterTool, Notification, PreCompress, model hooks. Stdin schema documented (see §4.3). |
+| usage in event | TurnEnded usage | not in hooks (**verified S0b**: no token field in any payload); read from rollout `token_count` | not in hooks; read from chat file `tokens{input,output,cached,thoughts,tool,total}` |
 | cost | `CostMeasured` from engine | work: price math from `models()` (adapter table) | work: same |
 | non-ChatGPT billing | Claude subscription | ChatGPT plan has no per-token price; API key does | free tier / Pro plan / API key |
 
@@ -108,7 +108,7 @@ Kinds: `codex` and `gemini-cli` (values of `agents.provider`). Files: `src/runti
 | `kind` | `"codex"` | |
 | `cmd.argvHead` | `codex` (1 word) | |
 | `cmd.keptArgs` | keep `-m`, `-C`, `--add-dir`, `-s`, `-a`, `-c k=v`, `-p`, `--search`, `--no-alt-screen`; drop `resume ...` subcommand and the positional prompt | REF flag table |
-| `cmd.freshArgv`, `resumeArgv` | fresh: `codex [flags] "<prompt>"`. Resume: `codex resume <id> [flags] "<prompt>"`. Model: `-m`; effort: `-c model_reasoning_effort=<v>`. Whether `resume` accepts flags and a prompt in one line: **not verified** (S0). | REF |
+| `cmd.freshArgv`, `resumeArgv` | fresh: `codex [flags] "<prompt>"`. Resume: `codex resume <id> [flags] "<prompt>"`. Model: `-m`; effort: `-c model_reasoning_effort=<v>`. `codex resume <id> --no-alt-screen "<prompt>"` works in one line (**verified S0b**, §13). | REF |
 | `cmd.setFlag`, `launcherArgs`, `directorFlags`, `directorCommand` | set flag in argv. Director on Codex: **out of scope** (the director stays Claude). `directorCommand` throws "unsupported". | |
 | `cmd.startScript` | same one-shot sh script as Claude (shared helper; move `startScript` to a neutral file). `OWN_ENV` also drops Codex's own vars. | |
 | `cmd.authStatus` | `codex login status` | REF |
@@ -118,7 +118,7 @@ Kinds: `codex` and `gemini-cli` (values of `agents.provider`). Files: `src/runti
 | `stop`, `restart` | stop = tmux `kill-session` (same as Claude); restart reuses `agentRestart.ts` after C3. | |
 | `send` | `inputReady` + `typeText` + `Enter`. During a turn: `Tab` queues. | keymap.rs |
 | `interrupt` | `press(["Escape"])` | keymap.rs:2120 |
-| `answer`, `confirmStart` | start asks: sign-in menu (frame in §12: `Sign in with ChatGPT` / `Sign in with Device Code` / `Sign in another way`), trust-folder question (Codex asks per directory; pre-write the trust entry in `config.toml`, **key not verified**), update notice. Regexes from S0 frames. | |
+| `answer`, `confirmStart` | start asks: sign-in menu (frame in §12: `Sign in with ChatGPT` / `Sign in with Device Code` / `Sign in another way`), trust-folder question (Codex asks per directory; pre-write `[projects."<abs dir>"] trust_level = "trusted"` in `config.toml`, key **verified S0b**; hooks also need a trust entry, see §13), update notice. Regexes from S0 frames. | |
 | `answerPermission(h, hash, n)` | Primary path is the hook, not the pane: no keys. Fallback: map n to `y`, `a`, `p`, `d` and press. `refusePermission`: `Esc`. | keymap.rs |
 | `history` | parse the rollout with `parseTranscript` into `HistoryItem` (user message, assistant message, command, file change, MCP call). Line types **not verified**: ticket S0 reads a real rollout first. | |
 | `transcriptPath`, `transcriptDir`, `transcriptFile`, `transcriptFiles` | `$CODEX_HOME/sessions/**` (day folders: **not verified**; the code walks recursively and matches the id in the file name, so it works for both layouts). | recorder.rs |
@@ -145,14 +145,14 @@ Auth: ChatGPT login writes `$CODEX_HOME/auth.json` (fields `auth_mode`, `tokens`
 | `hasConversation`, `ensureConversation` | search `chats/session-*-<id8>.jsonl` under `GEMINI_CLI_HOME/.gemini/tmp/*/chats/` | chatRecordingService.ts |
 | `start` | tmux; flag `--skip-trust` trusts the workspace for the session (**verified S0**, `--help`; replaces the env guess); env `GEMINI_CLI_HOME=<agent dir>`, `GEMINI_API_KEY` from the account file when used, `NO_BROWSER=true`, `GEMINI_CLI_TRUST_WORKSPACE=true`, `GEMINI_TELEMETRY_*` off. Approval mode `default` (the gate is the hook, see below). | configuration.md |
 | `prepareConfig` | `<GEMINI_CLI_HOME>/.gemini/settings.json`: `mcpServers.agentnet` (`trust: true`), `hooks` (§3), `context.fileName: ["GEMINI.md"]`, `security.auth.selectedType`, `general.checkpointing` off, `general.sessionRetention.enabled: false` (an agent's transcript must not be deleted at 30 days: `maxAge` default "30d"), `model.name`. Policy file `~/.gemini/policies/agentnet.toml`: `decision = "allow"` for all tools at a priority below the hook. Instruction file `GEMINI.md` = soul + rules. Skills in `.gemini/skills`. | docs |
-| `stop`, `restart`, `send` | as Codex. Multi-line: `C-j`; submit `Enter`. Paste behaviour **not verified** (S0). | keyboard-shortcuts.md |
+| `stop`, `restart`, `send` | as Codex. Multi-line: bracketed paste (`tmux load-buffer` + `paste-buffer -p`) keeps newlines and does not submit; `Enter` submits (**verified S0b**, §13). | keyboard-shortcuts.md |
 | `interrupt` | `Ctrl+C` once. Twice or on an empty box it quits: `inputReady` is not enough, so the adapter checks the server's busy state first and presses once only while a turn runs. | keyboard-shortcuts.md |
 | `answerPermission` / `refusePermission` | Hook-first (BeforeTool decision). Fallback: arrows and Enter, with option labels from S0 frames; `Esc` cancels. | |
 | `history` / transcript | `chats/session-*.jsonl`: metadata record, message records (`user`, `gemini` with `toolCalls`, `thoughts`, `tokens`), control records `$set`, `$patch`, `$rewindTo` that the parser must apply (a rewind removes later messages). Legacy `.json` read as well. | chatRecordingTypes.ts |
 | `usage`, `tokens` | `tokens{input, output, cached, thoughts, tool, total}`; `cacheWrite` 0 (Gemini has no write price in the pages read). | |
 | `models()` | table `geminiModels.json`; `vendor: "google"`; aliases `auto/pro/flash/flash-lite` resolve to a concrete id at run time, so cost uses the `model` field of each `gemini` record. | |
 | `account()` | not provided (`accountWindows: false`). A local counter of requests per day from the transcript gives a "requests today" number only. | quota-and-pricing.md |
-| caps | `resume, interrupt, screen, permissions (via hook, not verified), mcp, ownDir, transcript, process, sleep`: true. `plugin, channels, accountWindows`: false. | |
+| caps | `resume, interrupt, screen, permissions (via hook, verified S0b), mcp, ownDir, transcript, process, sleep`: true. `plugin, channels, accountWindows`: false. | |
 
 Gemini caveat (source: Reuse research of the README, **not read by me first-hand**): free individual and Google AI Pro/Ultra access moved to "Antigravity CLI" on 2026-06-18. Gemini CLI stays for enterprise Code Assist. The brew formula `gemini-cli` shows "Deprecated ... disabled on 2026-12-18" (brew info, replacement text not read). npm `@google/gemini-cli` is 0.73.0. If the owner's account is on Antigravity, the Gemini adapter must target that CLI, whose hooks and ACP are **not verified**. This is the first question to settle (Q1).
 
@@ -237,9 +237,9 @@ Screenshots at 1920 of the agent card, the permission sheet and the terminal vie
 ## 8. Risks and open questions
 
 Risks:
-1. **Hook schemas** for Codex are not verified; hooks are behind `features.hooks` and need per-hook trust. If the stdin shape differs, B2 changes. S0 closes this.
-2. **TUI typing** (bracketed paste, `inputReady`, multi-line) is not verified for either CLI. Fallback is Track B.
-3. **Gemini policy vs hook order** not verified. If a policy allow beats a hook deny, the gate fails open: block the start (the adapter refuses to start until S0's check passes in a boot self-test).
+1. **Hook schemas**: closed by S0b (§13). Codex hooks need a per-hook trust entry; the first start shows a review dialog.
+2. **TUI typing**: bracketed paste and multi-line work on both CLIs (**verified S0b**, §13). Track B stays only as a fallback.
+3. **Gemini policy vs hook order**: a hook deny beats a policy allow (**verified S0b**, §13, one run on 0.73.0). Keep the boot self-test so a later version that changes the order blocks the start.
 4. **Gemini product change** (Antigravity, brew disable on 2026-12-18) can make the target CLI move under us. Pin the npm version per agent.
 5. **Version drift**: Codex ships often (0.177.4 today). Pin the version in the launch record; `generate-ts` types in Track B pin to it.
 6. **Auth sharing** for Codex (refresh token rotation across agents), see Q2.
@@ -426,6 +426,84 @@ Scratch folder `~/projects/provider-spike` (not in the repo). Versions: `@openai
 | Gemini home layout | `ls -A $GEMINI_CLI_HOME/.gemini` | `history/`, `installation_id`, `projects.json`, `state.json`, `tmp/` (no creds) |
 | Gemini key available | `grep -c -i -E '^(export )?(GEMINI\|GOOGLE_API\|GOOGLE_GENAI)[A-Z_]*=' ~/.env` | 0 (name check only; nothing printed) |
 
-Still **not verified** (all need a login and a model turn): hook stdin JSON of both CLIs; rollout and chat-file line types; permission-dialog frames; typing and paste into either TUI after login; Gemini hook-vs-policy order; two sessions on one `auth.json`; token billing rules; the Codex default model; the Gemini link/paste-back text; Gemini credential file name.
+Closed by S0b (§13): hook stdin JSON of both CLIs; rollout and chat-file line types; permission-dialog frames; typing and paste; Gemini hook-vs-policy order. Still **not verified**: two sessions on one `auth.json`; token billing rules; the Codex default model; the Gemini link/paste-back text; Gemini credential file name.
 
 Not tried on purpose: any call that sends a prompt. Gemini turns: 0 of the 3 allowed. Codex turns: 0 (waits for the owner's login).
+
+## 13. S0b verification log (2026-12-14, real turns)
+
+Scratch `~/projects/provider-spike` (not in the repo): `work-codex/`, `work-gemini/`, `hooks/dump.sh` (appends stdin JSON to a log), `hooks/echo-mcp.mjs` (stdio MCP server with one tool `echo`). Codex 0.177.4 (ChatGPT login, done by the owner), Gemini 0.73.0 (API key from `~/.env`, loaded in the shell, never printed). tmux on a private socket, window 120x45. **Turns used: Codex 4, Gemini 4.** No limit or error appeared. Codex default model: `GPT-6-Luna` (`gpt-6-luna` in hook payloads, cheapest offered: no `-m` needed). Gemini `-m flash-lite` resolved to `gemini-3.5-flash-lite`.
+
+### 13.1 Codex
+
+| Row | Command / action | Real output (short) |
+|---|---|---|
+| Hook config | `config.toml`: `[[hooks.PreToolUse]]` then `[[hooks.PreToolUse.hooks]]` with `type="command"`, `command`, `timeout`; same for the other 5 events | all 6 fired |
+| Hook trust | first start after the edit | dialog `Hooks need review / 6 hooks are new or changed` with `1. Review hooks`, `2. Trust all and continue`, `3. Continue without trusting (hooks won't run)`. Key `2` + `Enter`. Codex then writes `[hooks.state."<config.toml path>:pre_tool_use:0:0"] trusted_hash = "sha256:..."` per hook (6 entries). How the hash is made: **not verified**. |
+| Folder trust | first start in a new dir | `Trust this folder?` `1. Trust and continue` / `2. Back to Agent Command Center`; `Enter`. Codex writes `[projects."<abs dir>"] trust_level = "trusted"`. |
+| Session id source | `SessionStart` hook | `session_id` = id in the rollout file name = `session_meta` id. `transcript_path` is the full rollout path (hook gives it: no folder walk needed). `source`: `startup`, later `resume`. |
+| Common payload keys | all 6 events | `session_id, transcript_path, cwd, hook_event_name, model, permission_mode` (`default`). Turn events add `turn_id`. |
+| `UserPromptSubmit` | one-line prompt | + `prompt` |
+| `PreToolUse` | shell tool | + `tool_name:"Bash"`, `tool_input:{command}`, `tool_use_id:"exec-<uuid>"`. MCP tool: `tool_name:"mcp__echo__echo"`, `tool_input:{text}`. |
+| `PermissionRequest` | command outside the workspace | + `tool_name`, `tool_input:{command, description}`; no `tool_use_id`. Fires also for an MCP tool call. Answering through the hook (allow/deny JSON): **not verified**. |
+| `PostToolUse` | shell / MCP | + `tool_response`: `""` for Bash (empty output), `{content:[{type:"text",text:"ECHO:hello-mcp"}]}` for MCP |
+| `Stop` | end of turn | + `stop_hook_active:false`, `last_assistant_message:"ok"`. No usage or token field in any payload. |
+| Rollout top types | `jsonl` of one session | `session_meta`, `turn_context`, `world_state`, `token_usage_record`, `event_msg`, `response_item` |
+| Rollout `event_msg` subtypes | | `task_started`, `thread_settings_applied`, `item_completed`, `token_count`, `task_complete`, `turn_aborted {reason:"interrupted"}` |
+| Rollout `response_item` subtypes | | `additional_tools`, `message`, `custom_tool_call`, `custom_tool_call_output` |
+| `token_count` | `event_msg` | `info.total_token_usage{input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens, reasoning_output_tokens, total_tokens}`, `info.last_token_usage` (same keys), `info.model_context_window: 258400`; `rate_limits{limit_id, limit_name, primary{used_percent, window_minutes, resets_at}, secondary, credits, individual_limit, spend_control_reached, plan_type, rate_limit_reached_type}` |
+| Rate-limit windows | after 4 turns | `primary.window_minutes = 43200` (30 days), `secondary = null`, `used_percent 0.0`. **Correction**: the "5h / weekly" mapping is wrong for this plan. The adapter must show windows from `window_minutes` and treat `secondary = null` as one window. |
+| Privacy | `session_meta` | holds account and user id fields (`creator_user_id`, `creator_account_id`). The parser must not copy `session_meta` into events or notes. |
+| Typing | `send-keys -l "<text>"`, then `Enter` | runs the turn. Idle box: line `› Ask Codex to do anything` and footer `← for agents · ? for shortcuts`. Busy: `Working (7s • esc to interrupt)` and the box stays visible. |
+| Multi-line paste | `tmux load-buffer f; paste-buffer -p` | 3 lines show in the box, no submit; `Enter` submits all 3 lines as one prompt (hook `prompt` held the `\n`). |
+| Permission dialog | prompt asked a `touch` outside the workspace | `Would you like to run the following command?` / `Reason: ...` / `$ touch ...` / `› 1. Yes, proceed (y)` / `2. Yes, and don't ask again for commands that start with ... (p)` / `3. No, and tell Codex what to do differently (esc)`. Key `y` allowed at once (no Enter): file made. Default mode is workspace-write: `touch /tmp/x` ran with no dialog. |
+| MCP permission dialog | echo tool call | different dialog: `Allow the echo MCP server to run tool "echo"?` `1. Allow` `2. Allow for this session` `3. Always allow` `4. Cancel`; `Enter` = Allow. A fallback map of keys must know both dialogs. |
+| Interrupt | `Esc` during `sleep 90` | `■ Conversation interrupted`; rollout `turn_aborted {reason:"interrupted"}`. **No `Stop` hook fires** on interrupt. The `sleep 90` child kept running (`1 background terminal running`): the adapter must kill it (`/stop` or pid). The `Interrupt` hook event was not configured: **not verified**. |
+| Resume | `codex resume <id> --no-alt-screen "<prompt>"` | old turns are drawn, the prompt runs as a new turn. `SessionStart source:"resume"`, same `session_id`, same rollout file (still 1 file). |
+| MCP | `[mcp_servers.echo]` `command`, `args` in `config.toml` | `codex mcp list`: `echo node ... enabled` (`Auth: Unsupported`). The model called it: result `ECHO:hello-mcp`. |
+| Auth | `codex login status` | `Logged in using ChatGPT`, exit 0. `auth.json` keys: `auth_mode`, `OPENAI_API_KEY`, `tokens`, `last_refresh`. |
+| Side effect | after quit | Codex left processes under `$CODEX_HOME/packages/app-server-daemon/...`: `codex app-server --listen unix:// --managed-daemon`, `app-server daemon pid-update-loop`, `codex-code-mode-host`. They outlive the TUI. The adapter `stop` must end them (or share one per `CODEX_HOME`). I killed mine by pid. |
+
+### 13.2 Gemini
+
+| Row | Command / action | Real output (short) |
+|---|---|---|
+| Auth by key | `settings.json` `security.auth.selectedType:"gemini-api-key"`, key in env | TUI: `Authenticated with gemini-api-key`. No credential file in `GEMINI_CLI_HOME`. So `gemini-auth-status` = env key check; the file name for Google login stays **not verified**. |
+| Hook config | `settings.json` `hooks.<Event>: [{matcher?, hooks:[{type:"command", command}]}]` | all 7 events fired, no trust dialog |
+| MCP config | `mcpServers.echo {command,args}` | `gemini mcp list`: `echo ... - Disabled` in an untrusted folder; enabled with `--skip-trust` (TUI footer `1 MCP server`). A trusted-folders file is **not verified**. |
+| Common payload keys | all events | `session_id, transcript_path, cwd, hook_event_name, timestamp` (no turn id, no model) |
+| `SessionStart` | | + `source: startup` / `resume` |
+| `BeforeAgent` | | + `prompt` (multi-line kept) |
+| `BeforeTool` | shell / MCP | + `tool_name:"run_shell_command"`, `tool_input{command, description}`. MCP: `tool_name:"mcp_echo_echo"`, `tool_input{text}`, `mcp_context{server_name, tool_name, command, args}`. |
+| `Notification` | when the dialog opens | `notification_type:"ToolPermission"`, `message:"Tool Confirm Shell Command requires execution"`, `details{type:"exec", title, command, rootCommand}`. A clean signal that a dialog waits. |
+| `AfterTool` | | + `tool_input`, `tool_response{llmContent, returnDisplay}`. Also fires on a cancelled tool (`llmContent` says `Command was cancelled by user`). |
+| `AfterAgent` | end of turn | + `prompt`, `prompt_response`, `stop_hook_active:false`. Not fired for the interrupted turn (4 `BeforeAgent`, 3 `AfterAgent`). No token field. |
+| `SessionEnd` | each exit | fired more than once per exit (9 lines for 3 exits): the bridge must dedupe. |
+| Event order | one tool turn | `SessionStart`, `BeforeAgent`, `BeforeTool`, `Notification`, `AfterTool`, `AfterAgent` |
+| Chat file place | | `$GEMINI_CLI_HOME/.gemini/tmp/<slug>/chats/session-<UTC date>T<HH-MM>-<id8>.jsonl`. `<slug>` is the value in `.gemini/projects.json` for the cwd (`work-gemini`). The header field `projectHash` = `sha256(cwd)` (`printf %s <cwd> | shasum -a 256` matched). |
+| Chat file lines | | header `{sessionId, projectHash, startTime, lastUpdated, kind:"main"}`; `{type:"user", id, timestamp, content:[{text}]}` (the first `user` record is `<session_context>`: skip it); `{type:"gemini", id, timestamp, content, thoughts, tokens{input, output, cached, thoughts, tool, total}, model, toolCalls[{id, name, args, status, timestamp, displayName, description, renderOutputAsMarkdown}]}`; `{"$set":{lastUpdated}}`. `$patch` / `$rewindTo` were not seen. Example tokens: `input 11171, output 79, cached 0, thoughts 383, total 11633`. |
+| Typing | `send-keys` / `paste-buffer -p` | idle box `>   Type your message or @path/to/file`; paste of 3 lines stays in the box, `Enter` submits. Busy: `Thinking... (esc to cancel, 4s)`. |
+| Permission dialog (shell) | prompt asked a `touch` | `Allow execution of [Shell]?` `● 1. Allow once` `2. Allow for this session` `3. No, suggest changes (esc)`. `Enter` = once; `Down`,`Enter` = session. |
+| Permission dialog (MCP) | echo call | `Action Required`, `Allow execution of MCP tool "echo" from server "echo"?` `1. Allow once` `2. Allow tool for this session` `3. Allow all server tools for this session` `4. No, suggest changes (esc)`. |
+| Interrupt | `Ctrl+C` during `sleep 90` | `ℹ Request cancelled.`; the shell child ended (`pgrep` empty); `AfterTool` ran; the TUI stayed open. Two `Ctrl+C` on the idle box quit and print `To resume this session: gemini --resume <id>` and a per-model request and token table. `Esc` as interrupt: **not tested**. |
+| Resume | `gemini --skip-trust -m flash-lite --resume <id> -i "<prompt>"` | old turns drawn, prompt ran; `SessionStart source:"resume"`; same chat file (still 1 file after the resume; 39 lines at the end). |
+| MCP | echo tool | called, result `ECHO:hello-mcp`; tool name in hooks `mcp_echo_echo` |
+| Hook vs policy | `--policy allow-all.toml` (`[[rule]] toolName="run_shell_command" decision="allow" priority=999`) plus a `BeforeTool` hook that prints `{"decision":"deny","reason":"blocked by spike hook"}`, exit 0 | no dialog; the model saw `Tool execution blocked by spike hook`; the file was **not** made. A hook deny wins. One run, 0.73.0. Not proved: that the policy file loaded (the hook denied first). |
+
+### 13.3 Plan statements that were wrong, and the effect on tickets
+
+| Plan said | Real | Effect |
+|---|---|---|
+| Gemini chat folder `tmp/<project_hash>` | folder is the slug from `projects.json`; the hash is only a header field | G4, `transcriptPath`: take `transcript_path` from the hook; else read `projects.json`. Never compute the folder from a hash. |
+| Codex windows are 5 h and weekly | this plan: one 30-day window, `secondary: null` | X4/B4: show windows by `window_minutes`; guard handles one window. C7 guard must not assume two. |
+| Codex hooks run once configured | each hook needs a trust entry or the review dialog (`2` + `Enter`) | X2: write `[hooks.state."...":trusted_hash]` (hash rule not verified) or answer the dialog in `confirmStart`. Add the dialog frame to the start asks (C5). |
+| Gemini has no permission signal | `Notification ToolPermission` hook with the command | B3/G3: use it as the "dialog is open" event; the gate stays the `BeforeTool` hook. |
+| Gemini interrupt is `Ctrl+C` only | confirmed; the child process ends, `AfterAgent` is not sent | G3: clear the busy state from the cancel frame (`Request cancelled`), not from `AfterAgent`. |
+| Codex `Stop` ends every turn | not sent on `Esc` interrupt; the shell child lives on | X3: busy state from rollout `turn_aborted`; `interrupt` kills the child pid. |
+| Codex hook gives `turn_id` and usage | `turn_id` yes; no usage | B4 reads usage from the rollout `token_count` (as planned). |
+| Codex stop is only the tmux window | a managed app-server daemon stays | X3 `stop`: end the daemon processes of that `CODEX_HOME`. |
+| Gemini key login has a credential file | none with a key | L-tickets for `gemini-auth-status`: key accounts = env var check. |
+
+### 13.4 Still not verified after S0b
+
+Codex: `Interrupt` hook; answering `PermissionRequest` from a hook; how `trusted_hash` is computed; `codex queue`; two agents on one `auth.json` (refresh rotation); `rate_limits` with a plan that has two windows; hook `mcp_tool` handler. Gemini: `Esc` as interrupt; Google-login credential file name and paste-back text; `$patch`/`$rewindTo` records; trusted-folders file; exit-code-2 form of a hook deny; whether the policy file loaded in the deny run; shell tool needing `node-pty`; token billing of thoughts. Both: a real invoice line for token billing.
