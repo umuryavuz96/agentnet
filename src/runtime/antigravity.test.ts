@@ -1,10 +1,10 @@
 // The Antigravity adapter: argv, the fake-CLI round trip, the parsers (fixtures recorded from a signed-in agy 1.5.31) and the config files. `agy` is never run: a fake script stands in.
 import { expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { antigravityConnect, antigravityRuntime, freshArgv, keptArgs, launch, prepareConfig, recordFiles, resumeArgv, transcriptOf } from "./antigravity";
-import { HOOK_NAME, markAccount, writeConfig } from "./antigravityConfig";
+import { HOOK_NAME, linkLogin, markAccount, writeConfig } from "./antigravityConfig";
 import { parseAntigravityLine, readRecords, streamEvent } from "./antigravityTranscript";
 import { envelopeOf, limitsOf, usageOf } from "./antigravityUsage";
 import type { LaunchPlan } from "./types";
@@ -130,11 +130,12 @@ test("config: login links point into the account folder only, hooks go to the wo
   const home = mkdtempSync(join(tmpdir(), "an-agy-home-")), account = mkdtempSync(join(tmpdir(), "an-agy-acc-")), ws = mkdtempSync(join(tmpdir(), "an-agy-ws-"));
   Bun.spawnSync(["git", "-C", ws, "init", "-q"]);
   markAccount(account);
-  writeFileSync(join(account, ".gemini", "token.bin"), "x"); // a token file as the CLI writes it
+  mkdirSync(join(account, ".gemini", "antigravity-cli"), { recursive: true });
+  writeFileSync(join(account, ".gemini", "antigravity-cli", "antigravity-oauth-token-unified"), "x"); // a token file as the CLI writes it
   const r = prepareConfig("a1", { project: ws }, { home, account, bun: "/bin/bun", repo: "/repo" });
   expect(r).toMatchObject({ dir: home, own: true, mcpServers: ["agentnet"] });
   expect(existsSync(join(home, "Library"))).toBe(false); // nothing under ~/Library of the home
-  expect(readlinkSync(join(home, ".gemini", "token.bin"))).toBe(join(account, ".gemini", "token.bin"));
+  expect(readlinkSync(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token-unified"))).toBe(join(account, ".gemini", "antigravity-cli", "antigravity-oauth-token-unified"));
   expect(existsSync(join(home, ".gemini", "antigravity-unified-session"))).toBe(true);
   expect(lstatSync(join(home, ".gemini", "antigravity-unified-session")).isSymbolicLink()).toBe(false);
   const mcp = JSON.parse(readFileSync(join(home, ".gemini", "config", "mcp_config.json"), "utf8"));
@@ -158,6 +159,37 @@ test("config: login links point into the account folder only, hooks go to the wo
   expect(Object.keys(again.mcpServers).sort()).toEqual(["agentnet", "other"]);
   expect(again.keep).toBe(1);
   expect(readFileSync(join(ws, ".git", "info", "exclude"), "utf8").split("\n").filter((l) => l === ".agents/hooks.json").length).toBe(1);
+});
+
+test("linkLogin: links exactly the 3 login files of antigravity-cli, never the other files, idempotent, replaces a stale link", () => {
+  const home = mkdtempSync(join(tmpdir(), "an-agy-home-")), account = mkdtempSync(join(tmpdir(), "an-agy-acc-"));
+  const cli = join(".gemini", "antigravity-cli");
+  mkdirSync(join(account, cli, "cache"), { recursive: true });
+  mkdirSync(join(account, cli, "log"), { recursive: true });
+  const login = ["antigravity-oauth-token-unified", "antigravity-oauth-token-unified-session"];
+  const other = ["installation_id", "telemetry_force_disabled", "jetski_state.pbtxt", "conversation_summaries.db", join("cache", "onboarding.json"), join("log", "a.log")];
+  for (const n of login) writeFileSync(join(account, cli, n), "t");
+  for (const n of other) writeFileSync(join(account, cli, n), "o");
+  markAccount(account); // the marker in the account
+  writeFileSync(join(account, ".gemini", "stray.json"), "s"); // not a named login file
+  // a stale link to an old place
+  mkdirSync(join(home, cli), { recursive: true });
+  symlinkSync("/nonexistent/old", join(home, cli, login[0]!));
+  linkLogin(home, account);
+  linkLogin(home, account); // idempotent
+  for (const n of login) {
+    expect(lstatSync(join(home, cli, n)).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(home, cli, n))).toBe(join(account, cli, n));
+  }
+  for (const n of other) expect(existsSync(join(home, cli, n))).toBe(false);
+  expect(existsSync(join(home, cli, "cache"))).toBe(false);
+  expect(existsSync(join(home, ".gemini", "stray.json"))).toBe(false);
+  expect(lstatSync(join(home, ".gemini", "antigravity-unified-session")).isSymbolicLink()).toBe(false);
+  expect(lstatSync(join(home, cli)).isSymbolicLink()).toBe(false);
+  // a missing account file makes no dangling link
+  const home2 = mkdtempSync(join(tmpdir(), "an-agy-home-"));
+  linkLogin(home2, mkdtempSync(join(tmpdir(), "an-agy-acc-")));
+  expect(existsSync(join(home2, cli))).toBe(false);
 });
 
 test("config: a workspace that is no repo gets the hooks file and no exclude; no workspace gets none", () => {
