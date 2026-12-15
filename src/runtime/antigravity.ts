@@ -48,10 +48,7 @@ export const antigravityConnect: Connect = {
   label: "Antigravity",
   program: ANTIGRAVITY_BIN,
   install: { command: "brew install --cask antigravity-cli", url: "https://antigravity.google/docs/getting-started" },
-  methods: [
-    { kind: "paste-code", label: "Sign in with Google", hint: "A sign-in page opens in your browser. Copy the code it shows and paste it here. The login stays in an agentnet folder, not in your Keychain." },
-    { kind: "oauth-browser", label: "Sign in with Google (this Mac only)", hint: "A browser window opens on this Mac. Sign in there." },
-  ],
+  method: { kind: "paste-code", label: "Sign in with Google", hint: "A sign-in page opens in your browser. Copy the code it shows and paste it here. The login stays in an agentnet folder, not in your Keychain." },
   home: accountHome,
   remember: markAccount,
   env: (dir) => ({ ...ANTIGRAVITY_ENV, HOME: dir }),
@@ -59,8 +56,7 @@ export const antigravityConnect: Connect = {
     argv: (env) => [bin(env), "login", "--status"],
     parse: (out, exit) => (exit === 0 ? { connected: true, account: antigravityAccount(out) ?? "Signed in" } : exit === 1 ? { connected: false, account: null } : { connected: null, account: null }),
   },
-  browser: { argv: (env) => [bin(env), "login"], parse: (screen) => (/visit:/i.test(plain(screen)) ? firstUrl(plain(screen).slice(plain(screen).search(/visit:/i))) : null) }, // "If the browser doesn't open automatically, visit: <url>"
-  paste: { argv: (env) => [bin(env), "login", "--no-browser"], parse: (screen) => { const s = plain(screen), at = s.search(/sign in with Google:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: AGY_PROMPTS }, // "Open this URL in a browser to sign in with Google:" then the link
+  paste: { argv: (env) => [bin(env), "login", "--no-browser"], localBrowser: { argv: (env) => [bin(env), "login"], parse: (screen) => (/visit:/i.test(plain(screen)) ? firstUrl(plain(screen).slice(plain(screen).search(/visit:/i))) : null) }, parse: (screen) => { const s = plain(screen), at = s.search(/sign in with Google:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: AGY_PROMPTS }, // "Open this URL in a browser to sign in with Google:" then the link
   disconnect: false,
 };
 

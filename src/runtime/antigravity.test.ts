@@ -72,7 +72,7 @@ test("status parse: signed in names the method only; not signed in; anything els
   expect(parse("Error: not signed in; run 'antigravity login' to sign in", 1, "", () => false)).toEqual({ connected: false, account: null });
   expect(parse("", null, "", () => false)).toEqual({ connected: null, account: null });
   expect(antigravityConnect.status.argv!({ AGENTNET_ANTIGRAVITY_BIN: "/x/agy" })).toEqual(["/x/agy", "login", "--status"]);
-  expect(antigravityConnect.browser!.argv({})).toEqual(["agy", "login"]);
+  expect(antigravityConnect.paste!.localBrowser!.argv({})).toEqual(["agy", "login"]);
   expect(antigravityConnect.disconnect).toBe(false);
 });
 
@@ -251,7 +251,7 @@ test("connect: login and status run with HOME = the account folder and the file 
     expect(antigravityConnect.sharedHome).toBeUndefined();
     expect(antigravityConnect.env(acc)).toMatchObject({ HOME: acc, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true" });
     expect(antigravityConnect.status.argv!({})).toEqual(["agy", "login", "--status"]);
-    expect(antigravityConnect.browser!.argv({})).toEqual(["agy", "login"]);
+    expect(antigravityConnect.paste!.localBrowser!.argv({})).toEqual(["agy", "login"]);
     antigravityConnect.remember!(acc);
     expect(existsSync(join(acc, ".gemini", "antigravity-unified-session"))).toBe(true);
     // the fake CLI sees the account HOME and the flag

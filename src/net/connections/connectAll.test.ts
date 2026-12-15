@@ -37,13 +37,13 @@ test("the list has the five kinds, each with a method; Claude has no Disconnect;
   const kinds = connectProviders().map((c) => c.kind);
   expect(kinds).toEqual(expect.arrayContaining(["claude-code", "codex", "gemini", "antigravity", "api"]));
   expect(kinds.length).toBe(5);
-  expect(connectProviders().every((c) => c.methods.length > 0)).toBe(true);
+  expect(connectProviders().every((c) => !!c.method.kind)).toBe(true);
   expect(claudeConnect.disconnect).toBe(false);
-  expect(claudeConnect.methods.map((m) => m.kind)).toEqual(["paste-code", "oauth-browser"]);
+  expect(claudeConnect.method.kind).toBe("paste-code");
   expect(claudeConnect.key).toBeUndefined();
-  expect(antigravityConnect.methods[0]!.manual).toBeUndefined();
-  expect(apiConnect.methods.map((m) => m.kind)).toEqual(["endpoint"]);
-  expect(antigravityConnect.browser!.argv({})).toEqual(["agy", "login"]);
+  expect(antigravityConnect.method.manual).toBeUndefined();
+  expect(apiConnect.method.kind).toBe("endpoint");
+  expect(antigravityConnect.paste!.localBrowser!.argv({})).toEqual(["agy", "login"]);
 });
 
 test("the Claude view: disconnect false, status from the fake CLI, no e-mail in the list", async () => {
