@@ -147,6 +147,8 @@ export async function startSession(o: { id: string; name: string; session: strin
     const tr = runtimeFor(id).beforeStart({ cwd: launch.cwd, env, backupDir: join(ROOT, "backups") });
     if (tr.error) logEvent("warn", "restart folder not pre-trusted", { error: tr.error });
     const target = `=${session}:`;
+    // an ended session of the same name (its process exited, the pane stays: remain-on-exit) holds the name: clear it, or the start fails
+    if (d.tmux.run(["display-message", "-p", "-t", target, "#{pane_dead}"]).out.startsWith("1")) d.tmux.run(["kill-session", "-t", `=${session}`]);
     const r = newSession(d.tmux, { session, name, cwd: launch.cwd, command, token: o.tokenFile });
     if (row?.director) markLaunch(session, d.now(), undefined, [launch.cwd]); // the launch view of the page, and the watcher that answers the questions agentnet can answer
     const drop = () => { try { unlinkSync(script); } catch { /* it removed itself */ } };
