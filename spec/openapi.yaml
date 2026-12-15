@@ -3662,6 +3662,40 @@ paths:
           description: "{probe}"
         "403":
           description: An agent token
+  /v1/panel/connections/providers:
+    get:
+      summary: every provider kind that has a connect flow, with its sign-in state (connected, method, account folder state)
+      responses:
+        "200":
+          description: OK
+  /v1/panel/connections/providers/{kind}/start:
+    post:
+      summary: start the sign-in of a provider kind with one of its methods: a device code, or an API key written into the account folder
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
+        "422":
+          description: The kind has no such method
+        "501":
+          description: The method is not built yet
+  /v1/panel/connections/providers/{kind}/finish:
+    post:
+      summary: read the sign-in state of a provider kind and end a device login that has finished
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
+  /v1/panel/connections/providers/{kind}/disconnect:
+    post:
+      summary: cancel a running sign-in, ask the CLI to sign out and remove the secret files of the account folder
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
   /v1/panel/connections/finish:
     post:
       summary: panel end a sign-in with the pasted address, when the browser runs on another computer; owner only

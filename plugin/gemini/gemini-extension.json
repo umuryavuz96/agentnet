@@ -1,6 +1,6 @@
 {
   "name": "agentnet",
-  "version": "0.1.0",
+  "version": "0.8.21",
   "description": "agentnet bridge: MCP tools, hooks and instructions for an agentnet agent",
   "contextFileName": "GEMINI.md",
   "mcpServers": {
