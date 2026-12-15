@@ -72,6 +72,8 @@ export interface AgentRow {
   /** When the server finishes this agent after its done report (src/net/finish.ts), ms. Absent: no wait. */
   finishAt?: number | null;
   soul?: string | null; audit?: string | null; project?: string | null; spawnedAt?: number; session?: string | null; pid?: number | null; version?: string | null; goneReason?: string | null;
+  /** Why its start failed (src/net/presence.ts startFailedOf), else null: the card stays on the map with Retry and Remove. */
+  startFailed?: string | null;
   /** The agentnet plugin version this session loaded; pluginStale: it is not the one the server ships (stream.ts row). */
   plugin?: string | null; pluginStale?: boolean; /** How it gets the new plugin (src/net/pluginStale.ts). */ pluginMove?: "reload" | "restart" | "director" | "terminal";
   turn?: { id: string; startedAt: number; snippet: string | null; tools: number } | null; turns?: number;

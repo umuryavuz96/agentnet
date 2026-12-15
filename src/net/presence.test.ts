@@ -36,3 +36,17 @@ test("running carries no reason; a lost one keeps why", () => {
   expect(presence("running", snap("live")).reason).toBeNull();
   expect(presence("running", snap("gone")).reason).toBe("lost");
 });
+
+// AGENT-1273: a start that failed stays on the map with its reason; an agent closed on purpose does not
+import { startFailedOf } from "./presence";
+test("startFailedOf: a failed start or a restart that failed gives the reason; any other end gives null", () => {
+  const f = (life: Life, goneReason: string | null, desired: Desired = "running") => startFailedOf(desired, { life, goneReason });
+  expect(f("failed", "no hello")).toBe("no hello");
+  expect(f("failed", null)).toBe("the start failed");
+  expect(f("gone", "restart_failed")).toBe("restart_failed");
+  expect(startFailedOf("running", { life: "gone", goneReason: "restart_failed", goneDetail: "agentd could not start the session: no tty" })).toBe("agentd could not start the session: no tty");
+  for (const why of ["despawn", "exit", "killed", "lost", "replaced", "aged_out", "during_restart"]) expect(f("gone", why)).toBeNull();
+  for (const l of ["starting", "live", "stopping"] as Life[]) expect(f(l, null)).toBeNull();
+  expect(f("failed", "no hello", "retired")).toBeNull(); // removed on purpose (Remove, despawn)
+  expect(f("failed", "no hello", "stopped")).toBeNull();
+});

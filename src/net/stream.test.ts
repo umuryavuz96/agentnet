@@ -78,3 +78,15 @@ test("watch topics (G549): a registered kind runs while on (a repeat on restarts
   for (let i = 0; i < 40 && stops < 3; i++) await Bun.sleep(25);
   expect(stops).toBe(3); // the stream ended: its topics stop
 });
+
+test("AGENT-1273: a start that failed is a row with startFailed and its reason; Remove (despawn) takes the card away", async () => {
+  const w = rt.createAgent({ name: "bad-start", by: "t" });
+  st.emit({ agent: w.id, type: "AgentFailed", data: { reason: "could not start the session" }, source: "service" }); st.flush();
+  const kept = sm.row(st.get(w.id)!);
+  expect(kept).toMatchObject({ life: "failed", desired: "running", startFailed: "could not start the session" });
+  const gone = rt.createAgent({ name: "closed-ok", by: "t" });
+  st.emit({ agent: gone.id, type: "AgentGone", data: { reason: "exit" }, source: "service" }); st.flush();
+  expect(sm.row(st.get(gone.id)!).startFailed).toBeNull();
+  rt.retireAgent(rt.byName("bad-start")!, "despawn");
+  expect(sm.row(st.get(w.id)!).startFailed).toBeNull();
+});

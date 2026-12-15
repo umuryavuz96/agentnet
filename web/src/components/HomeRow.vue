@@ -55,7 +55,7 @@ const st0 = computed<St>(() => {
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
-const word = computed(() => freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
+const word = computed(() => (!props.dir && props.row?.startFailed ? "Start failed" : null) ?? freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
 const finish = computed(() => finishLeft(props.row, net.now));
 const globe = computed<MarkState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
 const launch = useDirectorLaunch(); // one start state for every card: Resume and Start fresh turn off while the director boots
@@ -110,7 +110,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
 </script>
 
 <template>
-  <div :class="['hr', 's-' + st, { det: detailed, sel, att: attention, dim: st === 'closed' || st === 'failed' || st === 'stopping' }]" :data-s="st">
+  <div :class="['hr', 's-' + st, { det: detailed, sel, att: attention, dim: (st === 'closed' || st === 'failed' || st === 'stopping') && !row?.startFailed }]" :data-s="st">
     <span class="hr-1">
       <span class="hr-st" :title="word" role="img" :aria-label="word">
         <Icon v-if="st === 'idle'" :name="asleep ? 'moon' : 'pause'" :size="12" :class="['hr-gl', { on: asleep }]" />
