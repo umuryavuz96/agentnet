@@ -278,7 +278,7 @@ flowchart LR
 | How does an agent pick one? | At spawn: the `account` field of the spawn call (the CLI script `scripts/spawn-agent.sh --account` or the API; no web page spawns with an account), stored in `agents.account`. Or `account` in the type's `setup.json`. `own` means the agent keeps its own sign-in in its folder. |
 | How does it switch? | No route changes the account of a live agent. The row is set at spawn. A restart reads the same row. To use another account, spawn a new agent. (inferred: no other `SET account` in `src`.) |
 | Which id does Settings add? | Always `main`: the Settings card sends the fixed id. Another id comes only from the API or the `NeedSignIn` card. |
-| What if a spawn names an account that has no setup of its own? | **Today** the type's `setup.json` is used, and its account defaults to `main`, so the agent may start with the main token. The check only tests that the named account has a secret (`defaultDef`). Fix decided, in work: a named account never falls back to `main`. *Not tested.* |
+| What if a spawn names an account that has no setup of its own? | A named account with no sign-in gets 422 "connect it in Connections, then spawn again" (`defaultDef` throws a `DefError`). Only the default account `main`, or a spawn with no account, may use the shared path. Covered by tests in `test/layoutUpgrade` and `test/config-dir.test.ts`. |
 | Removal | Refused while a live agent uses the account (409). |
 | Usage windows per account | The 5-hour and weekly windows come from what the provider CLI reports for the login of the agent that reports (Claude status line `rate_limits`; Codex `app-server` limits with the account's `CODEX_HOME`). The code keeps **one** reading for a provider, not a table for each account id. (inferred from `usage.ts` and `providerUsage.ts`: no per-account grouping found.) |
 
@@ -298,7 +298,12 @@ sequenceDiagram
   Owner->>Srv: spawn with account "work" (spawn-agent.sh --account, or the API)
   Srv->>Srv: agents.account = "work"
   Srv->>Files: defaultDef checks accountFile("work")
-  Files-->>Srv: accounts/work has a token, so the type's setup.json is used
+  alt accounts/work has no sign-in
+    Files-->>Srv: none
+    Srv-->>Owner: 422 "connect it in Connections, then spawn again" (a plan line in plan-spawn)
+  else accounts/work has a token
+    Files-->>Srv: accounts/work has a token, so the type's setup.json is used
+  end
   Srv->>Srv: def account: "main"
   Srv->>Files: start reads accountFile("main")
   Files-->>Srv: path of accounts/main/oauth-token
@@ -630,8 +635,8 @@ flowchart LR
 | Plan-prompt answer for the paste-code sign-in | **Built** | `providers.ts` `afterCode`, `sendChoice`; route `POST /connections/providers/:kind/choice`; state `waiting-choice` (merge `6d990bcc`) |
 | Four-method framework: key, device-code, paste-code, redirect-to-server (AGENT-1244) | **In progress** (research only) | Paste-code is built. The rename of `api-key` to `key` and redirect-to-server for CLIs are still research |
 | A second account of Codex, Gemini, Antigravity | **Open** | One fixed `*-main` folder each |
-| A spawn that names an account never falls back to `main` | **Fix decided, in work** | Today `defaultDef` (`agentEnv.ts`) falls back to the type's setup, whose account is `main`. *Not tested.* |
-| Switch the account of a live agent | **Open** | No route; spawn again |
+| A spawn that names an account never falls back to `main` | **Fixed in 74dd3b44** | `defaultDef` (`agentEnv.ts`) throws a `DefError`; the spawn route answers 422. |
+| Switch the account of a live agent | **Decided: not building** (owner, 15 Dec) | Spawn a new agent on the other account |
 | Usage windows for each account id | **Open** | One reading for a provider |
 | Keychain | **Decided against** | Never read or linked; agy forces a file store |
 | Does the Claude CLI login use the Keychain? | **Open, not verified** | Claude Code decides |

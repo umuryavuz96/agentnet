@@ -3,6 +3,7 @@
 // director told the owner an agent that never ran was starting (docs/plans/agent-capability-discovery.md 2.6).
 import { join } from "node:path";
 import { HOST, PORT, ROOT } from "../core/config";
+import { rootTokenFile } from "../core/layout";
 import { pluginDir } from "../runtime/pluginDir";
 
 const REPO = join(import.meta.dir, "..", "..");
@@ -31,5 +32,5 @@ const run: Runner = async (argv, env) => {
 export function launchSpawn(b: Json, runner: Runner = run, tokenFile?: string): Promise<LaunchResult> { return launchArgv(launchArgs(b), runner, tokenFile); }
 /** The launcher with flags made by the caller (a standing agent's file: standing.ts). */
 export function launchArgv(argv: string[], runner: Runner = run, tokenFile?: string): Promise<LaunchResult> {
-  return runner(argv, { AGENTNET_HOME: ROOT, AGENTNET_URL: `http://${HOST}:${PORT}/api/v1/agentnet`, AGENTNET_ROOT_TOKEN_FILE: tokenFile ?? join(ROOT, "run", "root.token"), AGENTNET_BIN: join(REPO, "bin", "agentnet"), AGENTNET_MOD_DIR: pluginDir() });
+  return runner(argv, { AGENTNET_HOME: ROOT, AGENTNET_URL: `http://${HOST}:${PORT}/api/v1/agentnet`, AGENTNET_ROOT_TOKEN_FILE: tokenFile ?? rootTokenFile(), AGENTNET_BIN: join(REPO, "bin", "agentnet"), AGENTNET_MOD_DIR: pluginDir() });
 }

@@ -12,7 +12,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Hono } from "hono";
 import { MANUAL_FILE, houseRules, renderDirectorTools } from "../core/capabilities";
 import { HOST, PORT, ROOT } from "../core/config";
-import { sharedManual, soulsDir } from "../core/layout";
+import { rootTokenFile, sharedManual, soulsDir } from "../core/layout";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { problem, type Env } from "../core/http";
 import { db } from "../core/db";
@@ -63,7 +63,7 @@ export const SCAN_PROMPT = autoPrompt("scan", "Begin the scan.");
 /** The command that makes a Claude Code session the director: join as "root", then start claude with the plugin.
  *  AGENTNET_URL goes inside the substitution (a prefix before eval would apply too late for it) and always, so a scratch instance never points at the real one and the command never guesses a port. */
 export function directorCommand(dir: string, o: CommandOpts = {}): string {
-  const { repo = REPO, port = PORT, host = HOST, home = join(ROOT, "director"), rootToken = join(ROOT, "run", "root.token"), mode } = o;
+  const { repo = REPO, port = PORT, host = HOST, home = join(ROOT, "director"), rootToken = rootTokenFile(), mode } = o;
   return directorRuntime().cmd.directorCommand(dir, { ...o, repo, port, host, home, rootToken, mod: pluginDir(repo), settings: directorRuntime().cmd.statusSettings(), ...(mode === "scan" ? { scan: { agent: SCAN_AGENT, job: SCAN_JOB, prompt: SCAN_PROMPT } } : {}) });
 }
 

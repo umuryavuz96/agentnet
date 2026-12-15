@@ -5,8 +5,8 @@
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
-import { agentRecordsDir, agentTokenFile } from "../core/layout";
+import { basename, dirname, join, relative } from "node:path";
+import { agentRecordsDir, agentTokenFile, rootTokenFile } from "../core/layout";
 import { assertInHome } from "../core/paths";
 
 export interface MigrateProcs {
@@ -64,7 +64,7 @@ export function planMigration(root: string, d: Database, procs: MigrateProcs): P
   const env = () => (envFiles ??= new Set(procs.envTokenFiles().flatMap((f) => [f, real(f)])));
   for (const n of files(tokDir)) {
     const from = join(tokDir, n), m = /^(.+)\.token$/.exec(n);
-    if (n === "root.token") { left.push({ path: from, reason: "root token: never moved" }); continue; }
+    if (n === basename(rootTokenFile())) { left.push({ path: from, reason: "root token: never moved" }); continue; }
     if (!m || !NAME.test(m[1]!)) { left.push({ path: from, reason: "not a token" }); continue; }
     const name = m[1]!, sha = sha256(from), value = readFileSync(from, "utf8"), h = (t: string) => createHash("sha256").update(t).digest("hex");
     // the token value is the authority (auth is by value); token_file may name another home when the store is a copy
