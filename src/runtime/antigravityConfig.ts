@@ -3,7 +3,7 @@
 // `{"mcpServers":{name:{command,args,env,disabled}}}`; a hook file holds NAMED hooks at the top level, each with events whose tool events
 // (PreToolUse, PostToolUse) are `{matcher, hooks:[handler]}` groups and whose other events are flat handler lists; the timeout is in seconds.
 // The hooks file sits in `<workspace>/.agents/hooks.json` (the user-level folder is not proven; round 2 proved the workspace one).
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { ASK_HOOK_TIMEOUT_S, TABLES } from "../../plugin/bridge/hook";
 import { EVENTS, MATCHER_EVENTS } from "../net/hook-templates";
@@ -42,20 +42,15 @@ const put = (f: string, j: Json) => { writeFileSync(f, JSON.stringify(j, null, 2
 /** The login lives in the agentnet account folder, never in the owner's Keychain: the CLI runs with AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 and keeps its token
  *  in a file under `$HOME/.gemini` (STORE.md of the round 2 probe). It also wants the empty marker `.gemini/antigravity-unified-session`. */
 export const MARKER = join(".gemini", "antigravity-unified-session");
-/** What the CLI writes in `.gemini` and `.gemini/config` is ours when it is one of these; every other regular file there is the login. */
-const OWN = new Set(["antigravity-unified-session", "mcp_config.json", "hooks.json", "settings.json", "projects.json"]);
-const loginFiles = (account: string): string[] => {
-  const out: string[] = [];
-  for (const rel of [".gemini", join(".gemini", "config")]) {
-    let names: string[] = [];
-    try { names = readdirSync(join(account, rel)); } catch { continue; }
-    for (const n of names) {
-      if (OWN.has(n) || n.endsWith(".tmp")) continue;
-      try { if (lstatSync(join(account, rel, n)).isFile()) out.push(join(rel, n)); } catch { /* gone */ }
-    }
-  }
-  return out;
-};
+/** The login files of the CLI, by provider-relative path inside the account home. Source: the names-only find of 15 Dec 2026 over the account home after the
+ *  owner's Connect (HOME=accounts/antigravity-main, AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1). The marker `.gemini/antigravity-unified-session` is the third login
+ *  file; it stays a file of the agent's own (MARKER). The rest of `.gemini/antigravity-cli/` (installation_id, telemetry_force_disabled, jetski_state.pbtxt,
+ *  conversation_summaries.db, cache/, log/) is state, not login: never link it or the folder. No scan: a new file is a new name here. */
+export const LOGIN_FILES: readonly string[] = [
+  join(".gemini", "antigravity-cli", "antigravity-oauth-token-unified"),
+  join(".gemini", "antigravity-cli", "antigravity-oauth-token-unified-session"),
+];
+const loginFiles = (account: string): string[] => LOGIN_FILES.filter((rel) => { try { return lstatSync(join(account, rel)).isFile(); } catch { return false; } });
 /** The account folder holds the marker (made at Connect). */
 export function markAccount(account: string): void {
   mkdirSync(join(account, ".gemini"), { recursive: true, mode: 0o700 });
@@ -70,6 +65,7 @@ export function linkLogin(home: string, account: string): void {
   if (home === account) return;
   for (const rel of loginFiles(account)) {
     const target = join(account, rel), link = join(home, rel);
+    mkdirSync(dirname(link), { recursive: true, mode: 0o700 });
     try { if (lstatSync(link).isSymbolicLink() && readlinkSync(link) === target) continue; rmSync(link, { force: true }); } catch { /* no link yet */ }
     symlinkSync(target, link);
   }
