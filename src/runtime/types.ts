@@ -21,6 +21,8 @@ export type Tok = [number, number, number, number, number, number];
 export interface ModelInfo { match: string; /** USD per million tokens; absent when the provider publishes none: the cost shows unknown */ in?: number; out?: number; cacheRead?: number; cacheWrite5m?: number; cacheWrite1h?: number; label?: string; family?: string;
   /** The exact id the CLI takes with -m. A row with none is a price row only: the spawn dialog does not list it. */ id?: string;
   /** Who made the model ("anthropic"). The web draws the maker's mark from it, never from the model id. */ vendor?: string;
+  /** The effort levels the model takes (each from EFFORTS, src/net/routing.ts), low to high. Empty or absent: the model has no effort setting, so no effort is passed and the UI hides the control. */ efforts?: readonly string[];
+  /** The same as `efforts`, written as the highest level the model takes: the levels run from the lowest up to it (src/core/efforts.ts). `efforts` wins when both are set. */ effortTop?: string;
   /** The family's place and hue in the usage chart (0 first); a row with none is drawn grey, after the rest. */ slot?: number }
 
 /** What an adapter can do. The UI reads flags, never a provider name. */

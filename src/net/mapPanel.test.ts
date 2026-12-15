@@ -128,4 +128,17 @@ describe("the runtime registry for the dialog", () => {
     expect(argv[argv.indexOf("--provider") + 1]).toBe(rtmod.DEFAULT_PROVIDER); expect(argv[argv.indexOf("--model") + 1]).toBe("opus");
     rt._setLauncher();
   });
+  test("the effort goes to the launcher (AGENT-1260)", async () => {
+    let argv: string[] = []; rt._setLauncher(async (a) => { argv = a; return { ok: true, output: "" }; });
+    const r = await call("POST", "/agentnet-panel/map/spawn", { role: "web-dev", job: "j", goal: "hello is reported", provider: rtmod.DEFAULT_PROVIDER, model: "claude-opus-5-5", effort: "high" });
+    expect(r.status).toBe(200); expect(argv[argv.indexOf("--effort") + 1]).toBe("high");
+    rt._setLauncher();
+  });
+  test("an effort the model does not support is a 422 with a clear message and starts nothing (AGENT-1260)", async () => {
+    let ran = false; rt._setLauncher(async () => { ran = true; return { ok: true, output: "" }; });
+    const r = await call("POST", "/agentnet-panel/map/spawn", { role: "web-dev", job: "j", goal: "hello is reported", provider: rtmod.DEFAULT_PROVIDER, model: "claude-haiku-5-5", effort: "high" });
+    expect(r.status).toBe(422); expect(JSON.stringify(await r.json())).toContain("no effort");
+    expect((await call("POST", "/agentnet-panel/map/spawn", { role: "web-dev", job: "j", goal: "hello is reported", effort: "ultra" })).status).toBe(422);
+    expect(ran).toBe(false); rt._setLauncher();
+  });
 });

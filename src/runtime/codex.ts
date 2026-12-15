@@ -160,7 +160,7 @@ export function codexModels(): ModelInfo[] {
   const priced = rows.map(({ id: _id, ...r }) => r as ModelInfo);
   const own = listed.map((l) => {
     const p = priced.find((r) => l.id.includes(r.match)), { match: _m, label: _l, ...price } = p ?? { match: "" };
-    return { ...price, vendor: "openai", match: l.id, id: l.id, label: l.label, family: p?.family ?? l.id } as ModelInfo;
+    return { effortTop: "xhigh", ...price, vendor: "openai", match: l.id, id: l.id, label: l.label, family: p?.family ?? l.id } as ModelInfo;
   });
   return [...own, ...priced];
 }
