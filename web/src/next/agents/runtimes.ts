@@ -1,6 +1,7 @@
 // The runtime registry as the spawn dialog reads it (GET /v1/panel/runtimes, src/runtime/index.ts runtimeViews). The web lists what the
 // server sends: a label, caps, whether the kind can be started from the UI (and why not) and its models. No provider name lives here.
 import type { Caps } from "../../../../src/runtime/types";
+import { paysPerToken, type ConnectKind } from "../../../../src/runtime/connect";
 import type { Mark, ModelInfo } from "./agent";
 import { api } from "../../ui/api";
 
@@ -10,7 +11,7 @@ export interface Price { in: number; out: number; source: string | null; readAt:
 export interface RuntimeModel extends ModelInfo { price?: Price | null }
 /** One fit rule of a kind (src/runtime/index.ts FitRule): a saved id or alias fits when it contains `match`. */
 export interface FitRule { match: string; family: string; label: string }
-export interface RuntimeView { kind: string; label: string; /** the maker's mark the runtime declares; null: none */ mark?: Mark | null; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: RuntimeModel[]; rules?: FitRule[]; defaultModel?: string | null; priceNote?: { source: string | null; readAt: string | null } }
+export interface RuntimeView { kind: string; label: string; /** the declared Connect.method kind (paysPerToken decides plan or key); null: none */ connectKind?: ConnectKind | null; /** the maker's mark the runtime declares; null: none */ mark?: Mark | null; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: RuntimeModel[]; rules?: FitRule[]; defaultModel?: string | null; priceNote?: { source: string | null; readAt: string | null } }
 export const loadRuntimes = (): Promise<RuntimeView[]> => api<RuntimeView[]>("v1/panel/runtimes");
 
 /** The kind the dialog opens on: the first the owner can start (the server lists the default first). */
@@ -75,6 +76,12 @@ export function startsOn(list: readonly RuntimeView[], provider: string | undefi
 const money = (v: number) => `$${Math.abs(v * 100 - Math.round(v * 100)) < 1e-9 ? v.toFixed(2) : String(v)}`;
 /** "$0.10 / $0.50 per 1M" (in / out, USD per million tokens) or "price unknown" when the provider publishes none. */
 export const priceText = (m: { price?: Price | null } | null | undefined): string => (m?.price ? `${money(m.price.in)} / ${money(m.price.out)} per 1M` : "price unknown");
+/** The price line of a model in the picker: "included in plan" for a plan method; the price for a key method, and nothing when a key model has no price.
+ *  A kind that declares no method (null) keeps `priceText`. The Usage page keeps priceText as it is. */
+export function modelHint(m: { price?: Price | null } | null | undefined, kind: ConnectKind | null | undefined): string {
+  if (!kind) return priceText(m);
+  return !paysPerToken(kind) ? "included in plan" : m?.price ? priceText(m) : "";
+}
 /** "Claude Code Oct 6, 2026 · Codex Dec 15, 2026": the read date of each kind's prices; a kind with no date is left out. */
 export function priceDates(list: readonly RuntimeView[]): string {
   const f = (d: string) => { const [y, m, day] = d.split("-").map(Number); return `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m! - 1]} ${day}, ${y}`; };

@@ -107,7 +107,7 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
           <div class="who">
             <VendorMark v-if="p.mark" :mark="p.mark" :size="32" />
             <Logo v-else :server="p.kind" :size="32" />
-            <div><b>{{ p.label }}</b><span class="s">{{ hintOf(p) }}</span></div>
+            <div><b>{{ p.label }}</b><span class="s">{{ hintOf(p, host) }}</span></div>
           </div>
           <div class="st"><span class="stc" :class="badgeOf(p).tone" :title="badgeOf(p).note">{{ badgeOf(p).word }}</span><span v-if="badgeOf(p).note && (p.status.connected || p.status.missing) && !p.install" class="s nt">{{ badgeOf(p).note }}</span></div>
           <div class="do">
