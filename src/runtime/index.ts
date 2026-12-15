@@ -66,7 +66,10 @@ export function runtimeOfName(name: string): Runtime {
 /** The models of every adapter, one list. The first row that matches a model id wins, so an earlier adapter's rows come first. */
 export const allModels = (): ModelInfo[] => runtimes().flatMap((r) => r.models());
 /** What the web reads to place a model id that has no row of its own (usage feed `catalog`): who made it, its family, its hue slot. */
-export const allCatalog = (): CatalogRow[] => runtimes().flatMap(modelCatalog);
+export const allCatalog = (): CatalogRow[] => runtimes().flatMap((rt) => modelCatalog(rt, makerMark));
+/** The mark a model row of `vendor` draws: the mark of the kind that is that maker's own CLI (`maker`), else the mark of the kind that lists the row.
+ *  One maker then has one mark, whichever kind runs its models. */
+function makerMark(vendor: string, rt: Runtime): Mark | undefined { return runtimes().find((r) => r.maker === vendor && r.mark)?.mark ?? rt.mark; }
 
 /** What a snapshot row adds for the UI: the caps of the row's adapter, its model as the adapter labels it (null when unknown) and the adapter's label.
  *  An unknown provider gives the default adapter's answer, so a row never fails to render. */

@@ -5,14 +5,18 @@
 // The hooks file sits in `<workspace>/.agents/hooks.json` (the user-level folder is not proven; round 2 proved the workspace one).
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { ASK_HOOK_TIMEOUT_S } from "../../plugin/bridge/hook";
+import { ASK_HOOK_TIMEOUT_S, TABLES } from "../../plugin/bridge/hook";
+import { EVENTS, MATCHER_EVENTS } from "../net/hook-templates";
 
 type Json = Record<string, any>;
 /** The name of our hook in hooks.json; the file may hold the owner's hooks beside it. */
 export const HOOK_NAME = "agentnet";
-/** Events with a matcher group, and flat events. The hook script's table (plugin/bridge/hook.ts) reads the same names. */
-export const TOOL_EVENTS = ["PreToolUse", "PostToolUse"] as const;
-export const FLAT_EVENTS = ["SessionStart", "PreInvocation", "Stop"] as const;
+/** The one event only agy has (before every model call). Every other name is one of the shared lists of src/net/hook-templates.ts. */
+export const AGY_ONLY_EVENT = "PreInvocation";
+/** The events agy fires are the keys of its table in plugin/bridge/hook.ts (the probe notes name them). Tool events carry a matcher group (MATCHER_EVENTS); the rest are flat. */
+const AGY_EVENTS = Object.keys(TABLES.antigravity!.events).filter((e) => e === AGY_ONLY_EVENT || (EVENTS as readonly string[]).includes(e));
+export const TOOL_EVENTS = AGY_EVENTS.filter((e) => MATCHER_EVENTS.includes(e));
+export const FLAT_EVENTS = AGY_EVENTS.filter((e) => !MATCHER_EVENTS.includes(e));
 /** PreToolUse may wait for the owner's answer: a long timeout, in seconds. */
 const TIMEOUT: Record<string, number> = { PreToolUse: ASK_HOOK_TIMEOUT_S };
 const DEFAULT_TIMEOUT = 5;

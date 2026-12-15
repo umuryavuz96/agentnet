@@ -134,6 +134,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
     dirs: { agent: "claude", home: "config" },
     label: "Claude Code",
     mark: CLAUDE_MARK,
+    maker: "anthropic",
     caps: CAPS,
     cmd: claudeCommand,
     connect: claudeConnect,
