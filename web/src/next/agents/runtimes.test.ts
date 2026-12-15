@@ -186,3 +186,37 @@ describe("the picker price line follows Connect.method (AGENT-1258)", () => {
     expect(priceText(priced)).toBe("$3.00 / $15.00 per 1M");
   });
 });
+
+// AGENT-1260: the effort picker's rules (ModelEffortPicker.vue): only the model's levels, hidden for none, reset when the model changes.
+describe("effort per model", () => {
+  const { effortsOf, effortValue, spawnFields: sf } = require("./runtimes") as typeof import("./runtimes");
+  const withEf = (id: string, efforts: string[]) => ({ ...m(id, id, id), efforts });
+  const L = [
+    { kind: "kind-a", label: "A", caps, spawn: { ok: true, reason: null }, models: [withEf("hi", ["low", "high"]), withEf("mid", ["low"]), withEf("none", [])] },
+    { kind: "kind-b", label: "B", caps, spawn: { ok: true, reason: null }, models: [withEf("hi", ["medium", "max"])] },
+  ] as never;
+  test("only the model's levels; none for a model with none, an unknown model and the automatic pick", () => {
+    expect(effortsOf(L, "kind-a", "hi")).toEqual(["low", "high"]); expect(effortsOf(L, "kind-a", "none")).toEqual([]);
+    expect(effortsOf(L, "kind-a", "")).toEqual([]); expect(effortsOf(L, "kind-a", "ghost")).toEqual([]); expect(effortsOf(L, "nope", "hi")).toEqual([]);
+  });
+  test("the pick resets to automatic when the new model lacks it", () => {
+    expect(effortValue(L, "kind-a", "hi", "high")).toBe("high"); expect(effortValue(L, "kind-a", "mid", "high")).toBe(""); expect(effortValue(L, "kind-a", "none", "low")).toBe("");
+    expect(effortValue(L, "kind-b", "hi", "high")).toBe("");
+  });
+  test("the spawn body carries the effort only when the model lists it", () => {
+    expect(sf(L, "kind-a", "hi", "high")).toEqual({ provider: "kind-a", model: "hi", effort: "high" });
+    expect(sf(L, "kind-a", "none", "high")).toEqual({ provider: "kind-a", model: "none" });
+    expect(sf(L, "kind-a", "mid", "high")).toEqual({ provider: "kind-a", model: "mid" });
+  });
+  test("the picker renders the model's levels, and nothing for a model with none", async () => {
+    const P = (await import("./ModelEffortPicker.vue")).default;
+    const html = (model: string) => renderToString(createSSRApp(P, { runtimes: L, kind: "kind-a", model, effort: "", "onUpdate:model": () => {}, "onUpdate:effort": () => {} }));
+    const a = await html("hi"); expect(a).toContain("Effort");
+    expect(await html("none")).not.toContain("Effort");
+  });
+});
+test("the agent card shows the effort next to the model (map peek, agents list)", () => {
+  const read = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
+  expect(read("../../components/AgentnetFiberMap.vue")).toMatch(/rows\.push\(\["Model", r\.effort \?/);
+  expect(read("../../pages/Agents.vue")).toContain("effort ${r.effort}");
+});

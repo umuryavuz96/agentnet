@@ -33,7 +33,7 @@ const hits = (re: RegExp) => [...new Set(FILES.filter((f) => f.text.split("\n").
 
 // A generated copy is allowed where a bundle cannot read the owner at runtime (the plugin loads alone). A test below keeps it equal.
 test("the model list is typed once", () => { expect(hits(/\["haiku", ?"sonnet"/)).toEqual(["src/net/routing.ts"]); });
-test("the effort list is typed once", () => { expect(hits(/\["low", ?"medium", ?"high", ?"xhigh"/)).toEqual(["src/net/routing.ts"]); });
+test("the effort list is typed once", () => { expect(hits(/\["low", ?"medium", ?"high", ?"xhigh"/)).toEqual(["src/core/efforts.ts"]); });
 test("the hook event list is typed once", () => { expect(hits(/"(SessionStart|UserPromptSubmit)", ?"/)).toEqual(["src/net/hook-templates.ts"]); });
 test("the matcher event list is typed once", () => { expect(hits(/"PreToolUse", ?"PostToolUse"/)).toEqual(["src/net/hook-templates.ts"]); });
 test("the default port is typed once", () => { expect(hits(/\b3096\b/)).toEqual(["plugin/claude/hooks/register.ts", "src/core/defaults.json"]); });

@@ -1,5 +1,6 @@
 // Agent model routing: reads model-routing.json and shows the current usage mode. The mode itself is worked out in one place,
 // scripts/pick-model.sh (--mode-json): the pace ratio H per usage window. usageModeLater() below only asks it. Nothing here spawns agents.
+import { EFFORTS } from "../core/efforts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -147,7 +148,8 @@ import type { Hono } from "hono";
 import { problem, type Env } from "../core/http";
 import { rootOnly } from "../core/access";
 
-export const MODELS = ["haiku", "sonnet", "opus", "fable"], EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+export const MODELS = ["haiku", "sonnet", "opus", "fable"];
+export { EFFORTS };
 const ecoModel = (key: "light_model" | "builder_max_model", cfg: Cfg | null) => { const v = V(cfg?.usage?.modes?.eco?.[key]); return MODELS.includes(v) ? v as string : V(shippedRouting().usage.modes.eco[key]) as string; };
 /** The model for light work (usage.modes.eco.light_model): background helpers that call a model use it instead of naming one. */
 export const lightModel = (cfg: Cfg | null = readConfig()) => ecoModel("light_model", cfg);

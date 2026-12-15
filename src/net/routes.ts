@@ -11,6 +11,7 @@ import { manualFile, ownFolder } from "../runtime/pluginDir";
 import { ensureDirectorHome } from "./director";
 import { launchSpawn, type Runner } from "./spawnLaunch";
 import { providerGuard } from "./providerUsage";
+import { effortError, effortFor } from "../runtime/modelInfo";
 import { DEFAULT_PROVIDER, modelFits, NEUTRAL_EVENT_TYPES, providerOf, resolveRuntime, rowCaps, runtimeFor, type Runtime } from "../runtime";
 import { checksResult, goalForChild, mayGrade, mayManage, maySpawn, refusal, rootRule, rowFacts, spawnLimit, spawnReading } from "./leads";
 import { hierarchyConfig, markLead, spawnableTypes } from "./hierarchy";
@@ -1308,6 +1309,12 @@ export function agentnetRoutes(api: Hono<Env>) {
         if (ch.provider !== provider) { provider = ch.provider; prt = resolveRuntime({ provider }); if (provider !== DEFAULT_PROVIDER && env && !envGiven) env = null; } // the type's own default setup is built for the default kind: another provider starts as an explicit --provider does
         if (ch.model && ch.model !== plan.model) plan = { ...plan, model: ch.model, reasons: [...plan.reasons, `provider ${ch.provider}: ${ch.providerFrom}`, `model ${ch.model}: ${ch.modelFrom}`] };
       }
+      if (kind === "agent") { // AGENT-1260: the owner's effort must fit the model; the router's own pick is clamped to the model's levels
+        const m = plan?.model ?? str(b.model), asked = str(b.effort);
+        const bad422 = asked ? effortError(prt, m, asked) : null;
+        if (bad422) return problem(c, 422, "Can't do that", bad422);
+        if (plan?.effort && !asked) { const e = effortFor(prt, m, plan.effort); if (e !== plan.effort) plan = { ...plan, effort: e || undefined, warnings: [...plan.warnings, `effort ${plan.effort} -> ${e || "none"}: ${m} does not take it`] }; }
+      }
       // A respawn (the name's last run is lost or gone, not despawned) keeps that run's mode.
       const mode = str(b.permissionMode) ?? (kind === "agent" ? byName(name)?.permission_mode ?? undefined : undefined);
       // bypass is for the owner: it needs a root credential. The loopback fallback (a.id is ADMIN without root.token) is not one.
@@ -1326,7 +1333,7 @@ export function agentnetRoutes(api: Hono<Env>) {
         db().run("UPDATE agents SET provider = ? WHERE id = ?", [provider, made.id]);
         const cwd = sf?.path ?? wt?.path ?? rw?.path ?? plan?.project ?? home ?? ownWork(name), model = plan?.model ?? str(b.model) ?? null, failed = (r: { state: string; detail?: string }) => { if (r.state !== "failed") return; logEvent("error", "agentnet: start failed", { agent: name, provider, detail: r.detail }); if (get(made.id)?.life === "starting") { emit({ agent: made.id, type: "AgentFailed", data: { reason: r.detail ?? "the start failed" }, source: "service" }); flush(); } }; // the row says why at once, not "no hello within 180 s" later
         if (!prt.caps.process) void prt.start({ id: made.id, name, session: "", tokenFile: made.tokenFile, conversation: null, model, launch: { argv: [], env: {}, cwd }, by: a.name }).then(failed);
-        else void import("./providerStart").then((m) => m.startFirst({ id: made.id, name, tokenFile: made.tokenFile, job: str(b.job) ?? "", boss: plan?.boss ?? str(b.boss) ?? a.name, model, cwd, permissionMode: mode ?? null, account: acct, by: a.name }, prt)).then(failed);
+        else void import("./providerStart").then((m) => m.startFirst({ id: made.id, name, tokenFile: made.tokenFile, job: str(b.job) ?? "", boss: plan?.boss ?? str(b.boss) ?? a.name, model, effort: plan?.effort ?? str(b.effort) ?? null, cwd, permissionMode: mode ?? null, account: acct, by: a.name }, prt)).then(failed);
       }
       if (plan && !isDirector(a) && ownerAsksOn()) { // the spawner sets the goal: made after the row, so a refused spawn leaves no goal behind
         const x = goalForChild(a, b, readBrief(str(b.brief) ?? undefined), cp?.type ?? plan.brain?.name ?? plan.role);

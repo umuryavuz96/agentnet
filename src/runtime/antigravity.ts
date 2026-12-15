@@ -182,7 +182,7 @@ export async function nudge(h: Handle, parts: gstart.GeminiParts = gstart.gemini
   return { ok: true, session: h.session };
 }
 
-/** Google's Gemini models of the CLI, from `agy models` (the list has no prices: the cost shows unknown). The effort is part of the id. */
+/** Google's Gemini models of the CLI, from `agy models` (the list has no prices: the cost shows unknown). The effort is part of the id, so a model declares no `efforts` and the picker hides the control. */
 export const antigravityModels = (): ModelInfo[] => ["high", "xhigh", "medium", "low"].map((e, i) => ({ match: `gemini-4-hydrogen-${e}`, id: `gemini-4-hydrogen-${e}`, label: `Gemini 4 Hydrogen (${e === "xhigh" ? "XHigh" : e[0]!.toUpperCase() + e.slice(1)})`, family: "hydrogen", vendor: "google", slot: i }));
 
 export function antigravityRuntime(): Runtime {
