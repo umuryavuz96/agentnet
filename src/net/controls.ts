@@ -6,6 +6,7 @@ import type { Context, Hono } from "hono";
 import { audit, logEvent } from "../core/logger";
 import { problem, type Env } from "../core/http";
 import { nextRun } from "./cron";
+import { denyPermits } from "./permits";
 import { emit, flush, get, type Snapshot } from "./store";
 import { byName, enqueueMessage, holdForOwner, releaseOwnerHold, PANEL, resolveTo, retireAgent, subjectOf, NAME_RE, type AgentRow } from "./routes";
 import { agentSession, hasSession, realTmux, type Tmux } from "./windows";
@@ -215,7 +216,7 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     const name = String(c.req.param("name")), t = find(name), no = guardProtected(t, "stopped from the panel");
     if (no) return problem(c, 403, "Forbidden", no);
     if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
-    const now = get(t.id), wasWorking = now?.state === "working" && !now.waitingOn; // waiting on background work: no turn to stop
+    const now = get(t.id), denied = denyPermits(t.name), wasWorking = (now?.state === "working" && !now.waitingOn) || denied > 0; // waiting on background work: no turn to stop; a permit that waits holds the turn
     // Through the plugin when it can: the turn ends and queued owner messages still run. Only an older plugin gets the Escape
     // key, and that drops what Claude Code holds for it, so those sends are marked as not sent.
     if (!cutTurn(t.name, t.id, now?.turn?.id ?? "")) {
@@ -230,7 +231,7 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     holdForOwner(t); // no new turn from agent or system messages until the owner speaks
     const told = adminAction(t, "stop", "");
     audit(c.get("actor"), "agentnet.stop", t.id, "ok", c.get("trace"));
-    return c.json({ agent: t.name, stopped: true, wasWorking, told });
+    return c.json({ agent: t.name, stopped: true, wasWorking, denied, told });
   });
   api.post("/agentnet/agents/:name/resume", (c) => {
     const t = find(String(c.req.param("name")));

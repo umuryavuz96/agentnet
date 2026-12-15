@@ -141,6 +141,15 @@ export function answerPermit(agent: string, id: string, option: string): Permit 
   told(agent);
   return h.shown;
 }
+export const STOP_WORDS = "The turn was stopped in agentnet, so this tool call did not run.";
+/** A stop of the turn: every ask of the agent that still waits gets a deny, so a hook that blocks on it returns and the turn can end.
+ *  A deny never grants a tool, so this does not answer for the owner. Returns how many asks it denied. */
+export function denyPermits(agent: string, message = STOP_WORDS): number {
+  let n = 0;
+  for (const h of held.values()) if (h.agent === agent && !h.decision) { h.decision = { behavior: "deny", message }; for (const f of h.waiting) f(); n++; }
+  if (n) told(agent);
+  return n;
+}
 export type PollAnswer = { state: "pending" } | { state: "answered"; decision: Decision } | { state: "gone" };
 /** The plugin's wait for one ask, up to `waitMs`. An answer is handed out once. */
 export async function pollPermit(agent: string, id: string, waitMs: number, signal?: AbortSignal): Promise<PollAnswer> {
