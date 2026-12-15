@@ -3,8 +3,8 @@ import { expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { antigravityConnect, antigravityRuntime, freshArgv, keptArgs, launch, prepareConfig, recordFiles, resumeArgv, transcriptOf } from "./antigravity";
-import { HOOK_NAME, linkLogin, markAccount, writeConfig } from "./antigravityConfig";
+import { antigravityConnect, antigravityRuntime, freshArgv, keptArgs, launch, MODE_FLAGS, prepareConfig, recordFiles, resumeArgv, transcriptOf } from "./antigravity";
+import { HOOK_NAME, linkLogin, markAccount, onboardingFile, settingsFile, writeConfig } from "./antigravityConfig";
 import { parseAntigravityLine, readRecords, streamEvent } from "./antigravityTranscript";
 import { envelopeOf, limitsOf, usageOf } from "./antigravityUsage";
 import type { LaunchPlan } from "./types";
@@ -26,9 +26,24 @@ test("the runtime is registered with probe-settled caps", async () => {
 
 test("start argv: model, effort, mode flags, interactive prompt last; the env turns the auto update off", () => {
   const out = launch(plan({ model: "m1", effort: "high", permissionMode: "plan", configDir: "/h" }));
-  expect(out.argv).toEqual(["agy", "--model", "m1", "--effort", "high", "--mode", "plan", "-i", "do it"]);
+  expect(out.argv).toEqual(["agy", "--model", "m1", "--effort", "high", "--gemini_dir=/h/.gemini", "--mode", "plan", "-i", "do it"]);
   expect(out.env).toMatchObject({ AGY_CLI_DISABLE_AUTO_UPDATE: "true", AGENTNET_AGENT: "a1", HOME: "/h" });
   expect(launch(plan({ permissionMode: "bypassPermissions", firstPrompt: "" })).argv).toEqual(["agy", "--dangerously-skip-permissions"]);
+});
+
+test("approval: the permission mode of the spawn picks the flags from one table; the default mode never waits for a human key", () => {
+  const argvOf = (permissionMode: string) => launch(plan({ permissionMode, firstPrompt: "" })).argv.slice(1);
+  expect(MODE_FLAGS).toEqual({ "": ["--dangerously-skip-permissions"], default: ["--dangerously-skip-permissions"], bypassPermissions: ["--dangerously-skip-permissions"], plan: ["--mode", "plan"], acceptEdits: ["--mode", "accept-edits"], auto: ["--mode", "auto"] });
+  for (const m of Object.keys(MODE_FLAGS)) expect(argvOf(m)).toEqual([...MODE_FLAGS[m]!]);
+  expect(argvOf("some-new-mode")).toEqual(["--dangerously-skip-permissions"]); // an unknown mode is the default, never a prompt
+  // the flags survive a resume
+  expect(resumeArgv(["agy", ...argvOf("")], "c1", null, "hi")).toEqual(["agy", "--conversation", "c1", "--dangerously-skip-permissions", "-i", "hi"]);
+});
+
+test("the gemini dir flag is absolute and comes from the agent home; no home, no flag", () => {
+  expect(launch(plan({ configDir: "/h" })).argv).toContain("--gemini_dir=/h/.gemini");
+  expect(launch(plan({ configDir: "" })).argv.some((a) => a.startsWith("--gemini_dir"))).toBe(false);
+  expect(keptArgs(["--gemini_dir=/h/.gemini", "-i", "x"])).toEqual(["--gemini_dir=/h/.gemini"]);
 });
 
 test("resume argv: --conversation first, old resume and prompt dropped, model and effort set", () => {
@@ -190,6 +205,35 @@ test("linkLogin: links exactly the 3 login files of antigravity-cli, never the o
   const home2 = mkdtempSync(join(tmpdir(), "an-agy-home-"));
   linkLogin(home2, mkdtempSync(join(tmpdir(), "an-agy-acc-")));
   expect(existsSync(join(home2, cli))).toBe(false);
+});
+
+test("onboarding and trust: the first-run menu and the trust question are answered by our own files; foreign keys stay; nothing is linked to the account", () => {
+  const home = mkdtempSync(join(tmpdir(), "an-agy-home-")), account = mkdtempSync(join(tmpdir(), "an-agy-acc-")), ws = mkdtempSync(join(tmpdir(), "an-agy-ws-"));
+  const cli = join(account, ".gemini", "antigravity-cli");
+  mkdirSync(join(cli, "cache"), { recursive: true });
+  writeFileSync(join(cli, "cache", "onboarding.json"), JSON.stringify({ onboardingComplete: false }));
+  // an old link to the account state is replaced by a real file
+  mkdirSync(join(home, ".gemini", "antigravity-cli", "cache"), { recursive: true });
+  symlinkSync(join(cli, "cache", "onboarding.json"), onboardingFile(home));
+  writeFileSync(settingsFile(home), JSON.stringify({ trustedWorkspaces: ["/old"], theme: "dark" }));
+  for (let i = 0; i < 2; i++) prepareConfig("a1", { project: ws }, { home, account, bun: "/bin/bun", repo: "/repo" }); // idempotent
+  expect(lstatSync(onboardingFile(home)).isSymbolicLink()).toBe(false);
+  expect(JSON.parse(readFileSync(onboardingFile(home), "utf8"))).toEqual({ consumerOnboardingComplete: true, enterpriseOnboardingComplete: true, onboardingComplete: true });
+  expect(JSON.parse(readFileSync(join(cli, "cache", "onboarding.json"), "utf8"))).toEqual({ onboardingComplete: false }); // the account file is untouched
+  expect(JSON.parse(readFileSync(settingsFile(home), "utf8"))).toEqual({ trustedWorkspaces: ["/old", ws], theme: "dark" });
+  expect(lstatSync(join(home, ".gemini", "antigravity-cli", "cache")).isSymbolicLink()).toBe(false);
+  // no workspace: onboarded, but no trust entry
+  const home2 = mkdtempSync(join(tmpdir(), "an-agy-home-"));
+  writeConfig(home2, { bun: "/bin/bun", bridge: "/repo/plugin/bridge" }, null);
+  expect(existsSync(onboardingFile(home2))).toBe(true);
+  expect(existsSync(settingsFile(home2))).toBe(false);
+});
+
+test("the MCP entry carries no env block: agy does not expand $VAR, so the server must inherit AGENTNET_URL and AGENTNET_TOKEN_FILE from the start env", () => {
+  const home = mkdtempSync(join(tmpdir(), "an-agy-home-"));
+  writeConfig(home, { bun: "/bin/bun", bridge: "/repo/plugin/bridge" }, null);
+  const e = JSON.parse(readFileSync(join(home, ".gemini", "config", "mcp_config.json"), "utf8")).mcpServers.agentnet;
+  expect(e).toEqual({ command: "/bin/bun", args: ["/repo/plugin/bridge/mcp.ts"], disabled: false });
 });
 
 test("config: a workspace that is no repo gets the hooks file and no exclude; no workspace gets none", () => {

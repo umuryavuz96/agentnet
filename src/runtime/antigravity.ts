@@ -129,15 +129,23 @@ const antigravityCommand: Command = {
   ensureConversation: (_dir, id, own, home) => transcriptOf(own ?? home ?? homedir(), id) !== null,
 };
 
-/** `--mode` of the CLI (accept-edits, auto, plan) and `--dangerously-skip-permissions`, from the permission mode of the spawn. */
-const modeFlags = (m: string): string[] => (m === "bypassPermissions" ? ["--dangerously-skip-permissions"] : m === "plan" ? ["--mode", "plan"] : m === "acceptEdits" ? ["--mode", "accept-edits"] : m === "auto" ? ["--mode", "auto"] : []);
+/** The approval flags of `agy`, by the permission mode of the spawn (`--mode` accept-edits|auto|plan, `--dangerously-skip-permissions`). One table, no branches.
+ *  The default mode skips the CLI's own prompts: an agent runs in agentd with no human at its terminal, and the agentnet hook is the gate (it asks the owner through agentnet).
+ *  An unknown mode takes the default row, never a prompt. */
+export const MODE_FLAGS: Readonly<Record<string, readonly string[]>> = {
+  "": ["--dangerously-skip-permissions"], default: ["--dangerously-skip-permissions"], bypassPermissions: ["--dangerously-skip-permissions"],
+  plan: ["--mode", "plan"], acceptEdits: ["--mode", "accept-edits"], auto: ["--mode", "auto"],
+};
+const modeFlags = (m: string): string[] => [...(MODE_FLAGS[m] ?? MODE_FLAGS[""]!)];
+/** `--gemini_dir=<abs>` (a flag `agy --help` does not list): the default is the relative ".gemini", which the CLI refuses and logs as an error. */
+const geminiDir = (home: string): string[] => (home ? [`--gemini_dir=${join(home, ".gemini")}`] : []);
 
 /** The first start: flags in a fixed order, the prompt last. Pure. */
 export function launch(p: LaunchPlan): LaunchOut {
   const argv = [ANTIGRAVITY_BIN];
   if (p.model) argv.push("--model", p.model);
   if (p.effort) argv.push("--effort", p.effort);
-  argv.push(...p.extraArgs, ...modeFlags(p.permissionMode), ...prompt(p.firstPrompt));
+  argv.push(...p.extraArgs, ...geminiDir(p.configDir), ...modeFlags(p.permissionMode), ...prompt(p.firstPrompt));
   const env: Record<string, string> = { ...ANTIGRAVITY_ENV, AGENTNET_AGENT: p.name, AGENTNET_JOB: p.job, AGENTNET_BOSS: p.boss, AGENTNET_URL: p.url, AGENTNET_TOKEN_FILE: p.tokenFile, AGENTNET_MOD: p.mod, LANG: p.lang };
   if (p.configDir) env.HOME = p.configDir;
   return { argv, env, files: [] };
