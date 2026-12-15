@@ -33,3 +33,11 @@ export function presence(desired: Desired, snap: Pick<Snapshot, "life" | "lifeSi
   if (snap.life === "starting") return out("starting", { reason: null });
   return out("lost", { canRestore: !!sup.hasRecord });
 }
+
+/** AGENT-1273: why a start failed, or null. A start that failed (life failed) or a restart that failed (gone, restart_failed) of an agent the owner still wants.
+ *  The card stays on the map with this reason until the owner retries or removes it; any other end (exit, despawn, killed, lost) gives null. */
+export function startFailedOf(desired: Desired, snap: Pick<Snapshot, "life" | "goneReason"> & { goneDetail?: string | null }): string | null { // goneDetail: the host and output of a failed restart (AGENT-1270)
+  if (desired !== "running") return null;
+  if (snap.life === "failed") return snap.goneReason ?? "the start failed";
+  return snap.life === "gone" && snap.goneReason === "restart_failed" ? snap.goneDetail || snap.goneReason : null;
+}
