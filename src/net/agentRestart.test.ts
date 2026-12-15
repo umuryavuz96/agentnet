@@ -180,6 +180,25 @@ describe("restart", () => {
     expect([s.name, s.gen, s.boss, s.life, s.pid, s.session]).toEqual(["builder-one", 1, "root", "live", 900, "sid-1"]);
   });
 
+  test("the new process starts through the agent's runtime: its start adds what the provider needs, as a wake does", async () => {
+    const rtm = await import("../runtime"), base = rtm.resolveRuntime({});
+    const seen: { env: Record<string, string>; conversation: string | null }[] = [];
+    rtm.registerRuntime({ ...base, kind: "fake-own-start", async start(spec, deps) {
+      seen.push({ env: spec.launch.env, conversation: spec.conversation });
+      return ar.startSession({ ...spec, launch: { ...spec.launch, env: { ...spec.launch.env, OWN_HOME: "/agents/builder-one/own" } } }, deps as typeof ar.realDeps);
+    } });
+    const was = (db().query("SELECT provider FROM agents WHERE name = 'builder-one'").get() as { provider: string }).provider;
+    try {
+      db().run("UPDATE agents SET provider = 'fake-own-start' WHERE name = 'builder-one'");
+      const { w, deps } = world();
+      const r = ar.restartAgent("builder-one", "test", deps);
+      expect(r.ok && await r.done).toEqual({ state: "done" });
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.conversation).toBe("sid-1");
+      expect(w.scriptText).toContain("export OWN_HOME='/agents/builder-one/own'"); // live run: a Gemini restart lost its home and key and exited at once
+    } finally { db().run("UPDATE agents SET provider = ? WHERE name = 'builder-one'", [was]); rtm.unregisterRuntime("fake-own-start"); }
+  });
+
   test("mail sent meanwhile waits: the old process gets none, its goodbye is ignored, the sweep leaves the card; the new one gets it all", async () => {
     const before = routes.enqueueMessage(routes.PANEL, routes.byName("builder-one")!, "read before the restart, not opened", "info", null, "earlier").id!;
     await call(ids.token, "POST", "/ack", { ids: [before] });
