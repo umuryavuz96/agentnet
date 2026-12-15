@@ -10,6 +10,8 @@
  *  `endpoint`: the owner gives a base URL, a model id and a key for an OpenAI-compatible chat endpoint (a key with two more fields). */
 export type ConnectKind = "key" | "device-code" | "paste-code" | "redirect-to-server" | "endpoint";
 /** The words the old page and old clients sent for a method. The start route reads `api-key` as `key` for one release. */
+/** Does an account of this method pay for each token? `key` and `endpoint` do. The others sign in to a plan the owner already pays for (AGENT-1258). */
+export const paysPerToken = (kind: ConnectKind): boolean => kind === "key" || kind === "endpoint";
 export const KIND_ALIAS: Record<string, ConnectKind> = { "api-key": "key" };
 /** `manual`: agentnet cannot start this sign-in; the owner does it in Terminal and the page only checks again. */
 export interface ConnectMethod { kind: ConnectKind; label: string; hint?: string; manual?: true }
@@ -46,7 +48,8 @@ export interface Connect {
     /** the sign-in of a viewer on the machine of the server: the CLI opens a browser there and a loopback redirect ends the sign-in, so no code is pasted.
      *  `argv`: the command (program first). `parse` reads the sign-in link from its screen (ANSI removed); null or no `parse`: the link the CLI passes
      *  to `open` is used. The server opens the link itself (openUrl.ts) and shows it with Open and Copy. The page offers it to a loopback viewer only. */
-    localBrowser?: { argv(env: Record<string, string | undefined>): string[]; parse?(screen: string): string | null };
+    /** `hint`: the line under the provider name while this start is the one the row offers (a loopback viewer). */
+    localBrowser?: { argv(env: Record<string, string | undefined>): string[]; parse?(screen: string): string | null; hint?: string };
   };
   /** the program the row checks when no Runtime of the kind exists yet (a provider with a Connect row and no adapter) */
   program?: string;

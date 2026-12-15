@@ -16,7 +16,7 @@ export type LoginState = "starting" | "waiting" | "waiting-choice" | "done" | "f
 export type LoginMethod = ConnectKind | "oauth-browser";
 export interface LoginView { id: string; method: LoginMethod; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; opened: boolean | null; clientOpens: boolean; needsCode: boolean; choices: { n: number; label: string }[] | null; noun: string | null; note: string | null }
 /** `disconnect`: false hides the Disconnect button. `install`: how to get the program, only while it is missing. `mark`: the maker's mark of the runtime, if it has one. */
-export interface ProviderView { kind: string; label: string; method: ConnectMethod; localBrowser: boolean; methods: ConnectMethod[]; status: ConnectStatus; login: LoginView | null; disconnect: boolean; install: { command: string; url: string } | null; mark: Mark | null }
+export interface ProviderView { kind: string; label: string; method: ConnectMethod; localBrowser: boolean; /** the hint of the local-browser start; null: none */ localBrowserHint: string | null; methods: ConnectMethod[]; status: ConnectStatus; login: LoginView | null; disconnect: boolean; install: { command: string; url: string } | null; mark: Mark | null }
 
 const CHECK_MS = 3_000, LIST_MS = 800, SHOW_MS = 12_000, DEFAULT_MIN = 15, BROWSER_MIN = 10;
 const dirOf = (c: Connect): string => c.home();
@@ -233,7 +233,7 @@ export async function listProviders(): Promise<ProviderView[]> {
 const markOf = (kind: string): Mark | null => { try { return resolveRuntime({ provider: kind }).mark ?? null; } catch { return null; } };
 const viewOfProvider = (c: Connect, status: ConnectStatus): ProviderView => {
   const l = logins.get(c.kind);
-  return { kind: c.kind, label: c.label, method: c.method, localBrowser: !!c.paste?.localBrowser, methods: [c.method], status, login: l ? viewOf(l) : null, disconnect: c.disconnect !== false, install: status.missing && c.install ? c.install : null, mark: markOf(c.kind) };
+  return { kind: c.kind, label: c.label, method: c.method, localBrowser: !!c.paste?.localBrowser, localBrowserHint: c.paste?.localBrowser?.hint ?? null, methods: [c.method], status, login: l ? viewOf(l) : null, disconnect: c.disconnect !== false, install: status.missing && c.install ? c.install : null, mark: markOf(c.kind) };
 };
 
 /** Start a method. `device-code`: the answer has the link and the code. `key`: the key is written and the answer has the status. */

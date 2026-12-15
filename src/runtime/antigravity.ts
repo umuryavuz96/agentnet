@@ -56,7 +56,7 @@ export const antigravityConnect: Connect = {
     argv: (env) => [bin(env), "login", "--status"],
     parse: (out, exit) => (exit === 0 ? { connected: true, account: antigravityAccount(out) ?? "Signed in" } : exit === 1 ? { connected: false, account: null } : { connected: null, account: null }),
   },
-  paste: { argv: (env) => [bin(env), "login", "--no-browser"], localBrowser: { argv: (env) => [bin(env), "login"], parse: (screen) => (/visit:/i.test(plain(screen)) ? firstUrl(plain(screen).slice(plain(screen).search(/visit:/i))) : null) }, parse: (screen) => { const s = plain(screen), at = s.search(/sign in with Google:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: AGY_PROMPTS }, // "Open this URL in a browser to sign in with Google:" then the link
+  paste: { argv: (env) => [bin(env), "login", "--no-browser"], localBrowser: { argv: (env) => [bin(env), "login"], hint: "A sign-in page opens in a browser on this Mac. Sign in there.", parse: (screen) => (/visit:/i.test(plain(screen)) ? firstUrl(plain(screen).slice(plain(screen).search(/visit:/i))) : null) }, parse: (screen) => { const s = plain(screen), at = s.search(/sign in with Google:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: AGY_PROMPTS }, // "Open this URL in a browser to sign in with Google:" then the link
   disconnect: false,
 };
 

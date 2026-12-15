@@ -16,7 +16,7 @@ plugin({
   },
 });
 (globalThis as { location?: URL }).location ??= new URL("http://page.test/");
-const { defaultModel, firstSpawnable, modelsOf, spawnFields, providerChoices, modelChoices, modelValue, priceText, priceDates, keepModel, startsOn, kindOf } = await import("./runtimes");
+const { defaultModel, firstSpawnable, modelsOf, spawnFields, providerChoices, modelChoices, modelValue, priceText, priceDates, keepModel, startsOn, kindOf, modelHint } = await import("./runtimes");
 const { providerModelText } = await import("./agent");
 const ProviderModel = (await import("../../components/ProviderModel.vue")).default;
 
@@ -164,5 +164,25 @@ describe("prices with source and date (AGENT-1226 P-3)", () => {
   test("the read date of each kind with a priced model; a kind with none is left out", () => {
     expect(priceDates([priced, { ...LIST[1]!, priceNote: { source: null, readAt: "2026-10-06" } }])).toBe("Kind A Dec 15, 2026");
     expect(priceDates([])).toBe("");
+  });
+});
+
+describe("the picker price line follows Connect.method (AGENT-1258)", () => {
+  const priced = { price: { in: 3, out: 15, source: null, readAt: null } }, none = { price: null };
+  test("a plan method shows 'included in plan' for each model, priced or not", () => {
+    for (const k of ["paste-code", "device-code", "redirect-to-server"] as const) {
+      expect(modelHint(priced, k), k).toBe("included in plan");
+      expect(modelHint(none, k), k).toBe("included in plan");
+    }
+  });
+  test("a key method shows the price as today; with no price it shows nothing", () => {
+    for (const k of ["key", "endpoint"] as const) {
+      expect(modelHint(priced, k), k).toBe("$3.00 / $15.00 per 1M");
+      expect(modelHint(none, k), k).toBe("");
+    }
+  });
+  test("a kind with no declared method keeps the price text; the Usage page price text is unchanged", () => {
+    expect(modelHint(priced, null)).toBe("$3.00 / $15.00 per 1M");
+    expect(priceText(priced)).toBe("$3.00 / $15.00 per 1M");
   });
 });

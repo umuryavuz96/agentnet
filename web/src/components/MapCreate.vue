@@ -5,7 +5,7 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import AnButton from "../next/ui/AnButton.vue";
 import PickField, { type PickOption } from "./PickField.vue";
-import { defaultModel, firstSpawnable, loadRuntimes, priceText, spawnFields, type RuntimeView } from "../next/agents/runtimes";
+import { defaultModel, firstSpawnable, loadRuntimes, modelHint, spawnFields, type RuntimeView } from "../next/agents/runtimes";
 import { api, toast } from "../ui/api";
 import { vModal } from "../ui/modal";
 
@@ -13,7 +13,7 @@ const emit = defineEmits<{ close: []; created: [name: string] }>();
 const who = ref(""), job = ref(""), goal = ref(""), busy = ref(false), err = ref("");
 const runtimes = ref<RuntimeView[]>([]), provider = ref(""), model = ref("");
 const providerOpts = computed<PickOption[]>(() => runtimes.value.map((r) => ({ value: r.kind, label: r.label, mark: r.mark, disabled: !r.spawn.ok, hint: r.spawn.reason ?? undefined })));
-const modelOpts = computed<PickOption[]>(() => [...(runtimes.value[0]?.kind === provider.value ? [{ value: "", label: "Automatic" }] : []), ...(runtimes.value.find((r) => r.kind === provider.value)?.models ?? []).map((m) => ({ value: m.id, label: m.label, mark: m.mark ?? runtimes.value.find((r) => r.kind === provider.value)?.mark, hint: priceText(m) }))]);
+const modelOpts = computed<PickOption[]>(() => [...(runtimes.value[0]?.kind === provider.value ? [{ value: "", label: "Automatic" }] : []), ...(runtimes.value.find((r) => r.kind === provider.value)?.models ?? []).map((m) => ({ value: m.id, label: m.label, mark: m.mark ?? runtimes.value.find((r) => r.kind === provider.value)?.mark, hint: modelHint(m, runtimes.value.find((r) => r.kind === provider.value)?.connectKind) }))]);
 watch(provider, (k) => { model.value = defaultModel(runtimes.value, k); });
 const el = ref<HTMLElement | null>(null);
 const valid = computed(() => /^[a-z0-9][a-z0-9-]{1,39}$/.test(who.value.trim()));
