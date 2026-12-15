@@ -62,13 +62,31 @@ export const reloadSwitches = (repo: string = REPO): boolean => !IN_BUNDLE.test(
 export function outOfBundle(path: string, home: string = ROOT, repo: string = REPO): string {
   const m = /^(.*\.app\/Contents\/.*)\/plugin(?:\/claude)?\/?$/.exec(path);
   if (m) return pluginDir(m[1]!, home);
-  return dirname(path) === join(home, "plugin") ? pluginDir(repo, home) : movedIn(path);
+  return dirname(path) === join(home, "plugin") ? pluginDir(repo, home) : movedIn(path, repo);
 }
 
 /** A checkout's `<repo>/plugin` from a session started before the plugin moved to plugin/claude: a restart or a wake gets the
  *  package folder, so it loads the moved plugin. A folder that still is a plugin itself stays as it is. */
-function movedIn(path: string): string {
+function movedIn(path: string, repo: string): string {
   const dir = path.replace(/\/+$/, "");
+  if (dir === dirname(pluginSource(repo)) && existsSync(join(dir, CLAUDE_PLUGIN, ".claude-plugin"))) return join(dir, CLAUDE_PLUGIN); // this checkout's old folder, also with temporary links in it
   if (basename(dir) !== "plugin" || existsSync(join(dir, ".claude-plugin"))) return path;
   return existsSync(join(dir, CLAUDE_PLUGIN, ".claude-plugin")) ? join(dir, CLAUDE_PLUGIN) : path;
+}
+
+/** How a session was started: its environment and argv (procRead.ts), or the record a restart keeps. */
+export interface LaunchRecord { env?: Record<string, string | undefined>; argv?: string[] }
+/** The plugin folders a launch record names: AGENTNET_MOD and every --plugin-dir. */
+export function launchPlugins(r: LaunchRecord): string[] {
+  const out = r.env?.AGENTNET_MOD ? [r.env.AGENTNET_MOD] : [], argv = r.argv ?? [];
+  argv.forEach((a, i) => { if (a === "--plugin-dir" && argv[i + 1]) out.push(argv[i + 1]!); else if (a.startsWith("--plugin-dir=")) out.push(a.slice(13)); });
+  return out;
+}
+/** Plugin-stale: the session was started with this checkout's old `<repo>/plugin`, the folder above pluginSource(). Its hooks and
+ *  MCP server read files that moved to plugin/claude, so it loses its agentnet tools. Only a restart moves it (outOfBundle maps
+ *  the path). A marketplace cache, an app copy, another checkout or no record is not stale. Pure: no file is read. */
+export function pluginStale(r: LaunchRecord | null | undefined, repo: string = REPO): boolean {
+  if (!r) return false;
+  const old = dirname(pluginSource(repo));
+  return launchPlugins(r).some((p) => p.replace(/\/+$/, "") === old);
 }

@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pluginSource, outOfBundle, ownFolder, pluginDir } from "../src/runtime/pluginDir";
+import { pluginSource, outOfBundle, ownFolder, pluginDir, pluginStale } from "../src/runtime/pluginDir";
 import { sharedManual } from "../src/core/layout";
 import { directorCommand } from "../src/net/director";
 import { freshArgv } from "../src/runtime/claudeStart";
@@ -96,4 +96,27 @@ test("the Claude plugin carries an exact copy of plugin/shared, and nothing else
 test("the marketplace entry points at the plugin package the one path source names", () => {
   const repo = join(import.meta.dir, ".."), m = JSON.parse(readFileSync(join(repo, ".claude-plugin", "marketplace.json"), "utf8"));
   expect(join(repo, m.plugins[0].source)).toBe(pluginSource(repo));
+});
+
+test("pluginStale: a launch record that names this checkout's old <repo>/plugin is stale; plugin/claude, a cache path and no record are not", () => {
+  const repo = join(tmp, "stale"), old = join(repo, "plugin"), now = join(repo, "plugin", "claude");
+  const cache = join(tmp, ".claude", "plugins", "cache", "agentnet", "agentnet", "0.8.21");
+  expect(pluginStale({ env: { AGENTNET_MOD: old } }, repo)).toBe(true);
+  expect(pluginStale({ env: { AGENTNET_MOD: `${old}/` } }, repo)).toBe(true);
+  expect(pluginStale({ argv: ["claude", "--plugin-dir", old] }, repo)).toBe(true);
+  expect(pluginStale({ argv: ["claude", `--plugin-dir=${old}`] }, repo)).toBe(true);
+  expect(pluginStale({ env: { AGENTNET_MOD: now }, argv: ["claude", "--plugin-dir", now] }, repo)).toBe(false);
+  expect(pluginStale({ env: { AGENTNET_MOD: cache }, argv: ["claude", "--plugin-dir", cache] }, repo)).toBe(false);
+  expect(pluginStale({ env: { AGENTNET_MOD: join(tmp, "other", "plugin") } }, repo)).toBe(false); // another checkout's folder: not ours to judge
+  expect(pluginStale(null, repo)).toBe(false);
+  expect(pluginStale({}, repo)).toBe(false);
+  expect(pluginStale({ env: {}, argv: ["claude"] }, repo)).toBe(false);
+});
+
+test("a restart maps this checkout's old <repo>/plugin to plugin/claude also while compatibility links make it look like a plugin", () => {
+  const repo = join(tmp, "linked"), old = join(repo, "plugin");
+  put(join(old, "claude", ".claude-plugin", "plugin.json"), "{}");
+  put(join(old, ".claude-plugin", "plugin.json"), "{}"); // what a temporary symlink shim leaves in the old folder
+  expect(outOfBundle(old, join(tmp, "h"), repo)).toBe(join(old, "claude"));
+  expect(outOfBundle(`${old}/`, join(tmp, "h"), repo)).toBe(join(old, "claude"));
 });
