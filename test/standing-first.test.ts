@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { keepEnv } from "./env-keep"; keepEnv(); // the agents folder the file sets goes back at its end
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-sfirst-"));
 const { Database } = await import("bun:sqlite");

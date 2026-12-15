@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOOP, rootToken } from "../../../test/helpers";
 import type { Cdp, Launcher } from "./types";
+import { keepEnv } from "../../../test/env-keep"; keepEnv(); // the agents folder the file sets goes back at its end
 
 const { Database } = await import("bun:sqlite");
 (await import("../../core/db")).useDatabase(new Database(":memory:")); (await import("../store"))._reset();
