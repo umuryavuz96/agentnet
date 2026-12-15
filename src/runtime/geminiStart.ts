@@ -56,6 +56,7 @@ export function prepareConfig(agent: string, setup: ConfigSetup, env: Record<str
   const ours: Record<string, any> = {
     general: { checkpointing: { enabled: false }, sessionRetention: { enabled: false } },
     context: { fileName: ["GEMINI.md"] },
+    mcp: { allowed: ["agentnet"] }, // the agentnet tools never ask: an extension's `trust` counts only in a trusted folder, mcp.allowed is a policy rule
     security: { auth: { selectedType: kind === "key" ? "gemini-api-key" : "oauth-personal" } },
     ...(setup.model ? { model: { name: setup.model } } : {}),
   };

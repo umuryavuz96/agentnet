@@ -82,6 +82,13 @@ export function geminiHome(agent?: string | null): string {
   if (agent) { const own = providerDir(agent, GEMINI_KIND); if (existsSync(own)) return own; }
   return process.env.GEMINI_CLI_HOME || homedir();
 }
+/** Every Gemini home whose requests count against the account: each agent's own home (agents/<name>/gemini), plus the shared one. */
+export function allHomes(root: string = ROOT): string[] {
+  if (process.env.AGENTNET_GEMINI_HOME) return [process.env.AGENTNET_GEMINI_HOME]; // a scratch service or a test names the one home
+  let names: string[] = []; try { names = readdirSync(join(root, "agents")); } catch { /* no agents yet */ }
+  const own = names.map((n) => providerDir(n, GEMINI_KIND, { root })).filter((d) => existsSync(d));
+  return [...new Set([...own, geminiHome()])];
+}
 const CHAT = /(^|\/)chats\/session-[^/]*\.jsonl?$/;
 /** Every chat file under `<home>/.gemini/tmp/<slug>/chats` (jsonl, and the legacy .json), oldest first by change time. A missing folder gives []. */
 export function chatFiles(home: string): string[] {
@@ -209,7 +216,7 @@ export function geminiRuntime(): Runtime {
     requestsToday(now = Date.now() / 1000) {
       const day = dayOf(now * 1000), start = Date.parse(`${day}T00:00:00Z`);
       let count = 0;
-      for (const f of chatFiles(geminiHome())) {
+      for (const f of allHomes().flatMap(chatFiles)) {
         try { if (statSync(f).mtimeMs < start) continue; } catch { continue; }
         try { count += readChat(f).all.filter((r) => r.p.request && r.p.ts && dayOf(r.p.ts) === day).length; } catch { /* unreadable file */ }
       }

@@ -47,6 +47,7 @@ describe("prepareConfig", () => {
     expect(p.dir).toBe(join(ROOT, "agents", "gem-a", "gemini"));
     expect(s).toMatchObject({ model: { name: "flash-lite" }, context: { fileName: ["GEMINI.md"] }, general: { sessionRetention: { enabled: false }, checkpointing: { enabled: false } } });
     expect(s.security.auth.selectedType).toBe("gemini-api-key");
+    expect(s.mcp.allowed).toEqual(["agentnet"]); // live run 2026-12-15: without it the CLI asked "Allow execution of MCP tool plan_set" and the agent hung
     expect(statSync(join(dot, "settings.json")).mode & 0o777).toBe(0o600);
     const key = g.prepareConfig("gem-a2", { project: "/p" }, { GEMINI_API_KEY: KEY });
     expect(key).toMatchObject({ own: true, kind: "key", env: "GEMINI_API_KEY", mcpServers: ["agentnet"] });

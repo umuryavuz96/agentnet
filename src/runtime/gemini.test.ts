@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_DAILY_REQUESTS, GEMINI_KIND, geminiRuntime } from "./gemini";
+import { allHomes, DEFAULT_DAILY_REQUESTS, GEMINI_KIND, geminiRuntime } from "./gemini";
 import { parseGeminiLine, readSession } from "./geminiTranscript";
 import { resolveRuntime, runtimes } from "./index";
 import type { Handle, LaunchPlan, Tok } from "./types";
@@ -253,4 +253,15 @@ test("argvHead: node options before the script stay in the head", () => {
   const r = cmd.resumeArgv(argv, "8f35a75e-0a18", null, "");
   expect(r.slice(0, 3)).toEqual(argv.slice(0, 3));
   expect(r.indexOf("--resume")).toBe(3);
+});
+
+test("requests: every agent's own Gemini home counts (live run: the counter read only the owner's home and showed 0)", () => {
+  const root = mkdtempSync(join(tmpdir(), "gemini-homes-")), old = process.env.AGENTNET_GEMINI_HOME;
+  delete process.env.AGENTNET_GEMINI_HOME;
+  try {
+    mkdirSync(join(root, "agents", "g-1", "gemini"), { recursive: true }); mkdirSync(join(root, "agents", "c-1", "claude"), { recursive: true });
+    const homes = allHomes(root);
+    expect(homes).toContain(join(root, "agents", "g-1", "gemini"));
+    expect(homes.some((h) => h.includes("c-1"))).toBe(false);
+  } finally { if (old !== undefined) process.env.AGENTNET_GEMINI_HOME = old; rmSync(root, { recursive: true, force: true }); }
 });
