@@ -27,11 +27,12 @@ const RULE = /^─{10,}\s*$/;
 /** The rule with the session's name that a named session (`claude -n`) draws under its dialog. */
 const NAME_RULE = /^─{10,} .+ ─+$/;
 const OPTION = /^\s*(❯)?\s*(\d+)\.\s+(\S.*?)\s*$/;
-const QUESTION = /^\s*(Do you want to |Would you like to proceed\?)/;
+const QUESTION = /^\s*(Do you want to |Would you like to proceed\?)/i;
 /** A tall dialog's own scroll hint, drawn between its choices and the footer. */
 const MORE = /^\s*[↑↓] \d+ more lines?$/;
 /** The key hints under a dialog, parts joined by " · " in any order and set ("Tab to amend · … · Esc to cancel"). */
-const footer = (line: string) => line.trim().split(" · ").includes("Esc to cancel");
+/** Claude Code draws the hint as "Esc to cancel" in one version and "esc to cancel" in another (AGENT-1268): match it without case. */
+const footer = (line: string) => line.trim().split(" · ").some((p) => p.toLowerCase() === "esc to cancel");
 export function parsePermission(text: string): PaneAsk | null {
   const lines = text.split("\n").map((l) => l.trimEnd()).filter((l) => !MORE.test(l));
   const trim = () => { while (lines.length && !lines.at(-1)) lines.pop(); };

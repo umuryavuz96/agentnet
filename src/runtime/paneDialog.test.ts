@@ -5,7 +5,7 @@
 // added by hand. org-approval-mcp-input.txt is a real Claude Code 2.1.334 MCP dialog with input fields (an ask rule, a plugin
 // ahead of agentnet that keeps the classic events), its rule lines and choices replaced by hand with the organization's.
 import { describe, expect, test } from "bun:test";
-import { parsePermission, pressPermission } from "./paneDialog";
+import { parsePermission, pressPermission, promptUp } from "./paneDialog";
 import { fakePane, screen } from "../../test/fixtures/dialogs/fake";
 
 const labels = (name: string) => parsePermission(screen(name))!.options.map((o) => o.label);
@@ -46,6 +46,17 @@ describe("what the pane shows", () => {
     expect(org.detail).toStartWith("fx — Create Session Tool: (MCP)\nfileKey: \"AB12cd\"");
     expect(org.detail).toContain("Your organization requires approval for this tool");
     expect(labels("org-approval-mcp-input")).toEqual(["Yes", "No"]);
+  });
+  test("AGENT-1268: the owner's organization dialog has a lowercase footer (esc to cancel) and is read and pressed", () => {
+    const org = parsePermission(screen("org-approval-lowercase-footer"))!;
+    expect(org).toMatchObject({ title: "Tool use", question: "Do you want to proceed?" });
+    expect(org.options.map((o) => o.label)).toEqual(["Yes", "No"]);
+    expect(org.detail).toContain("Your organization requires approval for this tool");
+    expect(org.hash).toBe(parsePermission(screen("org-approval-mcp-input"))!.hash);
+    expect(promptUp(screen("org-approval-lowercase-footer"))).toBe(true);
+    const p = fakePane(screen("org-approval-lowercase-footer"));
+    expect(pressPermission(org.hash, 1, p)).toBe("");
+    expect(p.entered).toBe("No");
   });
   test("a session with a name (claude -n, as every agent has) draws its name rule under the dialog", () => {
     expect(screen("mcp-tool-named").trimEnd()).toEndWith(" termdemo ─");

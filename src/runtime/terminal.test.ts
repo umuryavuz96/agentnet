@@ -119,6 +119,11 @@ test("refusePermission: Escape only while the pane says Esc to cancel", () => {
   expect(none.argv).toEqual([["capture-pane", "-p", "-t", "%7"]]);
 });
 
+test("AGENT-1268: refusePermission also reads a lowercase footer", () => {
+  const t = fakeTmux("tab to amend · ctrl+x r to report unwanted prompt · esc to cancel"); use(t);
+  expect(claudeRuntime().refusePermission!({ ...H, terminal: "%7" })).toEqual({ ok: true });
+});
+
 const DEV = ["WARNING: Loading development channels", "", " ❯ 1. I am using this for local development", "   2. Exit"].join("\n");
 test("confirmStart presses Enter only while the development question is on screen", () => {
   const t = fakeTmux(DEV); use(t);

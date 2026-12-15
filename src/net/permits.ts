@@ -10,7 +10,7 @@ import { switchesMode, type PaneAsk } from "../runtime/paneDialog";
 
 export interface PermitOption { id: "yes" | "always" | "no" | `pane:${string}`; label: string }
 /** What the chat shows. `detail` is what the call was given; `clipped` says the chat does not hold all of it. */
-export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: PermitOption[]; terminal?: true; /** read from the session's pane */ pane?: true; /** the dialog's own question */ ask?: string; since: number }
+export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: PermitOption[]; terminal?: true; /** the agent has no terminal to read: only the owner at the machine can answer */ nopane?: true; /** read from the session's pane */ pane?: true; /** the dialog's own question */ ask?: string; since: number }
 export type Decision = { behavior: "allow"; updatedPermissions?: unknown[] } | { behavior: "deny"; message: string };
 interface Held { agent: string; shown: Permit; rules: unknown[]; decision: Decision | null; polled: number; waiting: Set<() => void>; /** a terminal notice before its pane was read */ plain: Permit; /** the pane has shown its dialog */ read?: true; /** since when the pane has shown no prompt */ unseen?: number }
 
@@ -107,7 +107,7 @@ export function waitingPermits(now = Date.now()): Record<string, Permit> {
 /** What the pane of a terminal notice shows now: a dialog, a prompt that cannot be read ("unread"), or none (null). A
  *  notice that never showed a dialog stays as it is. One that did follows the screen: plain again while the prompt cannot
  *  be read, and ended once no prompt is on it. */
-export function showPane(id: string, dialog: PaneAsk | "unread" | null, now = Date.now()) {
+export function showPane(id: string, dialog: PaneAsk | "unread" | "nopane" | null, now = Date.now()) {
   const h = held.get(id);
   if (!h?.shown.terminal || h.decision) return;
   if (dialog === null) {
@@ -115,6 +115,9 @@ export function showPane(id: string, dialog: PaneAsk | "unread" | null, now = Da
     h.unseen ??= now;
     if (now - h.unseen < GONE_AFTER_MS) return;
     h.decision = { behavior: "deny", message: "The prompt left the terminal." }; // the plugin only reads that it ended, and stops waiting
+  } else if (dialog === "nopane") {
+    if (h.shown.nopane || h.read) return;
+    h.shown = { ...h.plain, nopane: true };
   } else if (dialog === "unread") {
     h.unseen = undefined;
     if (h.shown === h.plain) return;
@@ -123,7 +126,7 @@ export function showPane(id: string, dialog: PaneAsk | "unread" | null, now = Da
     h.unseen = undefined; h.read = true;
     const full = safe(dialog.detail).trim();
     const shown: Permit = {
-      ...h.shown, pane: true, title: dialog.title, ask: safe(dialog.question), detail: full.slice(0, DETAIL_MAX), clipped: full.length > DETAIL_MAX,
+      ...h.plain, pane: true, title: dialog.title, ask: safe(dialog.question), detail: full.slice(0, DETAIL_MAX), clipped: full.length > DETAIL_MAX,
       options: dialog.options.flatMap((o, n) => (switchesMode(o.label) ? [] : [{ id: `pane:${dialog.hash}:${n}` as const, label: safe(o.label).slice(0, 300) }])),
     };
     if (JSON.stringify(shown) === JSON.stringify(h.shown)) return;
