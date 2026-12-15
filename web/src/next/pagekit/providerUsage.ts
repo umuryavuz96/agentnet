@@ -34,13 +34,15 @@ export function useProviderUsage() {
 }
 
 const tone = (p: number | null): Gauge["tone"] => (p == null ? "" : p > 90 ? "bad" : p > 75 ? "warn" : "");
-/** "resets 14:05" today, "resets Thu 09:00" later; null when the server sends no time. */
+/** "resets 14:05" today, "resets Thu 09:00" within 6 days, "resets 13 Jan" further away (a monthly window: a weekday alone reads as this week);
+ *  null when the server sends no time. */
 export function resetWords(at: string | number | null | undefined, now = Date.now()): string | null {
   const t = typeof at === "number" ? (at < 1e12 ? at * 1000 : at) : at ? Date.parse(at) : NaN;
   if (!Number.isFinite(t)) return null;
   const d = new Date(t), hm = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   if (t - now < 20 * 3600_000) return `resets ${hm}`;
-  return `resets ${d.toLocaleDateString("en-GB", { weekday: "short" })} ${hm}`;
+  if (t - now < 6 * 86_400_000) return `resets ${d.toLocaleDateString("en-GB", { weekday: "short" })} ${hm}`;
+  return `resets ${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
 }
 /** One gauge for each account window and one for the request counter, as the provider's caps allow. */
 export function gaugesOf(p: ProviderUsage, now = Date.now()): Gauge[] {
