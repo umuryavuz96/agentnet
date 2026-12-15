@@ -99,7 +99,7 @@ void api; void toast; void loadQueue; void posting;
           <li v-for="c in list" :key="c.id">
             <button type="button" class="rv-row" :class="{ cur: c.id === shownId, dim: c.skipped, prep: !!c.preparing }" :aria-current="c.id === shownId ? 'true' : undefined" :disabled="!!c.preparing" @click="openId = c.id">
               <span class="l1"><span class="rp"><Icon name="git-pull-request" :size="12" /><b>{{ c.repo ?? "pull request" }}</b>{{ c.number ? " #" + c.number : "" }}</span><span v-if="c.skipped">· skipped</span><span class="age" :class="{ o: oldIsLate(reviews.now - c.createdAt) }">{{ ageText(reviews.now - c.createdAt) }}</span></span>
-              <span class="ttl">{{ c.title }}</span>
+              <span class="ttl" data-clamp :title="c.title">{{ c.title }}</span>
               <span v-if="c.preparing" class="l3"><Icon name="loader" :size="13" class="spin" /><span class="agentn">{{ c.agent }}</span><span>{{ c.preparing }}</span></span>
               <span v-else-if="withAgent(c)" class="l3"><Icon name="clock" :size="13" />With {{ c.agent }} · waiting for its result</span>
               <span v-else class="l3">

@@ -5,7 +5,7 @@ import "vue"; // loaded before the stand-in document below
 // the page's globals that the stores read when they load
 class Stream { addEventListener() {} close() {} }
 Object.assign(globalThis, { location: new URL("http://page.test/"), document: { addEventListener() {}, hidden: false, hasFocus: () => true, documentElement: { dataset: {} } }, addEventListener() {}, EventSource: Stream });
-const { catalogOf, logoOf } = await import("./catalogStore");
+const { catalogOf, logoOf, siteHostOf } = await import("./catalogStore");
 const { conn } = await import("./connectionsStore");
 
 const ICON = "v1/panel/catalog/services/icons/";
@@ -34,4 +34,9 @@ test("logoOf: a row with no catalog icon gets the site's own icon by the host it
   expect(logoOf({ id: "local", url: "http://localhost:3000/mcp" }).icon).toBeNull(); // no dot, no web host
   expect(logoOf({ id: "none" }).icon).toBeNull();
   expect(logoOf({ id: "telegram", logo: true, home: "https://telegram.org", url: "" })).toMatchObject({ icon: expect.stringContaining(`${SITE}telegram.org`) }); // a built-in service carries its home: bot rows draw the maker's icon, not the mask
+});
+
+test("siteHostOf: a loopback, number or local-network address gets no site icon request", () => {
+  for (const u of ["http://127.0.0.1:3000/mcp", "http://192.168.1.5/x", "http://[::1]:8080/", "https://plane.home/mcp", "http://nas.local", "http://localhost:3000/mcp"]) expect(siteHostOf({ id: "x", url: u })).toBeNull();
+  expect(siteHostOf({ id: "x", url: "http://127.0.0.1:3000/mcp", home: "https://linear.app" })).toBe("linear.app"); // the next candidate still counts
 });

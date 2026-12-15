@@ -103,7 +103,7 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
             </div>
             <span v-if="weekSt" class="sx-st" :class="weekSt.tone === 'ok' ? '' : weekSt.tone">{{ weekSt.text }}</span>
           </template>
-          <span v-else-if="d" class="clip" :title="noReading">{{ noReading }}</span>
+          <span v-else-if="d" class="clip" data-clamp :title="noReading">{{ noReading }}</span>
         </div>
       </div>
       <div class="sx-tile" style="--th:150">

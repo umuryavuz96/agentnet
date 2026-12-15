@@ -68,7 +68,7 @@ async function answer(option: string, typed = false) {
 .own input{flex:1;min-width:0;height:28px;padding:0 10px;border:0;border-radius:var(--an-radius-small);background:var(--an-ink-11);color:var(--an-ink);font:var(--an-font-button-sm);outline:none}
 .own input:focus{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--an-ink) 55%,transparent)}
 .own input::placeholder{color:var(--an-muted)}
-.opt{min-width:0;max-width:100%;min-height:28px;padding:4px 12px;white-space:normal;overflow-wrap:anywhere;text-align:left;border:0;border-radius:var(--an-radius-small);background:var(--an-ink-11);color:var(--an-ink);font:var(--an-font-button-sm);cursor:pointer}
+.opt{min-width:0;max-width:100%;min-height:28px;padding:4px 12px;white-space:normal;overflow-wrap:anywhere;text-align:left;border:0;border-radius:var(--an-radius-button);background:var(--an-ink-11);color:var(--an-ink);font:var(--an-font-button-sm);cursor:pointer}
 .opt.first{background:var(--an-ink);color:var(--an-bg)}
 .opt:disabled{opacity:.5;cursor:default}
 .cv{display:grid;margin-top:2px;place-items:center;flex:none;width:24px;height:28px;padding:0;border:0;background:none;color:var(--an-muted);cursor:pointer}

@@ -179,7 +179,7 @@ const tint = (w: string) => ({ "--th": hue(w) });
               <span class="tile"><Icon :name="i.kind === 'prompt' ? 'message-square-text' : 'book-open'" :size="15" /></span>
               <span class="tx">
                 <span class="nm"><template v-for="(m, n) in marks(i.name, q)" :key="n"><mark v-if="m.hit">{{ m.t }}</mark><template v-else>{{ m.t }}</template></template></span>
-                <span class="ds" :title="i.desc"><template v-for="(m, n) in marks(i.desc || 'No description.', q)" :key="n"><mark v-if="m.hit">{{ m.t }}</mark><template v-else>{{ m.t }}</template></template></span>
+                <span class="ds" data-clamp :title="i.desc"><template v-for="(m, n) in marks(i.desc || 'No description.', q)" :key="n"><mark v-if="m.hit">{{ m.t }}</mark><template v-else>{{ m.t }}</template></template></span>
               </span>
               <span class="rt">
                 <span v-if="i.category" class="cat" :style="tint(i.category)">{{ i.category }}</span>
@@ -298,7 +298,7 @@ const tint = (w: string) => ({ "--th": hue(w) });
             <div>
               <h3 class="lab">Files in the folder</h3>
               <ul class="files"><li v-for="f in skill.files.slice(0, 8)" :key="f" class="mono"><Icon name="file-text" :size="13" />{{ f }}</li><li v-if="skill.files.length > 8" class="d">and {{ skill.files.length - 8 }} more</li></ul>
-              <dl><dt>Path</dt><dd class="mono clip" :title="skill.path">{{ skill.path }}</dd></dl>
+              <dl class="kv-stack"><dt>Path</dt><dd class="mono kv-wrap" :title="skill.path">{{ skill.path }}</dd></dl>
             </div>
           </div>
         </div>
@@ -364,7 +364,7 @@ mark{padding:0 1px;border-radius:3px;background:color-mix(in srgb,var(--an-pend)
 kbd{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:5px;background:var(--an-sx-fill-2);font:500 11px/1 var(--an-mono);color:var(--an-ink)}
 
 /* the card */
-.det{display:flex;flex-direction:column;min-width:0;min-height:0}
+.det{display:flex;flex-direction:column;min-width:0;min-height:0;container-type:inline-size}
 .det .body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:24px 32px}
 .hd2{display:flex;align-items:center;gap:14px;min-width:0}
 .hd2 h2{margin:0;min-width:0;overflow-wrap:anywhere;font:700 26px/1.2 var(--an-sans);letter-spacing:-.2px;color:var(--an-ink)}
@@ -421,8 +421,9 @@ kbd{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 
 .fi{flex:1;min-width:200px;height:30px;padding:0 10px;border:0;border-radius:8px;background:var(--an-sx-fill);box-shadow:inset 0 0 0 1px var(--an-sx-edge);color:var(--an-ink);font:var(--an-font-sx-small);outline:0}
 dl{display:grid;grid-template-columns:96px minmax(0,1fr);gap:10px 18px;margin:0;font:var(--an-font-sx-v)}
 dt{color:var(--an-sx-soft)}dd{margin:0;min-width:0;color:var(--an-ink)}
-.clip{overflow-wrap:anywhere}
 .two{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:40px}
+/* a pane under 640 px: the description, the steps and the files stack and each uses the pane width */
+@container (max-width:640px){.two{grid-template-columns:minmax(0,1fr);gap:24px}}
 .quote{margin:0;padding:14px 16px;border-radius:10px;border-left:3px solid var(--an-pend);background:var(--an-soft-pend);font:400 15px/1.5 var(--an-sans);color:var(--an-ink)}
 .steps{margin:0;padding:0 0 0 20px;display:grid;gap:8px;font:var(--an-font-sx-v);color:var(--an-sx-soft2)}
 .steps code{padding:2px 6px;border-radius:5px;background:var(--an-soft-pend);color:var(--an-pend);font-size:12.5px}

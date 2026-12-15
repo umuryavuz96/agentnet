@@ -9,6 +9,9 @@
 .sx .mono{font-family:var(--an-mono);font-variant-numeric:tabular-nums}
 .sx .grow{flex:1;min-width:0}
 .sx .clip{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* a key-value value (a path, an id): it gets the room it needs and breaks anywhere, never a clip */
+.sx dl.kv-stack{grid-template-columns:minmax(0,1fr);gap:2px 0} /* a key-value list in a narrow column: the key sits over its value, the value gets the whole width */
+.sx .kv-wrap{flex:1 1 auto;min-width:0;overflow:visible;white-space:normal;overflow-wrap:anywhere}
 .sx svg.icon{flex:none}
 
 /* a page's head row (canvas ".tb"): the title with the page's own controls at the right; its middle sits 30 from the top */
@@ -20,8 +23,8 @@
 .sx-hero{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;flex:none;min-width:0}
 .sx-tile{--th:212;position:relative;display:flex;flex-direction:column;gap:10px;min-width:0;padding:16px 16px 14px;border:0;border-radius:18px;text-align:left;color:var(--an-ink);background:linear-gradient(155deg,hsl(var(--th) 75% 58% / var(--an-sx-tint-a)),hsl(var(--th) 70% 45% / var(--an-sx-tint-b)) 62%),var(--an-sx-tile-base);box-shadow:inset 0 0 0 1px hsl(var(--th) 65% var(--an-sx-icon-l) / .32)}
 .sx-tile .t{display:flex;align-items:center;gap:8px;font:var(--an-font-sx-small);line-height:1.3;color:hsl(var(--th) 60% var(--an-sx-title-l))}
-.sx-tile .n{display:flex;align-items:baseline;gap:8px;min-width:0;font:var(--an-font-sx-num);letter-spacing:var(--an-track-sx-num);white-space:nowrap}
-.sx-tile .n small{overflow:hidden;text-overflow:ellipsis;font:var(--an-font-sx-sub);letter-spacing:0;color:hsl(var(--th) 30% var(--an-sx-sub-l))}
+.sx-tile .n{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;min-width:0;font:var(--an-font-sx-num);letter-spacing:var(--an-track-sx-num);white-space:nowrap}
+.sx-tile .n small{min-width:0;white-space:normal;overflow-wrap:anywhere;font:var(--an-font-sx-sub);letter-spacing:0;color:hsl(var(--th) 30% var(--an-sx-sub-l))}
 .sx-tile .f{display:flex;align-items:center;gap:8px;min-width:0;min-height:28px;font:var(--an-font-sx-sub);white-space:nowrap;color:hsl(var(--th) 22% var(--an-sx-foot-l))}
 .sx-tile.tab{cursor:pointer;transition:filter var(--an-dur-hover),transform var(--an-dur-hover)}
 .sx-tile.tab:hover{filter:brightness(1.12)}

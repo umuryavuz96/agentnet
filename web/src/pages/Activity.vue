@@ -105,7 +105,7 @@ const onScroll = () => { if ((box.value?.scrollTop ?? 0) <= 40) fresh.value = 0;
                 <span v-if="e.row!.team" class="chip team"><Icon name="users" :size="12" /><span class="clip">{{ tName(e.row!.team) }}</span> team</span>
                 <AgentRef v-else :name="e.row!.to" flat />
               </span>
-              <span class="clip grow subj" :title="line(e.row!.subject, e.row!.body)">{{ line(e.row!.subject, e.row!.body) }}</span>
+              <span class="clip grow subj" data-clamp :title="line(e.row!.subject, e.row!.body)">{{ line(e.row!.subject, e.row!.body) }}</span>
               <span class="stc" :class="kindTone(e.row!.kind)">{{ cap(e.row!.kind) }}</span>
               <time class="pg-m d">{{ clock(e.row!.at) }}</time>
             </button>

@@ -16,6 +16,7 @@ watch(key, async (k) => {
   if (k === null) return; // leaving the page: keep what is on screen while it fades
   asked = k; commit.value = null; err.value = "";
   const [sha, search] = k.split("?");
+  if (!sha) { err.value = "Open a commit from its link: this page needs a commit id."; return; } // no id: ask the server nothing
   try {
     const got = await api<Commit>(`v1/panel/commits/${encodeURIComponent(sha!)}?${search}`);
     if (asked === k) commit.value = got;

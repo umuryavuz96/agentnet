@@ -274,8 +274,8 @@ const TIP = "Terminal windows on the server Mac";
         <span class="seg-l" aria-hidden="true">Group</span>
         <button v-for="g in GROUPINGS" :key="g.id" type="button" role="radio" :aria-checked="grouping === g.id" :class="{ on: grouping === g.id }" @click="grouping = g.id">{{ g.label }}</button>
       </div>
-      <button type="button" class="btn sm ghost nt" aria-label="Connect repo" @click="repoSheet = true"><Icon name="git-branch" :size="15" /><span class="sl">Connect repo</span></button>
-      <button type="button" class="btn sm ghost nt" aria-label="New team" @click="newTeam = true"><Icon name="plus" :size="15" /><span class="sl">New team</span></button>
+      <button type="button" class="btn sm ghost nt" aria-label="Connect repo" title="Connect repo" @click="repoSheet = true"><Icon name="git-branch" :size="15" /><span class="sl">Connect repo</span></button>
+      <button type="button" class="btn sm ghost nt" aria-label="New team" title="New team" @click="newTeam = true"><Icon name="plus" :size="15" /><span class="sl">New team</span></button>
       <button type="button" class="btn sm ghost cl" aria-label="Close all windows" :disabled="!windows.available || !!windows.busy" :title="windows.available ? `Closes every agent window (${TIP}); agents keep running` : `${TIP} arrive with M8`" @click="closeAll">
         <Icon name="x" :size="15" /><span class="sl">Close all windows</span>
       </button>
@@ -315,8 +315,8 @@ const TIP = "Terminal windows on the server Mac";
         <span class="ca"><AnButton small icon="plus" aria-label="Create agent" aria-haspopup="dialog" @click="newAgent = true"><span class="sl">Create agent</span></AnButton></span>
         <MapSettings />
       </template>
-      <button type="button" class="btn sm ghost nt" aria-label="Connect repo" @click="repoSheet = true"><Icon name="git-branch" :size="15" /><span class="sl">Connect repo</span></button>
-      <button type="button" class="btn sm ghost nt" aria-label="New team" @click="newTeam = true"><Icon name="plus" :size="15" /><span class="sl">New team</span></button>
+      <button type="button" class="btn sm ghost nt" aria-label="Connect repo" title="Connect repo" @click="repoSheet = true"><Icon name="git-branch" :size="15" /><span class="sl">Connect repo</span></button>
+      <button type="button" class="btn sm ghost nt" aria-label="New team" title="New team" @click="newTeam = true"><Icon name="plus" :size="15" /><span class="sl">New team</span></button>
       <button type="button" class="btn sm ghost cl" aria-label="Close all windows" :disabled="!windows.available || !!windows.busy" :title="windows.available ? `Closes every agent window (${TIP}); agents keep running` : `${TIP} arrive with M8`" @click="closeAll">
         <Icon name="x" :size="15" /><span class="sl">Close all windows</span>
       </button>
@@ -407,6 +407,9 @@ const TIP = "Terminal windows on the server Mac";
 .anv.sx .anv-h{margin:0;justify-content:flex-end}
 /* the tree toolbar is wider than the 960 column beside the title: it wraps under it, the head row grows */
 .anv.sx > :deep(.sx-top){height:auto;min-height:44px;flex-wrap:wrap;margin-block:0}
+/* the tree toolbar fits one line under the title at 1920 (938 of 960 px, measured; shots toolbar-a/b): the three actions are icon buttons and the Group seg drops its label (each keeps its aria-label and title) */
+.anv.sx .anv-h .nt .sl,.anv.sx .anv-h .cl .sl,.anv.sx .anv-h .seg-l{display:none}
+.anv.sx .anv-h .nt,.anv.sx .anv-h .cl{width:36px;padding:0;justify-content:center}
 @media (prefers-reduced-motion:reduce){.anv.sx{transition:none}}
 .empty{margin:16px 0 0 20px;color:var(--muted)}
 .empty p{margin:0 0 10px}
