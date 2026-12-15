@@ -170,7 +170,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
     },
     refusePermission(h) {
       const t = targetOf(h), shown = screen(t);
-      if (shown === null || !/Esc to cancel/.test(shown)) return { ok: false, reason: "no-prompt" };
+      if (shown === null || !/Esc to cancel/i.test(shown)) return { ok: false, reason: "no-prompt" };
       return press(t, ["Escape"]) ? { ok: true } : { ok: false, reason: "refused" };
     },
     confirmStart(h) {
