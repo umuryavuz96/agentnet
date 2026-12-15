@@ -14,6 +14,7 @@ import { brk } from "../crewTree";
 import { can, modelInfoOf, modelText, providerModelText } from "../next/agents/agent";
 import TrailLine from "./TrailLine.vue";
 import Icon from "../ui/Icon.vue";
+import VendorMark from "./VendorMark.vue";
 import AgentnetJobs from "./AgentnetJobs.vue";
 import SchedulesTab from "./schedules/SchedulesTab.vue";
 import SchedulesBar from "./schedules/SchedulesBar.vue";
@@ -226,7 +227,7 @@ defineExpose({ el });
       <div class="t1">
         <div class="tt"><span :class="['hmark', 'h-' + dot]" role="img" :aria-label="dot"><Globe :name="name" :size="26" /></span>
         <h2 class="ap-nm" :title="name">{{ brk(name) }}</h2>
-        <span v-if="modelChip" class="ap-chip" :title="r?.model ?? ''">{{ modelChip }}</span>
+        <span v-if="modelChip" class="ap-chip ap-chip-mk" :title="r?.model ?? ''"><VendorMark :mark="r?.providerMark" :size="12" />{{ modelChip }}</span>
         <span v-if="teamName" class="ap-chip tm">{{ teamName }}</span></div>
         <button type="button" class="x" data-close aria-label="Close panel" @click="emit('close')"><Icon name="x" :size="20" /></button>
       </div>
@@ -572,4 +573,5 @@ defineExpose({ el });
 .sheet .hd{padding-top:8px;touch-action:none;cursor:grab}
 .grab{justify-self:center;width:40px;height:5px;border-radius:3px;background:color-mix(in srgb,var(--ink) 28%,transparent)}
 @media (prefers-reduced-motion:reduce){.need-enter-from{transform:none}.tab-fwd-enter-active,.tab-fwd-leave-active,.tab-back-enter-active,.tab-back-leave-active{transition:opacity .16s}.tab-fwd-enter-from,.tab-back-leave-to,.tab-fwd-leave-to,.tab-back-enter-from{transform:none}.ap-dot.s-working,.ap-spin{animation:none}.rf,.ap-bar i,.cv-i,.fb,.fb > div{transition:none}.ap.sheet,.fold-r{transition:none}}
+.ap-chip-mk{display:inline-flex;align-items:center;gap:5px}
 </style>
