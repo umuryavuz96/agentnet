@@ -33,7 +33,7 @@ export function apiKey(c: ApiConfig, env: Record<string, string | undefined> = p
 export const apiConnect: Connect = {
   kind: API_KIND,
   label: "API endpoint",
-  methods: [{ kind: "endpoint", label: "Add an endpoint", hint: "Any OpenAI-compatible chat endpoint." }],
+  method: { kind: "endpoint", label: "Add an endpoint", hint: "Any OpenAI-compatible chat endpoint." },
   home: apiAccountHome,
   env: () => ({}),
   status: {

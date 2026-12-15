@@ -24,8 +24,8 @@ const wait = async (f: () => Promise<boolean>, ms = 5000) => { const end = Date.
 test("the registry lists Codex and Gemini from their runtimes, each with a method kind", () => {
   const c = connectProviders();
   expect(c.map((x) => x.kind)).toEqual(expect.arrayContaining(["codex", "gemini"]));
-  expect(c.find((x) => x.kind === "codex")!.methods.map((m) => m.kind)).toEqual(["device-code"]);
-  expect(c.find((x) => x.kind === "gemini")!.methods.map((m) => m.kind)).toEqual(["api-key"]);
+  expect(c.find((x) => x.kind === "codex")!.method.kind).toBe("device-code");
+  expect(c.find((x) => x.kind === "gemini")!.method.kind).toBe("key");
 });
 
 test("parsers: ANSI is removed, the account word is fixed, the screen gives link, code and minutes", () => {

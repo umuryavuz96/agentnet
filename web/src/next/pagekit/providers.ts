@@ -29,12 +29,10 @@ export function leftText(at: number | null, now: number): string {
   const s = at === null ? 0 : Math.max(0, Math.ceil((at - now) / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
-/** The first method of a kind, or null. */
-export const methodOf = (p: Pick<ProviderView, "methods">, kind: string) => p.methods.find((m) => m.kind === kind) ?? null;
 /** True when the list has rows and none of them is signed in: the page shows the empty state above the rows. */
 export const noneConnected = (list: readonly Pick<ProviderView, "status">[] | null | undefined): boolean => !!list && list.length > 0 && !list.some((p) => p.status.connected === true);
-/** The line under a provider's name: the first hint of its methods, else the first method's label. */
-export const hintOf = (p: Pick<ProviderView, "methods">): string => p.methods.find((m) => m.hint)?.hint ?? p.methods[0]?.label ?? "";
+/** The line under a provider's name: the hint of its one method, else the method's label. */
+export const hintOf = (p: Pick<ProviderView, "method">): string => p.method.hint ?? p.method.label;
 /** The words above the sign-in link of a browser sign-in. A window is claimed only when the server's open answered ok. */
 /** The reason a failed request shows in the row: the server's words as a sentence, or a fixed line when there are none (a network error). */
 export const failWords = (msg: string | undefined): string => {
@@ -43,12 +41,13 @@ export const failWords = (msg: string | undefined): string => {
 };
 /** True when the page runs on the machine of the server itself (a loopback host). */
 export const isLoopback = (host: string): boolean => /^(localhost|127(\.\d{1,3}){3}|\[?::1\]?)$/i.test(host) || /\.localhost$/i.test(host);
-/** The sign-in methods a row offers to this viewer. A provider with a paste-code method uses it from any other device;
- *  on the machine of the server it uses oauth-browser (a loopback redirect works there). Other methods stay as they are. */
-export function signInMethods<T extends { kind: string; manual?: boolean }>(methods: T[], host: string): T[] {
-  const both = methods.some((m) => m.kind === "paste-code") && methods.some((m) => m.kind === "oauth-browser");
-  const drop = both ? (isLoopback(host) ? "paste-code" : "oauth-browser") : "";
-  return methods.filter((m) => (m.kind === "device-code" || m.kind === "oauth-browser" || m.kind === "paste-code") && !m.manual && m.kind !== drop);
+/** The sign-in button of a row, from the one declared method (AGENT-1244). `device-code` and `paste-code` start as they are named. A paste-code provider that
+ *  declares a local browser starts it (`oauth-browser`, labelled "this Mac only") when the page runs on the machine of the server (a loopback redirect works
+ *  there) and the paste-code flow from any other device. `key`, `endpoint`, `redirect-to-server` and a `manual` method have no sign-in button: null. */
+export function startFor(p: Pick<ProviderView, "method" | "localBrowser">, host: string): { start: "device-code" | "paste-code" | "oauth-browser"; label: string } | null {
+  const m = p.method;
+  if (m.manual || (m.kind !== "device-code" && m.kind !== "paste-code")) return null;
+  return m.kind === "paste-code" && p.localBrowser && isLoopback(host) ? { start: "oauth-browser", label: `${m.label} (this Mac only)` } : { start: m.kind, label: m.label };
 }
 /** Words above the link of a paste-code sign-in. */
 export const pasteWords = (l: { url: string | null; needsCode?: boolean; state?: string; noun?: string | null }): string =>
