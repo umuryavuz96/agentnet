@@ -36,8 +36,26 @@ export const noneConnected = (list: readonly Pick<ProviderView, "status">[] | nu
 /** The line under a provider's name: the first hint of its methods, else the first method's label. */
 export const hintOf = (p: Pick<ProviderView, "methods">): string => p.methods.find((m) => m.hint)?.hint ?? p.methods[0]?.label ?? "";
 /** The words above the sign-in link of a browser sign-in. A window is claimed only when the server's open answered ok. */
-export function browserWords(l: Pick<Login, "url" | "opened">): string {
+/** The reason a failed request shows in the row: the server's words as a sentence, or a fixed line when there are none (a network error). */
+export const failWords = (msg: string | undefined): string => {
+  const t = (msg ?? "").trim();
+  return t ? (t[0]!.toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".")) : "The request failed. Try again.";
+};
+/** True when the page runs on the machine of the server itself (a loopback host). */
+export const isLoopback = (host: string): boolean => /^(localhost|127(\.\d{1,3}){3}|\[?::1\]?)$/i.test(host) || /\.localhost$/i.test(host);
+/** The sign-in methods a row offers to this viewer. A provider with a paste-code method uses it from any other device;
+ *  on the machine of the server it uses oauth-browser (a loopback redirect works there). Other methods stay as they are. */
+export function signInMethods<T extends { kind: string; manual?: boolean }>(methods: T[], host: string): T[] {
+  const both = methods.some((m) => m.kind === "paste-code") && methods.some((m) => m.kind === "oauth-browser");
+  const drop = both ? (isLoopback(host) ? "paste-code" : "oauth-browser") : "";
+  return methods.filter((m) => (m.kind === "device-code" || m.kind === "oauth-browser" || m.kind === "paste-code") && !m.manual && m.kind !== drop);
+}
+/** Words above the link of a paste-code sign-in. */
+export const pasteWords = (l: { url: string | null; needsCode?: boolean }): string =>
+  !l.url ? "Starting the sign-in…" : l.needsCode === false ? "Code sent. Waiting for the sign-in to end…" : "Sign in on the page that opened, then copy the code it shows and paste it here.";
+export function browserWords(l: Pick<Login, "url" | "opened"> & { clientOpens?: boolean }): string {
   if (!l.url) return "Starting the sign-in…";
+  if (l.clientOpens) return "The sign-in link opened in a new tab of this browser. If no tab opened, use Open below.";
   if (l.opened === true) return "A browser window opened on the machine that runs agentnet. Sign in there, or open the link here.";
   if (l.opened === false) return "agentnet could not open a browser on its machine. Open the link and sign in.";
   return "Opening the sign-in link on the machine that runs agentnet…";

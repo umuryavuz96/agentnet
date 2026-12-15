@@ -3,8 +3,9 @@
 // A runtime carries it in its `connect` field (codex.ts `codexConnect`).
 // No function here reads or returns a secret: `parse` keeps a fixed word (a method), never the CLI's own text.
 /** `device-code`: the CLI prints a link and a one-time code. `api-key`: the owner gives a key. `oauth-browser`: a browser sign-in.
+ *  `paste-code`: the CLI's own remote flow: it prints a sign-in page link, the owner signs in on any device and pastes the code the page shows.
  *  `endpoint`: the owner gives a base URL, a model id and a key for an OpenAI-compatible chat endpoint. */
-export type ConnectKind = "device-code" | "api-key" | "oauth-browser" | "endpoint";
+export type ConnectKind = "device-code" | "api-key" | "oauth-browser" | "endpoint" | "paste-code";
 /** `manual`: agentnet cannot start this sign-in; the owner does it in Terminal and the page only checks again. */
 export interface ConnectMethod { kind: ConnectKind; label: string; hint?: string; manual?: true }
 /** `connected: null` = cannot tell (a missing program, a hang); it never blocks. `account`: what the owner sees on the badge.
@@ -32,6 +33,9 @@ export interface Connect {
   /** an oauth-browser method: the command of the browser sign-in (program first). `parse` reads the sign-in link from its screen (ANSI removed);
    *  null or no `parse`: the link the CLI passes to `open` is used. The server opens the link itself (openUrl.ts) and shows it with Open and Copy. */
   browser?: { argv(env: Record<string, string | undefined>): string[]; parse?(screen: string): string | null };
+  /** a paste-code method: the command (program first) and how its screen gives the sign-in page link (ANSI removed; null until it is there).
+   *  The CLI reads the code from stdin. It opens no window on this machine: the server puts a shim first in its PATH (catchOpen). */
+  paste?: { argv(env: Record<string, string | undefined>): string[]; parse(screen: string): string | null };
   /** the program the row checks when no Runtime of the kind exists yet (a provider with a Connect row and no adapter) */
   program?: string;
   /** how to install `program` or the runtime's CLI: the command to copy and the page that explains it. The page shows it when the program is missing. */

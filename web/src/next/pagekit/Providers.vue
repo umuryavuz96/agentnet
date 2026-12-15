@@ -13,7 +13,8 @@ import Logo from "../chat/Logos/Logo.vue";
 import AnButton from "../ui/AnButton.vue";
 import Confirm from "./Confirm.vue";
 import { sentence } from "./connections";
-import { badgeOf, browserWords, failedWhy, hintOf, leftText, methodOf, noneConnected, waiting, type ProviderView } from "./providers";
+import { followLogin, keepTab, openBlank, type Tab } from "./signInTab";
+import { badgeOf, browserWords, failedWhy, hintOf, leftText, methodOf, failWords, noneConnected, pasteWords, signInMethods, waiting, type ProviderView } from "./providers";
 
 const list = ref<ProviderView[] | null>(null), loadErr = ref("");
 const busy = reactive<Record<string, boolean>>({}), err = reactive<Record<string, string>>({});
@@ -27,12 +28,25 @@ async function load() {
 function take(v: ProviderView) {
   const had = list.value?.find((x) => x.kind === v.kind);
   if (list.value) list.value = list.value.map((x) => (x.kind === v.kind ? v : x));
+  moveTab(v);
   if (v.status.connected === true && had && had.status.connected !== true) toast(`${v.label} is connected`);
 }
-async function post(kind: string, what: "start" | "finish" | "disconnect", body: Record<string, unknown> = {}) {
-  busy[kind] = true; err[kind] = "";
+async function post(kind: string, what: "start" | "finish" | "disconnect" | "code", body: Record<string, unknown> = {}) {
+  busy[kind] = true; if (what !== "finish") err[kind] = ""; // the 2 s check must not wipe the reason of a failed send
   try { take((await api<{ provider: ProviderView }>(`${BASE}/${kind}/${what}`, { method: "POST", body })).provider); return true; }
-  catch (e) { err[kind] = sentence((e as Error).message); return false; } finally { busy[kind] = false; }
+  catch (e) { err[kind] = failWords(sentence((e as Error).message)); return false; } finally { busy[kind] = false; }
+}
+// the sign-in tab: opened inside the Connect click, before any await; it gets the link when it arrives and closes when the sign-in ends
+const tabs = new Map<string, Tab>();
+function moveTab(v: ProviderView) {
+  const t = tabs.get(v.kind); if (!t) return;
+  if (!keepTab(followLogin(t, v.login))) tabs.delete(v.kind);
+}
+async function connect(kind: string, method: string) {
+  const t = method === "oauth-browser" || method === "paste-code" ? openBlank() : null;
+  if (t) tabs.set(kind, t); else tabs.delete(kind);
+  const ok = await post(kind, "start", { method, ...(t ? { clientOpens: true } : {}) });
+  if (!ok && t) { try { t.w.close(); } catch { /* gone */ } tabs.delete(kind); }
 }
 
 // the key form
@@ -65,6 +79,12 @@ watch(() => waits.value.map((p) => p.kind).join(), (k) => {
 });
 onMounted(() => void load());
 onBeforeUnmount(() => { clearInterval(poll); clearInterval(tick); });
+// the pasted code: sent once, and the field is cleared at the same moment, whatever the answer is
+const codes = reactive<Record<string, string>>({}), host = location.hostname;
+async function sendCode(kind: string) {
+  const code = (codes[kind] ?? "").trim(); codes[kind] = "";
+  if (code) await post(kind, "code", { code });
+}
 const copied = ref("");
 async function copyCode(code: string) { if (await copy(code)) { copied.value = code; setTimeout(() => { if (copied.value === code) copied.value = ""; }, 1500); } }
 
@@ -92,7 +112,7 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
           <div class="do">
             <button v-if="p.status.connected !== true && p.methods.some((x) => x.manual)" type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Check the sign-in of ${p.label} again`" @click="load">Check again</button>
             <template v-if="p.status.connected !== true && !p.install">
-              <button v-for="m in p.methods.filter((x) => (x.kind === 'device-code' || x.kind === 'oauth-browser') && !x.manual)" :key="m.kind" type="button" class="sx-b pri" :disabled="busy[p.kind] || !!waiting(p)" :aria-label="`Connect ${p.label}`" @click="post(p.kind, 'start', { method: m.kind })"><Icon name="plug" :size="14" />{{ busy[p.kind] && !waiting(p) ? "Starting…" : "Connect" }}</button>
+              <button v-for="m in signInMethods(p.methods, host)" :key="m.kind" type="button" class="sx-b pri" :disabled="busy[p.kind] || !!waiting(p)" :aria-label="`Connect ${p.label}`" @click="connect(p.kind, m.kind)"><Icon name="plug" :size="14" />{{ busy[p.kind] && !waiting(p) ? "Starting…" : "Connect" }}</button>
               <button v-if="methodOf(p, 'endpoint')" type="button" class="sx-b pri" :disabled="busy[p.kind]" :aria-label="`Add an endpoint for ${p.label}`" @click="openEndpoint(p.kind)"><Icon name="plug" :size="14" />Add endpoint</button>
               <button v-if="methodOf(p, 'api-key')" type="button" class="sx-b pri" :disabled="busy[p.kind]" :aria-label="`Enter the API key of ${p.label}`" @click="openKey(p.kind)"><Icon name="key-round" :size="14" />Enter key</button>
             </template>
@@ -105,6 +125,17 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
           <div class="ins"><code class="cmd">{{ p.install.command }}</code>
             <button type="button" class="lnk" :aria-label="`Copy the install command of ${p.label}`" @click="copyCode(p.install.command)"><Icon :name="copied === p.install.command ? 'check' : 'copy'" :size="13" />{{ copied === p.install.command ? "Copied" : "Copy" }}</button>
             <a class="lnk" :href="p.install.url" target="_blank" rel="noopener noreferrer">How to install<Icon name="external-link" :size="13" /></a></div>
+        </div>
+        <div v-else-if="waiting(p) && waiting(p)!.method === 'paste-code'" class="sx-r pan" role="group" :aria-label="`Sign in to ${p.label}`">
+          <span class="bw">{{ pasteWords(waiting(p)!) }}</span>
+          <div v-if="waiting(p)!.url" class="ins"><code class="cmd" :title="waiting(p)!.url ?? ''">{{ waiting(p)!.url }}</code>
+            <a class="lnk" :href="waiting(p)!.url ?? ''" target="_blank" rel="noopener noreferrer" :aria-label="`Open the sign-in link of ${p.label}`"><Icon name="external-link" :size="13" />Open</a>
+            <button type="button" class="lnk" :aria-label="`Copy the sign-in link of ${p.label}`" @click="copyCode(waiting(p)!.url!)"><Icon :name="copied === waiting(p)!.url ? 'check' : 'copy'" :size="13" />{{ copied === waiting(p)!.url ? "Copied" : "Copy" }}</button></div>
+          <form v-if="waiting(p)!.url && waiting(p)!.needsCode" class="ins" @submit.prevent="sendCode(p.kind)">
+            <input v-model="codes[p.kind]" class="sx-in" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" :aria-label="`Code from the sign-in page of ${p.label}`" placeholder="Paste the code" />
+            <button type="submit" class="sx-b pri sub" :disabled="busy[p.kind] || !(codes[p.kind] ?? '').trim()" :aria-label="`Send the code of ${p.label}`">Submit</button>
+          </form>
+          <div class="ft"><span class="s">Waiting for you · this ends in {{ leftText(waiting(p)!.expiresAt, now) }}</span><button type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Cancel the sign-in of ${p.label}`" @click="post(p.kind, 'disconnect')">Cancel</button></div>
         </div>
         <div v-else-if="waiting(p) && waiting(p)!.method === 'oauth-browser'" class="sx-r pan" role="group" :aria-label="`Sign in to ${p.label}`">
           <span class="bw">{{ browserWords(waiting(p)!) }}</span>
@@ -164,9 +195,11 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
 .s{color:var(--an-sx-soft)}
 .do{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;min-width:0}
 .rm{min-width:84px}
-.ins .cmd{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ins{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
-.cmd{font:var(--an-font-stat);padding:6px 12px;border-radius:var(--an-r-in);background:var(--an-sx-fill);color:var(--an-ink);user-select:all}
+.ins .cmd{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ins .lnk,.ins .sub{flex:none;white-space:nowrap}
+/* .pan aligns its children to the start, so .ins stretches to the panel width: a long link then shrinks to an ellipsis and Open and Copy stay in view */
+.ins{display:flex;flex-wrap:nowrap;align-items:center;align-self:stretch;min-width:0;max-width:100%;gap:12px}
+.cmd{font:var(--an-font-sx-mono);padding:6px 12px;border-radius:var(--an-r-in);background:var(--an-sx-fill);color:var(--an-ink);user-select:all}
 .empty{margin-bottom:12px}
 .msg{padding:16px;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
 /* the panel under a row: the sign-in steps or the key field; it opens below the row, so no row changes its height */

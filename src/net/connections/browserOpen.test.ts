@@ -19,7 +19,8 @@ beforeAll(() => {
   mkdirSync(cfg, { recursive: true }); mkdirSync(agyHome, { recursive: true });
   Object.assign(process.env, { AGENTNET_CLAUDE_BIN: FAKE, AGENTNET_ANTIGRAVITY_BIN: FAKE, CLAUDE_CONFIG_DIR: cfg, AGENTNET_ANTIGRAVITY_ACCOUNT_HOME: agyHome, FAKE_DIR: tmp });
 });
-afterEach(() => { p.stopLogins(); p._resetSignIn(); p._setOpener(); opened.length = 0; });
+afterEach(() => { p.stopLogins(); p._resetSignIn(); p._setOpener(); p._setPs(async () => ""); opened.length = 0; });
+beforeAll(() => p._setPs(async () => "")); // a real automation browser on this machine must not skip the open here
 afterAll(() => { for (const k of ["AGENTNET_CLAUDE_BIN", "AGENTNET_ANTIGRAVITY_BIN", "CLAUDE_CONFIG_DIR", "AGENTNET_ANTIGRAVITY_ACCOUNT_HOME", "FAKE_DIR", "FAKE_MODE", "FAKE_TICKS"]) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
 const fakeOpener = (ok = true) => p._setOpener(async (u) => { opened.push(u); return ok; });
 const URL1 = "https://sign.example.test/auth?state=abc&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcb";

@@ -17,7 +17,7 @@ writeFileSync(fake, `#!/bin/sh\nif [ "$2" = "status" ]; then printf '%s' "$FAKE_
 chmodSync(fake, 0o755);
 const saved = { ...process.env };
 beforeAll(() => { process.env.AGENTNET_CLAUDE_BIN = fake; mkdirSync(cfg, { recursive: true }); process.env.CLAUDE_CONFIG_DIR = cfg; process.env.AGENTNET_RUNTIMES_FILE = join(tmp, "runtimes.json"); process.env.PATH = `${tmp}/empty:${process.env.PATH}`; });
-beforeEach(() => p._setOpener(async () => true));
+beforeEach(() => { p._setOpener(async () => true); p._setPs(async () => ""); });
 afterEach(async () => { p.stopLogins(); p._resetSignIn(); await p.disconnectProvider("api"); });
 afterAll(() => { for (const k of ["AGENTNET_CLAUDE_BIN", "CLAUDE_CONFIG_DIR", "AGENTNET_RUNTIMES_FILE", "PATH", "FAKE_STATUS_OUT"]) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } });
 
@@ -39,7 +39,7 @@ test("the list has the five kinds, each with a method; Claude has no Disconnect;
   expect(kinds.length).toBe(5);
   expect(connectProviders().every((c) => c.methods.length > 0)).toBe(true);
   expect(claudeConnect.disconnect).toBe(false);
-  expect(claudeConnect.methods.map((m) => m.kind)).toEqual(["oauth-browser"]);
+  expect(claudeConnect.methods.map((m) => m.kind)).toEqual(["paste-code", "oauth-browser"]);
   expect(claudeConnect.key).toBeUndefined();
   expect(antigravityConnect.methods[0]!.manual).toBeUndefined();
   expect(apiConnect.methods.map((m) => m.kind)).toEqual(["endpoint"]);

@@ -24,6 +24,29 @@ export const openUrl: UrlOpener = async (url) => {
   } catch { return false; }
 };
 
+/** One try to open a link: what happened, and for the log. `reason` is null when the open ran. Never holds the link. */
+export interface OpenTry { tried: boolean; ok: boolean; reason: string | null; code: number | null; ms: number }
+/** Reads the process list: one command line per row. A test injects a fake. */
+export type PsReader = () => Promise<string>;
+export const readPs: PsReader = async () => {
+  try {
+    const p = Bun.spawn(["ps", "-axo", "command="], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const out = await new Response(p.stdout).text(); await p.exited; return out;
+  } catch { return ""; }
+};
+/** True when a browser that an automation tool drives runs (a command line with `--remote-debugging-` or `--headless`). `open` would hand a link to it,
+ *  because the testing build and the normal build share one bundle id: the sign-in link would reach the tool, not the person. */
+export async function automationBrowser(ps: PsReader = readPs): Promise<boolean> {
+  return (await ps()).split("\n").some((l) => /--remote-debugging-|--headless/.test(l));
+}
+/** Open a link unless an automation browser runs. Returns what happened; the caller logs it. */
+export async function tryOpenUrl(url: string, opener: UrlOpener = openUrl, ps: PsReader = readPs): Promise<OpenTry> {
+  const t0 = Date.now();
+  if (await automationBrowser(ps)) return { tried: false, ok: false, reason: "an automation browser could catch the link", code: null, ms: Date.now() - t0 };
+  const ok = await opener(url).catch(() => false);
+  return { tried: true, ok, reason: ok ? null : "the open command failed", code: ok ? 0 : 1, ms: Date.now() - t0 };
+}
+
 /** A folder with an `open` and an `xdg-open` that only write the link they get to a file. Put it first in the PATH of a sign-in CLI:
  *  the CLI no longer opens a window itself (no second tab), and the server reads the exact link the CLI wants opened. */
 export interface OpenCatch { dir: string; path(base: string | undefined): string; url(): string | null; remove(): void }

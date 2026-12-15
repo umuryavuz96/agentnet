@@ -10,7 +10,7 @@ import { readUsage } from "./claudeUsage";
 import { developmentAsk, pressPermission } from "./paneDialog";
 import type { AgentDeps } from "../net/agentRestart";
 import { bin as claudeBin, claudeCommand, launch, transcriptSlug } from "./claudeStart";
-import type { Connect } from "./connect";
+import { firstUrl, plain, type Connect } from "./connect";
 import { defaultConfigDir } from "../core/layout";
 import { CONFIG_DIR_ENV } from "./claudeEnv";
 import { claudeJsonPath, preAnswerProject } from "./claude-trust";
@@ -37,7 +37,10 @@ export const CLAUDE_KIND = "claude-code";
 export const claudeConnect: Connect = {
   kind: CLAUDE_KIND,
   label: "Claude",
-  methods: [{ kind: "oauth-browser", label: "Sign in with Claude", hint: "A browser window opens on this Mac. Sign in there." }],
+  methods: [
+    { kind: "paste-code", label: "Sign in with Claude", hint: "A sign-in page opens in your browser. Copy the code it shows and paste it here." },
+    { kind: "oauth-browser", label: "Sign in with Claude (this Mac only)", hint: "A browser window opens on this Mac. Sign in there." },
+  ],
   sharedHome: true,
   home: () => process.env[CONFIG_DIR_ENV] || defaultConfigDir(homedir()),
   env: () => ({}),
@@ -53,6 +56,7 @@ export const claudeConnect: Connect = {
     },
   },
   browser: { argv: (env) => [claudeBin(env), "auth", "login"] },
+  paste: { argv: (env) => [claudeBin(env), "auth", "login"], parse: (screen) => { const s = plain(screen), at = s.search(/visit:/i); return at < 0 ? null : firstUrl(s.slice(at)); } }, // "If the browser didn't open, visit:" then the link; it reads the code on stdin
   disconnect: false,
 };
 
