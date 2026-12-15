@@ -198,6 +198,8 @@ export interface Runtime {
   models(): ModelInfo[];
   /** The id a start with no model names runs on: a real id the provider lists. Null: the router picks (the default kind). */
   defaultModel?(): string | null;
+  /** The `_doc` text of the provider's price file: it names the source and the date the prices were read. Optional: no file, no note. */
+  priceDoc?(): string | null;
   /** One line of the provider's transcript file in what agentnet reads: a feed item, price-math tokens, the model id, the account windows (and plan). Null for a line it does not read. Pure. Optional while the Claude side still reads its file in net/feed.ts. */
   parseTranscript?(line: string): { history?: HistoryItem; tok?: Tok; model?: string; window?: AccountWindow[]; plan?: string; /** the record id: a record written again repeats it, a reader counts each key once */ key?: string } | null;
   /** Only when caps.accountWindows. */

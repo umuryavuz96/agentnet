@@ -27,3 +27,16 @@ export function modelViewOf(rt: Runtime, id: string | null | undefined): ModelVi
   for (const p of after) { if (!/^\d{1,2}$/.test(p) || nums.length >= 2) break; nums.push(p); }
   return { id, label: nums.length ? `${family} ${nums.join(".")}` : family, family, ...vendor };
 }
+
+/** Where a provider's list prices come from and when they were read, parsed from the `_doc` of its price file ("Source: <url>, read 2026-12-15" or
+ *  "Prices as of 2026-10-06"). `source` is the url when the note names one, else null; `readAt` is a YYYY-MM-DD date, null when the note gives none. */
+export function priceNote(doc: string | null | undefined): { source: string | null; readAt: string | null } {
+  const d = doc ?? "";
+  return { source: /Source:\s*(https?:\/\/[^\s,)]+)/.exec(d)?.[1] ?? null, readAt: /(?:read|as of)\s+(\d{4}-\d{2}-\d{2})/.exec(d)?.[1] ?? null };
+}
+/** The price of one model as the panel shows it: USD per million tokens in and out, with the source and the read date; null when the row has no price. */
+export interface PriceView { in: number; out: number; source: string | null; readAt: string | null }
+export function priceViewOf(rt: Runtime, id: string): PriceView | null {
+  const row = modelRow(rt, id);
+  return row && typeof row.in === "number" && typeof row.out === "number" ? { in: row.in, out: row.out, ...priceNote(rt.priceDoc?.()) } : null;
+}

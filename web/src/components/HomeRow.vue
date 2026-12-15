@@ -125,7 +125,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
           <button v-if="can(row, 'resume')" type="button" class="hr-btn first sm" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')">{{ boot ? launch.word.value : "Resume director" }}</button>
           <button type="button" class="hr-btn sm" :disabled="boot" @click="emit('fresh')">Start fresh</button>
         </span><span v-else-if="needChip" class="hr-chip warn" :title="needs.map((n) => n.what).join(', ') || check?.question || word"><Icon name="key-round" v-if="needs.length" :size="11" />{{ needChip }}</span><span v-else-if="under" class="hr-chip warn" title="Fold open to see who">{{ under }} below need{{ under === 1 ? "s" : "" }} you</span></span>
-      <span class="hr-md"><ProviderModel v-if="row?.model" :row="row" /></span>
+      <span class="hr-md"><ProviderModel :row="row" /></span>
       <span class="hr-t num" :title="since != null ? `Running for ${runText(since)}` : undefined">{{ since != null ? short(since) : "" }}</span>
       <button v-if="row" type="button" class="hr-det" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop><Icon name="panel-right" :size="14" /></button>
       <span v-else class="hr-det" aria-hidden="true" />

@@ -4,7 +4,7 @@
 // its agents start on them unless they name their own. The kinds and their models come from the runtime registry, as in the spawn dialog.
 import { computed, onMounted, ref } from "vue";
 import ProviderModel from "../../components/ProviderModel.vue";
-import { keepModel, kindOf, loadRuntimes, modelChoices, providerChoices, startsOn, type RuntimeView } from "../agents/runtimes";
+import { keepModel, kindOf, loadRuntimes, modelChoices, modelValue, providerChoices, startsOn, type RuntimeView } from "../agents/runtimes";
 import Select from "../../ui/Select.vue";
 import Seg from "../ui/Seg.vue";
 import Switch from "../ui/Switch.vue";
@@ -22,7 +22,7 @@ const provider = computed({
   get: () => p.draft.own.provider ?? "",
   set: (v: string) => { setField(p.draft, "provider", v || undefined); setField(p.draft, "model", keepModel(runtimes.value, kindOf(runtimes.value, v || undefined), p.draft.own.model)); }, // a model of another provider does not stay
 });
-const model = computed({ get: () => p.draft.own.model ?? "", set: (v: string) => setField(p.draft, "model", v || undefined) });
+const model = computed({ get: () => modelValue(runtimes.value, kind.value, p.draft.own.model), set: (v: string) => setField(p.draft, "model", v || undefined) });
 const kind = computed(() => kindOf(runtimes.value, p.draft.own.provider));
 const startsChip = computed(() => startsOn(runtimes.value, p.draft.own.provider, p.draft.own.model));
 const effort = computed({ get: () => p.draft.own.effort ?? "", set: (v: string) => setField(p.draft, "effort", v || undefined) });

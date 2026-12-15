@@ -202,6 +202,7 @@ export function geminiRuntime(): Runtime {
     },
     tokens: (raw) => tokOf(raw),
     models: geminiModels,
+    priceDoc: () => (MODELS as { _doc?: string })._doc ?? null,
     defaultModel: geminiDefaultModel,
     parseTranscript: parseGeminiLine,
     /** Gemini records seen today in every chat file of the home, one per model response. `now` is in seconds. */

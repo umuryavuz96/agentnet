@@ -333,16 +333,12 @@
    "count": 1,
    "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
   },
-  "web/src/components/ModelLabel.vue": {
-   "count": 1,
-   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
-  },
   "web/src/components/TriageTip.vue": {
    "count": 1,
    "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
   },
   "web/src/crewTree.ts": {
-   "count": 2,
+   "count": 1,
    "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
   },
   "web/src/importView.ts": {

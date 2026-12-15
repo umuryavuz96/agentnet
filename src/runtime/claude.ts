@@ -153,6 +153,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
       return tokOf(source === "event" ? { ...raw, cache_creation: { ephemeral_5m_input_tokens: raw.ephemeral_5m_input_tokens, ephemeral_1h_input_tokens: raw.ephemeral_1h_input_tokens } } : raw);
     },
     models: () => claudeModels(),
+    priceDoc: () => (PRICES as { _doc?: string })._doc ?? null,
     account(now): AccountState { return readUsage(now); },
   };
 }

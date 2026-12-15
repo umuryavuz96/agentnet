@@ -252,6 +252,7 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     },
     tokens: (raw) => tokOf(raw),
     models: codexModels,
+    priceDoc: () => (MODELS as { _doc?: string })._doc ?? null,
     defaultModel: codexDefaultModel,
     parseTranscript: parseRolloutLine,
     account(now = Date.now() / 1000): AccountState {

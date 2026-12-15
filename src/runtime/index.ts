@@ -8,7 +8,7 @@ import { claudeRuntime, CLAUDE_KIND } from "./claude";
 import { codexRuntime, CODEX_KIND } from "./codex";
 import type { Connect } from "./connect";
 import { geminiRuntime, GEMINI_KIND } from "./gemini";
-import { modelCatalog, modelViewOf, type CatalogRow, type ModelView } from "./modelInfo";
+import { modelCatalog, modelViewOf, priceNote, priceViewOf, type CatalogRow, type ModelView, type PriceView } from "./modelInfo";
 import type { Caps, ModelInfo, Runtime } from "./types";
 
 export * from "./types";
@@ -67,9 +67,15 @@ export const allCatalog = (): CatalogRow[] => runtimes().flatMap(modelCatalog);
 
 /** What a snapshot row adds for the UI: the caps of the row's adapter, its model as the adapter labels it (null when unknown) and the adapter's label.
  *  An unknown provider gives the default adapter's answer, so a row never fails to render. */
-export function rowCaps(id: string, model: string | null): { caps: Caps; modelInfo: ModelView | null; providerLabel: string } {
+export function rowCaps(id: string, model: string | null): { caps: Caps; modelInfo: ModelView | null; providerLabel: string; providerVendor: string | null } {
   let rt: Runtime; try { rt = runtimeFor(id); } catch { rt = resolveRuntime({}); }
-  return { caps: rt.caps, modelInfo: modelViewOf(rt, model), providerLabel: labelOf(rt) };
+  return rowCapsOf(rt, model);
+}
+/** The same answer for one adapter: the row's own provider reads its model. */
+export function rowCapsOf(rt: Runtime, model: string | null): { caps: Caps; modelInfo: ModelView | null; providerLabel: string; providerVendor: string | null } {
+  // modelInfo is read by the row's OWN adapter only: a model this provider does not run (modelFits false) stays null, so the chip says "CLI default".
+  // providerVendor is who made the provider's models: the chip draws the maker's mark from it, never from the model id.
+  return { caps: rt.caps, modelInfo: modelFits(rt, model) ? modelViewOf(rt, model) : null, providerLabel: labelOf(rt), providerVendor: rt.models().find((m) => m.vendor)?.vendor ?? null };
 }
 
 /** The model a start with no model runs on: the adapter's own default when the registry lists it, else the first listed id. Null for the
@@ -81,18 +87,22 @@ function defaultModelOf(rt: Runtime, listed: ModelView[]): string | null {
 }
 
 /** One kind as the spawn dialog reads it: the label, the caps, whether the owner can start one from the UI (and why not), its models. */
-export interface RuntimeView { kind: string; label: string; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: ModelView[];
+/** A model as the dialog reads it: `price` is per million tokens. */
+export interface RuntimeModel extends ModelView { price: PriceView | null }
+/** One fit rule of a kind: a saved id or alias fits when it contains `match` (modelFits). The rows with no id ("opus") are rules too: they are not listed, but a saved alias fits them. */
+export interface FitRule { match: string; family: string; label: string }
+export interface RuntimeView { kind: string; label: string; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: RuntimeModel[]; /** The kind's fit rules in the server's order (first match wins): the editor checks a saved model with them, the same rule as modelFits. */ rules: FitRule[]; /** Where the list prices of this kind come from and when they were read. */ priceNote: { source: string | null; readAt: string | null };
   /** The id a start with no model runs on: a listed id. Null for the default kind (the router picks). The spawn dialog preselects it. */ defaultModel: string | null }
 /** The registry for the web (GET /v1/panel/runtimes): every adapter in registry order, the default first. A model has the id its
  *  row matches ("opus"), the adapter's label and family. The web reads this and names no provider. */
 export function runtimeViews(): RuntimeView[] {
   return runtimes().map((rt) => {
-    const label = labelOf(rt), ok = rt.caps.spawn !== false, seen = new Set<string>(), models: ModelView[] = [];
+    const label = labelOf(rt), ok = rt.caps.spawn !== false, seen = new Set<string>(), models: RuntimeModel[] = [];
     for (const m of rt.models()) {
       if (!m.id || seen.has(m.id)) continue; seen.add(m.id); // a price row with no id is not spawnable: the dialog never lists it
-      const v = modelViewOf(rt, m.id); if (v) models.push({ ...v, id: m.id, label: m.label ?? v.label.charAt(0).toUpperCase() + v.label.slice(1) });
+      const v = modelViewOf(rt, m.id); if (v) models.push({ ...v, id: m.id, label: m.label ?? v.label.charAt(0).toUpperCase() + v.label.slice(1), price: priceViewOf(rt, m.id) });
     }
-    return { kind: rt.kind, label, caps: rt.caps, spawn: { ok, reason: ok ? null : "Cannot start agents yet." }, models, defaultModel: defaultModelOf(rt, models) };
+    return { kind: rt.kind, label, caps: rt.caps, spawn: { ok, reason: ok ? null : "Cannot start agents yet." }, models, defaultModel: defaultModelOf(rt, models), rules: rt.models().map((m) => ({ match: m.match, family: m.family ?? m.match, label: modelViewOf(rt, m.match)?.label ?? m.match })), priceNote: priceNote(rt.priceDoc?.()) };
   });
 }
 
