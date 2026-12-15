@@ -334,14 +334,17 @@ h2{margin:0;font:650 22px/1.25 var(--body);letter-spacing:-.2px;overflow:hidden;
 .rv-khint.btn{border:0;background:none;cursor:pointer;font-family:inherit}
 button.rv-kc{border:0;cursor:pointer;font-family:var(--mono)}
 .rv-diff{border-radius:4px;overflow:hidden;font:12.5px/20px var(--mono);background:var(--panel-2);box-shadow:inset 0 0 0 1px var(--line)}
-.dl{display:grid;grid-template-columns:18px 34px minmax(0,1fr);white-space:pre;padding-right:10px}
+.dl{display:grid;grid-template-columns:18px 34px minmax(0,1fr);padding-right:10px}
 .dl .s{text-align:center;color:var(--muted)}.dl .n{text-align:right;padding-right:10px;color:color-mix(in srgb,var(--muted) 70%,transparent)}
-.dl .c{overflow:hidden;text-overflow:ellipsis}
+.dl .c{white-space:pre-wrap;overflow-wrap:anywhere}
 .dl.a{background:color-mix(in srgb,var(--on) 11%,transparent)}.dl.a .s{color:var(--on)}
 .dl.d{background:color-mix(in srgb,var(--bad) 11%,transparent)}.dl.d .s{color:var(--bad)}
 .rv-hl{color:var(--pend);background:color-mix(in srgb,var(--pend) 16%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pend) 45%,transparent);border-radius:3px;padding:0 2px;cursor:help}
 .rv-hl.hov,.rv-hl:focus-visible{background:color-mix(in srgb,var(--pend) 28%,transparent);outline:none}
-.rv-ev{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);white-space:nowrap;min-width:0}
+.rv-ev{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:12.5px;color:var(--muted);min-width:0}
+/* path and evidence chips wrap inside the finding card (a long path never runs past it) */
+.rv-f .rv-grf,.rv-ev .rv-grf{flex:0 1 auto;min-width:0;height:auto;min-height:23px;padding-top:4px;padding-bottom:4px;line-height:1.3;white-space:normal;overflow-wrap:anywhere}
+.rv-f .fh .rv-grf i{flex:none;white-space:nowrap}
 .rv-ev .nl{display:inline-flex;align-items:center;gap:5px;color:var(--pend);font:700 11.5px var(--body);letter-spacing:.04em;text-transform:uppercase}
 .rv-tip{position:absolute;z-index:6;width:340px;box-sizing:border-box;padding:11px 14px 12px;border-radius:14px;display:flex;flex-direction:column;gap:6px;background:var(--card);box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 16%,transparent),0 14px 30px -10px rgba(0,0,0,.55);font-size:13.5px;line-height:1.45;pointer-events:none}
 :root[data-theme="light"] .rv-tip{box-shadow:0 0 0 1px rgba(22,22,26,.14),0 14px 30px -12px rgba(22,22,26,.3)}
