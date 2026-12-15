@@ -23,10 +23,12 @@ const store = await import("../src/net/store");
 const CLI = "fake-process", LOOPKIND = "fake-loop", FAILKIND = "fake-fail";
 runtime.registerRuntime({ ...apiRuntime({ config: () => null }), kind: CLI, caps: { ...apiRuntime({ config: () => null }).caps, process: true, channels: false } });
 runtime.registerRuntime({ ...apiRuntime({ config: () => null }), kind: LOOPKIND, async start() { return { state: "done" }; } });
+let inAgentdAtStart: boolean | null = null;
 let startedIn = "";
 runtime.registerRuntime({ ...apiRuntime({ config: () => null }), kind: "fake-cwd", async start(spec) { startedIn = spec.launch.cwd; return { state: "done" }; } });
+runtime.registerRuntime({ ...runtime.resolveRuntime({ provider: "gemini" }), kind: "fake-host", async prepareConfig() { return { dir: home, own: true, account: "main", enabled: [], mcpServers: [] }; }, async start(spec) { inAgentdAtStart = (await import("../src/agentd/host")).inAgentd(spec.session); return { state: "done" }; } });
 runtime.registerRuntime({ ...apiRuntime({ config: () => null }), kind: FAILKIND, async start() { return { state: "failed", detail: "Executable not found in $PATH: \"fake\"" }; } });
-afterAll(() => { for (const k of ENV) delete process.env[k]; runtime.unregisterRuntime(CLI); runtime.unregisterRuntime(LOOPKIND); runtime.unregisterRuntime(FAILKIND); runtime.unregisterRuntime("fake-cwd"); });
+afterAll(() => { for (const k of ENV) delete process.env[k]; runtime.unregisterRuntime(CLI); runtime.unregisterRuntime(LOOPKIND); runtime.unregisterRuntime(FAILKIND); runtime.unregisterRuntime("fake-cwd"); runtime.unregisterRuntime("fake-host"); });
 const f = makeFetch(buildApp());
 const ROOT_T = readFileSync(join(HOME, "run/root.token"), "utf8").trim();
 const spawn = (b: Record<string, unknown>) => f(new Request("http://x/v1/admin/spawn", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${ROOT_T}` }, body: JSON.stringify({ job: "j", goal: "provider check done", ...b }) }), LOOP);
@@ -66,5 +68,15 @@ describe("provider on POST /spawn", () => {
     const r = await spawn({ name: "prov-cwd", provider: "fake-cwd" }); expect(r.status).toBe(201);
     for (let i = 0; i < 20 && !startedIn; i++) await Bun.sleep(10);
     expect(startedIn).not.toBe(""); expect(startedIn).not.toBe("/");
+  });
+  test("the first start reads the machine's switch for new agents: agentd on, the session starts in agentd", async () => {
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(join(HOME, "config"), { recursive: true }); writeFileSync(join(HOME, "config", "terminal.json"), JSON.stringify({ host: "agentd" }));
+    inAgentdAtStart = null;
+    try {
+      const r = await spawn({ name: "prov-host", provider: "fake-host" }); expect(r.status).toBe(201);
+      for (let i = 0; i < 20 && inAgentdAtStart === null; i++) await Bun.sleep(10);
+      expect(inAgentdAtStart as boolean | null).toBe(true);
+    } finally { (await import("node:fs")).rmSync(join(HOME, "config", "terminal.json"), { force: true }); } // the switch is shared by the other test files of this run // live run: a Codex probe started in tmux and a dead old tmux server blocked its session name
   });
 });

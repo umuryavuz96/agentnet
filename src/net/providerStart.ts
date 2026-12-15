@@ -3,6 +3,7 @@
 // Also: the nudge. A message for an idle agent of an adapter with no plugin channel is handed over by its hooks, so an idle session
 // needs one fixed line typed to start a turn (adapter.send with `queued`).
 import { join } from "node:path";
+import { spawnsInAgentd, useAgentd } from "../agentd/host";
 import { HOST, PORT, ROOT } from "../core/config";
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
@@ -29,6 +30,7 @@ export async function startFirst(a: FirstStart, rt: Runtime = runtimeFor(a.id)):
     saveLaunch(fromBody(a.id, { ...launchRecord(rt.kind, plan), argv })); // the record of a spawn, as the launcher posts it
     const env: Record<string, string> = Object.fromEntries(BASIC_ENV.flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
     Object.assign(env, out.env, { AGENTNET_HOME: ROOT, AGENTNET_BIN: BIN, PATH: `${SHIMS}:${env.PATH ?? ""}` });
+    if (spawnsInAgentd()) useAgentd(session); // the machine's switch for new agents (config/terminal.json), as spawn-agent.sh reads it
     const r = await rt.start({ id: a.id, name: a.name, session, tokenFile: a.tokenFile, conversation: null, model: a.model, launch: { argv, env, cwd: a.cwd }, prompt: first, by: a.by });
     if (r.state === "failed") logEvent("error", "agentnet: start failed", { agent: a.name, detail: r.detail });
     return r;
