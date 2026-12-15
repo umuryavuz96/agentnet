@@ -50,6 +50,8 @@ export function prepareConfig(agent: string, setup: ConfigSetup, env: Record<str
   let kind: "oauth" | "key" | "none" = "none";
   if (existsSync(creds)) { copyFileSync(creds, target); chmodSync(target, 0o600); kind = "oauth"; }
   else if (apiKey(account, env)) kind = "key";
+  // no sign-in and no key: the CLI would wait on its own Google sign-in screen forever; the start fails and the row says why
+  if (kind === "none") throw new Error(`Gemini is not connected for account ${account}: enter an API key or sign in on Connections`);
   const file = join(dot, "settings.json");
   const ours: Record<string, any> = {
     general: { checkpointing: { enabled: false }, sessionRetention: { enabled: false } },

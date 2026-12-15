@@ -42,17 +42,20 @@ const runs = () => (existsSync(fakeLog) ? readFileSync(fakeLog, "utf8").trim().s
 const KEY = "k-secret-0123456789";
 describe("prepareConfig", () => {
   test("API key from the environment: settings name the key auth, the key is in no file", async () => {
-    const p = await rt.prepareConfig("gem-a", { project: "/p", model: "flash-lite", account: null });
+    const p = g.prepareConfig("gem-a", { project: "/p", model: "flash-lite", account: null }, { GEMINI_API_KEY: KEY });
     const dot = join(p.dir, ".gemini"), s = JSON.parse(readFileSync(join(dot, "settings.json"), "utf8"));
     expect(p.dir).toBe(join(ROOT, "agents", "gem-a", "gemini"));
     expect(s).toMatchObject({ model: { name: "flash-lite" }, context: { fileName: ["GEMINI.md"] }, general: { sessionRetention: { enabled: false }, checkpointing: { enabled: false } } });
-    expect(s.security.auth.selectedType).toBe(process.env.GEMINI_API_KEY ? "gemini-api-key" : "oauth-personal");
+    expect(s.security.auth.selectedType).toBe("gemini-api-key");
     expect(statSync(join(dot, "settings.json")).mode & 0o777).toBe(0o600);
     const key = g.prepareConfig("gem-a2", { project: "/p" }, { GEMINI_API_KEY: KEY });
     expect(key).toMatchObject({ own: true, kind: "key", env: "GEMINI_API_KEY", mcpServers: ["agentnet"] });
     const files = readdirSync(key.dir, { recursive: true }) as string[];
     for (const f of files) { const full = join(key.dir, f); if (statSync(full).isFile()) expect(readFileSync(full, "utf8")).not.toContain(KEY); }
     expect(JSON.parse(readFileSync(join(key.dir, ".gemini", "settings.json"), "utf8")).security.auth.selectedType).toBe("gemini-api-key");
+  });
+  test("no sign-in and no key: the start fails with a reason, never the CLI's own sign-in screen", () => {
+    expect(() => g.prepareConfig("gem-none", { project: "/p", account: "nokey" }, {})).toThrow(/not connected for account nokey/);
   });
   test("Google sign-in of the account is copied (a file, not a link), mode 0600; unknown keys in settings.json stay", () => {
     const src = g.accountCreds("main"); mkdirSync(join(src, ".."), { recursive: true }); writeFileSync(src, '{"refresh_token":"r"}');

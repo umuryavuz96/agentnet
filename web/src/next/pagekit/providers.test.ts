@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { badgeOf, failedWhy, leftText, methodOf, waiting } from "./providers";
 
-const p = (status: { connected: boolean | null; account?: string | null }, login: unknown = null) => ({ status: { account: null, ...status }, login, methods: [{ kind: "api-key", label: "k" }] }) as never;
+const p = (status: { connected: boolean | null; account?: string | null; missing?: string | null }, login: unknown = null) => ({ status: { account: null, ...status }, login, methods: [{ kind: "api-key", label: "k" }] }) as never;
 describe("providers", () => {
   test("badge: connected with the account, not connected, unknown", () => {
     expect(badgeOf(p({ connected: true, account: "ChatGPT" }))).toEqual({ tone: "ok", word: "Connected", note: "ChatGPT" });
     expect(badgeOf(p({ connected: false })).word).toBe("Not connected");
     expect(badgeOf(p({ connected: null })).tone).toBe("warn");
+  });
+  test("badge: a program the service cannot find wins over the sign-in, and names the program", () => {
+    const b = badgeOf(p({ connected: true, account: "key", missing: "/x/cli" }));
+    expect(b.tone).toBe("bad"); expect(b.word).toBe("CLI not found"); expect(b.note).toContain("/x/cli");
   });
   test("a login that waits shows its code; one that ended shows why", () => {
     const wait = { state: "waiting", code: "A-B" };

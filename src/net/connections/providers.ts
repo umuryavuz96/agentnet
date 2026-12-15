@@ -5,7 +5,7 @@
 import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { logEvent } from "../../core/logger";
-import { connectProviders, type Connect, type ConnectKind, type ConnectMethod, type ConnectStatus } from "../../runtime";
+import { connectProviders, resolveRuntime, type Connect, type ConnectKind, type ConnectMethod, type ConnectStatus } from "../../runtime";
 import { ownKeys } from "./store";
 import { ConnectionError } from "./types";
 
@@ -34,8 +34,18 @@ async function run(argv: string[], env: Record<string, string>): Promise<{ out: 
   } catch { return { out: "", exit: null }; }
 }
 
-/** The status of one provider now: its command, or its files. A failure to ask is `connected: null`. */
+/** The program a start of this provider runs (its Command.bin), when the service cannot find it: a path that does not exist, or a name not on PATH. */
+export function missingProgram(kind: string, env: Record<string, string | undefined> = process.env): string | null {
+  let bin: string; try { bin = resolveRuntime({ provider: kind }).cmd.bin(env); } catch { return null; }
+  return (bin.includes("/") ? existsSync(bin) : Bun.which(bin, { PATH: env.PATH ?? "" }) != null) ? null : bin;
+}
+/** The status of one provider now: its command, or its files, plus the program it starts when that is missing. */
 export async function statusOf(c: Connect): Promise<ConnectStatus> {
+  const s = await signInOf(c), missing = missingProgram(c.kind);
+  return missing ? { ...s, missing } : s;
+}
+/** The sign-in alone: its command, or its files. A failure to ask is `connected: null`. */
+async function signInOf(c: Connect): Promise<ConnectStatus> {
   const d = dirOf(c), env = c.env(d);
   if (!c.status.argv) return c.status.parse("", 0, d, hasFile(c));
   if (!existsSync(d)) return { connected: false, account: null }; // nothing was ever connected: no need to start the program

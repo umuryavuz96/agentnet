@@ -15,9 +15,9 @@ const FAKE = join(import.meta.dir, "fixtures", "fake-codex.sh");
 const KEY = "AIzaSyFAKE-test-key-0123456789abcdef";
 const keys = mkdtempSync(join(tmpdir(), "an-keys-")), keyFile = join(keys, "env");
 const dirOf = (d: string) => join(accountsDir(), d);
-beforeAll(() => { process.env.AGENTNET_CODEX_BIN = FAKE; process.env.AGENTNET_KEYS_FILE = keyFile; writeFileSync(keyFile, `OTHER=1\nGEMINI_API_KEY=${KEY}\n`); });
+beforeAll(() => { process.env.AGENTNET_CODEX_BIN = FAKE; process.env.AGENTNET_GEMINI_BIN = FAKE; process.env.AGENTNET_KEYS_FILE = keyFile; writeFileSync(keyFile, `OTHER=1\nGEMINI_API_KEY=${KEY}\n`); });
 afterEach(async () => { p.stopLogins(); await p.disconnectProvider("codex"); await p.disconnectProvider("gemini"); });
-afterAll(() => { delete process.env.AGENTNET_CODEX_BIN; delete process.env.AGENTNET_KEYS_FILE; });
+afterAll(() => { delete process.env.AGENTNET_CODEX_BIN; delete process.env.AGENTNET_GEMINI_BIN; delete process.env.AGENTNET_KEYS_FILE; });
 
 const wait = async (f: () => Promise<boolean>, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return true; await Bun.sleep(50); } return false; };
 
@@ -136,4 +136,12 @@ test("a Codex account folder named in config/codex.json is the folder that statu
     writeFileSync(join(other, "auth.json"), "{}");
     expect((await p.listProviders()).find((x) => x.kind === "codex")!.status).toEqual({ connected: true, account: "ChatGPT" });
   } finally { rmSync(file, { force: true }); }
+});
+
+test("a provider whose program is missing says which one; a found program says nothing", () => {
+  const kind = connectProviders()[0]!.kind, rt = connectProviders()[0]!;
+  expect(rt).toBeTruthy();
+  expect(p.missingProgram(kind, { ...process.env, AGENTNET_CODEX_BIN: "/nonexistent/cli", AGENTNET_GEMINI_BIN: "/nonexistent/cli" })).toBe("/nonexistent/cli");
+  expect(p.missingProgram(kind, { ...process.env, AGENTNET_CODEX_BIN: FAKE, AGENTNET_GEMINI_BIN: FAKE })).toBeNull();
+  expect(p.missingProgram("no-such-kind")).toBeNull();
 });

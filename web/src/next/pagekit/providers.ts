@@ -10,6 +10,7 @@ type Login = NonNullable<ProviderView["login"]>;
 /** The badge: connected (with the account word), not connected, or unknown (the CLI could not be asked). */
 export function badgeOf(p: Pick<ProviderView, "status">): Pick<Status, "tone" | "word" | "note"> {
   const s = p.status;
+  if (s.missing) return { tone: "bad", word: "CLI not found", note: `agentnet cannot find ${s.missing}. Install it, or set its path in the service settings.` };
   if (s.connected === true) return { tone: "ok", word: "Connected", note: s.account ?? "" };
   if (s.connected === false) return { tone: "", word: "Not connected", note: "" };
   return { tone: "warn", word: "Unknown", note: "agentnet could not read the sign-in." };

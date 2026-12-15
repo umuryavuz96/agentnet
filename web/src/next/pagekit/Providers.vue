@@ -73,7 +73,7 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
             <Logo :server="p.kind" :size="32" />
             <div><b>{{ p.label }}</b><span class="s">{{ methodOf(p, "device-code")?.hint ?? methodOf(p, "api-key")?.hint ?? p.methods[0]?.label }}</span></div>
           </div>
-          <div class="st"><span class="stc" :class="badgeOf(p).tone" :title="badgeOf(p).note">{{ badgeOf(p).word }}</span><span v-if="badgeOf(p).note && p.status.connected" class="s nt">{{ badgeOf(p).note }}</span></div>
+          <div class="st"><span class="stc" :class="badgeOf(p).tone" :title="badgeOf(p).note">{{ badgeOf(p).word }}</span><span v-if="badgeOf(p).note && (p.status.connected || p.status.missing)" class="s nt">{{ badgeOf(p).note }}</span></div>
           <div class="do">
             <template v-if="p.status.connected !== true">
               <button v-if="methodOf(p, 'device-code')" type="button" class="sx-b pri" :disabled="busy[p.kind] || !!waiting(p)" :aria-label="`Connect ${p.label}`" @click="post(p.kind, 'start', { method: 'device-code' })"><Icon name="plug" :size="14" />{{ busy[p.kind] && !waiting(p) ? "Starting…" : "Connect" }}</button>

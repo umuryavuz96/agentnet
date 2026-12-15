@@ -5,8 +5,9 @@
 /** `device-code`: the CLI prints a link and a one-time code. `api-key`: the owner gives a key. `oauth-browser`: a browser sign-in. */
 export type ConnectKind = "device-code" | "api-key" | "oauth-browser";
 export interface ConnectMethod { kind: ConnectKind; label: string; hint?: string }
-/** `connected: null` = cannot tell (a missing program, a hang); it never blocks. `account`: what the owner sees on the badge. */
-export interface ConnectStatus { connected: boolean | null; account: string | null }
+/** `connected: null` = cannot tell (a missing program, a hang); it never blocks. `account`: what the owner sees on the badge.
+ *  `missing`: the program a start of this provider runs, when the service cannot find it (no agent of it can start). */
+export interface ConnectStatus { connected: boolean | null; account: string | null; missing?: string | null }
 export interface DeviceScreen { url: string; code: string; minutes: number | null }
 
 export interface Connect {
