@@ -172,6 +172,17 @@ describe("routes", () => {
     const s = st.get(aid("ctl-agent"))!; expect(s.turn).toBeNull(); expect(s.state).toBe("idle");
     expect(db().query("SELECT data FROM agent_events WHERE agent_id = ? AND type = 'TurnEnded'").all(aid("ctl-agent")).map((r: any) => JSON.parse(r.data).reason)).toEqual(["interrupted-by-owner"]);
   });
+  test("Stop of an idle agent whose adapter presses nothing: a 200 no-op, not 'Stop failed' (live run 2026-12-15)", async () => {
+    op.ownerReset();
+    const rtm = await import("../runtime"), db = (await import("../core/db")).db;
+    rtm.registerRuntime({ ...rtm.resolveRuntime({ provider: "gemini" }), kind: "fake-idle", interrupt: async () => false });
+    try {
+      db().run("UPDATE agents SET provider = 'fake-idle' WHERE name = 'ctl-agent'");
+      expect(st.get(aid("ctl-agent"))!.state).toBe("idle");
+      const r = await req("POST", "/stop"); expect(r.status).toBe(200);
+      expect(await r.json()).toMatchObject({ stopped: false, wasWorking: false, denied: 0 });
+    } finally { db().run("UPDATE agents SET provider = 'gemini' WHERE name = 'ctl-agent'"); rtm.unregisterRuntime("fake-idle"); }
+  });
   test("Stop on an agent that only waits on a background job: no turn was running, queued owner messages stay", async () => {
     op.ownerReset();
     for (const [type, data] of [["AgentConnected", {}], ["BgUpdated", { id: "bg:w", kind: "shell", label: "tests", state: "running" }], ["TurnEnded", {}]] as const) st.emit({ agent: aid("ctl-agent"), type, data, source: "mod", ts: Date.now() });
