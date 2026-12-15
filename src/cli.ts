@@ -734,8 +734,9 @@ async function main(): Promise<number> {
       return 0;
     }
     case "launch-plan": { // agentnet launch-plan [--provider KIND] [--bin] < plan.json: the launch record of a start (spawn-agent.sh posts it to /agents/<name>/launch); --bin: the program the kind runs
-      const i = rest.indexOf("--provider"), provider = i >= 0 ? rest[i + 1] ?? "" : "claude-code";
+      const i = rest.indexOf("--provider");
       try {
+        const { DEFAULT_PROVIDER } = await import("./runtime"), provider = i >= 0 ? rest[i + 1] ?? "" : DEFAULT_PROVIDER;
         const { launchRecord, parsePlan, programOf } = await import("./runtime/launchPlan");
         if (rest.includes("--bin")) { console.log(programOf(provider)); return 0; }
         console.log(JSON.stringify(launchRecord(provider, parsePlan(await Bun.stdin.text()))));

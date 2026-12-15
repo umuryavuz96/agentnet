@@ -6,6 +6,7 @@ import { constants, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { join, relative } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
+import { DEFAULT_PROVIDER } from "../runtime";
 import { agentRecordsDir, claudeStateFile, providerDir, transcriptsDir, type ProviderKind } from "../core/layout";
 import { assertInHome } from "../core/paths";
 import { agentHome, homeNames, homesDir, makeHome, DefError } from "./agentHome";
@@ -18,9 +19,9 @@ import { showThinking, THINKING_KEY } from "../runtime/thinking";
 import { agentTextOf } from "./standing";
 
 export const baseDir = () => join(ROOT, "claude", "base");
-export const agentConfigDir = (name: string) => providerDir(name, "claude-code");
+export const agentConfigDir = (name: string) => providerDir(name, DEFAULT_PROVIDER);
 /** The same for an agent with a setup of its own: in its own home, outside the owner's (agentHome.ts). */
-export const ownConfigDir = (name: string) => providerDir(name, "claude-code", { home: agentHome(name) });
+export const ownConfigDir = (name: string) => providerDir(name, DEFAULT_PROVIDER, { home: agentHome(name) });
 /** The import step (or the owner, by hand) writes this marker once the base holds the owner's settings, CLAUDE.md, rules, skills and MCP. */
 export const baseComplete = () => existsSync(join(baseDir(), ".complete"));
 /** The one switch: an agent runs on its own config dir only with an account secret and a complete base. */
@@ -71,7 +72,7 @@ export function denyRules(): string[] {
 }
 /** Step 8 proof fix: the agent's file tools may not rewrite its own transcripts (projects/) or session files (sessions/), which
  *  the server reads to check upgrade proofs. A shell command still can (SECURITY.md, the one-OS-user limit). */
-export const ownTranscriptDeny = (name: string, kind: ProviderKind = "claude-code", dir = relative(ROOT, providerDir(name, kind)), root = ROOT): string[] =>
+export const ownTranscriptDeny = (name: string, kind: ProviderKind = DEFAULT_PROVIDER, dir = relative(ROOT, providerDir(name, kind)), root = ROOT): string[] =>
   ["projects/**", "sessions/**"].flatMap((rel) => absPats(join(dir, rel), root)).flatMap((p) => [`Edit(${p})`, `Write(${p})`]);
 const LINKS = ["CLAUDE.md", "rules", "skills", "agents", "commands"];
 
@@ -198,7 +199,7 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
   writeFileSync(join(dir, "CLAUDE.md"), head + texts.join("\n\n") + browserText(d), { mode: 0o600 });
   const settings = {
     $comment: note, ...ACCOUNT_DEFAULTS, ...r.settings, ...(showThinking() ? { [THINKING_KEY]: true } : {}), hooks: r.hooks, statusLine: statusLine(r.settings.statusLine), autoMemoryDirectory: r.settings.autoMemoryDirectory === "$PROJECT_MEMORY" ? memoryDir(o.project) : r.settings.autoMemoryDirectory ?? join(agentHome(name), "memory"),
-    permissions: { ...r.permissions, deny: [...new Set([...r.permissions.deny, ...denyRules(), ...ownTranscriptDeny(name, "claude-code", relative(root, dir), root)])] },
+    permissions: { ...r.permissions, deny: [...new Set([...r.permissions.deny, ...denyRules(), ...ownTranscriptDeny(name, DEFAULT_PROVIDER, relative(root, dir), root)])] },
     env: { ...(r.settings.env as Record<string, unknown> | undefined), DISABLE_AUTOUPDATER: "1" },
     enableAllProjectMcpServers: true, // the repo's own .mcp.json belongs to the project; without an answer the start stops at a question
     ...offInRepo(Object.keys(d.connections).filter((n) => n in r.mcpServers), work, r.settings.disabledMcpjsonServers),

@@ -96,6 +96,7 @@ export function transcriptFiles(configDir: string, o: { nested?: boolean } = {})
 export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
   return {
     kind: CLAUDE_KIND,
+    dirs: { agent: "claude", home: "config" },
     caps: CAPS,
     cmd: claudeCommand,
     launch,

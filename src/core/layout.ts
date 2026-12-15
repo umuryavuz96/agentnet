@@ -21,15 +21,20 @@ export const soulsDir = (root: string = ROOT): string => existsSync(join(root, "
 // used today; nothing moves. The core reads an agent's folders only through these, so a later move changes this file and no caller.
 /** The kind of a provider (the value of agents.provider). Each kind has its own folder. */
 export type ProviderKind = string;
-/** The kind whose folder names stay as they were before there was a second kind: `claude` (layout A) and `config` (layout B). */
-const FIRST_KIND: ProviderKind = "claude-code";
+/** The folder names of a kind: `agent` under agents/<name> (layout A), `home` under the agent's home (layout B). An adapter sets them (Runtime.dirs). */
+export interface ProviderDirs { agent: string; home: string }
+const dirNames = new Map<ProviderKind, ProviderDirs>();
+/** Record the folder names of a kind. The runtime registry calls this for each adapter that has `dirs`. */
+export const registerProviderDirs = (kind: ProviderKind, dirs: ProviderDirs): void => { dirNames.set(kind, dirs); };
+/** A kind with no registered names: <kind> (layout A) and <kind>-config (layout B). */
+const dirsOf = (kind: ProviderKind): ProviderDirs => dirNames.get(kind) ?? { agent: kind, home: `${kind}-config` };
 /** `home`: the session folder of an agent with a setup of its own (agentHome.ts: layout B, <homes>/agents/<type>/<name>/current). Without it the agent is layout A or the director. */
 export interface Place { home?: string }
 /** agents/<name>/agentnet: the core's own files of an agent (token, records). Today they sit in agents/<name> itself, for every layout. */
 export const agentnetDir = (name: string, root: string = ROOT): string => agentDir(name, root);
-/** The provider's folder (for claude-code: its CLAUDE_CONFIG_DIR). Layout B: <home>/config. Layout A and the director: agents/<name>/claude. */
+/** The provider's folder (for claude-code: its CLAUDE_CONFIG_DIR), named by its adapter's `dirs` (claude-code: layout B <home>/config; layout A and the director agents/<name>/claude). */
 export const providerDir = (name: string, kind: ProviderKind, o: Place & { root?: string } = {}): string =>
-  kind === FIRST_KIND ? (o.home ? join(o.home, "config") : join(agentDir(name, o.root ?? ROOT), "claude")) : (o.home ? join(o.home, `${kind}-config`) : join(agentDir(name, o.root ?? ROOT), kind));
+  o.home ? join(o.home, dirsOf(kind).home) : join(agentDir(name, o.root ?? ROOT), dirsOf(kind).agent);
 /** The folder the agent starts in: <home>/repo (a git worktree) when it exists, else <home>/work. Null for layout A and the director: they start in their project. */
 export const workDir = (_name: string, o: Place = {}): string | null => o.home ? (existsSync(join(o.home, "repo")) ? join(o.home, "repo") : join(o.home, "work")) : null;
 /** <config dir>/projects: Claude Code's transcripts, one folder per start folder. */

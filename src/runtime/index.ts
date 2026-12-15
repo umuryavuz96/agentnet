@@ -1,6 +1,7 @@
 // The runtime registry: which adapter runs an agent. agents.provider holds the kind (default "claude-code"); a row with no
 // value gets the default. The core asks here and never names a provider.
 import { db } from "../core/db";
+import { registerProviderDirs } from "../core/layout";
 import { apiRuntime, API_KIND } from "./api";
 import { claudeRuntime, CLAUDE_KIND } from "./claude";
 import { modelCatalog, modelViewOf, type CatalogRow, type ModelView } from "./modelInfo";
@@ -12,7 +13,8 @@ export const DEFAULT_PROVIDER = CLAUDE_KIND;
 const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()]]);
 
 export const runtimes = (): Runtime[] => [...adapters.values()];
-export function registerRuntime(rt: Runtime): void { adapters.set(rt.kind, rt); }
+export function registerRuntime(rt: Runtime): void { adapters.set(rt.kind, rt); if (rt.dirs) registerProviderDirs(rt.kind, rt.dirs); }
+for (const rt of adapters.values()) if (rt.dirs) registerProviderDirs(rt.kind, rt.dirs);
 export function unregisterRuntime(kind: string): void {
   if (kind === DEFAULT_PROVIDER) throw new Error(`The default runtime ${kind} cannot be removed.`);
   adapters.delete(kind);

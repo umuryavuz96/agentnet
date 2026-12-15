@@ -34,8 +34,8 @@ function world() {
   } };
   return { made, deps: { tmux, ppid: () => null, alive: () => true, proc: () => ({ argv: ["claude"], env: {} }), cwd: () => "/work", transcript: () => true, force: () => {}, now: () => 1, sleep: async () => {} } };
 }
-// ROOT first: when another test file loaded the config before this one, the home is not under `top`
-const norm = (s: string) => s.split(ROOT).join("<HOME>").split(top).join("<T>");
+// ROOT first: when another test file loaded the config before this one, the home is not under `top`. REPO last: the checkout path differs per machine.
+const REPO = resolve(import.meta.dir, "../.."), norm = (s: string) => s.split(ROOT).join("<HOME>").split(top).join("<T>").split(REPO).join("<REPO>");
 
 interface Case { name: string; conversation: string | null; model: string | null; argv: string[]; env: Record<string, string> }
 const FIRST = "[agentnet:boot] You are bot-a on the agentnet.\nSay ready.";

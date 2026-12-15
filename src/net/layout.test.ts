@@ -74,3 +74,8 @@ test("the small path helpers return the joins they replace, and the env name is 
   expect(lay.projectClaudeDir("/p", "skills", "x")).toBe(join("/p", ".claude", "skills", "x"));
   expect((await import("../runtime/claudeEnv")).CONFIG_DIR_ENV).toBe("CLAUDE_CONFIG_DIR");
 });
+test("providerDir reads the folder names of a registered adapter, not a kind name", () => {
+  lay.registerProviderDirs("dirs-kind", { agent: "own", home: "own-home" });
+  expect(lay.providerDir(A, "dirs-kind")).toBe(join(ROOT, "agents", A, "own"));
+  expect(lay.providerDir(B, "dirs-kind", { home: homeB })).toBe(join(homeB, "own-home"));
+});

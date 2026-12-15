@@ -138,6 +138,8 @@ export interface Runtime {
   /** The provider kind; the value of agents.provider. */
   readonly kind: string;
   readonly caps: Caps;
+  /** The names of the adapter's folders (core/layout.ts providerDir). Absent: <kind> and <kind>-config. */
+  readonly dirs?: { agent: string; home: string };
   readonly cmd: Command;
   /** `deps`: a test seam, the adapter's own helpers (its terminal, clock, process table) in place of the real ones. Absent in production. */
   start(spec: StartSpec, deps?: unknown): Promise<StartResult>;
