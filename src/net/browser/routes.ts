@@ -13,6 +13,7 @@ import { cancelSignIn, doneSignIn, endSignIns, onSignIn, openSignIn, resignIn, s
 import { addBrowser, getBrowser, listBrowsers, mustBrowser, onBrowser, removeBrowser } from "./store";
 import { BrowserError } from "./types";
 import { dropBrowserFromSetups } from "./who";
+import { sizeFrom } from "./pace";
 import { gateControl, onTab, ownerEvents, pictureResponse, tabOf, tabsOf } from "./watch";
 
 const TITLE = { 404: "Not Found", 409: "Conflict", 422: "Can't do that", 501: "Not Implemented", 502: "Bad Gateway", 503: "Service Unavailable" } as const;
@@ -83,7 +84,7 @@ export function browserRoutes(api: Hono<Env>) {
     const name = c.req.param("name")!; mustBrowser(name);
     return c.json({ tabs: tabsOf(name).map((t) => t.view()), stopped: gateControl()?.stopped(name) ?? [] });
   }));
-  api.get("/browsers/:name/tabs/:tab/picture", ownerOnly, guarded(async (c) => pictureResponse(tab(c), c.req.raw.signal)));
+  api.get("/browsers/:name/tabs/:tab/picture", ownerOnly, guarded(async (c) => pictureResponse(tab(c), c.req.raw.signal, sizeFrom(c.req.query("w"), c.req.query("h")))));
   api.post("/browsers/:name/tabs/:tab/take", ownerOnly, guarded(async (c) => { const t = tab(c); t.take(); return c.json({ tab: t.view() }); }));
   api.post("/browsers/:name/tabs/:tab/hand-back", ownerOnly, guarded(async (c) => { const t = tab(c); t.handBack(); return c.json({ tab: t.view() }); }));
   api.post("/browsers/:name/tabs/:tab/input", ownerOnly, guarded(async (c) => {
