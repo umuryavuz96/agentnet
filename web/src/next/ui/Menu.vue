@@ -4,6 +4,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import Logo from "../chat/Logos/Logo.vue";
+import VendorMark from "../../components/VendorMark.vue";
 import Popover from "./Popover.vue";
 import { stepItem, type MenuItem } from "./menu";
 const p = defineProps<{ open: boolean; items: MenuItem[]; anchor?: HTMLElement | null; at?: { x: number; y: number } | null; place?: "below" | "right"; label?: string; /** a fixed width in px */ width?: number; /** the page-10 look: 36 px rows, a quiet fill for the row under the cursor, groups and a hint column */ soft?: boolean }>();
@@ -29,7 +30,8 @@ function run(i: MenuItem) { if (i.disabled) return; emit("close"); i.run(); }
         <span v-if="i.group" class="grp" role="presentation">{{ i.group }}</span>
         <button type="button" :role="i.checked !== undefined ? 'menuitemcheckbox' : 'menuitem'" :aria-checked="i.checked" :disabled="i.disabled" :class="{ danger: i.danger, on: k === cur, now: i.current }" tabindex="-1" @click="run(i)" @mouseenter="cur = k">
           <span v-if="ticks" class="tick"><Icon v-if="i.checked" name="check" :size="13" /></span>
-          <Logo v-if="i.tool" :server="i.tool" :size="14" />
+          <VendorMark v-if="i.mark" :mark="i.mark" :size="14" />
+          <Logo v-else-if="i.tool" :server="i.tool" :size="14" />
           <Icon v-else-if="i.icon" :name="i.icon" :size="14" />
           <span class="l">{{ i.label }}</span>
           <span v-if="i.hint" class="hint">{{ i.hint }}</span>

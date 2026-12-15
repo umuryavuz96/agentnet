@@ -12,6 +12,7 @@ import { db } from "../core/db";
 import type { Env } from "../core/http";
 import { costUsd, priceFor } from "../core/prices";
 import { providerOf, resolveRuntime, runtimes, type AccountWindow, type Runtime, type Tok } from "../runtime";
+import type { Mark } from "../runtime/types";
 import { DEFAULT_REQUEST_CAP, labelOf } from "../runtime/providerMeta";
 import { stopLines } from "./routing";
 import { lastSignIn } from "./connections/providers";
@@ -20,7 +21,7 @@ import { ensureUsageTable, tailAll } from "./transcriptTail";
 
 export interface ProviderWindow { key: string; label: string; pct: number; resetsAt: number | null }
 export interface ProviderUsage {
-  kind: string; label: string; connected: boolean; caps: { accountWindows: boolean; requestCounter: boolean };
+  kind: string; label: string; /** The maker's mark the runtime declares; null: none. */ mark: Mark | null; connected: boolean; caps: { accountWindows: boolean; requestCounter: boolean };
   windows: ProviderWindow[]; requests: { today: number; cap: number } | null;
   tokens: { input: number; cachedInput: number; output: number }; costUsd: number; agents: number;
   /** The period `tokens` and `costUsd` cover, in the words the Usage tab uses. `agents` counts the agents live now. */ period: string;
@@ -83,7 +84,7 @@ export function providerUsage(now = Date.now()): { providers: ProviderUsage[] } 
     const hasAccount = windows.length > 0 || requests !== null || (rt.caps.accountWindows && !!rt.account && rt.account(now / 1000).readAt !== null);
     if (!agents && !hasAccount && !everBy.get(rt.kind)) continue;
     const t = s?.tok ?? [0, 0, 0, 0, 0, 0];
-    providers.push({ kind: rt.kind, label: labelOf(rt), connected: windows.length > 0 || requests !== null || agents > 0 || lastSignIn(rt.kind, now) === true, // signed in with no reading yet still counts
+    providers.push({ kind: rt.kind, label: labelOf(rt), mark: rt.mark ?? null, connected: windows.length > 0 || requests !== null || agents > 0 || lastSignIn(rt.kind, now) === true, // signed in with no reading yet still counts
       caps: { accountWindows: rt.caps.accountWindows, requestCounter: !!rt.requestsToday }, windows, requests,
       tokens: { input: t[0]! + t[3]! + t[4]!, cachedInput: t[2]!, output: t[1]! }, costUsd: Math.round((s?.cost ?? 0) * 1e6) / 1e6, agents, period: SPEND_PERIOD });
   }

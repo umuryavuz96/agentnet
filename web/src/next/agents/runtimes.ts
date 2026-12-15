@@ -1,7 +1,7 @@
 // The runtime registry as the spawn dialog reads it (GET /v1/panel/runtimes, src/runtime/index.ts runtimeViews). The web lists what the
 // server sends: a label, caps, whether the kind can be started from the UI (and why not) and its models. No provider name lives here.
 import type { Caps } from "../../../../src/runtime/types";
-import type { ModelInfo } from "./agent";
+import type { Mark, ModelInfo } from "./agent";
 import { api } from "../../ui/api";
 
 /** USD per million tokens, and where and when the server read the list price (src/runtime/modelInfo.ts PriceView). */
@@ -10,7 +10,7 @@ export interface Price { in: number; out: number; source: string | null; readAt:
 export interface RuntimeModel extends ModelInfo { price?: Price | null }
 /** One fit rule of a kind (src/runtime/index.ts FitRule): a saved id or alias fits when it contains `match`. */
 export interface FitRule { match: string; family: string; label: string }
-export interface RuntimeView { kind: string; label: string; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: RuntimeModel[]; rules?: FitRule[]; defaultModel?: string | null; priceNote?: { source: string | null; readAt: string | null } }
+export interface RuntimeView { kind: string; label: string; /** the maker's mark the runtime declares; null: none */ mark?: Mark | null; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: RuntimeModel[]; rules?: FitRule[]; defaultModel?: string | null; priceNote?: { source: string | null; readAt: string | null } }
 export const loadRuntimes = (): Promise<RuntimeView[]> => api<RuntimeView[]>("v1/panel/runtimes");
 
 /** The kind the dialog opens on: the first the owner can start (the server lists the default first). */
@@ -65,10 +65,10 @@ export function modelChoices(list: readonly RuntimeView[], kind: string, current
 /** The model to keep when the provider changes: the saved value when the new kind runs it (the server's rule), else none. */
 export const keepModel = (list: readonly RuntimeView[], kind: string, model: string | undefined): string | undefined => (model && fitModel(list, kind, model) ? model : undefined);
 /** What a definition starts on, as the ProviderModel chip reads it: the provider's label, and the model (the named one, else the kind's default when the kind is not the router's). */
-export function startsOn(list: readonly RuntimeView[], provider: string | undefined, model: string | undefined): { provider: string; providerLabel: string; model: string | null; modelInfo: ModelInfo | null; providerVendor: string | null } | null {
+export function startsOn(list: readonly RuntimeView[], provider: string | undefined, model: string | undefined): { provider: string; providerLabel: string; model: string | null; modelInfo: ModelInfo | null; providerMark: Mark | null } | null {
   const kind = kindOf(list, provider), r = list.find((x) => x.kind === kind); if (!r) return null;
   const id = model || (kind === defaultKind(list) ? "" : defaultModel(list, kind)), hit = fitModel(list, kind, id);
-  return { provider: kind, providerLabel: r.label, model: id || null, modelInfo: hit, providerVendor: r.models.find((m) => m.vendor)?.vendor ?? null };
+  return { provider: kind, providerLabel: r.label, model: id || null, modelInfo: hit, providerMark: r.mark ?? null };
 }
 
 // ---- prices (AGENT-1226): per model, with the source and the date the server read them ----

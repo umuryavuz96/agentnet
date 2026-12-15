@@ -1,5 +1,6 @@
 // Menu items for Menu.vue, a table's row menu and its header menu.
 import type { IconName } from "../../ui/icons";
+import type { Mark } from "../agents/agent";
 export interface MenuItem {
   label: string; icon?: IconName; danger?: boolean; disabled?: boolean;
   /** a key hint at the right, e.g. "⌘." */
@@ -14,6 +15,8 @@ export interface MenuItem {
   hint?: string;
   /** the row of what is on screen: a quiet fill, no tick */
   current?: boolean;
+  /** the maker's mark at the left (a runtime declares it) */
+  mark?: Mark | null;
   /** the tool's logo at the left */
   tool?: string | null;
   run: () => void;

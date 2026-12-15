@@ -142,11 +142,16 @@ export interface BeforeStart { cwd: string; env: Record<string, string | undefin
 /** What `env` needs: the settings of the agent that have an environment form. */
 export interface EnvSpec { contextWindow?: number | null }
 
+/** The maker's mark as inline vector paths: the web draws it and names no maker. A fill of "currentColor" follows the text colour. */
+export interface Mark { viewBox: string; paths: { d: string; fill?: string }[] }
+
 export interface Runtime {
   /** The provider kind; the value of agents.provider. */
   readonly kind: string;
   /** The name the UI shows for the kind. Absent: the kind. */
   readonly label?: string;
+  /** The mark of the maker of this kind's models. Absent: no mark is drawn. */
+  readonly mark?: Mark;
   readonly caps: Caps;
   /** True: the adapter writes its own boot script and has a folder of its own made by prepareConfig (spawn-agent.sh asks `launch-plan --info`). Absent: spawn-agent.sh builds the command itself. */
   readonly ownBoot?: boolean;

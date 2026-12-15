@@ -3,7 +3,7 @@
 import { shallowRef } from "vue";
 
 /** One model row of the adapters, without prices (src/runtime/modelInfo.ts CatalogRow); the usage feed sends them as `catalog`. */
-export interface CatalogRow { match: string; family: string; vendor?: string; slot?: number; label?: string }
+export interface CatalogRow { match: string; family: string; vendor?: string; slot?: number; label?: string; /** the runtime's mark */ mark?: import("../../../../src/runtime/types").Mark }
 /** The adapters' rows, in the adapter's order (first match wins). Empty until the usage feed has answered. */
 const catalog = shallowRef<readonly CatalogRow[]>([]);
 export const setCatalog = (rows: readonly CatalogRow[] | null | undefined) => { catalog.value = rows ?? []; };

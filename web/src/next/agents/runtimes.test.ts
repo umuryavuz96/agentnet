@@ -68,21 +68,24 @@ describe("ProviderModel chip", () => {
   });
   // verify-3096 r2 U1-2/U1-3: fit, default and mark come from the row's own provider, never from the model id.
   test("a model its provider does not run shows CLI default, with the provider's mark (modelInfo null)", async () => {
-    const h = await html({ model: "haiku", modelInfo: null, provider: "kind-b", providerLabel: "Kind B", providerVendor: "acme" });
+    const h = await html({ model: "haiku", modelInfo: null, provider: "kind-b", providerLabel: "Kind B", providerMark: null });
     expect(h).toContain("Kind B"); expect(h).toContain("CLI default"); expect(h).not.toContain("Haiku"); expect(h).not.toContain("<svg");
   });
   test("a row with no model still shows its provider and the word default", async () => {
-    const h = await html({ model: null, modelInfo: null, provider: "kind-b", providerLabel: "Kind B", providerVendor: "acme" });
+    const h = await html({ model: null, modelInfo: null, provider: "kind-b", providerLabel: "Kind B", providerMark: null });
     expect(h).toContain("Kind B"); expect(h).toContain(">default<"); expect(h).not.toContain("CLI default");
   });
-  test("the mark follows the provider: the maker's mark on a model-less row, none on another maker", async () => {
-    const mine = await html({ model: null, modelInfo: null, providerLabel: "Kind A", providerVendor: "anthropic" });
-    expect(mine).toContain("<svg");
-    const other = await html({ model: "gpt", modelInfo: { id: "gpt", label: "gpt 6", family: "gpt", vendor: "anthropic" }, providerLabel: "Kind B", providerVendor: "acme" });
-    expect(other).not.toContain("<svg");
+  test("the mark follows the row's providerMark: a drawn svg when sent, none for null, one mark per maker", async () => {
+    const m1 = { viewBox: "0 0 24 24", paths: [{ d: "M0 0h24v24z", fill: "#111111" }] }, m2 = { viewBox: "0 0 10 10", paths: [{ d: "M1 1h8v8z" }, { d: "M2 2h1v1z", fill: "#222222" }] };
+    const mine = await html({ model: null, modelInfo: null, providerLabel: "Kind A", providerMark: m1 });
+    expect(mine).toContain("<svg"); expect(mine.toLowerCase()).toContain('viewbox="0 0 24 24"'); expect(mine).toContain('fill="#111111"'); expect(mine).toContain('aria-hidden="true"');
+    const other = await html({ model: "gpt", modelInfo: { id: "gpt", label: "gpt 6", family: "gpt", vendor: "anthropic" }, providerLabel: "Kind B", providerMark: m2 });
+    expect(other.toLowerCase()).toContain('viewbox="0 0 10 10"'); expect(other).toContain('fill="currentColor"'); expect(other).not.toContain("#111111");
+    const none = await html({ model: "gpt", modelInfo: { id: "gpt", label: "gpt 6", family: "gpt", vendor: "anthropic" }, providerLabel: "Kind B", providerMark: null });
+    expect(none).not.toContain("<svg"); expect(none).toContain("Gpt 6");
   });
   test("an id the provider lists shows its label (gemini-like row)", async () => {
-    const h = await html({ model: "g-3-flash", modelInfo: { id: "g-3-flash", label: "Gemini 3 Flash", family: "flash", vendor: "acme" }, providerLabel: "Kind C", providerVendor: "acme" });
+    const h = await html({ model: "g-3-flash", modelInfo: { id: "g-3-flash", label: "Gemini 3 Flash", family: "flash", vendor: "acme" }, providerLabel: "Kind C", providerMark: null });
     expect(h).toContain("Kind C"); expect(h).toContain("Gemini 3 Flash");
   });
   test("the provider keeps its width, the model part shrinks (source check of the style)", () => {

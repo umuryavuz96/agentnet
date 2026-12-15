@@ -7,6 +7,7 @@ import { setCatalog } from "./next/agents/agent";
 import { buildCrew, crewState, modelName, flatCount, splitCrew } from "./crewTree";
 import type { AgentRow } from "./net";
 
+const CM = claudeRuntime().mark!; // the mark the runtime declares: the web only passes it on
 beforeAll(() => setCatalog(modelCatalog(claudeRuntime()))); afterAll(() => setCatalog([]));
 
 const row = (name: string, boss: string | null, o: Partial<AgentRow> = {}) => ({ id: name, name, boss, life: "live", state: "idle", ...o }) as unknown as AgentRow;
@@ -39,27 +40,27 @@ test("retired member (no row) keeps its last known boss", () => {
   expect(t[0].name).toBe("lead"); expect(t[0].kids.map((k) => k.name)).toEqual(["a"]); expect(t[0].kids[0].kids.map((k) => k.name)).toEqual(["w"]);
 });
 
-test("modelName: a versioned Anthropic model shows family and version, with the logo", () => {
-  expect(modelName("claude-opus-5-5")).toEqual({ text: "Opus 5.5", mark: true });
-  expect(modelName("claude-sonnet-5-5")).toEqual({ text: "Sonnet 5.5", mark: true });
-  expect(modelName("claude-haiku-5-5")).toEqual({ text: "Haiku 5.5", mark: true });
+test("modelName: a versioned Anthropic model shows family and version, with the mark of its runtime", () => {
+  expect(modelName("claude-opus-5-5")).toEqual({ text: "Opus 5.5", mark: CM });
+  expect(modelName("claude-sonnet-5-5")).toEqual({ text: "Sonnet 5.5", mark: CM });
+  expect(modelName("claude-haiku-5-5")).toEqual({ text: "Haiku 5.5", mark: CM });
 });
 
 test("modelName: fable is a family, a trailing date is not a version", () => {
-  expect(modelName("claude-fable-5-2")).toEqual({ text: "Fable 5.2", mark: true });
-  expect(modelName("claude-haiku-4-5-20251001")).toEqual({ text: "Haiku 4.5", mark: true });
-  expect(modelName("claude-haiku-4-5-20251001[1m]")).toEqual({ text: "Haiku 4.5", mark: true });
-  expect(modelName("fable")).toEqual({ text: "Fable", mark: true });
+  expect(modelName("claude-fable-5-2")).toEqual({ text: "Fable 5.2", mark: CM });
+  expect(modelName("claude-haiku-4-5-20251001")).toEqual({ text: "Haiku 4.5", mark: CM });
+  expect(modelName("claude-haiku-4-5-20251001[1m]")).toEqual({ text: "Haiku 4.5", mark: CM });
+  expect(modelName("fable")).toEqual({ text: "Fable", mark: CM });
 });
 
 test("modelName: an alias shows the family only, no invented number", () => {
-  expect(modelName("sonnet")).toEqual({ text: "Sonnet", mark: true });
-  expect(modelName("opus")).toEqual({ text: "Opus", mark: true });
+  expect(modelName("sonnet")).toEqual({ text: "Sonnet", mark: CM });
+  expect(modelName("opus")).toEqual({ text: "Opus", mark: CM });
 });
 
-test("modelName: the context suffix is dropped, a non-Anthropic model has no logo", () => {
-  expect(modelName("claude-opus-5-5[1m]")).toEqual({ text: "Opus 5.5", mark: true });
-  expect(modelName("gpt-5")).toEqual({ text: "gpt-5", mark: false });
+test("modelName: the context suffix is dropped, an unknown model has no mark", () => {
+  expect(modelName("claude-opus-5-5[1m]")).toEqual({ text: "Opus 5.5", mark: CM });
+  expect(modelName("gpt-5")).toEqual({ text: "gpt-5", mark: null });
   expect(modelName("")).toBeNull();
   expect(modelName(null)).toBeNull();
 });
@@ -82,9 +83,9 @@ test("one tree component draws the connector lines; People and Plans have no cop
   expect(src("TreeList.vue")).toContain("top:calc(-1 * var(--tl-gap))");
 });
 
-test("modelName: the logo follows the row's vendor, not the id text", () => {
-  expect(modelName("claude-opus-5-5", { id: "claude-opus-5-5", label: "opus 5.5", family: "opus", vendor: "acme" })?.mark).toBe(false);
-  expect(modelName("zed-1", { id: "zed-1", label: "zed 1", family: "zed", vendor: "anthropic" })?.mark).toBe(true);
+test("modelName: the mark comes from the row or the catalog, not from the id text", () => {
+  expect(modelName("claude-opus-5-5", { id: "claude-opus-5-5", label: "opus 5.5", family: "opus", vendor: "acme" })?.mark).toBeNull();
+  expect(modelName("zed-1", { id: "zed-1", label: "zed 1", family: "zed", vendor: "anthropic", mark: CM })?.mark).toEqual(CM);
   setCatalog([]);
-  try { expect(modelName("claude-opus-5-5")).toEqual({ text: "claude-opus-5-5", mark: false }); } finally { setCatalog(modelCatalog(claudeRuntime())); }
+  try { expect(modelName("claude-opus-5-5")).toEqual({ text: "claude-opus-5-5", mark: null }); } finally { setCatalog(modelCatalog(claudeRuntime())); }
 });
