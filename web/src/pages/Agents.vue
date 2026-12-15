@@ -215,8 +215,6 @@ watch(() => q.value.open, (o) => { if (o) void nextTick(() => document.querySele
 /* the owner's page shape for Agents (like the Claude app's connectors): a centred column, not the full width */
 /* the same header place and size as Connections: a switch between the two pages moves nothing */
 .col{flex:1;min-height:0}
-/* the list spans the main area (house gate: 90 %+ at 1920): the 960 px column of sx.css stays for the other pages */
-.ap .sx-page{max-width:none}
 .sub{margin:-16px 0 0;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
 .sum{min-width:0;font:var(--an-font-sx-k);font-weight:400;color:var(--an-muted);white-space:nowrap}
 .sum b{font-family:var(--an-mono);font-weight:600;color:var(--an-ink);font-variant-numeric:tabular-nums}
