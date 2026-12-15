@@ -24,13 +24,14 @@ const hue = computed(() => agentHue(props.name));
 <template>
   <span class="am" :class="{ stopped }" :data-state="stopped ? 'stopped' : 'live'" :style="{ width: size + 'px', height: size + 'px' }" aria-hidden="true">
     <VendorMark v-if="mark" :mark="mark" :size="size" />
-    <i v-else class="am-dot" :data-hue="hue" :style="{ '--h': hue }" />
+    <svg v-else class="am-dot" viewBox="0 0 2 2" :data-hue="hue" :style="{ '--h': hue }"><circle cx="1" cy="1" r="1" /></svg>
   </span>
 </template>
 
 <style scoped>
 .am{display:inline-flex;align-items:center;justify-content:center;position:relative;flex:none;transition:opacity .2s ease}
 .am.stopped{opacity:.45}
-.am-dot{display:block;width:100%;height:100%;border-radius:50%;background:hsl(var(--h) var(--an-hue-s) var(--an-hue-l))}
+.am-dot{display:block;width:100%;height:100%}
+.am-dot circle{fill:hsl(var(--h) var(--an-hue-s) var(--an-hue-l))}
 @media (prefers-reduced-motion:reduce){.am{transition:none}}
 </style>

@@ -3,7 +3,10 @@
 import type { AgentRow, Check } from "./net";
 
 /** The word of an idle row. Stopped: only a start brings it back, no message wakes it. Asleep: a message wakes it. */
-export const restWord = (r: Pick<AgentRow, "asleepAt" | "presence">): "Stopped" | "Asleep" | "Idle" => (!r.asleepAt ? "Idle" : r.presence?.state === "stopped" ? "Stopped" : "Asleep");
+/** True when the row reads "Stopped": it is asleep and its presence is stopped. The one rule for restWord and the agent mark. */
+export const isStopped = (r: Pick<AgentRow, "asleepAt" | "presence">): boolean => !!r.asleepAt && r.presence?.state === "stopped";
+
+export const restWord = (r: Pick<AgentRow, "asleepAt" | "presence">): "Stopped" | "Asleep" | "Idle" => (!r.asleepAt ? "Idle" : isStopped(r) ? "Stopped" : "Asleep");
 
 /** A tool call this young is "what it does now"; older, the in-progress task text is the better sentence. */
 export const TOOL_FRESH_MS = 20_000;

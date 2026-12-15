@@ -22,7 +22,12 @@ plugin({
 (globalThis as { location?: URL }).location ??= new URL("http://page.test/");
 const Menu = (await import("./Menu.vue")).default;
 const mark = { viewBox: "0 0 24 24", paths: [{ d: "M0 0h24v24H0z", fill: "#123456" }] };
-const html = (items: object[]) => renderToString(createSSRApp({ render: () => h(Menu, { open: true, items }) }));
+// With the real Popover the menu body goes to a teleport, so read the body and every SSR teleport.
+const html = async (items: object[]) => {
+  const ctx: { teleports?: Record<string, string> } = {};
+  const body = await renderToString(createSSRApp({ render: () => h(Menu, { open: true, items }) }), ctx);
+  return body + Object.values(ctx.teleports ?? {}).join("");
+};
 
 describe("menu row logo", () => {
   test("a row with a mark draws the mark, not the tool's logo", async () => {

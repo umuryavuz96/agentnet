@@ -38,7 +38,8 @@ describe("agent mark", () => {
       const out = await html({ name, size: 18 });
       expect(out).toContain("am-dot");
       expect(out).toContain("--h:");
-      expect(out).not.toContain("<svg");
+      expect(out).toContain("<circle");
+      expect(out).not.toContain("#123456");
       expect(out).toContain("width:18px");
     }
   });
@@ -47,5 +48,13 @@ describe("agent mark", () => {
     expect(await html({ name: "web-dev-3" })).toContain('class="am stopped"');
     expect(await html({ name: "web-dev-4" })).not.toContain("stopped");
     expect(await html({ name: "web-dev-4", state: "stopped" })).toContain('class="am stopped"');
+  });
+  test("a row that reads Stopped (asleepAt set, presence stopped) is dimmed; an asleep one is not", async () => {
+    net.agents = {
+      a: row("web-dev-5", { providerMark: mark, asleepAt: 1, presence: { state: "stopped" } }),
+      b: row("web-dev-6", { providerMark: mark, asleepAt: 1, presence: { state: "asleep" } }),
+    } as never;
+    expect(await html({ name: "web-dev-5" })).toContain('class="am stopped"');
+    expect(await html({ name: "web-dev-6" })).not.toContain("stopped");
   });
 });
