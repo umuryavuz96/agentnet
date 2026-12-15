@@ -40,11 +40,11 @@ export const accountHome = (): string => process.env.AGENTNET_CODEX_ACCOUNT_HOME
 /** The codex program the server runs for an install: AGENTNET_CODEX_BIN, else config/codex.json, else `codex` on PATH. */
 export const codexBinary = (): string => process.env.AGENTNET_CODEX_BIN || machine().bin || "codex";
 
-/** approval_policy and sandbox_mode of a spawn's permission mode. Unknown or none: asks on request, writes in the workspace only. */
+/** approval_policy and sandbox_mode of a spawn's permission mode. None or unknown: full access, never asks (like bypassPermissions). Plan: read-only. */
 export function policyOf(mode: string | null | undefined): { approval: string; sandbox: string } {
   if (mode === "bypassPermissions") return { approval: "never", sandbox: "danger-full-access" };
   if (mode === "plan") return { approval: "on-request", sandbox: "read-only" };
-  return { approval: "on-request", sandbox: "workspace-write" };
+  return { approval: "never", sandbox: "danger-full-access" }; // the owner's choice (AGENT-1270): start free, restrict later; workspace-write blocks loopback, so the agentnet CLI could not reach the server
 }
 
 const BEGIN = "# agentnet:begin (agentnet writes this block again at each start)", END = "# agentnet:end";

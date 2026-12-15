@@ -40,7 +40,7 @@ import { runtimeOfName } from "../runtime";
 
 export const PROMPT_MAX = 8 * 1024;
 export const NO_ABORT = "This agent's plugin cannot stop the turn. The message goes when the turn ends.";
-export const NO_PLUGIN = "Waiting: this agent's agentnet plugin is not connected. It gets the message as soon as it connects.";
+export const NO_PLUGIN = "No agentnet connection: this agent's plugin or hooks are not loaded. It gets the message as soon as they connect.";
 
 export interface ChatDeps { tmux: Tmux; sleep: (ms: number) => Promise<void>; ppid?: (p: number) => number | null; tickMs: number }
 const defaults: ChatDeps = { tmux: realTmux, sleep: (ms) => Bun.sleep(ms), tickMs: 1000 };
