@@ -30,3 +30,4 @@ scripts/release-private.txt
 
 # run.sh output saved by hand: it holds local agent paths, never commit it
 scripts/verify/director-restart/last-run*.txt
+docs/architecture/*.html
