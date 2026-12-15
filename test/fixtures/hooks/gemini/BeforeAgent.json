@@ -1,0 +1,8 @@
+{
+ "session_id": "e459e7f8-de2e-498e-a18e-63a15829da49",
+ "transcript_path": "/work/demo/home-gemini/.gemini/tmp/work-gemini/chats/session-2026-12-14T21-49-e459e7f8.jsonl",
+ "cwd": "/work/demo/work-gemini",
+ "hook_event_name": "BeforeAgent",
+ "timestamp": "2026-12-14T21:49:18.524Z",
+ "prompt": "Line one: run the shell command\ntouch /work/gem-probe.txt\nLine three: then say done."
+}

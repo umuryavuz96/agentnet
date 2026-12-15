@@ -1,0 +1,10 @@
+{
+ "session_id": "e459e7f8-de2e-498e-a18e-63a15829da49",
+ "transcript_path": "/work/demo/home-gemini/.gemini/tmp/work-gemini/chats/session-2026-12-14T21-49-e459e7f8.jsonl",
+ "cwd": "/work/demo/work-gemini",
+ "hook_event_name": "AfterAgent",
+ "timestamp": "2026-12-14T21:49:34.064Z",
+ "prompt": "Line one: run the shell command\ntouch /work/gem-probe.txt\nLine three: then say done.",
+ "prompt_response": "I will create an empty probe file at `/work/gem-probe.txt` using the `touch` command.  `/work/gem-probe.txt` using the `touch` command.  \ndone ",
+ "stop_hook_active": false
+}
