@@ -83,6 +83,7 @@ A check is a thing only the owner can verify in the real world. It outlives the 
 - `GET /v1/agent/checks?state=pending|answered`: root sees all, an agent its own (MCP tool `list_checks`, root).
 - `GET /v1/panel/checks?state=`: the list for the page.
 - `POST /v1/panel/checks/{id}/resolve {option, note?}` (the label or index of one of the check's options; note is optional on every answer): a panel write (root only). It sends root a `report` from `owner`, subject `Owner answered "<label>": <question>`, with the note. It never spawns or closes anything: root decides. 409 when already resolved.
+- `POST /v1/panel/checks/{id}/close {reason}`: a panel write (root only). A pending check closes with the reason (state `closed`, `closeReason`). A check also closes by itself when its asker is despawned or gone, and after 24 h (`expire_h` in config/checks.json). 409 when not pending. CLI: `agentnet check close <id> --reason "..."`.
 - The panel stream sends a `check` frame (whole row) on every create and resolve; the snapshot carries `checks` (pending plus those answered in the last 30 s).
 
 ## Connections

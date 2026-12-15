@@ -95,7 +95,7 @@ paths:
         "200":
           description: Already pending
     get:
-      summary: "agent checks: root sees all, an agent its own; ?state=pending|answered"
+      summary: "agent checks: root sees all, an agent its own; ?state=pending|answered|closed"
       responses:
         "200":
           description: OK
@@ -1470,6 +1470,20 @@ paths:
           description: OK
         "409":
           description: Already resolved
+  /v1/panel/checks/{id}/close:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: "panel checks close: body {reason}. Root closes a pending check (root only). 409 when not pending"
+      responses:
+        "200":
+          description: OK
+        "409":
+          description: Not pending
   /v1/panel/goals:
     get:
       summary: "panel goals: the owner's asks of the last 7 days (all open, doing and stuck), each with items, proof and links. {on, goals}"

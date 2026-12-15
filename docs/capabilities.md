@@ -40,7 +40,7 @@ Generated from `src/core/capabilities.ts` by `bun scripts/sync-capabilities.ts`.
 | `review_list` | agents | director | start | 0.8.0 | Root: the auto grades waiting for review. A done report gives a provisional grade. |
 | `confirm` | agents | director | start | 0.8.0 | Root: accept an agent's auto grade as your own; it leaves the review list. |
 | `ask_close` | agents | director | deferred | 0.8.0 | Root: close an open ask of an agent (a boss message it answered without reply_to, or one that no longer matters). |
-| `list_checks` | owner | director | deferred | 0.8.0 | Root: owner checks (question, options, state pending/answered, answer). Default pending only, 25 per call. |
+| `list_checks` | owner | director | deferred | 0.8.0 | Root: owner checks (state pending/answered/closed, answer, close_reason). Default pending only, 25 per call. |
 | `owner_goals` | owner | director | deferred | 0.8.0 | Root: the owner's goals (messages that ask for work) with items, links and proof. 8 per call. |
 | `owner_goal_link` | owner | director | deferred | 0.8.0 | Root: link an agent's current job to owner goal G<n>; its plan steps become the goal's items. |
 | `ticket_split` | owner | director, lead | deferred | 0.8.0 | Root, or a lead for its own work: split work G<n> into child tickets, each with a check line and an optional sub-team. |

@@ -356,7 +356,7 @@ Example: `{"hit":42}`
 
 Ask the owner to check something only they can see, with 2-4 answer buttons, then stop.
 
-**Use it when:** A result needs the owner's eyes (a device, a screen, a real account). Do not idle waiting: the check stays until they tap.
+**Use it when:** A result needs the owner's eyes (a device, a screen, a real account). Do not idle waiting: the check stays until they tap. It closes with a reason when you finish or after 24 h.
 
 Write `question` as a plain question. Without options the buttons are Works / Not yet. The answer reaches root.
 
@@ -537,9 +537,9 @@ Example: `{"agent":"web-dev-1","id":12}`
 
 ### `list_checks` (deferred: load it with ToolSearch)
 
-Root: owner checks (question, options, state pending|answered, answer). Default pending only, 25 per call.
+Root: owner checks (state pending|answered|closed, answer, close_reason). Default pending only, 25 per call.
 
-**Use it when:** You look for the owner's answers to checks agents asked.
+**Use it when:** You look for the owner's answers to checks agents asked. A check closes by itself when its asker ends or after 24 h.
 
 Example: `{"state":"pending"}`
 

@@ -88,7 +88,7 @@ export function ensureSchema() {
   // The launch record: how an agent was started, rewritten on every start (launchRecord.ts). One row per agent id.
   db().run(`CREATE TABLE IF NOT EXISTS agent_launch (agent_id TEXT PRIMARY KEY, argv TEXT NOT NULL, first_prompt TEXT, cwd TEXT, env TEXT NOT NULL DEFAULT '{}', files TEXT NOT NULL DEFAULT '[]',
      session_id TEXT, tmux_socket TEXT, tmux_session TEXT, source TEXT NOT NULL DEFAULT 'spawn', updated_at INTEGER NOT NULL)`);
-  for (const col of ["options", "answer", "answer_tone"]) try { db().run(`ALTER TABLE checks ADD COLUMN ${col} TEXT`); } catch { /* fresh or already added */ }
+  for (const col of ["options", "answer", "answer_tone", "close_reason"]) try { db().run(`ALTER TABLE checks ADD COLUMN ${col} TEXT`); } catch { /* fresh or already added */ }
   try { db().run("ALTER TABLE messages ADD COLUMN subject TEXT"); } catch { /* fresh table has it; the live table from 2026-11-07 did not */ }
   // A message its receiver answered is handled (routes.ts enqueueMessage marks it). This marks the rows answered before that rule. Mail to
   // @admin is the director's.

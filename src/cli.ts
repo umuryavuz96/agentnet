@@ -23,6 +23,7 @@ const HELP = `agentnet: a local network for Claude Code agents
   spawn-settings [--no-thinking]   the --settings JSON for a spawned agent: channel plugins disabled (spawn does this itself)
   trust <dir> [--enable a,b]   answer Claude Code's trust + .mcp.json questions for a folder (spawn does this itself)
   despawn <name> [--reason R]
+  check close <id> --reason R   root: close a pending owner check with a reason
   tail <name> [lines]       print the last lines of an agent's terminal (50)
   attach <name>             show an agent's terminal here; Ctrl-b d leaves it, the agent keeps running
   stop <name> [--force]     stop an agent and keep it: its conversation stays, and nothing wakes it; --force cuts a running turn
@@ -130,6 +131,17 @@ async function despawn(args: string[]): Promise<number> {
     console.log(await r.text());
     return r.ok ? 0 : 1;
   } catch (e) { console.error(`agentnet: despawn failed: ${(e as Error).message}`); return 1; }
+}
+
+/** `agentnet check close <id> --reason "..."`: root closes a pending owner check (AGENT-1267). */
+async function checkCmd(args: string[]): Promise<number> {
+  const id = Number(args[1]), ri = args.indexOf("--reason"), reason = ri >= 0 ? args[ri + 1] : undefined;
+  if (args[0] !== "close" || !Number.isInteger(id) || id < 1 || !reason) { console.error('usage: agentnet check close <id> --reason "why"'); return 2; }
+  try {
+    const r = await fetch(`${new URL(url()).origin}/api/v1/agentnet-panel/checks/${id}/close`, { method: "POST", headers: authed(), body: JSON.stringify({ reason }), signal: AbortSignal.timeout(5000) });
+    console.log(await r.text());
+    return r.ok ? 0 : 1;
+  } catch (e) { console.error(`agentnet: check close failed: ${(e as Error).message}`); return 1; }
 }
 
 async function planSpawn(args: string[]): Promise<number> {
@@ -692,6 +704,7 @@ async function main(): Promise<number> {
     case "install-hooks": return installHooks(rest);
     case "plan-spawn": return planSpawn(rest);
     case "despawn": return despawn(rest);
+    case "check": return checkCmd(rest);
     case "stop": case "start": case "restart": return (await import("./net/keepCommand")).keep(cmd, rest, { url: url(), headers: authed() });
     case "terminal": return (await import("./agentd/command")).terminal(rest, { url: url(), headers: authed(), local: tokenFile() === ROOT_TOKEN() });
     case "attach": {
