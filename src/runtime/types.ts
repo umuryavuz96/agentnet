@@ -18,7 +18,7 @@ export interface Usage { input: number; output: number; cacheRead: number; cache
 export type Tok = [number, number, number, number, number, number];
 
 /** One model of a provider: the text its id contains (first row wins) and its list price in USD per million tokens. */
-export interface ModelInfo { match: string; in: number; out: number; cacheRead?: number; cacheWrite5m?: number; cacheWrite1h?: number; label?: string; family?: string;
+export interface ModelInfo { match: string; /** USD per million tokens; absent when the provider publishes none: the cost shows unknown */ in?: number; out?: number; cacheRead?: number; cacheWrite5m?: number; cacheWrite1h?: number; label?: string; family?: string;
   /** The exact id the CLI takes with -m. A row with none is a price row only: the spawn dialog does not list it. */ id?: string;
   /** Who made the model ("anthropic"). The web draws the maker's mark from it, never from the model id. */ vendor?: string;
   /** The family's place and hue in the usage chart (0 first); a row with none is drawn grey, after the rest. */ slot?: number }
@@ -196,6 +196,8 @@ export interface Runtime {
   /** The same object as price-math tokens; `source` says whether it came from a transcript or from a TurnEnded event. */
   tokens(raw: Record<string, unknown>, source?: "transcript" | "event"): Tok;
   models(): ModelInfo[];
+  /** The id a start with no model names runs on: a real id the provider lists. Null: the router picks (the default kind). */
+  defaultModel?(): string | null;
   /** One line of the provider's transcript file in what agentnet reads: a feed item, price-math tokens, the model id, the account windows (and plan). Null for a line it does not read. Pure. Optional while the Claude side still reads its file in net/feed.ts. */
   parseTranscript?(line: string): { history?: HistoryItem; tok?: Tok; model?: string; window?: AccountWindow[]; plan?: string; /** the record id: a record written again repeats it, a reader counts each key once */ key?: string } | null;
   /** Only when caps.accountWindows. */

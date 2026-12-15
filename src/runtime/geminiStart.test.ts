@@ -9,7 +9,7 @@ import type { Tmux } from "./tmuxBin";
 
 const top = mkdtempSync(join(tmpdir(), "an-gemini-start-"));
 process.env.AGENTNET_HOME ??= join(top, "home");
-const KEEP = ["AGENTNET_GEMINI_BIN", "GEMINI_API_KEY"] as const, was = Object.fromEntries(KEEP.map((k) => [k, process.env[k]]));
+const KEEP = ["AGENTNET_GEMINI_BIN", "GEMINI_API_KEY", "AGENTNET_HOME", "AGENTNET_AGENTD_DIR", "AGENTNET_GEMINI_HOME"] as const, was = Object.fromEntries(KEEP.map((k) => [k, process.env[k]]));
 afterAll(() => { setTerminal(null); for (const k of KEEP) { if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; } rmSync(top, { recursive: true, force: true }); });
 
 const { Database } = await import("bun:sqlite");
@@ -23,7 +23,9 @@ const { ROOT } = await import("../core/config");
 const g = await import("./geminiStart");
 const { geminiRuntime } = await import("./gemini");
 const rt = geminiRuntime();
-beforeEach(() => { useDatabase(new Database(":memory:")); store._reset(); hold._reset(); routes.createAgent({ name: "root", job: "Director", by: "test" }); });
+// ROOT is fixed when config loads, the first file of a process wins. Code under test reads the env per call: pin it to ROOT for every test,
+// so a folder that an earlier file left in AGENTNET_HOME, AGENTNET_AGENTD_DIR or AGENTNET_GEMINI_HOME does not move the marker or the home.
+beforeEach(() => { process.env.AGENTNET_HOME = ROOT; delete process.env.AGENTNET_AGENTD_DIR; delete process.env.AGENTNET_GEMINI_HOME; useDatabase(new Database(":memory:")); store._reset(); hold._reset(); routes.createAgent({ name: "root", job: "Director", by: "test" }); });
 
 /** The fake CLI: `extensions install <dir>` copies the folder to <home>/.gemini/extensions/agentnet and logs the run. */
 const fakeBin = join(top, "fake-gemini"), fakeLog = join(top, "fake-gemini.log");

@@ -1,7 +1,7 @@
 // What a tool call reads as in the capsule, in a row and in its details (agentnet-mac Sources/Chat/Feed/ToolText.swift
 // and Connectors.swift). Pure.
 import type { FeedItem } from "../../chatFeed";
-import { cliBrand as brandOfCli, labelOf, logoOf } from "../../../../plugin/hooks/providers";
+import { cliBrand as brandOfCli, labelOf, logoOf } from "../../../../plugin/shared/providers";
 import { callOf } from "../../../../src/net/toolName";
 
 /** The server adds the MCP server and tool of a connector call (src/net/feed.ts StepMcp). */

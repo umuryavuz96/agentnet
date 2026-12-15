@@ -12,7 +12,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Hono } from "hono";
 import { MANUAL_FILE, houseRules, renderDirectorTools } from "../core/capabilities";
 import { HOST, PORT, ROOT } from "../core/config";
-import { soulsDir } from "../core/layout";
+import { sharedManual, soulsDir } from "../core/layout";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { problem, type Env } from "../core/http";
 import { db } from "../core/db";
@@ -68,7 +68,7 @@ export function directorCommand(dir: string, o: CommandOpts = {}): string {
 }
 
 /** The manual every agent reads first: it ships in the plugin folder, beside the plugin the director loads. */
-export const manualPath = (repo = REPO): string => join(repo, "plugin", MANUAL_FILE);
+export const manualPath = (repo = REPO): string => sharedManual(repo);
 const ASSETS = join(REPO, "assets", "director");
 const asset = (f: string) => readFileSync(join(ASSETS, f), "utf8").trim();
 /** director.md with its `{{capabilities}}` slot filled from the capability registry for this role. */

@@ -5,7 +5,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, w
 import { dirname, join } from "node:path";
 import { useAgentd } from "../agentd/host";
 import { ROOT } from "../core/config";
-import { providerDir } from "../core/layout";
+import { bridgeDir, pluginPackageDir, providerDir } from "../core/layout";
 import { installGeminiExtension, renderPackage } from "./bridgeInstall";
 import { press, screen, sessionTarget, typeText } from "./terminal";
 import type { ConfigSetup, Handle, Prepared, SendResult, StartResult, StartSpec } from "./types";
@@ -68,7 +68,7 @@ const REPO = join(import.meta.dir, "..", "..");
 function upToDate(home: string): boolean {
   const have = join(home, ".gemini", "extensions", "agentnet"), want = join(home, "agentnet-bridge", "gemini-check");
   if (!existsSync(join(have, FILES[0]!))) return false;
-  renderPackage(join(REPO, "plugin", "gemini"), want, { bun: process.execPath, bridge: join(REPO, "plugin", "bridge") });
+  renderPackage(pluginPackageDir(REPO, "gemini"), want, { bun: process.execPath, bridge: bridgeDir(REPO) });
   try { return FILES.every((f) => readFileSync(join(have, f), "utf8") === readFileSync(join(want, f), "utf8")); } catch { return false; }
   finally { rmSync(want, { recursive: true, force: true }); }
 }

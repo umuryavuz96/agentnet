@@ -66,6 +66,11 @@ describe("the order: argument, definition, router", () => {
     expect(choose({}, { provider: other.kind })).toMatchObject({ provider: other.kind, model: otherModel, modelFrom: "provider default" });
     expect(defaultModelOf(other.kind)).toBe(otherModel);
   });
+  test("a definition with a provider and no model gets that provider's own default id, not the first row", () => {
+    expect(choose({}, { provider: "gemini" })).toMatchObject({ provider: "gemini", model: "gemini-3-flash-preview", modelFrom: "provider default" });
+    const codex = choose({}, { provider: "codex" }).model!;
+    expect(runtimeViews().find((r) => r.kind === "codex")!.models.map((m) => m.id)).toContain(codex);
+  });
   test("no definition value: the router decides and nothing is added", () => {
     expect(choose({}, null)).toEqual({ provider: DEFAULT_PROVIDER, providerFrom: "default", modelFrom: "router" });
     expect(choose({}, { model: mine })).toMatchObject({ provider: DEFAULT_PROVIDER, model: mine, modelFrom: "definition" });

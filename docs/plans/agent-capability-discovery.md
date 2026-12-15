@@ -16,7 +16,7 @@ Status: proposal. No code in this job. Research: `docs/research/harness-tool-dis
 | F6 | Anthropic says instructions are advisory, rules that must hold go in hooks, and static lists go stale. | R§Short answers 1 ([S9], [S7]) |
 | F7 | Tool-selection quality falls past about 30-50 tools; keep 3-5 core tools loaded, defer the rest, give each tool a keyword-first description (search reads only the head) and examples. | R§3 ([S11], [S1], [S29]; vendor numbers, older models) |
 | F8 | No single market-standard capability index exists. The nearest are tool search, Agent Skills (name+description catalog), MCP `tools/list` + `list_changed`, A2A Agent Card. | R§Short answers 2 |
-| F9 | agentnet's plugin is a Claude Code mod (`$.tool.register`, `$.session.append`), not an MCP server, so the MCP `instructions` field is not available to us. Our equivalents are the tool descriptions, the `$.session.append` hello note and (new) a SessionStart-style digest. | `plugin/hooks/register.ts:15,308,585` |
+| F9 | agentnet's plugin is a Claude Code mod (`$.tool.register`, `$.session.append`), not an MCP server, so the MCP `instructions` field is not available to us. Our equivalents are the tool descriptions, the `$.session.append` hello note and (new) a SessionStart-style digest. | `plugin/claude/hooks/register.ts:15,308,585` |
 
 ## 2. Design: one registry, everything generated
 
@@ -42,7 +42,7 @@ export interface Capability {
 export const CAPABILITIES: Capability[] = [ /* ... */ ];
 ```
 
-Tool specs in `plugin/hooks/register.ts` keep `inputSchema` and the handler route (they are code), and drop the hand-written `description` and `isDeferred`. A helper `toolOf(id)` builds `description` from `summary + when + not_when + example` (keywords first, 3-4 sentences, R§4.2 item 1) and `isDeferred` from `load`. The long field text such as `NOTE_FIELDS` stays with the schema.
+Tool specs in `plugin/claude/hooks/register.ts` keep `inputSchema` and the handler route (they are code), and drop the hand-written `description` and `isDeferred`. A helper `toolOf(id)` builds `description` from `summary + when + not_when + example` (keywords first, 3-4 sentences, R§4.2 item 1) and `isDeferred` from `load`. The long field text such as `NOTE_FIELDS` stays with the schema.
 
 ### 2.2 Generated surfaces (nothing retyped)
 
@@ -55,7 +55,7 @@ Tool specs in `plugin/hooks/register.ts` keep `inputSchema` and the handler rout
 | `capabilities` tool (new) | the registry, filtered by caller role | nothing: new |
 | `docs/capabilities.md` | the registry, via `scripts/sync-capabilities.ts` | nothing: new, for humans and the public docs |
 
-The plugin cannot import `src/`, so `scripts/sync-capabilities.ts` writes `plugin/hooks/capabilities.gen.ts` (a copy of the registry plus the render functions), and a test keeps the copy equal, exactly as `WORK_KINDS` does today (`register.ts` comment "written by scripts/sync-kinds.ts (a test keeps them equal)").
+The plugin cannot import `src/`, so `scripts/sync-capabilities.ts` writes `plugin/shared/capabilities.gen.ts` (a copy of the registry plus the render functions), and a test keeps the copy equal, exactly as `WORK_KINDS` does today (`register.ts` comment "written by scripts/sync-kinds.ts (a test keeps them equal)").
 
 ### 2.3 The `capabilities` tool (the owner's "agents can list what is what")
 
@@ -98,16 +98,16 @@ A developer adds **one registry entry**: `id, kind, group, roles, summary, when,
 
 **Failing tests** (all in `src/core/capabilities.test.ts`, run by `bun test`):
 
-1. `every tool registered in plugin/hooks/register.ts (all four lists) has a registry entry`, and the reverse. Reads the registered `name`s; fails with "tool X has no capability entry".
+1. `every tool registered in plugin/claude/hooks/register.ts (all four lists) has a registry entry`, and the reverse. Reads the registered `name`s; fails with "tool X has no capability entry".
 2. `every chat block and marker in chatKinds.ts has a registry entry` (same rule for chat kinds).
 3. `every route in the agentPath regex that is an agent tool has an entry or an explicit `internal: true` entry in a short allowlist` (so a route cannot appear silently).
 4. `summary <= 120 chars, when <= 200, description head <= 4096 chars` ([S1] limits) and the director prompt capability section `<= 3600 chars` (same style as `CHAT_BRIEF_MAX`).
 5. `example validates against the tool's inputSchema`.
 6. `load: "start"` entries carry a `reason`, and the count of `start` tools per role is `<= 30` (a cap that fails when someone adds a 31st always-loaded tool).
-7. `plugin/hooks/capabilities.gen.ts equals the output of sync-capabilities` (the `sync-kinds` pattern).
+7. `plugin/shared/capabilities.gen.ts equals the output of sync-capabilities` (the `sync-kinds` pattern).
 8. `no hand-written tool description`: a grep test that `register.ts` has no `description:` string literal for a registered tool name (they all go through `toolOf`). This is the check a reviewer runs, as in `docs/audits/general-not-patches-2026-12-02.md`.
 
-After a change under `plugin/`, still run `claude plugin validate plugin` (repo CLAUDE.md).
+After a change under `plugin/`, still run `claude plugin validate plugin/claude` (repo CLAUDE.md).
 
 Why fail-closed: F5 shows text copied in five places drifted; the tests make "I added a tool and forgot the prompt" impossible because the prompt is generated and the entry is required.
 
@@ -130,7 +130,7 @@ Each cell is scored from the transcript (tool_use blocks), never from the agent'
 ## 5. Build order for the builder (Sonnet-sized steps)
 
 1. `src/core/capabilities.ts` with entries for all existing tools and chat kinds, plus tests 1-2, 4-6 (no behaviour change yet).
-2. `toolOf` + `register.ts` switches descriptions and `isDeferred` to the registry; `scripts/sync-capabilities.ts`, gen file, tests 5, 7, 8. Run `claude plugin validate plugin`.
+2. `toolOf` + `register.ts` switches descriptions and `isDeferred` to the registry; `scripts/sync-capabilities.ts`, gen file, tests 5, 7, 8. Run `claude plugin validate plugin/claude`.
 3. `capabilities` tool, route, and rows. Test: the route returns only the caller's role.
 4. Generated director tools section, hello digest, `DRAFT_RULE`, `HOUSE_RULES` from the registry; shrink `director.md`.
 5. Fix spawn launch and the trust prompt (2.6) as two separate commits.

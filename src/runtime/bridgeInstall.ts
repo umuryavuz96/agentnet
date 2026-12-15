@@ -9,6 +9,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { renderInstructions } from "../core/instructions";
+import { bridgeDir, pluginPackageDir } from "../core/layout";
 import { INSTRUCTION_FILES, INSTRUCTION_STYLES } from "./instructions";
 
 export const CODEX_PLUGIN_ID = "agentnet@agentnet-local";
@@ -113,7 +114,7 @@ export function setInstructionBlock(old: string, body: string): string {
 /** Install the agentnet Codex plugin into `codexHome` (CODEX_HOME of one agent) from the repo checkout, then trust its hooks. */
 export async function installCodexPlugin(codexHome: string, repo: string = REPO, deps: InstallDeps = {}): Promise<void> {
   const bin = deps.codexBin ?? "codex", env = { CODEX_HOME: codexHome }, dir = join(codexHome, STAMP, "codex");
-  renderPackage(join(repo, "plugin", "codex"), dir, { bun: deps.bun ?? process.execPath, bridge: join(repo, "plugin", "bridge") });
+  renderPackage(pluginPackageDir(repo, "codex"), dir, { bun: deps.bun ?? process.execPath, bridge: bridgeDir(repo) });
   await must(bin, ["plugin", "marketplace", "add", dir], env);
   await must(bin, ["plugin", "add", CODEX_PLUGIN_ID, "--json"], env);
   const hooks = await listHooks(bin, codexHome, CODEX_PLUGIN_ID);
@@ -129,7 +130,7 @@ export async function installCodexPlugin(codexHome: string, repo: string = REPO,
 /** Install the agentnet Gemini extension into `geminiHome` (GEMINI_CLI_HOME of one agent) from the repo checkout. */
 export async function installGeminiExtension(geminiHome: string, repo: string = REPO, deps: InstallDeps = {}): Promise<void> {
   const bin = deps.geminiBin ?? "gemini", env = { GEMINI_CLI_HOME: geminiHome, GEMINI_CLI_TRUST_WORKSPACE: "true" }, dir = join(geminiHome, STAMP, "gemini");
-  renderPackage(join(repo, "plugin", "gemini"), dir, { bun: deps.bun ?? process.execPath, bridge: join(repo, "plugin", "bridge") });
+  renderPackage(pluginPackageDir(repo, "gemini"), dir, { bun: deps.bun ?? process.execPath, bridge: bridgeDir(repo) });
   writeFileSync(join(dir, INSTRUCTION_FILES.gemini), renderInstructions(INSTRUCTION_STYLES.gemini).text);
   // The CLI refuses a second install ("already installed, uninstall it first"): an installed copy is replaced, so a changed package takes effect.
   if (existsSync(join(geminiHome, ".gemini", "extensions", "agentnet"))) await must(bin, ["extensions", "uninstall", "agentnet"], env);

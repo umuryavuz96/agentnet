@@ -9,7 +9,7 @@ LOG="${AGENTNET_JOIN_LOG:-${AGENTNET_HOME:-$HOME/.local/share/agentnet}/logs/age
 fail() { mkdir -p "$(dirname "$LOG")" 2>/dev/null; printf '%s %s: %s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${name:-?}" "$1" >> "$LOG" 2>/dev/null; echo "agentnet: not joined ($1)" >&2; exit 1; }
 name="$1"; job="${2:-channel bot}"; project="${3:-$PWD}"
 url="${AGENTNET_URL:-http://127.0.0.1:${AGENTNET_PORT:-3096}/api/v1/agentnet}"
-mod="${AGENTNET_MOD_DIR:-$(cd "$(dirname "$0")/../plugin" && pwd)}"
+mod="${AGENTNET_MOD_DIR:-$(cd "$(dirname "$0")/../plugin/claude" && pwd)}"   # = pluginSource() in src/runtime/pluginDir.ts (test/plugin-dir.test.ts); no bun needed here
 # Claude Code writes into --plugin-dir: never hand it a folder inside a signed app (src/runtime/pluginDir.ts)
 case "$mod" in *.app/Contents/*) mod="$(env -u AGENTNET_MOD_DIR "$(dirname "$0")/../bin/agentnet" plugin-dir)" ;; esac
 keyf="${AGENTNET_ROOT_TOKEN_FILE:-}"

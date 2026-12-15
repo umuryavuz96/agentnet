@@ -169,13 +169,17 @@ test("tokens and usage: Gemini keys map to the one shape; input holds the cached
   expect(rt.tokens({})).toEqual([0, 0, 0, 0, 0, 1]);
 });
 
-test("models: google rows, family by tier, flash-lite before flash", () => {
+test("models: google rows, family by tier, flash-lite before flash, unpublished price is absent", () => {
   const m = rt.models();
   expect(m.every((r) => r.vendor === "google")).toBe(true);
   const pick = (id: string) => m.find((r) => id.includes(r.match))!;
   expect(pick("gemini-3.5-flash-lite")).toMatchObject({ family: "flash-lite", in: 0.3, out: 2.5 });
   expect(pick("gemini-3-flash-preview")).toMatchObject({ family: "flash", in: 0.5, out: 3 });
   expect(pick("gemini-3.1-pro-preview")).toMatchObject({ family: "pro", in: 2, out: 12 });
+  expect(pick("gemini-3.5-flash")).toMatchObject({ family: "flash" }); expect(pick("gemini-3.5-flash").in).toBeUndefined();
+  expect(m.filter((r) => r.id).map((r) => r.id)).not.toContain("gemini-3.5-flash-lite-x");
+  expect(rt.defaultModel!()).toBe("gemini-3-flash-preview");
+  expect(m.some((r) => r.id === rt.defaultModel!())).toBe(true);
 });
 
 // ---------- files: history, transcript path, request counter ----------

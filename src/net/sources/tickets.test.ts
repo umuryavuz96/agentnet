@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { setSiteKeys } from "../../../plugin/hooks/providers";
+import { setSiteKeys } from "../../../plugin/shared/providers";
 import { ticketsSource } from "./tickets";
 import { copySource } from "./copy";
 import { fits } from "../works/extract";

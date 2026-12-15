@@ -16,8 +16,8 @@ const APP = "/fixture/app/server";
 /** A repo folder with the marketplace file and a plugin of the given version. */
 function repoWith(version: string) {
   const repo = mkdtempSync(join(tmpdir(), "pi-repo-"));
-  mkdirSync(join(repo, "plugin", ".claude-plugin"), { recursive: true });
-  writeFileSync(join(repo, "plugin", ".claude-plugin", "plugin.json"), JSON.stringify({ name: "agentnet", version }));
+  mkdirSync(join(repo, "plugin", "claude", ".claude-plugin"), { recursive: true });
+  writeFileSync(join(repo, "plugin", "claude", ".claude-plugin", "plugin.json"), JSON.stringify({ name: "agentnet", version }));
   return repo;
 }
 /** A claude CLI that remembers one marketplace and one plugin, and records every call. */
@@ -136,10 +136,10 @@ describe("routes", () => {
 
 describe("the repo ships a marketplace for its plugin folder", () => {
   const repo = join(import.meta.dir, "../..");
-  test(".claude-plugin/marketplace.json names the plugin and points at ./plugin; the bundle script copies it", () => {
+  test(".claude-plugin/marketplace.json names the plugin and points at ./plugin/claude; the bundle script copies it", () => {
     const m = JSON.parse(readFileSync(join(repo, ".claude-plugin", "marketplace.json"), "utf8"));
-    expect(m.name).toBe("agentnet"); expect(m.plugins).toEqual([expect.objectContaining({ name: "agentnet", source: "./plugin" })]);
-    expect(existsSync(join(repo, "plugin", ".claude-plugin", "plugin.json"))).toBe(true);
+    expect(m.name).toBe("agentnet"); expect(m.plugins).toEqual([expect.objectContaining({ name: "agentnet", source: "./plugin/claude" })]);
+    expect(existsSync(join(repo, "plugin", "claude", ".claude-plugin", "plugin.json"))).toBe(true);
     expect(readFileSync(join(repo, "desktop", "scripts", "bundle-server.sh"), "utf8")).toContain(".claude-plugin");
   });
 });

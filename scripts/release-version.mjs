@@ -9,6 +9,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SEMVER = /^\d+\.\d+\.\d+$/;
+/** The plugin package folder as the marketplace entry names it (test/plugin-dir.test.ts keeps it equal to src/runtime/pluginDir.ts). */
+const MANIFEST_DIR = ".claude-plugin";
+const PKG = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", MANIFEST_DIR, "marketplace.json"), "utf8")).plugins[0].source.replace(/^\.\//, "");
 
 /** Each file, how to read its version and how to write a new one (text edits, so the files keep their layout). */
 export const FILES = [
@@ -16,10 +19,11 @@ export const FILES = [
   { file: "desktop/package.json", read: (t) => JSON.parse(t).version, write: (t, v) => firstVersion(t, v, 1) },
   // the lock names the version twice: the top and packages[""]
   { file: "desktop/package-lock.json", read: (t) => { const j = JSON.parse(t); return j.version === j.packages[""].version ? j.version : `${j.version} / ${j.packages[""].version}`; }, write: (t, v) => firstVersion(t, v, 2) },
-  { file: "plugin/.claude-plugin/plugin.json", read: (t) => JSON.parse(t).version, write: (t, v) => firstVersion(t, v, 1) },
-  { file: "plugin/hooks/register.ts", read: (t) => /const PLUGIN_VERSION = "([^"]+)"/.exec(t)?.[1] ?? "(missing)", write: (t, v) => t.replace(/const PLUGIN_VERSION = "[^"]+"/, `const PLUGIN_VERSION = "${v}"`) },
+  { file: `${PKG}/${MANIFEST_DIR}/plugin.json`, read: (t) => JSON.parse(t).version, write: (t, v) => firstVersion(t, v, 1) },
+  { file: `${PKG}/hooks/register.ts`, read: (t) => /const PLUGIN_VERSION = "([^"]+)"/.exec(t)?.[1] ?? "(missing)", write: (t, v) => t.replace(/const PLUGIN_VERSION = "[^"]+"/, `const PLUGIN_VERSION = "${v}"`) },
   // the generated agent manual names the release in its first line (test/capabilities.test.ts compares the whole file)
   { file: "plugin/AGENTNET-MANUAL.md", read: (t) => /^agentnet manual, release (\d+\.\d+\.\d+)\./.exec(t)?.[1] ?? "(missing)", write: (t, v) => t.replace(/^agentnet manual, release \d+\.\d+\.\d+\./, `agentnet manual, release ${v}.`) },
+  { file: `${PKG}/AGENTNET-MANUAL.md`, read: (t) => /^agentnet manual, release (\d+\.\d+\.\d+)\./.exec(t)?.[1] ?? "(missing)", write: (t, v) => t.replace(/^agentnet manual, release \d+\.\d+\.\d+\./, `agentnet manual, release ${v}.`) },
 ];
 
 /** Replaces the first `count` `"version": "..."` pairs. */

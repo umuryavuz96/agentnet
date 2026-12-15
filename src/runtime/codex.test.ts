@@ -140,13 +140,36 @@ test("tokens and usage: Codex keys map to the one shape; reasoning is billed as 
   expect(rt.tokens({})).toEqual([0, 0, 0, 0, 0, 1]);
 });
 
-test("models: openai rows, family by tier, first match wins", () => {
-  const m = rt.models();
+/** A Codex home holding a copy of a real models_cache.json (fetched 2026-12-14), or none. AGENTNET_CODEX_HOME points there for the run. */
+function withHome<T>(cache: boolean, f: () => T): T {
+  const home = mkdtempSync(join(tmpdir(), "an-cxm-")), old = [process.env.AGENTNET_CODEX_HOME, process.env.AGENTNET_CODEX_ACCOUNT_HOME];
+  if (cache) copyFileSync(join(import.meta.dir, "..", "..", "test", "fixtures", "codex", "models_cache.json"), join(home, "models_cache.json"));
+  process.env.AGENTNET_CODEX_HOME = home; process.env.AGENTNET_CODEX_ACCOUNT_HOME = home;
+  try { return f(); } finally { for (const [k, v] of [["AGENTNET_CODEX_HOME", old[0]], ["AGENTNET_CODEX_ACCOUNT_HOME", old[1]]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } rmSync(home, { recursive: true, force: true }); }
+}
+
+test("models: with a cache the listed ids are the CLI's own visible ones, priced by match", () => withHome(true, () => {
+  const m = rt.models(), listed = m.filter((r) => r.id);
   expect(m.every((r) => r.vendor === "openai")).toBe(true);
-  const luna = m.find((r) => "gpt-6-luna".includes(r.match))!;
-  expect(luna).toMatchObject({ family: "luna", in: 0.2, cacheRead: 0.02, out: 1.2 });
-  expect(m.find((r) => "gpt-5.6-sol".includes(r.match))).toMatchObject({ in: 5, out: 30 });
-});
+  expect(listed.map((r) => r.id)).toEqual(["gpt-6-luna", "gpt-5.6-luna"]); // not hidden, not invented
+  expect(listed[0]).toMatchObject({ label: "GPT-6-Luna", family: "luna", in: 0.1, out: 0.5, cacheRead: 0.01 });
+  expect(m.find((r) => "gpt-5.6-terra".includes(r.match))).toMatchObject({ in: 2, out: 12 }); // hidden: priced, not listed
+  expect(m.find((r) => "gpt-5.6-terra".includes(r.match))!.id).toBeUndefined();
+  expect(rt.defaultModel!()).toBe("gpt-6-luna");
+}));
+
+test("models: no cache falls back to the ids of the real cache, and a hidden or unpriced id has no price", () => withHome(false, () => {
+  expect(rt.models().filter((r) => r.id).map((r) => r.id)).toEqual(["gpt-6-luna", "gpt-5.6-luna"]);
+  expect(rt.defaultModel!()).toBe("gpt-6-luna");
+  const reserve = rt.models().find((r) => "gpt-reserve".includes(r.match))!;
+  expect(reserve.in).toBeUndefined(); expect(reserve.id).toBeUndefined();
+}));
+
+test("models: an id the cache lists and no price row matches is listed with no price", () => withHome(false, () => {
+  writeFileSync(join(process.env.AGENTNET_CODEX_HOME!, "models_cache.json"), JSON.stringify({ models: [{ slug: "gpt-9-new", display_name: "GPT-9", visibility: "list", priority: 1 }] }));
+  const row = rt.models()[0]!;
+  expect(row).toMatchObject({ id: "gpt-9-new", label: "GPT-9", match: "gpt-9-new" }); expect(row.in).toBeUndefined();
+}));
 
 // ---------- files: history, transcript path, account ----------
 function scratch() {

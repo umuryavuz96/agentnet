@@ -5,8 +5,8 @@
 // the first time they are drawn. md.ts reads it while it draws the chips: `version` changes when something new arrived, so
 // the bodies that hold links draw again.
 import { shallowRef } from "vue";
-import { itemOf, KEEP_MS as CARD_MS, type Card } from "../../plugin/hooks/links";
-import { CARD_EXTRAS, setSiteHosts } from "../../plugin/hooks/providers";
+import { itemOf, KEEP_MS as CARD_MS, type Card } from "../../plugin/shared/links";
+import { CARD_EXTRAS, setSiteHosts } from "../../plugin/shared/providers";
 import { knownLink, setSiteKeys, type KeyMap, type LinkMeta } from "./chatLinks";
 import { loadRef } from "./refLookup";
 import { api } from "./ui/api";

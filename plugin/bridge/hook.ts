@@ -4,7 +4,7 @@
 // gives an empty answer and exit 0 inside 3 s. Only the work gate may deny, and only when the service says so.
 // Design: docs/plans/codex-gemini-adapters.md section 3. Usage: bun hook.ts <codex|gemini>.
 // Ideas (not code) from emdash (Apache-2.0): write each CLI's own hooks once, map them to one status vocabulary.
-// Delivery (B6): the plugin's poll, hand and ack loop (plugin/hooks/register.ts), split by hook. A busy turn gets the messages as
+// Delivery (B6): the plugin's poll, hand and ack loop (plugin/claude/hooks/register.ts), split by hook. A busy turn gets the messages as
 // additionalContext (tool end, prompt start); a turn end gets them as a block with the text as the reason. /ack goes after the print.
 import { closeSync, openSync, statSync, unlinkSync, utimesSync } from "node:fs";
 import { readFileSync } from "node:fs";
@@ -221,7 +221,7 @@ export async function runHook(provider: Provider, ev: Json, deps: Deps): Promise
       await post("TurnStarted", { turn, by: "message", snippet: clip(ev.prompt, 200), ...(typeof ev.model === "string" ? { model: ev.model } : {}) }, `turn:${session}:${turn}:start`);
       return delivery(inject);
     case "toolPre": {
-      // The work gate: same rule as plugin/hooks/register.ts (tool.call). agentnet tools and reads are never asked; a service that does not answer lets the call through.
+      // The work gate: same rule as plugin/claude/hooks/register.ts (tool.call). agentnet tools and reads are never asked; a service that does not answer lets the call through.
       if (!tool.startsWith(t.agentnetPrefix) && !t.gateFree.includes(tool)) {
         const g = await call("GET", "/gate");
         if (g.ok && g.json?.allow === false) return { out: JSON.stringify(t.deny(String(g.json.reason ?? PLAN_TEXT))), exit: 0 };

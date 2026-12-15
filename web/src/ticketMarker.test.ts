@@ -1,6 +1,6 @@
 // `:ticket[<tracker> <KEY> <address?>]`: the agent says that a word is a ticket and which tracker holds it.
 import { afterAll, describe, expect, test } from "bun:test";
-import { setSiteHosts } from "../../plugin/hooks/providers";
+import { setSiteHosts } from "../../plugin/shared/providers";
 import { turns, type Row } from "./chatFeed";
 import { setSiteKeys } from "./chatLinks";
 import { keysOf, mdParse } from "./md";

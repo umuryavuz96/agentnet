@@ -4,7 +4,7 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { parseTestSummary } from "../../../plugin/hooks/artifacts";
+import { parseTestSummary } from "../../../plugin/shared/artifacts";
 import { runLater } from "../../core/run";
 import type { EvidenceKind } from "../jobs";
 
@@ -41,7 +41,7 @@ export interface ArtifactKind {
   proofRaw?(value: string, at: ProofAt): Raw;
   /** Bind the proof line also when the server's check says it failed (a failed test run is still a run). */
   keepsFailed?: boolean;
-  /** Channel B: a plugin detector's post (plugin/hooks/artifacts.ts detectArtifacts) checked on this machine, as the raw value to
+  /** Channel B: a plugin detector's post (plugin/shared/artifacts.ts detectArtifacts) checked on this machine, as the raw value to
    *  bind; null = refuse. A kind without it takes no detector post. */
   fromTool?(post: Raw, git: Git): Raw | null | Promise<Raw | null>;
   /** What keyOf and dataOf would ask a process for, read off the service loop first: fields to add to the raw value. A request path

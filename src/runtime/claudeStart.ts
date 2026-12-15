@@ -5,7 +5,7 @@
 import { copyFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { outOfBundle } from "./pluginDir";
+import { outOfBundle, pluginSource } from "./pluginDir";
 // statusLineSettings reaches net/agent-config and so runtime/index.ts: read at call time, as claude.ts does for agent-config, or the first load fails
 const status = () => require("./statusLineSettings") as typeof import("./statusLineSettings");
 import type { Command, DirectorOpts, LaunchOut, LaunchPlan } from "./types";
@@ -81,7 +81,7 @@ export function startScript(argv: string[], env: Record<string, string>): string
 export function directorCommand(dir: string, o: DirectorOpts): string {
   const { mode, repo, port, host, resume, promptFile, home, roots, rootToken, args = [], mod, settings, scan } = o;
   // The join must carry run/root.token: without it /spawn answers 401 and the pane dies (the Resume / Start fresh buttons did nothing, owner msg 8154).
-  const url = (mod === join(repo, "plugin") ? "" : `AGENTNET_MOD_DIR=${q(mod)} `) + `AGENTNET_ROOT_TOKEN_FILE=${q(rootToken)} ` + `AGENTNET_URL=${q(`http://${host}:${port}/api/v1/agentnet`)} `;
+  const url = (mod === pluginSource(repo) ? "" : `AGENTNET_MOD_DIR=${q(mod)} `) + `AGENTNET_ROOT_TOKEN_FILE=${q(rootToken)} ` + `AGENTNET_URL=${q(`http://${host}:${port}/api/v1/agentnet`)} `;
   // eval of an empty string succeeds, so a refused join used to fall through to claude with an empty --plugin-dir. unset first (a stale tmux env must not pass the test), then require the path join exports.
   const join_ = (p: string, who = "root Director") => `unset AGENTNET_MOD && eval "$(${url}${q(join(repo, "scripts", "agentnet-join.sh"))} ${who} ${q(p)})" && [ -n "$AGENTNET_MOD" ]`;
   // AskUserQuestion opens a picker only the terminal shows; the chat cannot show or answer it, so the director waited unseen. It asks in plain text instead.

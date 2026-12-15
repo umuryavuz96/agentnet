@@ -1,33 +1,25 @@
 {
  "note": "Recorded hits of provider names (claude codex gemini anthropic openai google) in code lines outside src/runtime and plugin/<provider>. test/provider-names.test.ts compares. Counts may only fall: lower them with PN_DUMP=/tmp/c.json bun test test/provider-names.test.ts.",
  "files": {
-  "plugin/hooks/artifacts.ts": {
+  "plugin/shared/artifacts.ts": {
    "count": 2,
-   "reason": "hook plugin: provider hook table; T4 tidy-up moves it to plugin/<provider>"
+   "reason": "shared plugin code: names a provider; T4 tidy-up moves it behind the adapter"
   },
-  "plugin/hooks/capabilities.gen.ts": {
+  "plugin/shared/capabilities.gen.ts": {
    "count": 1,
-   "reason": "hook plugin: provider hook table; T4 tidy-up moves it to plugin/<provider>"
+   "reason": "shared plugin code: names a provider; T4 tidy-up moves it behind the adapter"
   },
-  "plugin/hooks/providers.ts": {
+  "plugin/shared/providers.ts": {
    "count": 11,
-   "reason": "hook plugin: provider hook table; T4 tidy-up moves it to plugin/<provider>"
+   "reason": "shared plugin code: names a provider; T4 tidy-up moves it behind the adapter"
   },
-  "plugin/hooks/register.ts": {
-   "count": 14,
-   "reason": "hook plugin: provider hook table; T4 tidy-up moves it to plugin/<provider>"
-  },
-  "plugin/hooks/toolsets.ts": {
-   "count": 1,
-   "reason": "hook plugin: provider hook table; T4 tidy-up moves it to plugin/<provider>"
-  },
-  "plugin/types/index.d.ts": {
-   "count": 1,
-   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  "plugin/shared/tools.ts": {
+   "count": 4,
+   "reason": "T2 split (AGENT-1222): the shared tool table moved out of plugin/claude/hooks/register.ts (exempt there); the work kind tool names, the permission modes and the spawn provider default name the providers"
   },
   "scripts/agentnet-join.sh": {
-   "count": 1,
-   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
+   "count": 2,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter; +1 (T2): the default --plugin-dir plugin/claude, which must work without bun on PATH (test/plugin-dir.test.ts keeps it equal to pluginSource)"
   },
   "scripts/bgjob.sh": {
    "count": 1,
@@ -62,8 +54,8 @@
    "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
   },
   "scripts/spawn-agent.sh": {
-   "count": 13,
-   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
+   "count": 14,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter; +1 (T2): the default --plugin-dir plugin/claude, which must work without bun on PATH (test/plugin-dir.test.ts keeps it equal to pluginSource)"
   },
   "scripts/verify/director-restart/launcher.sh": {
    "count": 1,

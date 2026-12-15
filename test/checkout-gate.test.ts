@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const { checkoutGate } = (await import(`../plugin/hooks/register.ts${"?checkout"}`)) as { checkoutGate: (t: string, e: Record<string, unknown>, main: string, cwd: string, home: string, texts?: Record<string, string>) => string | null };
+const { checkoutGate } = (await import(`../plugin/claude/hooks/register.ts${"?checkout"}`)) as { checkoutGate: (t: string, e: Record<string, unknown>, main: string, cwd: string, home: string, texts?: Record<string, string>) => string | null };
 const home = "/h", main = "/h/projects/agentnet", wt = "/h/projects/agentnet-wt/G1";
 const gate = (tool: string, ev: Record<string, unknown>, cwd = wt) => checkoutGate(tool, ev, main, cwd, home);
 const bash = (command: string, cwd = wt) => gate("Bash", { command }, cwd);
@@ -133,7 +133,7 @@ test("a script that writes elsewhere, a syntax check and a missing script pass",
 });
 
 test("the hook refuses a spawned agent's Edit in the checkout that hello names, and passes the worktree", async () => {
-  const { register } = await import(`../plugin/hooks/register.ts${"?checkouthook"}`);
+  const { register } = await import(`../plugin/claude/hooks/register.ts${"?checkouthook"}`);
   const tokenFile = join(mkdtempSync(join(tmpdir(), "sd-co-")), "a.token"); writeFileSync(tokenFile, "tok");
   type H = (...a: unknown[]) => Promise<unknown>;
   const handlers: Record<string, H> = {};
@@ -175,7 +175,7 @@ test("hello names the main checkout to a spawned agent only", async () => {
 });
 
 test("the hook never reads a /dev path as a script (G705)", async () => {
-  const { register } = await import(`../plugin/hooks/register.ts${"?devhook"}`);
+  const { register } = await import(`../plugin/claude/hooks/register.ts${"?devhook"}`);
   const tokenFile = join(mkdtempSync(join(tmpdir(), "sd-dev-")), "a.token"); writeFileSync(tokenFile, "tok");
   type H = (...a: unknown[]) => Promise<unknown>;
   const handlers: Record<string, H> = {};

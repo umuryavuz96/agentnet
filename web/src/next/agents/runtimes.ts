@@ -4,14 +4,14 @@ import type { Caps } from "../../../../src/runtime/types";
 import type { ModelInfo } from "./agent";
 import { api } from "../../ui/api";
 
-export interface RuntimeView { kind: string; label: string; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: ModelInfo[] }
+export interface RuntimeView { kind: string; label: string; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: ModelInfo[]; defaultModel?: string | null }
 export const loadRuntimes = (): Promise<RuntimeView[]> => api<RuntimeView[]>("v1/panel/runtimes");
 
 /** The kind the dialog opens on: the first the owner can start (the server lists the default first). */
 export const firstSpawnable = (list: readonly RuntimeView[]): RuntimeView | null => list.find((r) => r.spawn.ok) ?? null;
 /** The model a kind opens on. The first kind in the list is the router's own: its choice is "" (automatic). Another kind has no router
  *  pick, so it opens on its first model. */
-export const defaultModel = (list: readonly RuntimeView[], kind: string): string => (list[0]?.kind === kind ? "" : (list.find((r) => r.kind === kind)?.models[0]?.id ?? ""));
+export const defaultModel = (list: readonly RuntimeView[], kind: string): string => (list[0]?.kind === kind ? "" : (list.find((r) => r.kind === kind)?.defaultModel ?? list.find((r) => r.kind === kind)?.models[0]?.id ?? ""));
 /** The model ids of a kind, as the server lists them; none for an unknown kind. */
 export const modelsOf = (list: readonly RuntimeView[], kind: string): ModelInfo[] => list.find((r) => r.kind === kind)?.models ?? [];
 /** The fields the dialog adds to the spawn body: the kind, and the model only when the owner chose one that the kind lists. */

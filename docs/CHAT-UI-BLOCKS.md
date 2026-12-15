@@ -83,7 +83,7 @@ A `draft` block, a `tickets` block with no `key` yet, and a `review` block were 
 
 ### tickets
 
-Tickets the agent has created in a tracker (tickets still to create are a Sidekick work: see above). `provider` names the tracker (an entry of the provider registry, `plugin/hooks/providers.ts`; `jira` when left out); the card wears its logo and name. A block of the old type `jira` still reads as a `tickets` block of Jira. The chat never calls the tracker: the agent does, and the card only shows it. **Retry** and **Leave it out** on a refused ticket send the owner's choice to the agent as the owner's next message; the buttons then lock. Press a ticket to open its details in place (description, fields, linked issues); press again to close.
+Tickets the agent has created in a tracker (tickets still to create are a Sidekick work: see above). `provider` names the tracker (an entry of the provider registry, `plugin/shared/providers.ts`; `jira` when left out); the card wears its logo and name. A block of the old type `jira` still reads as a `tickets` block of Jira. The chat never calls the tracker: the agent does, and the card only shows it. **Retry** and **Leave it out** on a refused ticket send the owner's choice to the agent as the owner's next message; the buttons then lock. Press a ticket to open its details in place (description, fields, linked issues); press again to close.
 
 State comes from the tickets when you leave `state` out: any ticket with an `error` makes the card `refused`, all tickets with a `key` make it `created`, otherwise it is a draft from before Sidekick and draws as an [old draft](#old-drafts). A `created` or `refused` card needs at least one `key`.
 

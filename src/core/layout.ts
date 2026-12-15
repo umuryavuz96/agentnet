@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./config";
+import { MANUAL_FILE } from "./capabilities";
 
 /** agents/<name>: the agent's own folder (token, records, Claude config). */
 export const agentDir = (name: string, root: string = ROOT): string => join(root, "agents", name);
@@ -49,3 +50,16 @@ export const userStateFile = (home: string): string => join(home, ".claude.json"
 export const defaultConfigDir = (home: string): string => join(home, ".claude");
 /** <folder>/.claude/<rest>: what a project or work folder keeps for Claude Code (settings, skills, commands, rules). */
 export const projectClaudeDir = (dir: string, ...rest: string[]): string => join(dir, ".claude", ...rest);
+
+// The plugin folders (docs/plans/codex-gemini-adapters.md §15): one shared folder with one package folder per CLI. Every caller builds
+// these paths here; the adapter of a CLI names its package folder (src/runtime), the core never does.
+/** <repo>/plugin: the shared plugin folder (the manual, bridge/, one package folder per CLI). */
+export const pluginRoot = (repo: string): string => join(repo, "plugin");
+/** <repo>/plugin/<cli>: the plugin package of one CLI (its manifest, its hooks). */
+export const pluginPackageDir = (repo: string, cli: string): string => join(pluginRoot(repo), cli);
+/** <repo>/plugin/shared: the code every CLI package, the bridge, the server and the web share (pure, no imports outside it). */
+export const sharedPluginDir = (repo: string): string => join(pluginRoot(repo), "shared");
+/** <repo>/plugin/bridge: the MCP server and hook script the CLIs without a plugin API share. */
+export const bridgeDir = (repo: string): string => join(pluginRoot(repo), "bridge");
+/** <repo>/plugin/AGENTNET-MANUAL.md: the shared manual. Boot texts name this path. */
+export const sharedManual = (repo: string): string => join(pluginRoot(repo), MANUAL_FILE);

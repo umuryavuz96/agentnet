@@ -2,7 +2,7 @@
 // A new tool, chat kind or route is one entry here. Everything an agent reads about it is built from the entry: the tool
 // description, the director prompt's tool list, the hello digest, the `capabilities` tool's rows and docs/capabilities.md.
 // Pure data and pure functions, no imports: the plugin cannot import src/, so scripts/sync-capabilities.ts copies this
-// file whole to plugin/hooks/capabilities.gen.ts (a test keeps the copy equal), the way WORK_KINDS is copied.
+// file whole to plugin/shared/capabilities.gen.ts (a test keeps the copy equal), the way WORK_KINDS is copied.
 
 /** Who gets a capability. A role is a row property (src/net/roles.ts: director, scan, lead), never an agent's name; every other session is a worker. */
 export type CapRole = "worker" | "director" | "scan" | "lead";

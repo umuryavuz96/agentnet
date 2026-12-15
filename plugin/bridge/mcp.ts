@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
 // agentnet-mcp: a stdio MCP server that gives Codex and Gemini the agentnet tools. Claude gets them from the plugin; this is the same
-// set for the CLIs that have no plugin API. tools/list comes from SCHEMAS (plugin/hooks/register.ts), tools/call runs ROUTES[name]
+// set for the CLIs that have no plugin API. tools/list comes from SCHEMAS (plugin/shared/tools.ts), tools/call runs ROUTES[name]
 // against the service with the agent's token (AGENTNET_TOKEN_FILE, read on every call, never logged).
 // Wire: newline-delimited JSON-RPC 2.0 on stdin/stdout (MCP stdio transport), written by hand: the three methods an agent needs
 // (initialize, tools/list, tools/call) do not need a dependency, and the SDK's server package is not in this repo.
 import { readFileSync } from "node:fs";
-import { descriptionOf } from "../hooks/capabilities.gen";
-import { ROUTES, SCHEMAS, WORK_KINDS, guardAnswer } from "../hooks/register";
+import { descriptionOf } from "../shared/capabilities.gen";
+import { ROUTES, SCHEMAS, WORK_KINDS, guardAnswer } from "../shared/tools";
 
 type Json = Record<string, any>;
 const VERSION = "1";

@@ -1,6 +1,6 @@
 // Which links the plugin can fill from an MCP of its session, with which read-only tool, and what it keeps of the answer.
 import { describe, expect, test } from "bun:test";
-import { cardOf, itemOf, linkScan, linksIn, ownCall, providerOfServer, TOOLS, type Provider } from "../plugin/hooks/links";
+import { cardOf, itemOf, linkScan, linksIn, ownCall, providerOfServer, TOOLS, type Provider } from "../plugin/shared/links";
 
 const THREAD = "18c2f0a1b2c3d4e5", DEC = BigInt("0x" + THREAD).toString(10);
 

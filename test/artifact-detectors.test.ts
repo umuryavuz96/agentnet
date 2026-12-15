@@ -5,14 +5,14 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { detectArtifacts } from "../plugin/hooks/artifacts";
+import { detectArtifacts } from "../plugin/shared/artifacts";
 
 const tokenFile = join(mkdtempSync(join(tmpdir(), "an-det-")), "a.token"); writeFileSync(tokenFile, "tok");
 type H = (...a: unknown[]) => Promise<unknown>;
 let n = 0;
 /** A fresh mod and a fake host; `down` makes every POST /artifacts fail. */
 async function host(down = false) {
-  const { register } = await import(`../plugin/hooks/register.ts?d=${++n}`);
+  const { register } = await import(`../plugin/claude/hooks/register.ts?d=${++n}`);
   const handlers: Record<string, H[]> = {}, posts: Record<string, unknown>[] = [];
   register((name: string, ...rest: unknown[]) => { (handlers[name] ??= []).push(rest.at(-1) as H); });
   const $ = {

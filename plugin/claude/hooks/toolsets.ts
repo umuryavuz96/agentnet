@@ -1,7 +1,7 @@
 // Built-in tool sets (docs/research/agentnet-builtin-toolsets.md): hello and /poll carry `toolsets`, built by the server from the agent id.
 // Each tool becomes mcp__agentnet__<name>; a call goes to POST /toolsets/call, where the grant is read again. No set's name appears here.
 import type { EngineInterface, ToolSpec } from "claude-code";
-import { ALL_CAPABILITIES } from "./capabilities.gen";
+import { ALL_CAPABILITIES } from "./shared/capabilities.gen";
 
 type Json = Record<string, unknown>;
 export interface SetTool { name: string; description: string; inputSchema?: Json; readOnly?: boolean; deferred?: boolean }

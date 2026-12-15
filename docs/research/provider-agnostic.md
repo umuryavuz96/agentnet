@@ -107,9 +107,9 @@ A provider should need no file in `src/core`. If a step needs one, the seam lack
 
 Delivery moves a message or a tool call between agentnet and the agent. It has two paths.
 
-- **Tools.** `plugin/bridge/mcp.ts` is a stdio MCP server. It lists the tools from `SCHEMAS` in `plugin/hooks/register.ts`. It runs each tool through `ROUTES` against the server. Claude gets the tools from its own plugin (`plugin/hooks/`). Codex and Gemini get them from this server.
+- **Tools.** `plugin/bridge/mcp.ts` is a stdio MCP server. It lists the tools from `SCHEMAS` in `plugin/shared/tools.ts`. It runs each tool through `ROUTES` against the server. Claude gets the same tools from its own plugin (`plugin/claude/hooks/register.ts` imports `plugin/shared/tools.ts`). Codex and Gemini get them from this server.
 - **Hooks.** `plugin/bridge/hook.ts` is one command hook. It reads the hook JSON on stdin and posts a neutral event to `POST /events`. It never holds the CLI for more than 3 s. Only the work gate may deny, and only when the service says so (the file header).
-  - Claude: `plugin/hooks/hooks.json`.
+  - Claude: `plugin/claude/hooks/hooks.json`.
   - Codex: `plugin/codex/agentnet/hooks`.
   - Gemini: `plugin/gemini/hooks/hooks.json`.
 - **Message to a running agent.** Each adapter does this its own way.
@@ -118,7 +118,7 @@ Delivery moves a message or a tool call between agentnet and the agent. It has t
   - Gemini: the hooks deliver the mail. An idle session gets a typed nudge (`src/runtime/geminiStart.ts`, `nudge`).
 - **Typing.** `src/runtime/terminal.ts` sends the keys. Codex and Gemini type only a short nudge or a dialog answer. Claude types the message itself.
 
-**Plugin folder layout.** The target layout is `plugin/claude`, `plugin/codex`, `plugin/gemini` and `plugin/bridge`. The base still has Claude's engine in `plugin/hooks`. The move is in progress. Put a provider name only in its own folder under `plugin/`.
+**Plugin folder layout.** `plugin/claude`, `plugin/codex` and `plugin/gemini` hold what each CLI loads. `plugin/bridge` holds the MCP server and the hook for CLIs without a Claude-style plugin. `plugin/shared` holds code that the web, the server, the bridge and the Claude plugin all import (tool table, links, providers, pictures). A marketplace install copies only `plugin/claude`, so `scripts/sync-plugin-shared.ts` writes generated copies into `plugin/claude/hooks/shared`; a test keeps them equal. One path source finds the plugin folder: `src/runtime/pluginDir.ts`. Put a provider name only in its own folder under `plugin/`.
 
 ## 5. Instructions
 

@@ -1,5 +1,5 @@
 // The `tickets` ui block (docs/CHAT-UI-BLOCKS.md, section "tickets"): a draft of one or more tickets, the same list once the
-// tracker (`provider`, an entry of plugin/hooks/providers.ts; Jira when not given) has them, or the list with the ones it
+// tracker (`provider`, an entry of plugin/shared/providers.ts; Jira when not given) has them, or the list with the ones it
 // refused. A block written as the old `jira` type reads as a `tickets` block of Jira. Pure: no DOM, no Jira call. The page only shows what the agent wrote and sends
 // the owner's choice back as a message; the agent does the writing to Jira.
 

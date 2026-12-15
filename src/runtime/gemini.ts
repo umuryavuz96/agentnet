@@ -129,6 +129,8 @@ export function launch(p: LaunchPlan): LaunchOut {
 
 /** The price rows, vendor google. */
 export const geminiModels = (): ModelInfo[] => (MODELS as { models: ModelInfo[] }).models.map((m) => ({ vendor: "google", ...m }));
+/** The model a Gemini agent starts on when nothing names one: the `default` id of geminiModels.json (a model the CLI lists). */
+export const geminiDefaultModel = (): string | null => (MODELS as { default?: string }).default ?? null;
 
 const readChat = (file: string) => readSession(readFileSync(file, "utf8"));
 
@@ -200,6 +202,7 @@ export function geminiRuntime(): Runtime {
     },
     tokens: (raw) => tokOf(raw),
     models: geminiModels,
+    defaultModel: geminiDefaultModel,
     parseTranscript: parseGeminiLine,
     /** Gemini records seen today in every chat file of the home, one per model response. `now` is in seconds. */
     requestsToday(now = Date.now() / 1000) {

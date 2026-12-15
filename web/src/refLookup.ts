@@ -2,7 +2,7 @@
 // the service (src/net/chatRefs.ts) and kept as long as the service says (a pull request, up to ten minutes), else 60 s;
 // a step or job is looked up in the agent's plan. A hover only reads what is kept, and asks when that is missing or old.
 import { knownLink, type LinkKind, type LinkMeta } from "./chatLinks";
-import { providerById, typeLook } from "../../plugin/hooks/providers";
+import { providerById, typeLook } from "../../plugin/shared/providers";
 import { agoWords } from "./trail";
 import type { Job } from "./net";
 import type { ChipTone } from "./chatMarkers";

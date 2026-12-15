@@ -6,8 +6,8 @@ import type { Hono, Context } from "hono";
 import { channelProblem, channelVars, type Channel } from "./channels";
 import { slashOf, withChatOrigin } from "./chatOrigin";
 import { chatBrief } from "../core/chatKinds";
-import { answerCapabilities, MANUAL_FILE } from "../core/capabilities";
-import { ownFolder, pluginDir } from "../runtime/pluginDir";
+import { answerCapabilities } from "../core/capabilities";
+import { manualFile, ownFolder } from "../runtime/pluginDir";
 import { ensureDirectorHome } from "./director";
 import { launchSpawn, type Runner } from "./spawnLaunch";
 import { providerGuard } from "./providerUsage";
@@ -649,7 +649,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     // One notice per version change: the row now holds the new version, so the next hello is no change. Only the version
     // this service ships, because only its manual path is known.
     if (prev?.plugin && plugin === VERSION && prev.plugin !== plugin)
-      enqueueMessage({ ...ADMIN, id: "@agentnet", name: "agentnet" }, a, `agentnet is now ${plugin} (was ${prev.plugin}). Read the manual again: ${join(pluginDir(), MANUAL_FILE)}`, "info", null, `agentnet is now ${plugin}`, now);
+      enqueueMessage({ ...ADMIN, id: "@agentnet", name: "agentnet" }, a, `agentnet is now ${plugin} (was ${prev.plugin}). Read the manual again: ${manualFile()}`, "info", null, `agentnet is now ${plugin}`, now);
     flush();
     const caps: unknown[] = Array.isArray(b.caps) ? b.caps : [];
     setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setSourceCapable(a.name, caps.includes("source-read")); setAnswerCapable(a.name, caps.includes("ui-answer"));

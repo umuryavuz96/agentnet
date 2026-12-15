@@ -2,8 +2,9 @@
 // file added inside a signed .app breaks its seal: macOS then calls the app damaged (AGENT-990). So an app bundle never hands
 // out its own folder: it hands out a copy under AGENTNET_HOME, one per version. A checkout keeps its own folder.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { ROOT } from "../core/config";
+import { pluginPackageDir, sharedManual } from "../core/layout";
 
 const REPO = join(import.meta.dir, "..", "..");
 const IN_BUNDLE = /\.app\/Contents(\/|$)/;
@@ -20,9 +21,17 @@ function hashOf(dir: string): string {
 }
 const stampOf = (dir: string): string => { try { return readFileSync(join(dir, STAMP), "utf8"); } catch { return ""; } };
 
-/** `<repo>/plugin`, or for an app bundle its copy `<home>/plugin/<version>`, made when it is missing or stale. */
+/** The Claude Code plugin package: its folder under the shared plugin folder (core/layout.ts pluginPackageDir). */
+export const CLAUDE_PLUGIN = "claude";
+/** `<repo>/plugin/claude`: the Claude Code plugin in a checkout or an app bundle. */
+export const pluginSource = (repo: string = REPO): string => pluginPackageDir(repo, CLAUDE_PLUGIN);
+
+/** The shared manual of this checkout or app (reading inside an app bundle is fine; only a write breaks its seal). */
+export const manualFile = (repo: string = REPO): string => sharedManual(repo);
+
+/** `<repo>/plugin/claude`, or for an app bundle its copy `<home>/plugin/<version>`, made when it is missing or stale. */
 export function pluginDir(repo: string = REPO, home: string = ROOT): string {
-  const source = join(repo, "plugin");
+  const source = pluginSource(repo);
   if (!IN_BUNDLE.test(repo)) return source;
   const { version } = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { version: string };
   const dest = join(home, "plugin", version), hash = hashOf(source);
@@ -51,7 +60,15 @@ export const reloadSwitches = (repo: string = REPO): boolean => !IN_BUNDLE.test(
 /** A plugin path from an older session or setting: one inside an app bundle becomes the copy, and the copy of any version
  *  becomes this version's folder, so a restart or a wake after an update loads the new plugin. */
 export function outOfBundle(path: string, home: string = ROOT, repo: string = REPO): string {
-  const m = /^(.*\.app\/Contents\/.*)\/plugin\/?$/.exec(path);
+  const m = /^(.*\.app\/Contents\/.*)\/plugin(?:\/claude)?\/?$/.exec(path);
   if (m) return pluginDir(m[1]!, home);
-  return dirname(path) === join(home, "plugin") ? pluginDir(repo, home) : path;
+  return dirname(path) === join(home, "plugin") ? pluginDir(repo, home) : movedIn(path);
+}
+
+/** A checkout's `<repo>/plugin` from a session started before the plugin moved to plugin/claude: a restart or a wake gets the
+ *  package folder, so it loads the moved plugin. A folder that still is a plugin itself stays as it is. */
+function movedIn(path: string): string {
+  const dir = path.replace(/\/+$/, "");
+  if (basename(dir) !== "plugin" || existsSync(join(dir, ".claude-plugin"))) return path;
+  return existsSync(join(dir, CLAUDE_PLUGIN, ".claude-plugin")) ? join(dir, CLAUDE_PLUGIN) : path;
 }

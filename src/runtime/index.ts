@@ -72,8 +72,17 @@ export function rowCaps(id: string, model: string | null): { caps: Caps; modelIn
   return { caps: rt.caps, modelInfo: modelViewOf(rt, model), providerLabel: labelOf(rt) };
 }
 
+/** The model a start with no model runs on: the adapter's own default when the registry lists it, else the first listed id. Null for the
+ *  default kind, whose model is the router's pick, and for a kind with no listed id. */
+function defaultModelOf(rt: Runtime, listed: ModelView[]): string | null {
+  if (rt.kind === DEFAULT_PROVIDER) return null;
+  const own = rt.defaultModel?.();
+  return own && listed.some((m) => m.id === own) ? own : listed[0]?.id ?? null;
+}
+
 /** One kind as the spawn dialog reads it: the label, the caps, whether the owner can start one from the UI (and why not), its models. */
-export interface RuntimeView { kind: string; label: string; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: ModelView[] }
+export interface RuntimeView { kind: string; label: string; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: ModelView[];
+  /** The id a start with no model runs on: a listed id. Null for the default kind (the router picks). The spawn dialog preselects it. */ defaultModel: string | null }
 /** The registry for the web (GET /v1/panel/runtimes): every adapter in registry order, the default first. A model has the id its
  *  row matches ("opus"), the adapter's label and family. The web reads this and names no provider. */
 export function runtimeViews(): RuntimeView[] {
@@ -83,7 +92,7 @@ export function runtimeViews(): RuntimeView[] {
       if (!m.id || seen.has(m.id)) continue; seen.add(m.id); // a price row with no id is not spawnable: the dialog never lists it
       const v = modelViewOf(rt, m.id); if (v) models.push({ ...v, id: m.id, label: m.label ?? v.label.charAt(0).toUpperCase() + v.label.slice(1) });
     }
-    return { kind: rt.kind, label, caps: rt.caps, spawn: { ok, reason: ok ? null : "Cannot start agents yet." }, models };
+    return { kind: rt.kind, label, caps: rt.caps, spawn: { ok, reason: ok ? null : "Cannot start agents yet." }, models, defaultModel: defaultModelOf(rt, models) };
   });
 }
 

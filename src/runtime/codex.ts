@@ -136,8 +136,35 @@ export function launch(p: LaunchPlan): LaunchOut {
   return { argv, env, files: [] };
 }
 
-/** The price rows, vendor openai. */
-export const codexModels = (): ModelInfo[] => (MODELS as { models: ModelInfo[] }).models.map((m) => ({ vendor: "openai", ...m }));
+/** The models the Codex CLI itself lists: `models_cache.json` of the account home or the machine home, the rows whose visibility is "list",
+ *  in the CLI's own priority order. Null when no cache exists (the CLI has not run on this machine yet). */
+export function codexListed(): { id: string; label: string }[] | null {
+  for (const home of [configuredAccountHome(), codexHome()]) {
+    if (!home) continue;
+    try {
+      const rows = (JSON.parse(readFileSync(join(home, "models_cache.json"), "utf8")).models ?? []) as { slug?: string; display_name?: string; visibility?: string; priority?: number }[];
+      return rows.filter((r) => r.slug && r.visibility === "list").sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99)).map((r) => ({ id: r.slug!, label: r.display_name || r.slug! }));
+    } catch { /* no cache here, or a bad file: next home */ }
+  }
+  return null;
+}
+
+/** The model rows, vendor openai. The JSON holds the price rows by `match`; a row with an `id` is listed only as the fallback for a machine
+ *  with no cache. With a cache, each id the CLI lists gets a row with the price of the row it matches (no price row: no price, cost unknown),
+ *  and the price rows stay after them with no id, so a hidden model still prices. */
+export function codexModels(): ModelInfo[] {
+  const rows = (MODELS as { models: ModelInfo[] }).models.map((m) => ({ vendor: "openai", ...m }));
+  const listed = codexListed();
+  if (!listed) return rows;
+  const priced = rows.map(({ id: _id, ...r }) => r as ModelInfo);
+  const own = listed.map((l) => {
+    const p = priced.find((r) => l.id.includes(r.match)), { match: _m, label: _l, ...price } = p ?? { match: "" };
+    return { ...price, vendor: "openai", match: l.id, id: l.id, label: l.label, family: p?.family ?? l.id } as ModelInfo;
+  });
+  return [...own, ...priced];
+}
+/** The model a Codex agent starts on when nothing names one: the first model the CLI lists, else the first fallback row. */
+export const codexDefaultModel = (): string | null => codexListed()?.[0]?.id ?? (MODELS as { models: ModelInfo[] }).models.find((m) => m.id)?.id ?? null;
 
 /** The newest rate_limits of the newest rollout that has one (the last such line of a file). */
 function newestLimits(home: string): { windows: ReturnType<typeof windowsOf>; at: number; plan: string | null } | null {
@@ -225,6 +252,7 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     },
     tokens: (raw) => tokOf(raw),
     models: codexModels,
+    defaultModel: codexDefaultModel,
     parseTranscript: parseRolloutLine,
     account(now = Date.now() / 1000): AccountState {
       const base = { readAt: null as number | null, source: "rollout", plan: null as string | null, noSessionLimit: false };

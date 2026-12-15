@@ -1,6 +1,6 @@
 // The api adapter: an agent that runs as a loop inside the server, over an OpenAI-compatible chat endpoint
 // (POST <baseUrl>/chat/completions with function tools). No process, no terminal. It talks to agentnet over the same HTTP API
-// the plugin uses, with the agent's own token: hello, poll, ack, events and the tool routes (plugin/hooks/register.ts ROUTES).
+// the plugin uses, with the agent's own token: hello, poll, ack, events and the tool routes (plugin/shared/tools.ts ROUTES).
 // The endpoint, the key's env var name, the models and the turn limit come from one config entry (apiConfig); no provider or
 // model name is typed here. Design: docs/research/provider-agnostic.md §2 row api, migration step 4.
 import { readFileSync } from "node:fs";
@@ -27,11 +27,10 @@ const POLL_S = 25;
 type Json = Record<string, unknown>;
 interface Msg { role: "system" | "user" | "assistant" | "tool"; content: string | null; tool_calls?: Call[]; tool_call_id?: string }
 interface Call { id: string; type: "function"; function: { name: string; arguments: string } }
-/** The plugin's tool data, read from the plugin file itself: the schema, the route, the description. Never copied by hand. */
+/** The shared tool data (plugin/shared/tools.ts, the table every CLI plugin reads): the schema, the route, the description. Never copied by hand. */
 interface ToolData { SCHEMAS: Record<string, Json>; ROUTES: Record<string, (a: Json) => { method: string; path: string; body?: Json }>; describe: (id: string) => string }
 export const toolData = async (): Promise<ToolData> => {
-  // a path, not a literal: the plugin is built against Claude Code's types, which the server's typecheck does not load
-  const reg = await import(join(import.meta.dir, "..", "..", "plugin", "hooks", "register.ts")) as Pick<ToolData, "SCHEMAS" | "ROUTES">, caps = await import("../core/capabilities");
+  const reg = await import("../../plugin/shared/tools"), caps = await import("../core/capabilities");
   return { SCHEMAS: reg.SCHEMAS, ROUTES: reg.ROUTES, describe: caps.descriptionOf };
 };
 
@@ -57,7 +56,7 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
 
   const modelOf = (c: ApiConfig, asked: string | null): string => c.models.find((m) => m.id === asked)?.id ?? c.models[0]?.id ?? asked ?? "";
   const priceOf = (c: ApiConfig, model: string, u: Usage): number | null => {
-    const m = c.models.find((x) => x.id === model); if (!m) return null;
+    const m = c.models.find((x) => x.id === model); if (!m || m.in === undefined || m.out === undefined) return null;
     return (u.input * m.in + u.output * m.out + u.cacheRead * (m.cacheRead ?? m.in)) / 1e6;
   };
 

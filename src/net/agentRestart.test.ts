@@ -55,7 +55,7 @@ describe("resumeArgv: the same command, minus the first prompt, resuming its own
     const old = join(ROOT, "plugin", "0.0.1");
     const argv = resume(["claude", "--plugin-dir", old], "s", null);
     expect(argv).not.toContain(old);
-    expect(argv[argv.indexOf("--plugin-dir") + 1]).toEndWith("/plugin");
+    expect(argv[argv.indexOf("--plugin-dir") + 1]).toEndWith("/plugin/claude");
   });
   const spawned = ["claude", "--model", "sonnet", "--effort", "medium", "--permission-mode", "acceptEdits", "--plugin-dir", "/p/plugin", "--append-system-prompt-file", "/h/soul.md", "-n", "builder-one", "You are builder-one on the agentnet.\nYour brief: /b.md. Read it and start."];
   const want = (sid: string) => ["claude", ar.RESUME_PROMPT, ...spawned.slice(1, -1), "--resume", sid];

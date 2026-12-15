@@ -1,10 +1,14 @@
 // B4 + C6/C7: the transcript tailer on the Codex and Gemini fixtures, the per-provider usage answer, and the guard that stops
 // one provider's spawns by its own window without touching another's.
-import { beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeEach, expect, test } from "bun:test";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// Every variable this file sets is put back after it: a later file in the same process must not see these folders.
+const LEAK = ["USAGE_DATA_DIR", "AGENTNET_CODEX_HOME", "AGENTNET_GEMINI_HOME", "USAGE_GUARD_FILE", "AGENTNET_USAGE_LIMIT_FILE"] as const;
+const was = Object.fromEntries(LEAK.map((k) => [k, process.env[k]]));
+afterAll(() => { for (const k of LEAK) { if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; } });
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "sd-pu-"));
 const usageDir = mkdtempSync(join(tmpdir(), "sd-pu-usage-")); process.env.USAGE_DATA_DIR = usageDir;
 const codexHome = mkdtempSync(join(tmpdir(), "sd-pu-codex-")), geminiHome = mkdtempSync(join(tmpdir(), "sd-pu-gem-"));

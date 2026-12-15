@@ -15,7 +15,7 @@ const { buildApp, makeFetch } = await import("../src/server");
 const ts = await import("../src/net/toolsets/registry");
 const { echoSet } = await import("../src/net/toolsets/echo");
 type Spec = { name: string; description: string; inputSchema?: object };
-const plug = (await import(`../plugin/hooks/toolsets.ts?m=${1}`)) as { // a template: tsc does not follow it into the engine types
+const plug = (await import(`../plugin/claude/hooks/toolsets.ts?m=${1}`)) as { // a template: tsc does not follow it into the engine types
   toolsetPlan: (have: Map<string, string>, sets: { name: string; tools: Spec[] }[]) => { add: Spec[]; drop: string[] };
   apiBlocks: (blocks: object[]) => object[];
 };

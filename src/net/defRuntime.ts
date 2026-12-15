@@ -14,11 +14,11 @@ export const isProviderKind = (x: unknown): x is string => typeof x === "string"
 /** The reason a `provider` value is bad, in the shape of FIELD_WHY (agentEnv.ts), so the page shows it at the field. */
 export const providerWhy = (x: unknown): { path: string; reason: string } | null => (isProviderKind(x) ? null : { path: "provider", reason: typeof x === "string" ? `${JSON.stringify(x)} is not a runtime. Known: ${known()}` : "must be the name of a runtime" });
 
-/** The first model the registry lists for `kind`: the model a definition with that provider and no model starts on. Undefined for the
- *  default kind (its model is the router's pick) and for a kind with no model rows. */
+/** The default model of `kind` (RuntimeView.defaultModel): a real id the provider lists, the model a definition with that provider and no
+ *  model starts on. Undefined for the default kind (its model is the router's pick) and for a kind with no model rows. */
 export function defaultModelOf(kind: string): string | undefined {
   if (kind === DEFAULT_PROVIDER) return undefined;
-  return runtimeViews().find((r) => r.kind === kind)?.models[0]?.id;
+  return runtimeViews().find((r) => r.kind === kind)?.defaultModel ?? undefined;
 }
 
 /** Why a provider and model of a definition are wrong, or null. `provider` absent: the default kind. */

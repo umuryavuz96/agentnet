@@ -4,7 +4,7 @@
 #                      [--channel plugin:NAME@MARKET|server:NAME --channel-state DIR [--env-file FILE]] [--channel none]
 #                      [--def FILE [--add-mcp a,b] [--add-skill a,b] [--env-file FILE]] [--shared REASON]
 # agentnet's spawner. Registers the agent with agentnet (POST /agentnet/spawn -> 0600 token file), then starts
-# claude in a DETACHED tmux session agentnet-<name> with --plugin-dir plugin. Brain + house rules go in via
+# claude in a DETACHED tmux session agentnet-<name> with --plugin-dir plugin/claude. Brain + house rules go in via
 # --append-system-prompt-file. The brain is --brain, else the service maps the role to one (AGENTNET_BRAINS_DIR, default ~/.agents/brains;
 # no index.json there = no brain). The soul catalog is switched off (--soul is ignored with a warning). Without --model the SERVICE picks it (and the effort) from the size of the job: it reads --brief, or --job and --goal, and estimates
 # the hours (docs/model-routing.md); --risk sets a floor, --ask can name a model. It refuses in reserve mode; the audit line is printed and kept on the agent record. Despawn: agentnet despawn <name> or POST /agentnet/despawn.
@@ -141,7 +141,7 @@ if [ "$FORCE_MEM" != 1 ] && [ -n "${AGENTNET_PRESPAWN_CHECK:-}" ]; then
 fi
 
 URL="${AGENTNET_URL:-http://127.0.0.1:${AGENTNET_PORT:-3096}/api/v1/agentnet}"
-MOD="${AGENTNET_MOD_DIR:-$(cd "$(dirname "$0")/../plugin" && pwd)}"
+MOD="${AGENTNET_MOD_DIR:-$(cd "$(dirname "$0")/../plugin/claude" && pwd)}"   # = pluginSource() in src/runtime/pluginDir.ts (test/plugin-dir.test.ts); no bun needed here
 # Claude Code writes into --plugin-dir: never hand it a folder inside a signed app (src/runtime/pluginDir.ts)
 case "$MOD" in *.app/Contents/*) MOD="$(env -u AGENTNET_MOD_DIR "$(dirname "$0")/../bin/agentnet" plugin-dir)" ;; esac
 [ -f "$MOD/.claude-plugin/plugin.json" ] || die "agentnet mod not found at $MOD"
@@ -218,7 +218,7 @@ AN_HOME="${AGENTNET_HOME:-$HOME/.local/share/agentnet}"
 SOUL_DIR="$AN_HOME/souls"; [ -d "$SOUL_DIR" ] || SOUL_DIR="$AN_HOME/run/souls"  # one-folder fallback: remove after 0.7
 mkdir -p "$SOUL_DIR"
 SOUL_FILE="$SOUL_DIR/agentnet-$NAME.md"
-MANUAL="$MOD/AGENTNET-MANUAL.md"; [ -f "$MANUAL" ] || die "agentnet manual not found at $MANUAL (run: bun scripts/sync-capabilities.ts)"
+MANUAL="$(cd "$(dirname "$0")/../plugin" && pwd)/AGENTNET-MANUAL.md"; [ -f "$MANUAL" ] || die "agentnet manual not found at $MANUAL (run: bun scripts/sync-capabilities.ts)"
 BRAIN_TEXT="$BRAIN_TEXT" LOCAL_BRAIN="$BRAIN" /usr/bin/env python3 - "$ARS" "$SOUL" "$NAME" "$SOUL_FILE" "${AGENTNET_HOME:-$HOME/.local/share/agentnet}/workspace" "$MANUAL" "$AN_HOME/local" "$ROLE" "${LEAD:+lead}" <<'PYS' || true
 import json, os, re, sys
 ars, sid, name, out, wsd, manual, localdir, lrole, lkind = sys.argv[1:10]
@@ -257,7 +257,7 @@ rules = ("# House rules" + (" (these come AFTER the brain and WIN over it)" if h
 m = re.search(r"^## Writing\n.*?(?=^## |\Z)", open(manual).read(), re.S | re.M)
 if m: rules += "\n" + m.group(0).strip() + "\n"
 # The local layer (G539): $AGENTNET_HOME/local/*.md, machine-only text, name order. Optional frontmatter `roles:` / `brains:` lists limit a file.
-# Same rules as plugin/hooks/locallayer.ts. No dir or no match adds nothing.
+# Same rules as plugin/claude/hooks/locallayer.ts. No dir or no match adds nothing.
 def lst(v): return [x.strip().strip("\"'") for x in v.strip().strip("[]").split(",") if x.strip()]
 local = []
 try:

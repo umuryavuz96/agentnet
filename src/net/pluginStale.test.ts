@@ -96,9 +96,9 @@ describe("Reload all", () => {
 describe("the plugin reports the version that ships", () => {
   test("PLUGIN_VERSION in register.ts equals package.json and plugin.json", () => {
     const here = (p: string) => readFileSync(join(import.meta.dir, "../..", p), "utf8");
-    const mine = /const PLUGIN_VERSION = "([^"]+)"/.exec(here("plugin/hooks/register.ts"))?.[1];
+    const mine = /const PLUGIN_VERSION = "([^"]+)"/.exec(here("plugin/claude/hooks/register.ts"))?.[1];
     expect(mine).toBe(VERSION);
-    expect((JSON.parse(here("plugin/.claude-plugin/plugin.json")) as { version: string }).version).toBe(VERSION);
-    expect(here("plugin/hooks/register.ts")).toContain("plugin: PLUGIN_VERSION");
+    expect((JSON.parse(here("plugin/claude/.claude-plugin/plugin.json")) as { version: string }).version).toBe(VERSION);
+    expect(here("plugin/claude/hooks/register.ts")).toContain("plugin: PLUGIN_VERSION");
   });
 });

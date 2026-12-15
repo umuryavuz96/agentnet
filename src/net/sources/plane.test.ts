@@ -12,8 +12,8 @@ writeFileSync(envFile, "PLANE_URL=https://plane.example.com/\nPLANE_WORKSPACE=ac
 const was = process.env.AGENTNET_PLANE_ENV;
 process.env.AGENTNET_PLANE_ENV = envFile;
 
-const { itemOf } = await import("../../../plugin/hooks/links");
-const { parseLink, setSiteHosts, setSiteKeys } = await import("../../../plugin/hooks/providers");
+const { itemOf } = await import("../../../plugin/shared/links");
+const { parseLink, setSiteHosts, setSiteKeys } = await import("../../../plugin/shared/providers");
 await import("../routes"); // first of the net modules, as the other tests do: no import cycle
 const lc = await import("../linkCards");
 const oc = await import("../ownerChat");
