@@ -10,6 +10,7 @@ import { codexAccount, codexDeviceScreen, type Connect } from "./connect";
 import MODELS from "./codexModels.json";
 import type { AgentDeps } from "../net/agentRestart";
 import { codexBinary, configuredAccountHome, prepareCodexConfig, rememberCodexMachine } from "./codexConfig";
+import { keptLimits } from "./codexLimits";
 import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
 import { press, sessionTarget, typeText } from "./terminal";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Runtime, Usage } from "./types";
@@ -270,7 +271,10 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     parseTranscript: parseRolloutLine,
     account(now = Date.now() / 1000): AccountState {
       const base = { readAt: null as number | null, source: "rollout", plan: null as string | null, noSessionLimit: false };
-      const found = newestLimits(allCodexHomes()); // the live lines are in each agent's own home, not in the machine home
+      // first the CLI's own answer (app-server account/rateLimits/read, kept 15 min), else the rollout lines of every home
+      const asked = keptLimits(bin(process.env), configuredAccountHome()), lines = newestLimits(allCodexHomes());
+      const found = asked && (!lines || asked.at >= lines.at) ? asked : lines;
+      if (found === asked && asked) base.source = "app-server";
       if (!found) return { ...base, windows: [], reason: "No Codex usage reading yet. The numbers arrive with the first reply of a Codex session." };
       const live = found.windows.filter((w) => !(w.resetsAt && w.resetsAt < now));
       const common = { ...base, readAt: found.at, plan: found.plan };

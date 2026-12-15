@@ -34,9 +34,11 @@ export function requestCap(kind: string): number {
   try { const n = Number(JSON.parse(readFileSync(join(dir("config"), "provider-caps.json"), "utf8"))?.[kind]); if (Number.isFinite(n) && n > 0) return Math.round(n); } catch { /* no file */ }
   return DEFAULT_REQUEST_CAP;
 }
-const windowLabel = (w: AccountWindow): string => {
+/** The name of a window comes from its length, never from its place (primary or secondary): 168 h is weekly, 720 h (30 days) is monthly. */
+export const windowLabel = (w: AccountWindow): string => {
   if (!w.hours) return w.key;
   if (w.hours === 168) return "Weekly";
+  if (w.hours === 720) return "Monthly";
   return w.hours % 24 === 0 ? `${w.hours / 24}-day` : `${w.hours}-hour`;
 };
 const dayStart = (now: number) => Math.floor(now / 86_400_000) * 86_400_000;

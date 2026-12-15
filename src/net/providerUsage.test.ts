@@ -18,7 +18,7 @@ const { Database } = await import("bun:sqlite");
 const { db, useDatabase } = await import("../core/db");
 const st = await import("./store");
 const { tailAgent, tailAll, _resetTail } = await import("./transcriptTail");
-const { providerUsage, providerGuard } = await import("./providerUsage");
+const { providerUsage, providerGuard, windowLabel } = await import("./providerUsage");
 const { registerRuntime, unregisterRuntime } = await import("../runtime");
 
 const FIX = join(import.meta.dir, "..", "..", "test", "fixtures");
@@ -128,4 +128,10 @@ test("guard: a Codex window at its line stops Codex, never Claude; the request c
     expect(providerGuard("scratch-count", NOW)).toMatchObject({ stopped: true, by: "requests" });
     expect(providerGuard("no-such-kind", NOW).stopped).toBe(false);
   } finally { for (const k of ["scratch-full", "scratch-free", "scratch-count"]) unregisterRuntime(k); }
+});
+
+test("a window is named by its length, never by its place: 5-hour, weekly, monthly (Codex free sends 43200 minutes as primary)", () => {
+  expect(windowLabel({ key: "primary", pct: 2, resetsAt: null, hours: 43200 / 60 })).toBe("Monthly");
+  expect(windowLabel({ key: "secondary", pct: 2, resetsAt: null, hours: 10080 / 60 })).toBe("Weekly");
+  expect(windowLabel({ key: "primary", pct: 2, resetsAt: null, hours: 300 / 60 })).toBe("5-hour");
 });
