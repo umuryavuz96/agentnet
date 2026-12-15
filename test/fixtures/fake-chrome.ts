@@ -20,7 +20,7 @@ export const FAKE_JPEG = Buffer.concat([Buffer.from("/9j/4AAQSkZJRgABAQEASABIAAD
 const STARTED = Date.now();
 if (argv.includes("--remote-debugging-pipe")) {
   type Target = { targetId: string; type: string; url: string; title: string; browserContextId?: string; hidden: boolean; minimized?: boolean };
-  const targets = new Map<string, Target>(), inputs: { method: string; params: unknown; sessionId?: string }[] = [], sessions = new Map<string, string>();
+  const targets = new Map<string, Target>(), inputs: { method: string; params: unknown; sessionId?: string }[] = [], emulation: { method: string; params: unknown; sessionId?: string }[] = [], sessions = new Map<string, string>();
   let n = 0;
   // A start with no --no-startup-window opens a window: its startup page is a visible target (nativeSignIn closes it).
   if (!argv.includes("--no-startup-window")) targets.set("T0", { targetId: "T0", type: "page", url: "chrome://newtab/", title: "New Tab", hidden: false });
@@ -89,9 +89,10 @@ if (argv.includes("--remote-debugging-pipe")) {
       }
       case "Target.getTargetInfo": { const t = targets.get(p.targetId); if (!t) throw { code: -32602, message: "No target with given id found" }; return { targetInfo: info(t) }; }
       case "Browser.close": setTimeout(() => process.exit(0), 5); return {};
-      case "FakeChrome.state": return { args: argv, inputs, targets: [...targets.values()].map((t) => ({ ...info(t), hidden: t.hidden, minimized: !!t.minimized })) };
+      case "FakeChrome.state": return { args: argv, inputs, emulation, targets: [...targets.values()].map((t) => ({ ...info(t), hidden: t.hidden, minimized: !!t.minimized })) };
       default:
         if (method.startsWith("Input.")) { inputs.push({ method, params: p, ...(sessionId ? { sessionId } : {}) }); return {}; }
+        if (method.startsWith("Emulation.")) emulation.push({ method, params: p, ...(sessionId ? { sessionId } : {}) });
         return {}; // Page.enable, Emulation.*, Network.*, Fetch.*, Page.startScreencast (no frames), ...
     }
   };

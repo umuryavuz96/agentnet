@@ -17,7 +17,7 @@ async function start(name: string, shotMs = 30) {
   const run = await nativeSignIn(raw, "http://shop.test/login", false, shotMs); runs.push(run);
   return { run, cdp: raw.cdp! };
 }
-const state = async (cdp: Awaited<ReturnType<typeof start>>["cdp"]) => await cdp.send("FakeChrome.state") as { inputs: { method: string; params: Record<string, any> }[]; targets: { targetId: string; url: string }[] };
+const state = async (cdp: Awaited<ReturnType<typeof start>>["cdp"]) => await cdp.send("FakeChrome.state") as { inputs: { method: string; params: Record<string, any> }[]; emulation: { method: string; params: Record<string, any>; sessionId?: string }[]; targets: { targetId: string; url: string }[] };
 
 test("the page is a hidden target: no window, the start page loads in it", async () => {
   const { cdp } = await start("n-hidden");
@@ -26,6 +26,18 @@ test("the page is a hidden target: no window, the start page loads in it", async
   const log = (await Bun.file(`${s.profileDir("n-hidden")}/fake-chrome-args.json`).json()) as string[];
   expect(log).toContain("--remote-debugging-pipe");
   expect(log.some((a) => a.startsWith("--headless"))).toBe(false); // no switch hides it: only the hidden target has no window
+});
+
+test("the hidden page is made visible and focused, or a page that waits for focus or frames ignores the owner's Next (G1152)", async () => {
+  // Measured on real Chrome 159: a hidden target has visibilityState "hidden", hasFocus() false, and requestAnimationFrame stalls until a screenshot is taken.
+  // Emulation.setFocusEmulationEnabled makes all three normal. Without it a service's Next gets the click and shows nothing.
+  const { cdp } = await start("n-focus");
+  const st = await state(cdp);
+  const main = st.targets.find((t) => t.url === "http://shop.test/login")!;
+  const on = st.emulation.find((e) => e.method === "Emulation.setFocusEmulationEnabled");
+  expect(on?.params).toEqual({ enabled: true });
+  expect(on?.sessionId).toBeDefined();
+  expect(main).toBeDefined();
 });
 
 test("the picture is a screenshot loop that runs only while somebody watches, and ends with the sign-in", async () => {
