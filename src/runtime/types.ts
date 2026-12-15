@@ -180,6 +180,8 @@ export interface Runtime {
   /** The same object as price-math tokens; `source` says whether it came from a transcript or from a TurnEnded event. */
   tokens(raw: Record<string, unknown>, source?: "transcript" | "event"): Tok;
   models(): ModelInfo[];
+  /** One line of the provider's transcript file in what agentnet reads: a feed item, price-math tokens, the model id, the account windows (and plan). Null for a line it does not read. Pure. Optional while the Claude side still reads its file in net/feed.ts. */
+  parseTranscript?(line: string): { history?: HistoryItem; tok?: Tok; model?: string; window?: AccountWindow[]; plan?: string } | null;
   /** Only when caps.accountWindows. */
   account?(now?: number): AccountState;
 }

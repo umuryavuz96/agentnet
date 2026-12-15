@@ -253,7 +253,7 @@ export function renderDocs(): string {
   return `# agentnet capabilities\n\nGenerated from \`src/core/capabilities.ts\` by \`bun scripts/sync-capabilities.ts\`. Do not edit by hand.\n\n| id | group | roles | load | since | what it does |\n|---|---|---|---|---|---|\n${rows.join("\n")}\n`;
 }
 
-const WORK_RULES = `## Work rules
+export const WORK_RULES = `## Work rules
 1. **Plan first.** Your job has a plan of at most 7 outcome steps. It comes from the \`## Steps\` section of your brief. If the brief has none, call \`plan_set\` before any other work. Close each step with \`step_done\` and its proof (commit, file, check, shot, msg or none) the moment it is done. New scope from your boss is one \`step_add\` with the message id.
 2. **Search before code.** Before your first Read, Grep or Bash on code, call \`trail_search\` once with what you are about to do. Hits may be stale: verify them.
 3. **Drafts live in Sidekick.** When the owner is to edit or approve something before you act (tickets, a message, a commit text, a brief, a post, a checklist, a table, a review), open it with \`work_draft\` in the same turn, before your reply about it. Never write a draft block in chat. Reply with one line and its chip, never the list again. A review of a pull request is a \`review\` work with \`meta.head\` (set \`meta.dryRun\` for a rehearsal). Do not post it before the \`[draft-action]\`. Then post exactly its \`final\` event, body and comments, add no text, and call \`op result\` with the review address. \`skip\` and \`reject\` need no result.

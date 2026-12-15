@@ -21,16 +21,16 @@ const events = (calls: Call[]) => calls.filter((c) => c.path === "/events").flat
 
 const CASES: { p: "codex" | "gemini"; ev: string; calls: string[]; types: string[] }[] = [
   { p: "codex", ev: "SessionStart", calls: ["POST /hello"], types: [] },
-  { p: "codex", ev: "UserPromptSubmit", calls: ["POST /events"], types: ["TurnStarted"] },
+  { p: "codex", ev: "UserPromptSubmit", calls: ["POST /events", "GET /poll"], types: ["TurnStarted"] },
   { p: "codex", ev: "PreToolUse", calls: ["GET /gate", "POST /events"], types: ["ToolStarted"] },
-  { p: "codex", ev: "PostToolUse", calls: ["POST /events"], types: ["ToolFinished"] },
-  { p: "codex", ev: "Stop", calls: ["POST /events"], types: ["TurnEnded"] },
+  { p: "codex", ev: "PostToolUse", calls: ["POST /events", "GET /poll"], types: ["ToolFinished"] },
+  { p: "codex", ev: "Stop", calls: ["POST /events", "GET /poll"], types: ["TurnEnded"] },
   { p: "codex", ev: "Interrupt", calls: ["POST /events"], types: ["TurnEnded"] },
   { p: "gemini", ev: "SessionStart", calls: ["POST /hello"], types: [] },
-  { p: "gemini", ev: "BeforeAgent", calls: ["POST /events"], types: ["TurnStarted"] },
+  { p: "gemini", ev: "BeforeAgent", calls: ["POST /events", "GET /poll"], types: ["TurnStarted"] },
   { p: "gemini", ev: "BeforeTool", calls: ["GET /gate", "POST /events"], types: ["ToolStarted"] },
-  { p: "gemini", ev: "AfterTool", calls: ["POST /events"], types: ["ToolFinished"] },
-  { p: "gemini", ev: "AfterAgent", calls: ["POST /events"], types: ["TurnEnded"] },
+  { p: "gemini", ev: "AfterTool", calls: ["POST /events", "GET /poll"], types: ["ToolFinished"] },
+  { p: "gemini", ev: "AfterAgent", calls: ["POST /events", "GET /poll"], types: ["TurnEnded"] },
   { p: "gemini", ev: "Notification", calls: ["POST /events"], types: ["AwaitingInput"] },
   { p: "gemini", ev: "SessionEnd", calls: ["POST /bye"], types: [] },
 ];

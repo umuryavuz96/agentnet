@@ -4,7 +4,9 @@
 // gives an empty answer and exit 0 inside 3 s. Only the work gate may deny, and only when the service says so.
 // Design: docs/plans/codex-gemini-adapters.md section 3. Usage: bun hook.ts <codex|gemini>.
 // Ideas (not code) from emdash (Apache-2.0): write each CLI's own hooks once, map them to one status vocabulary.
-import { closeSync, openSync, statSync, utimesSync } from "node:fs";
+// Delivery (B6): the plugin's poll, hand and ack loop (plugin/hooks/register.ts), split by hook. A busy turn gets the messages as
+// additionalContext (tool end, prompt start); a turn end gets them as a block with the text as the reason. /ack goes after the print.
+import { closeSync, openSync, statSync, unlinkSync, utimesSync } from "node:fs";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -86,11 +88,19 @@ export interface Deps {
   downMs?: number;
   /** the CLI ended the hook: stop waiting and clear the ask */
   signal?: AbortSignal;
+  /** true the first time a delivery key (`m:<id>` message, `a:<id>` answer) is claimed, for ever (default: a marker file per session and key) */
+  claim?: (key: string) => boolean;
+  /** take a claim back: the id was not printed */
+  unclaim?: (key: string) => void;
 }
 /** The owner's time to answer. The hook timeout in the CLI config must be longer: ASK_HOOK_TIMEOUT_S. */
 export const ASK_WAIT_MS = 600_000, ASK_HOOK_TIMEOUT_S = 660;
 const POLL_WAIT_S = 25;
-export interface Result { out: string; exit: 0 }
+/** `after` runs once the caller has printed `out`: the /ack of what the output delivered. */
+export interface Result { out: string; exit: 0; after?: () => Promise<void> }
+/** The owner's chat words get this frame; agent mail already has its own (deliveryText on the server). Plain owner wording: Codex refused text framed as a code (plan 13.6). */
+const OWNER_FRAME = "Message from the owner via agentnet: ";
+const ACK_MS = 1000;
 
 const PLAN_TEXT = "agentnet plan gate: set your plan first (mcp__agentnet__plan_set)";
 const clip = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
@@ -102,6 +112,13 @@ export function onceFile(key: string): boolean {
   catch { try { closeSync(openSync(f, "wx")); return true; } catch { return false; } }
 }
 
+/** A permanent marker file per key: the first process to create it owns the key (wx is atomic), every later one sees it. */
+export function claimFile(key: string): boolean {
+  const f = join(tmpdir(), `agentnet-delivered-${key.replace(/[^A-Za-z0-9_:-]/g, "_").slice(0, 160)}`);
+  try { closeSync(openSync(f, "wx")); return true; } catch { return false; }
+}
+export function unclaimFile(key: string) { try { unlinkSync(join(tmpdir(), `agentnet-delivered-${key.replace(/[^A-Za-z0-9_:-]/g, "_").slice(0, 160)}`)); } catch { /* gone */ } }
+
 /** Does this Gemini tool call need the owner? */
 const needsOwner = (t: Table, tool: string) => t.askTools.includes(tool) || (!!t.askMcpPrefix && tool.startsWith(t.askMcpPrefix) && !tool.startsWith(t.agentnetPrefix));
 
@@ -109,9 +126,9 @@ export async function runHook(provider: Provider, ev: Json, deps: Deps): Promise
   const none: Result = { out: "", exit: 0 }, t = TABLES[provider], kind = t.events[String(ev.hook_event_name)];
   if (!kind || !deps.token) return none;
   const http = deps.fetch ?? fetch, signal = AbortSignal.timeout(deps.budgetMs ?? 2500);
-  const call = async (method: string, path: string, body?: Json): Promise<{ ok: boolean; json: Json | null }> => {
+  const call = async (method: string, path: string, body?: Json, sig: AbortSignal = signal): Promise<{ ok: boolean; json: Json | null }> => {
     try {
-      const r = await http(deps.url + path, { method, signal, headers: { authorization: `Bearer ${deps.token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+      const r = await http(deps.url + path, { method, signal: sig, headers: { authorization: `Bearer ${deps.token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
       return { ok: r.ok, json: (await r.json().catch(() => null)) as Json | null };
     } catch { return { ok: false, json: null }; }
   };
@@ -160,6 +177,41 @@ export async function runHook(provider: Provider, ev: Json, deps: Deps): Promise
     return { out: form ? JSON.stringify(form) : "", exit: 0 };
   };
   const post = (type: string, data: Json, dedup: string) => call("POST", "/events", { events: [{ type, data, dedup }] });
+  /** Everything that waits for this agent (GET /poll, no wait). Each message and answer id is claimed before it is printed, so no id is printed twice:
+   *  a failed /ack, or a second hook that polls at the same time, finds the claim and only acks again. A batch with a claimed message id is not
+   *  printed (its text is one string); its new ids stay queued for the next poll. Returns the text to print, and the ack for after the print. */
+  const deliver = async (): Promise<{ text: string; after?: () => Promise<void> } | null> => {
+    const p = await call("GET", "/poll?wait=0");
+    if (!p.ok || !p.json) return null;
+    const claim = deps.claim ?? claimFile, unclaim = deps.unclaim ?? unclaimFile, key = (k: string) => (deps.claim ? k : `${session}:${k}`);
+    const msgIds = ((p.json.messages ?? []) as { id?: unknown }[]).map((m) => Number(m.id)).filter(Number.isFinite);
+    const parts: string[] = [], ackIds: number[] = [], ackAnswers: number[] = [];
+    if (msgIds.length && typeof p.json.text === "string" && p.json.text) {
+      const got: number[] = [], old: number[] = [];
+      for (const id of msgIds) (claim(key(`m:${id}`)) ? got : old).push(id);
+      if (old.length) { for (const id of got) unclaim(key(`m:${id}`)); ackIds.push(...old); } // delivered before: only the ack is left
+      else { parts.push(p.json.text); ackIds.push(...got); }
+    }
+    for (const o of (p.json.owner ?? []) as { text?: unknown }[]) if (typeof o.text === "string" && o.text) parts.push(OWNER_FRAME + o.text);
+    for (const a of (p.json.answers ?? []) as { id?: unknown; text?: unknown }[]) {
+      const id = Number(a.id);
+      if (!Number.isFinite(id) || typeof a.text !== "string") continue;
+      if (claim(key(`a:${id}`))) parts.push(a.text);
+      ackAnswers.push(id);
+    }
+    if (!parts.length && !ackIds.length && !ackAnswers.length) return null;
+    const after = ackIds.length || ackAnswers.length
+      ? async () => { await call("POST", "/ack", { ids: ackIds, ...(ackAnswers.length ? { answers: ackAnswers } : {}) }, AbortSignal.timeout(ACK_MS)); }
+      : undefined;
+    return { text: parts.join("\n\n"), after };
+  };
+  /** The hook's answer for what waits: `form(text)` is the JSON of this event, empty text prints nothing. */
+  const delivery = async (form: (text: string) => Json): Promise<Result> => {
+    const d = await deliver();
+    if (!d) return none;
+    return { out: d.text ? JSON.stringify(form(d.text)) : "", exit: 0, ...(d.after ? { after: d.after } : {}) };
+  };
+  const inject = (text: string) => ({ hookSpecificOutput: { hookEventName: String(ev.hook_event_name), additionalContext: text } });
 
   switch (kind) {
     case "hello":
@@ -167,7 +219,7 @@ export async function runHook(provider: Provider, ev: Json, deps: Deps): Promise
       return none;
     case "turnStart":
       await post("TurnStarted", { turn, by: "message", snippet: clip(ev.prompt, 200), ...(typeof ev.model === "string" ? { model: ev.model } : {}) }, `turn:${session}:${turn}:start`);
-      return none;
+      return delivery(inject);
     case "toolPre": {
       // The work gate: same rule as plugin/hooks/register.ts (tool.call). agentnet tools and reads are never asked; a service that does not answer lets the call through.
       if (!tool.startsWith(t.agentnetPrefix) && !t.gateFree.includes(tool)) {
@@ -183,10 +235,11 @@ export async function runHook(provider: Provider, ev: Json, deps: Deps): Promise
     }
     case "toolPost":
       await post("ToolFinished", { tool, target, tool_use_id: useId, ok: true, ms: null }, `post:${session}:${useId}`);
-      return none;
+      return delivery(inject);
     case "turnEnd":
       await post("TurnEnded", { turn, reason: "answer", text: clip(ev[t.answerKey], 400), usage: null }, `turn:${session}:${turn}:end`); // usage comes from the transcript
-      return none;
+      // A block starts the turn again; the next Stop says stop_hook_active and must end it, or the turn never ends.
+      return ev.stop_hook_active === true ? none : delivery((reason) => ({ decision: "block", reason }));
     case "interrupt":
       await post("TurnEnded", { turn, reason: "interrupted", text: null, usage: null }, `turn:${session}:${turn}:end`);
       return none;
@@ -213,7 +266,8 @@ async function main() {
     const ac = new AbortController();
     for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => ac.abort()); // the CLI ends the hook: stop waiting, clear the ask
     const r = await runHook(provider, ev, { url: url.replace(/\/$/, ""), token, ppid: process.ppid, signal: ac.signal });
-    if (r.out) process.stdout.write(r.out + "\n");
+    if (r.out) await new Promise<void>((res) => process.stdout.write(r.out + "\n", () => res()));
+    await r.after?.().catch(() => {}); // the ack goes after the print; a failed one is claimed, so the next hook does not print it again
   } catch { /* never block the CLI */ }
 }
 if (import.meta.main) await main();

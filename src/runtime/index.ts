@@ -4,13 +4,14 @@ import { db } from "../core/db";
 import { registerProviderDirs } from "../core/layout";
 import { apiRuntime, API_KIND } from "./api";
 import { claudeRuntime, CLAUDE_KIND } from "./claude";
+import { codexRuntime, CODEX_KIND } from "./codex";
 import { modelCatalog, modelViewOf, type CatalogRow, type ModelView } from "./modelInfo";
 import type { Caps, ModelInfo, Runtime } from "./types";
 
 export * from "./types";
 export const DEFAULT_PROVIDER = CLAUDE_KIND;
 
-const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()]]);
+const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()], [CODEX_KIND, codexRuntime()]]);
 
 export const runtimes = (): Runtime[] => [...adapters.values()];
 export function registerRuntime(rt: Runtime): void { adapters.set(rt.kind, rt); if (rt.dirs) registerProviderDirs(rt.kind, rt.dirs); }

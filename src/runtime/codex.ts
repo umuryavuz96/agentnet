@@ -1,0 +1,175 @@
+// The Codex adapter (X1+X4 of docs/plans/codex-gemini-adapters.md §4.1): the command line, the launch record, the rollout file
+// (history, tokens, price rows) and the account window. Start, stop, send, interrupt and answer are X3 and throw "not yet".
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { providerDir } from "../core/layout";
+import MODELS from "./codexModels.json";
+import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
+import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, ModelInfo, Runtime, Usage } from "./types";
+
+export const CODEX_KIND = "codex";
+const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: false, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true };
+const notYet = (what: string) => new Error(`codex ${what}: not yet built (ticket X3).`);
+
+// ---------- the command line ----------
+/** Codex flags that take one value. Anything else that starts with "-" is a switch (`--no-alt-screen`, `--search`). */
+const ONE = new Set(["-m", "--model", "-c", "--config", "-C", "--cd", "--add-dir", "-s", "--sandbox", "-a", "--ask-for-approval", "-p", "--profile", "-i", "--image", "--color", "--local-provider", "--remote", "--remote-auth-token-env"]);
+const SUBCOMMANDS = new Set(["resume", "fork", "exec", "login", "logout", "mcp", "plugin", "apply", "app-server"]);
+const EFFORT = "model_reasoning_effort=";
+
+/** The flags of a codex command with their values. The `resume <id>` subcommand and the positional prompt are dropped. */
+export function keptArgs(args: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--") break;
+    if (!a.startsWith("-")) { if (i === 0 && SUBCOMMANDS.has(a)) { if (a === "resume" && args[i + 1] !== undefined && !args[i + 1]!.startsWith("-")) i++; } continue; }
+    out.push(a);
+    if (ONE.has(a) && args[i + 1] !== undefined) out.push(args[++i]!);
+  }
+  return out;
+}
+export const argvHead = (_argv: string[]): number => 1;
+export function freshArgv(argv: string[], prompt: string): string[] { return [...argv.slice(0, 1), ...keptArgs(argv.slice(1)), ...(prompt ? [prompt] : [])]; }
+
+/** Set `flag value` in a kept flag list: the value where the flag is, else appended. `-c key=` rows are matched by key. */
+function setKept(args: string[], flag: string, value: string, key = ""): void {
+  const at = args.findIndex((a, i) => (key ? args[i - 1] === flag && a.startsWith(key) : a === flag));
+  if (at >= 0) { args[at + (key ? 0 : 1)] = value; return; }
+  args.push(flag, value);
+}
+/** `codex resume <id> <flags> "<prompt>"`, or a fresh `codex <flags> "<prompt>"` for no conversation. Model `-m`, effort `-c model_reasoning_effort=<v>`. */
+export function resumeArgv(argv: string[], conversation: string | null, model: string | null, prompt: string, effort: string | null = null): string[] {
+  const args = keptArgs(argv.slice(1));
+  if (model) setKept(args, "-m", model);
+  if (effort) setKept(args, "-c", `${EFFORT}${effort}`, EFFORT);
+  return [argv[0] ?? "codex", ...(conversation ? ["resume", conversation] : []), ...args, ...(prompt ? [prompt] : [])];
+}
+export function setFlag(x: string[], flag: string, v?: string): string[] {
+  if (!v) return x;
+  const i = x.indexOf(flag);
+  return i >= 0 ? x.map((y, k) => (k === i + 1 ? v : y)) : [...x.slice(0, 1), flag, v, ...x.slice(1)];
+}
+
+const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+/** Set by the old terminal or the old codex process for itself: the new one gets its own. */
+const OWN_ENV = /^(TMUX|TMUX_PANE|TERM|TERM_PROGRAM|TERM_PROGRAM_VERSION|SHLVL|PWD|OLDPWD|_|AI_AGENT|CODEX_THREAD_ID|CODEX_SANDBOX.*|CODEX_CI)$/;
+export function startScript(argv: string[], env: Record<string, string>): string {
+  const vars = Object.entries(env).filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && !OWN_ENV.test(k));
+  return `rm -f -- "$0"\n${vars.map(([k, v]) => `export ${k}=${q(v)}\n`).join("")}exec ${argv.map(q).join(" ")}\n`;
+}
+
+// ---------- where the conversation is kept ----------
+/** The program of a Codex start. AGENTNET_CODEX_BIN: a scratch service starts a stub instead of the real codex. */
+export const bin = (env: Record<string, string | undefined>): string => env.AGENTNET_CODEX_BIN || "codex";
+/** A Codex home of the machine: AGENTNET_CODEX_HOME (a scratch seam), the agent's own folder when it exists, else ~/.codex. */
+export function codexHome(agent?: string | null): string {
+  if (process.env.AGENTNET_CODEX_HOME) return process.env.AGENTNET_CODEX_HOME;
+  if (agent) { const own = providerDir(agent, CODEX_KIND); if (existsSync(own)) return own; }
+  return join(process.env.CODEX_HOME || homedir(), ...(process.env.CODEX_HOME ? [] : [".codex"]));
+}
+/** Every rollout file under `<home>/sessions` (day folders, any depth), oldest first by change time. A missing folder gives []. */
+export function rolloutFiles(home: string): string[] {
+  try {
+    return (readdirSync(join(home, "sessions"), { recursive: true }) as string[]).filter((n) => /(^|\/)rollout-.*\.jsonl$/.test(n)).map((n) => join(home, "sessions", n))
+      .flatMap((f) => { try { return [{ f, m: statSync(f).mtimeMs }]; } catch { return []; } }).sort((a, b) => a.m - b.m).map((x) => x.f);
+  } catch { return []; }
+}
+/** The rollout of one conversation: the file whose name ends in `-<id>.jsonl`. Never the newest file of the folder. */
+export function rolloutOf(home: string, id: string | null): string | null {
+  if (!id) return null;
+  const tail = `-${id}.jsonl`;
+  return rolloutFiles(home).filter((f) => f.endsWith(tail)).pop() ?? null;
+}
+const hasConversation = (env: Record<string, string>, _cwd: string, id: string): boolean => rolloutOf(env.CODEX_HOME || join(env.HOME || homedir(), ".codex"), id) !== null;
+
+const codexCommand: Command = {
+  bin, passEnv: ["CODEX_HOME", "CODEX_API_KEY"], argvHead, keptArgs, freshArgv, resumeArgv, setFlag, startScript, authStatus: "codex login status",
+  withStatus: (a) => a, statusSettings: () => "", launcherArgs: (a, p) => { const i = a.indexOf("-m"); return [...(i >= 0 && a[i + 1] ? ["-m", a[i + 1]!] : []), p]; }, directorFlags: () => [],
+  directorCommand: () => { throw new Error("codex directorCommand: unsupported. The director stays on Claude Code."); },
+  hasConversation, ensureConversation: (_dir, id, own) => (own ? rolloutOf(own, id) !== null : rolloutOf(codexHome(), id) !== null),
+};
+
+/** The first start: flags in a fixed order, the first prompt last, CODEX_HOME for the agent's own folder. Pure. */
+export function launch(p: LaunchPlan): LaunchOut {
+  const argv = ["codex"];
+  if (p.model) argv.push("-m", p.model);
+  if (p.effort) argv.push("-c", `${EFFORT}${p.effort}`);
+  argv.push(...p.extraArgs, "--no-alt-screen");
+  if (p.firstPrompt) argv.push(p.firstPrompt);
+  const env: Record<string, string> = { AGENTNET_AGENT: p.name, AGENTNET_JOB: p.job, AGENTNET_BOSS: p.boss, AGENTNET_URL: p.url, AGENTNET_TOKEN_FILE: p.tokenFile, AGENTNET_MOD: p.mod, LANG: p.lang };
+  if (p.configDir) env.CODEX_HOME = p.configDir;
+  return { argv, env, files: [] };
+}
+
+/** The price rows, vendor openai. */
+export const codexModels = (): ModelInfo[] => (MODELS as { models: ModelInfo[] }).models.map((m) => ({ vendor: "openai", ...m }));
+
+/** The newest rate_limits of the newest rollout that has one (the last such line of a file). */
+function newestLimits(home: string): { windows: ReturnType<typeof windowsOf>; at: number; plan: string | null } | null {
+  for (const f of rolloutFiles(home).reverse()) {
+    let text: string, at = 0;
+    try { text = readFileSync(f, "utf8"); at = statSync(f).mtimeMs / 1000; } catch { continue; }
+    const lines = text.split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i]!.includes("rate_limits")) continue;
+      const r = parseRolloutLine(lines[i]!);
+      if (r?.window?.length) return { windows: r.window, at, plan: r.plan ?? null };
+    }
+  }
+  return null;
+}
+
+export function codexRuntime(): Runtime {
+  const rt: Runtime = {
+    kind: CODEX_KIND,
+    dirs: { agent: "codex", home: "codex-config" },
+    caps: CAPS,
+    cmd: codexCommand,
+    launch,
+    prepareConfig() { throw notYet("prepareConfig"); },
+    beforeStart: () => ({}),
+    env: () => ({}),
+    async start() { throw notYet("start"); },
+    async stop() { throw notYet("stop"); },
+    async restart() { throw notYet("restart"); },
+    async send() { throw notYet("send"); },
+    async interrupt() { throw notYet("interrupt"); },
+    async answer() { throw notYet("answer"); },
+    async history(h: Handle, o): Promise<HistoryItem[]> {
+      const path = rt.transcriptPath(h);
+      if (!path) return [];
+      const byId = new Map<string, HistoryItem>();
+      for (const line of readFileSync(path, "utf8").split("\n")) {
+        const item = parseRolloutLine(line)?.history;
+        if (item) byId.set(item.id, { ...byId.get(item.id), ...item }); // a tool output closes the step of its call
+      }
+      const all = [...byId.values()];
+      return o?.max ? all.slice(-o.max) : all;
+    },
+    transcriptPath: (h) => rolloutOf(codexHome(h.agent), h.conversation),
+    transcriptDir: (_project, agent) => join(codexHome(agent), "sessions"),
+    transcriptFile: (dir, conversation) => {
+      try { const f = (readdirSync(dir, { recursive: true }) as string[]).find((x) => basename(x).endsWith(`-${conversation}.jsonl`)); if (f) return join(dir, f); } catch { /* no folder */ }
+      return join(dir, `rollout-${conversation}.jsonl`);
+    },
+    transcriptFiles: (configDir) => rolloutFiles(configDir),
+    usage(raw): Usage {
+      const [input, output, cacheRead, cacheWrite] = tokOf(raw);
+      return { input, output, cacheRead, cacheWrite, turns: 1 };
+    },
+    tokens: (raw) => tokOf(raw),
+    models: codexModels,
+    parseTranscript: parseRolloutLine,
+    account(now = Date.now() / 1000): AccountState {
+      const base = { readAt: null as number | null, source: "rollout", plan: null as string | null, noSessionLimit: false };
+      const found = newestLimits(codexHome());
+      if (!found) return { ...base, windows: [], reason: "No Codex usage reading yet. The numbers arrive with the first reply of a Codex session." };
+      const live = found.windows.filter((w) => !(w.resetsAt && w.resetsAt < now));
+      const common = { ...base, readAt: found.at, plan: found.plan };
+      return live.length ? { ...common, windows: live, reason: null } : { ...common, windows: [], reason: "The usage window reset after the last reading. Codex sends new numbers with its next reply." };
+    },
+  };
+  return rt;
+}
