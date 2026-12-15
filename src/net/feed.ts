@@ -244,6 +244,18 @@ export class FeedParser {
   }
   recent(n = FEED_MAX) { return this.items.slice(-n); }
   get(id: string) { const i = this.index.get(id); return i === undefined ? undefined : this.items[i]; }
+  /** A runtime whose transcript is not Claude Code's names its own line parser (Runtime.parseTranscript): the feed shows the items it
+   *  gives, merged by id (a tool output closes the step of its call). None: the Claude Code lines below. */
+  private own: ((line: string) => { history?: { id: string }; more?: { id: string }[] } | null) | null = null;
+  reading(rt: { parseTranscript?: (line: string) => { history?: { id: string }; more?: { id: string }[] } | null }): this {
+    this.own = rt.parseTranscript ? (l) => rt.parseTranscript!(l) : null;
+    return this;
+  }
+  private ownLine(l: string) {
+    const r = this.own!(l);
+    for (const it of [r?.history, ...(r?.more ?? [])]) if (it) this.put({ ...this.get(it.id), ...it } as FeedItem);
+  }
+
   private put(it: FeedItem) {
     const i = this.index.get(it.id);
     if (i === undefined) { this.index.set(it.id, this.items.length); this.items.push(it); } else this.items[i] = it;
@@ -251,6 +263,7 @@ export class FeedParser {
   }
 
   private line(l: string) {
+    if (this.own) { this.ownLine(l); return; }
     let o: Record<string, any>; try { o = JSON.parse(l); } catch { return; }
     if (o.isSidechain) return;
     const ts = Date.parse(String(o.timestamp ?? "")) || 0, type = String(o.type), uuid = String(o.uuid ?? `${ts}-${this.items.length}`);
