@@ -564,3 +564,17 @@ Not verified: `codex queue --resume`; `codex queue` during a turn; a Gemini turn
 - Neither plugin system can push a message into a session (S0e answer 4). Delivery stays in the plugin's hooks (B6, §13.6): `additionalContext` when busy, `decision: block` at turn end, `codex queue` for an idle Codex agent, the fixed nudge for an idle Gemini agent.
 - Codex plugin hooks need trust: X2 writes the hash entries read from `hooks/list`. `--dangerously-bypass-hook-trust` is not used. Not verified yet: a hook fire with persisted trust and no bypass flag (first check of B7).
 - Rejected: app-server or `--acp` as the driver (no terminal view, owner); hand-edited config entries for MCP and hooks (a plugin carries them and updates as one unit).
+
+## 15. Acceptance for the epic (owner, 2026-12-14) and ticket order
+
+Each criterion has tickets, a verifier on another model than the builder, and proof in the Plane ticket comment (Result / Code / Proof / Not tested) and in agentnet step evidence.
+
+| # | Criterion | Tickets | Proof |
+|---|---|---|---|
+| A1 | The director spawns a Codex agent and a Gemini agent (`provider` on spawn API and spawn-agent.sh). They run in agentd, get messages by plugin delivery, report, resume, restart, sleep, wake, stop, and are graded and finished like Claude agents. | C1-C3 (done), C4, C5, B6, B7, X1-X4, G1-G4, P1 | `scripts/verify/provider-live.ts` table per provider (§7) |
+| A2 | Clean architecture: provider names only in `src/runtime/` and per-provider plugin folders; layout `plugin/claude`, `plugin/codex`, `plugin/gemini`, shared `plugin/bridge`; MCP connectors, hooks, skills and agent definitions work on any provider; an agent definition names `provider` and `model`. | T1 (grep test in the suite), T2 (plugin folder move), T3 (agent def provider+model), T4 (tidy-up, docs/research/provider-agnostic.md, CLAUDE.md rules) | grep test output; folder tree; one definition started on all three providers |
+| A3 | UI (system first): agent cards and Home rows show provider and model; spawn dialog and agent defs pick provider+model; Usage tab shows tokens and cost per provider, windows where the CLI has them, a request counter for Gemini; side-menu gauges for every provider's windows. Web code reads Caps, never provider names. | U1 (cards, rows, spawn dialog), U2 (usage tab), U3 (side-menu gauges), C7 (per-provider usage guard), B4 (transcript tailer) | ui-check PASS at 1920; verifier on the deployed URL with real data |
+| A4 | Tests: unit and fake-CLI tests in the suite; Linux CI hermetic (no real CLI or Chrome); live end-to-end per provider; Claude regression after deploy (real spawn and restart). | all; P1; R1 (Claude regression) | CI green; live tables |
+| A5 | Proofs recorded: one Plane child ticket per plan ticket under the epic, closed with one comment; deploy to :3096 after merge, live only after restart and `/v1/health`. | all | ticket comments |
+
+Order: C4/C5 + X1/X4 → B4 → X2/X3 (Codex live) → G1-G4 (Gemini live) → U1-U3 → T1-T4 → L* (Connect) → P1 + R1. Q3 (Gemini cap): 200 requests a day, owner-editable. Q5: no team lead on Codex or Gemini in v1.
