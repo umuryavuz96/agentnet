@@ -1,0 +1,6 @@
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "__BUN__ __BRIDGE__/hook.ts gemini", "timeout": 10000 }] }],
+    "BeforeAgent": [{ "hooks": [{ "type": "command", "command": "__BUN__ __BRIDGE__/hook.ts gemini", "timeout": 10000 }] }]
+  }
+}

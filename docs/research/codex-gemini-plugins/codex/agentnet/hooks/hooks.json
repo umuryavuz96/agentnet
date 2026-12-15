@@ -1,0 +1,6 @@
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "__BUN__ __BRIDGE__/hook.ts codex", "timeout": 10 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "__BUN__ __BRIDGE__/hook.ts codex", "timeout": 10 }] }]
+  }
+}
