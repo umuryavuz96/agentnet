@@ -57,4 +57,9 @@ describe("agent mark", () => {
     expect(await html({ name: "web-dev-5" })).toContain('class="am stopped"');
     expect(await html({ name: "web-dev-6" })).not.toContain("stopped");
   });
+  test("a row that isStopped stays dimmed when the caller passes state idle or running", async () => {
+    net.agents = { a: row("web-dev-7", { providerMark: mark, asleepAt: 1, presence: { state: "stopped" } }) } as never;
+    expect(await html({ name: "web-dev-7", state: "idle" })).toContain('class="am stopped"');
+    expect(await html({ name: "web-dev-7", state: "running" })).toContain('class="am stopped"');
+  });
 });

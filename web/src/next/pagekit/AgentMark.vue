@@ -17,7 +17,8 @@ const props = withDefaults(defineProps<{
 }>(), { size: 15 });
 
 const mark = computed(() => markRow(net.agents, props.name)?.providerMark ?? null);
-const stopped = computed(() => (props.state ?? markState(net.agents, props.name)) === "stopped");
+// The prop can add a stop, never hide one: the shared isStopped rule (markState) always runs.
+const stopped = computed(() => props.state === "stopped" || markState(net.agents, props.name) === "stopped");
 const hue = computed(() => agentHue(props.name));
 </script>
 
