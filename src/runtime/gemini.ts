@@ -1,19 +1,22 @@
 // The Gemini adapter (G1+G4 of docs/plans/codex-gemini-adapters.md §4.3): the command line, the launch record, the chat file
 // (history, tokens, price rows) and the daily request counter. Gemini has no usage window, so `account` is absent and the counter
-// stands in for it. Start, stop, send, interrupt, answer and prepareConfig are G2/G3 and throw "not yet".
+// stands in for it. G2+G3 (prepareConfig, start, stop, send, interrupt) are in geminiStart.ts; `answer` has no dialog to answer (the gate is a hook).
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { ROOT } from "../core/config";
 import { providerDir } from "../core/layout";
+import type { Connect } from "./connect";
 import MODELS from "./geminiModels.json";
+import * as proc from "./geminiStart";
 import { dayOf, parseGeminiLine, readSession, tokOf } from "./geminiTranscript";
+import { wait } from "./terminal";
 import type { Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, ModelInfo, Runtime, Usage } from "./types";
 
-export const GEMINI_KIND = "gemini";
+export const GEMINI_KIND = proc.GEMINI_KIND;
 /** The default cap of requests a day (plan Q3), owner-editable later. The adapter only counts; a reader of the count applies the cap. */
 export const DEFAULT_DAILY_REQUESTS = 200;
 const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: false, channels: false, sleep: true, ownDir: true, transcript: true, accountWindows: false, process: true };
-const notYet = (what: string, ticket = "G3") => new Error(`gemini ${what}: not yet built (ticket ${ticket}).`);
 
 // ---------- the command line ----------
 /** Gemini flags that take one value. Anything else that starts with "-" is a switch (`--skip-trust`, `-s`, `-y`). */
@@ -34,9 +37,14 @@ export function keptArgs(args: string[]): string[] {
   }
   return out;
 }
-export const argvHead = (_argv: string[]): number => 1;
+/** The program words: `gemini`, or `node <script>` as the process table shows a node program. */
+export const argvHead = (argv: string[]): number => {
+  if (!/(^|\/)(node|bun)$/.test(argv[0] ?? "")) return 1;
+  const i = argv.findIndex((x, k) => k > 0 && !x.startsWith("-")); // node options (--max-old-space-size=8192) come before the script
+  return i > 0 ? i + 1 : 1;
+};
 const prompt = (p: string) => (p ? ["-i", p] : []);
-export function freshArgv(argv: string[], p: string): string[] { return [...argv.slice(0, 1), ...keptArgs(argv.slice(1)), ...prompt(p)]; }
+export function freshArgv(argv: string[], p: string): string[] { const h = argvHead(argv); return [...argv.slice(0, h), ...keptArgs(argv.slice(h)), ...prompt(p)]; }
 
 /** Set `flag value` in a kept flag list: the value where the flag is, else appended. */
 function setKept(args: string[], flag: string, value: string): void {
@@ -47,14 +55,14 @@ function setKept(args: string[], flag: string, value: string): void {
 /** `gemini --resume <id> <flags> -i "<prompt>"`, or a fresh `gemini <flags> -i "<prompt>"` for no conversation. Model `-m`. Gemini has no effort flag
  *  (it is a settings.json modelConfigs entry, G2), so `effort` is not used here. */
 export function resumeArgv(argv: string[], conversation: string | null, model: string | null, p: string, _effort: string | null = null): string[] {
-  const args = keptArgs(argv.slice(1));
+  const h = argvHead(argv), args = keptArgs(argv.slice(h));
   if (model) setKept(args, "-m", model);
-  return [argv[0] ?? "gemini", ...(conversation ? ["--resume", conversation] : []), ...args, ...prompt(p)];
+  return [...(argv.length ? argv.slice(0, h) : ["gemini"]), ...(conversation ? ["--resume", conversation] : []), ...args, ...prompt(p)];
 }
 export function setFlag(x: string[], flag: string, v?: string): string[] {
   if (!v) return x;
   const i = x.indexOf(flag);
-  return i >= 0 ? x.map((y, k) => (k === i + 1 ? v : y)) : [...x.slice(0, 1), flag, v, ...x.slice(1)];
+  return i >= 0 ? x.map((y, k) => (k === i + 1 ? v : y)) : [...x.slice(0, argvHead(x)), flag, v, ...x.slice(argvHead(x))];
 }
 
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -98,7 +106,7 @@ export function chatOf(home: string, id: string | null): string | null {
   const tail = new RegExp(`-${id.slice(0, 8).replace(/[^A-Za-z0-9-]/g, "")}\\.jsonl?$`);
   return chatFiles(home).filter((f) => tail.test(f) && headerId(f) === id).pop() ?? null;
 }
-const hasConversation = (env: Record<string, string>, _cwd: string, id: string): boolean => chatOf(env.GEMINI_CLI_HOME || env.HOME || homedir(), id) !== null;
+const hasConversation = (env: Record<string, string>, _cwd: string, id: string): boolean => chatOf(env.GEMINI_CLI_HOME || (env.AGENTNET_AGENT ? proc.homeOf(env.AGENTNET_AGENT) : env.HOME || homedir()), id) !== null; // the record keeps no GEMINI_CLI_HOME: the agent's name gives it
 
 const geminiCommand: Command = {
   bin, passEnv: ["GEMINI_CLI_HOME", "GEMINI_API_KEY"], argvHead, keptArgs, freshArgv, resumeArgv, setFlag, startScript, authStatus: "gemini-auth-status",
@@ -112,7 +120,8 @@ const geminiCommand: Command = {
 export function launch(p: LaunchPlan): LaunchOut {
   const argv = ["gemini"];
   if (p.model) argv.push("-m", p.model);
-  argv.push(...p.extraArgs, "--skip-trust", ...prompt(p.firstPrompt));
+  const mode = proc.approvalMode(p.permissionMode);
+  argv.push(...p.extraArgs, "--skip-trust", ...(mode === "default" ? [] : ["--approval-mode", mode]), ...prompt(p.firstPrompt));
   const env: Record<string, string> = { AGENTNET_AGENT: p.name, AGENTNET_JOB: p.job, AGENTNET_BOSS: p.boss, AGENTNET_URL: p.url, AGENTNET_TOKEN_FILE: p.tokenFile, AGENTNET_MOD: p.mod, LANG: p.lang };
   if (p.configDir) env.GEMINI_CLI_HOME = p.configDir;
   return { argv, env, files: [] };
@@ -123,22 +132,52 @@ export const geminiModels = (): ModelInfo[] => (MODELS as { models: ModelInfo[] 
 
 const readChat = (file: string) => readSession(readFileSync(file, "utf8"));
 
+// ---------- how the owner connects Gemini (connect.ts) ----------
+/** The account folder (accounts/gemini-main, 0700): `key` holds an API key (0600), `.gemini/oauth_creds.json` a Google login. A spawned agent
+ *  reads the key from this file at its start and gets it as GEMINI_API_KEY; it never copies the key anywhere else. */
+export const geminiAccountHome = (): string => join(ROOT, "accounts", "gemini-main");
+export const GEMINI_KEY_FILE = "key";
+/** The Gemini CLI has no status command: a key file, or the CLI's own `oauth_creds.json` of a Google login, means signed in. */
+export const geminiConnect: Connect = {
+  kind: GEMINI_KIND,
+  label: "Gemini",
+  methods: [{ kind: "api-key", label: "Use an API key", hint: "Make a key in Google AI Studio. agentnet keeps it and gives it to the Gemini CLI only." }],
+  home: geminiAccountHome,
+  env: (dir) => ({ GEMINI_CLI_HOME: dir }),
+  status: {
+    argv: null,
+    parse: (_o, _e, _d, has) => (has(GEMINI_KEY_FILE) ? { connected: true, account: "API key" } : has(".gemini/oauth_creds.json") ? { connected: true, account: "Google login" } : { connected: false, account: null }),
+  },
+  key: { file: GEMINI_KEY_FILE, env: "GEMINI_API_KEY", accept: (k) => /^[\x21-\x7e]{8,4096}$/.test(k) },
+  logout: { files: [GEMINI_KEY_FILE, ".gemini/oauth_creds.json"] },
+};
+
 export function geminiRuntime(): Runtime {
   const rt: Runtime = {
     kind: GEMINI_KIND,
     dirs: { agent: "gemini", home: "gemini-config" },
     caps: CAPS,
     cmd: geminiCommand,
+    connect: geminiConnect,
     launch,
-    prepareConfig() { throw notYet("prepareConfig", "G2"); },
-    beforeStart: () => ({}),
+    prepareConfig: (agent, setup) => proc.prepareConfig(agent, setup),
+    beforeStart: () => ({}), // `--skip-trust` answers the folder question; the extension needs no first-run answer
     env: () => ({}),
-    async start() { throw notYet("start"); },
-    async stop() { throw notYet("stop"); },
-    async restart() { throw notYet("restart"); },
-    async send() { throw notYet("send"); },
-    async interrupt() { throw notYet("interrupt"); },
-    async answer() { throw notYet("answer"); },
+    start: (spec, deps) => proc.start(spec, deps),
+    stop: (h, deps) => proc.stop(h, deps),
+    async restart(agent, o) {
+      const m = await import("../net/agentRestart");
+      const r = m.restartAgent(agent, o.by, {}, "agentd", o.force ?? false);
+      return r.ok ? { ok: true, session: r.session, done: r.done } : r;
+    },
+    /** A message from the owner or an agent is queued in agentnet (the hooks hand it over); an idle session gets the fixed nudge. `queued`: it is in the queue already. */
+    async send(h, msg) {
+      if (!msg.queued && !(await proc.geminiParts.enqueue(h.agent, msg.text))) return { ok: false, code: "not-found", detail: `no agent ${h.agent}.` };
+      return proc.nudge(h, wait);
+    },
+    interrupt: (h) => proc.interrupt(h),
+    /** A permission asks the owner through the BeforeTool hook, never through the terminal: there is no dialog to answer. */
+    async answer() { return { ok: false, reason: "gemini asks permission through its BeforeTool hook, not a dialog." }; },
     async history(h: Handle, o): Promise<HistoryItem[]> {
       const path = rt.transcriptPath(h);
       if (!path) return [];

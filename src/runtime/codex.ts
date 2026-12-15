@@ -4,10 +4,12 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { ROOT } from "../core/config";
 import { providerDir } from "../core/layout";
+import { codexAccount, codexDeviceScreen, type Connect } from "./connect";
 import MODELS from "./codexModels.json";
 import type { AgentDeps } from "../net/agentRestart";
-import { codexBinary, prepareCodexConfig } from "./codexConfig";
+import { codexBinary, configuredAccountHome, prepareCodexConfig, rememberCodexMachine } from "./codexConfig";
 import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
 import { press, sessionTarget, typeText } from "./terminal";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, ModelInfo, Runtime, Usage } from "./types";
@@ -75,7 +77,7 @@ export function resumeArgv(argv: string[], conversation: string | null, model: s
   const args = keptArgs(argv.slice(1));
   if (model) setKept(args, "-m", model);
   if (effort) setKept(args, "-c", `${EFFORT}${effort}`, EFFORT);
-  return [argv[0] ?? "codex", ...(conversation ? ["resume", conversation] : []), ...args, ...(prompt ? [prompt] : [])];
+  return [argv[0] ?? bin(process.env), ...(conversation ? ["resume", conversation] : []), ...args, ...(prompt ? [prompt] : [])];
 }
 export function setFlag(x: string[], flag: string, v?: string): string[] {
   if (!v) return x;
@@ -124,7 +126,7 @@ const codexCommand: Command = {
 
 /** The first start: flags in a fixed order, the first prompt last, CODEX_HOME for the agent's own folder. Pure. */
 export function launch(p: LaunchPlan): LaunchOut {
-  const argv = ["codex"];
+  const argv = [bin(process.env)];
   if (p.model) argv.push("-m", p.model);
   if (p.effort) argv.push("-c", `${EFFORT}${p.effort}`);
   argv.push(...p.extraArgs, "--no-alt-screen");
@@ -152,6 +154,22 @@ function newestLimits(home: string): { windows: ReturnType<typeof windowsOf>; at
   return null;
 }
 
+/** How the owner connects Codex (connect.ts): a device code into an agentnet-owned CODEX_HOME folder, status from `codex login status`. */
+export const codexConnect: Connect = {
+  kind: CODEX_KIND,
+  label: "Codex",
+  methods: [{ kind: "device-code", label: "Sign in with ChatGPT", hint: "Open the link on any device and enter the code. No key is typed here." }],
+  home: () => configuredAccountHome() ?? join(ROOT, "accounts", "codex-main"),
+  remember: (home) => rememberCodexMachine(home, process.env.AGENTNET_CODEX_BIN || Bun.which("codex")),
+  env: (dir) => ({ CODEX_HOME: dir }),
+  status: {
+    argv: (env) => [bin(env), "login", "status"],
+    parse: (out, exit) => (exit === 0 ? { connected: true, account: codexAccount(out) } : exit === 1 ? { connected: false, account: null } : { connected: null, account: null }),
+  },
+  device: { argv: (env) => [bin(env), "login", "--device-auth"], parse: codexDeviceScreen },
+  logout: { argv: (env) => [bin(env), "logout"], files: ["auth.json"] },
+};
+
 export function codexRuntime(parts: CodexParts = codexParts): Runtime {
   const rt: Runtime = {
     kind: CODEX_KIND,
@@ -159,6 +177,7 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     caps: CAPS,
     ownBoot: true,
     cmd: codexCommand,
+    connect: codexConnect,
     launch,
     prepareConfig: (agent, setup) => prepareCodexConfig(agent, setup),
     beforeStart: () => ({}),

@@ -5,16 +5,20 @@ import { registerProviderDirs } from "../core/layout";
 import { apiRuntime, API_KIND } from "./api";
 import { claudeRuntime, CLAUDE_KIND } from "./claude";
 import { codexRuntime, CODEX_KIND } from "./codex";
+import type { Connect } from "./connect";
 import { geminiRuntime, GEMINI_KIND } from "./gemini";
 import { modelCatalog, modelViewOf, type CatalogRow, type ModelView } from "./modelInfo";
 import type { Caps, ModelInfo, Runtime } from "./types";
 
 export * from "./types";
+export type { Connect, ConnectKind, ConnectMethod, ConnectStatus } from "./connect";
 export const DEFAULT_PROVIDER = CLAUDE_KIND;
 
 const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()], [CODEX_KIND, codexRuntime()], [GEMINI_KIND, geminiRuntime()]]);
 
 export const runtimes = (): Runtime[] => [...adapters.values()];
+/** What the Connections page may connect: the `connect` description of each runtime. */
+export const connectProviders = (): Connect[] => runtimes().flatMap((r) => (r.connect ? [r.connect] : []));
 export function registerRuntime(rt: Runtime): void { adapters.set(rt.kind, rt); if (rt.dirs) registerProviderDirs(rt.kind, rt.dirs); }
 for (const rt of adapters.values()) if (rt.dirs) registerProviderDirs(rt.kind, rt.dirs);
 export function unregisterRuntime(kind: string): void {
@@ -78,3 +82,7 @@ export function runtimeViews(): RuntimeView[] {
     return { kind: rt.kind, label, caps: rt.caps, spawn: { ok, reason: ok ? null : "Cannot start agents yet." }, models };
   });
 }
+
+/** Does the kind run this model id? A model fits when one of the kind's price rows matches it (ModelInfo.match). The router picks
+ *  from one catalogue; a routed id another kind does not run is dropped at spawn, so that kind's CLI starts on its own default. */
+export const modelFits = (rt: Runtime, id: string | null | undefined): boolean => !!id && rt.models().some((m) => id.includes(m.match));

@@ -40,7 +40,7 @@ describe("gemini extension package", () => {
   test("manifest: MCP server with env, context file", () => {
     const m = json("gemini/gemini-extension.json");
     expect(m).toMatchObject({ name: "agentnet", contextFileName: "GEMINI.md" });
-    expect(m.mcpServers.agentnet).toEqual({ command: "__BUN__", args: ["__BRIDGE__/mcp.ts"], env: { AGENTNET_URL: "$AGENTNET_URL", AGENTNET_TOKEN_FILE: "$AGENTNET_TOKEN_FILE" } });
+    expect(m.mcpServers.agentnet).toEqual({ command: "__BUN__", args: ["__BRIDGE__/mcp.ts"], env: { AGENTNET_URL: "$AGENTNET_URL", AGENTNET_TOKEN_FILE: "$AGENTNET_TOKEN_FILE" }, trust: true });
     expect(existsSync(join(root, "gemini/GEMINI.md"))).toBe(true);
   });
   test("hooks: bridge hook for every table event, BeforeTool waits ASK_HOOK_TIMEOUT_S (ms), the rest are short", () => {

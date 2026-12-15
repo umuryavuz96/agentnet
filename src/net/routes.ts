@@ -11,7 +11,7 @@ import { ownFolder, pluginDir } from "../runtime/pluginDir";
 import { ensureDirectorHome } from "./director";
 import { launchSpawn, type Runner } from "./spawnLaunch";
 import { providerGuard } from "./providerUsage";
-import { DEFAULT_PROVIDER, NEUTRAL_EVENT_TYPES, providerOf, resolveRuntime, rowCaps, runtimeFor, type Runtime } from "../runtime";
+import { DEFAULT_PROVIDER, modelFits, NEUTRAL_EVENT_TYPES, providerOf, resolveRuntime, rowCaps, runtimeFor, type Runtime } from "../runtime";
 import { checksResult, goalForChild, mayGrade, mayManage, maySpawn, refusal, rootRule, rowFacts, spawnLimit, spawnReading } from "./leads";
 import { hierarchyConfig, markLead, spawnableTypes } from "./hierarchy";
 import { takeTrustNote } from "./launch";
@@ -161,7 +161,10 @@ export function onMessage(fn: (id: number) => void) { msgSubs.add(fn); return ()
 let sleeper: (agent: string) => void = () => {};
 /** Told of every wake of a poll: a sleeping agent has no poll, so sleep.ts starts its process again. */
 export const setSleepWaker = (fn: (agent: string) => void) => { sleeper = fn; };
-const wake = (agent: string) => { sleeper(agent); for (const w of waiters.get(agent) ?? []) w(); };
+let nudger: (agent: string) => void = () => {};
+/** Told of every wake of a poll: an idle agent whose adapter delivers by hooks needs a fixed line typed (providerStart.ts). */
+export const setNudger = (fn: (agent: string) => void) => { nudger = fn; };
+const wake = (agent: string) => { sleeper(agent); nudger(agent); for (const w of waiters.get(agent) ?? []) w(); };
 setOwnerWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // owner chat via the plugin (ownerPlugin.ts)
 export const wakeByName = (name: string) => { const a = byName(name); if (a) wake(a.id); };
 setMcpWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // the per-session MCP switch (mcpControl.ts)
@@ -1251,7 +1254,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       if (guard.stopped) return problem(c, 429, "Too Many Requests", guard.reason ?? "the provider is at its limit", { code: "PROVIDER_AT_LIMIT", provider, by: guard.by });
       if (b.kind === "member") return problem(c, 400, "Bad Request", `provider ${provider} runs agents only`);
       if (b.channel != null && !prt.caps.channels) return problem(c, 400, "Bad Request", `provider ${provider} has no channels: an agent with a channel runs on ${DEFAULT_PROVIDER}`);
-      if (!prt.caps.process) b.launch = false; // a loop inside the server: no launcher, it is started below
+      b.launch = false; // the launcher script knows the default kind only: another kind is started below, by its adapter
     }
     let env: EnvDef | null; try { env = envOfBody(b); } catch (e) { return problem(c, 422, "Setup", (e as Error).message); }
     if (env?.env_file && !isDirector(a)) return problem(c, 403, "Forbidden", "only the director gives an agent an env file"); // it can name secrets
@@ -1271,6 +1274,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       if (badMode(b.permissionMode)) return bad(c, MODE_ERROR);
       // Agents (not members): name, boss, team, model, effort, persona and compact window come from the one placement plan for every field the caller left out.
       let plan = kind === "agent" ? await planSpawn(planInput(b), { log: true }) : null;
+      if (plan && !str(b.model) && plan.model && !modelFits(prt, plan.model)) plan = { ...plan, model: undefined, warnings: [...plan.warnings, `routed model ${plan.model} is not a ${prt.label ?? provider} model: its CLI default applies`] }; // the router knows one catalogue; the kind decides what it runs
       const reading = plan ? await spawnReading() : null; // the last await: from the limit check to createAgent nothing else runs
       if (plan && !str(b.name) && !cp) plan = freshName(plan);
       const sf0 = env ? startFields(env.def) : null; if (plan && sf0) plan = { ...plan, ...(sf0.context_window ? { compactWindow: sf0.context_window } : {}), ...(plan.brain ? { brain: { ...plan.brain, text: "" } } : {}) }; // a standing agent's file: its window; the identity text goes into its CLAUDE.md, not into the system prompt too
@@ -1298,7 +1302,12 @@ export function agentnetRoutes(api: Hono<Env>) {
       const wt = !env && !sf && cp && kind === "agent" ? copyWorktree(name, cp.orig, home, edits ?? editsCode(cp.orig), goalNum(b.goal_id) || null) : null; // a job agent: only when another of its family edits code in that repo
       const rw = !env && !sf && !wt && kind === "agent" && (edits ?? true) ? repoWorktree(name, home, false, goalNum(b.goal_id) || null) : null; // a job agent in a connected repo (repos.ts): its own worktree
       const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: b.orphan === true && isDirector(a) ? undefined : plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul ?? cp?.orig.soul ?? undefined) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: sf?.path ?? wt?.path ?? rw?.path ?? home, by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode, origin, envDef, copy_of: cp?.orig.id, edits_code: edits, ...(b.lead === true ? { lead: true, product: str(b.product) ?? plan?.project ?? undefined, lead_type: str(b.lead_type) } : {}), ...(rr ? { spawn_reason: rr.say } : {}), ...(members ? { member_types: members } : {}) });
-      if (provider !== DEFAULT_PROVIDER) { db().run("UPDATE agents SET provider = ? WHERE id = ?", [provider, made.id]); if (!prt.caps.process) void prt.start({ id: made.id, name, session: "", tokenFile: made.tokenFile, conversation: null, model: plan?.model ?? str(b.model) ?? null, launch: { argv: [], env: {}, cwd: sf?.path ?? wt?.path ?? rw?.path ?? home ?? "" }, by: a.name }).then((r) => { if (r.state === "failed") logEvent("error", "agentnet: start failed", { agent: name, provider, detail: r.detail }); }); }
+      if (provider !== DEFAULT_PROVIDER) {
+        db().run("UPDATE agents SET provider = ? WHERE id = ?", [provider, made.id]);
+        const cwd = sf?.path ?? wt?.path ?? rw?.path ?? plan?.project ?? home ?? "", model = plan?.model ?? str(b.model) ?? null, failed = (r: { state: string; detail?: string }) => { if (r.state === "failed") logEvent("error", "agentnet: start failed", { agent: name, provider, detail: r.detail }); };
+        if (!prt.caps.process) void prt.start({ id: made.id, name, session: "", tokenFile: made.tokenFile, conversation: null, model, launch: { argv: [], env: {}, cwd }, by: a.name }).then(failed);
+        else void import("./providerStart").then((m) => m.startFirst({ id: made.id, name, tokenFile: made.tokenFile, job: str(b.job) ?? "", boss: plan?.boss ?? str(b.boss) ?? a.name, model, cwd, permissionMode: mode ?? null, account: acct, by: a.name }, prt)).then(failed);
+      }
       if (plan && !isDirector(a) && ownerAsksOn()) { // the spawner sets the goal: made after the row, so a refused spawn leaves no goal behind
         const x = goalForChild(a, b, readBrief(str(b.brief) ?? undefined), cp?.type ?? plan.brain?.name ?? plan.role);
         if ("under" in x) b.goal_id = childGoal(x.under, str(b.job) ?? name, str(b.goal) ?? str(b.job) ?? name, a.name);

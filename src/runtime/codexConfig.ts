@@ -25,6 +25,16 @@ const LOGIN_FILES = ["auth.json", "auth.lock"] as const;
 function machine(): { accountHome?: string; bin?: string } {
   try { const j = JSON.parse(readFileSync(join(ROOT, "config", "codex.json"), "utf8")); return j && typeof j === "object" ? j : {}; } catch { return {}; }
 }
+/** The account folder that the machine settings or the environment name, or null when none is set (the default ~/.codex is the owner's own). */
+export const configuredAccountHome = (): string | null => process.env.AGENTNET_CODEX_ACCOUNT_HOME || machine().accountHome || null;
+/** The Connect flow records where the login is: config/codex.json gets `accountHome` (and `bin`, when one is known), and a value that is already set stays.
+ *  The file holds paths only, never a login. */
+export function rememberCodexMachine(home: string, bin: string | null): void {
+  const had = machine(), next = { ...had, ...(had.accountHome ? {} : { accountHome: home }), ...(had.bin || !bin ? {} : { bin }) };
+  if (JSON.stringify(next) === JSON.stringify(had)) return;
+  const dir = join(ROOT, "config"), file = join(dir, "codex.json");
+  mkdirSync(dir, { recursive: true }); writeFileSync(file, JSON.stringify(next, null, 2) + "\n", { mode: 0o600 });
+}
 /** The folder of the Codex login the agents share: AGENTNET_CODEX_ACCOUNT_HOME, else config/codex.json, else ~/.codex. */
 export const accountHome = (): string => process.env.AGENTNET_CODEX_ACCOUNT_HOME || machine().accountHome || join(homedir(), ".codex");
 /** The codex program the server runs for an install: AGENTNET_CODEX_BIN, else config/codex.json, else `codex` on PATH. */

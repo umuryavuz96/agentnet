@@ -95,6 +95,7 @@ import { bootSweep, markOwnSessions } from "./net/sweep";
 import { startChannelWatch } from "./net/channelWatch";
 import { startNeedsWatch } from "./net/needs";
 import { startSleep } from "./net/sleep";
+import "./net/providerStart"; // registers the nudge for an idle agent whose adapter delivers mail by hooks
 import { backfillLaunch } from "./net/launchBackfill";
 
 export function buildApp(): Hono<Env> {
@@ -153,7 +154,7 @@ if (import.meta.main) {
   try { const n = nameLeadTeams(); if (n) logEvent("info", "boot: lead teams named after their epic", { teams: n }); } catch (e) { logEvent("warn", "lead team naming failed", { error: String(e) }); } // names only, never ids
   try { markOwnSessions(); } catch (e) { logEvent("warn", "boot session mark failed", { error: String(e) }); } // sessions from before the mark: before any stop path
   try { bootSweep(); } catch (e) { logEvent("warn", "boot sweep failed", { error: String(e) }); } // retired agents' leftover sessions
-  try { const { DEFAULT_PROVIDER, runtimeFor } = await import("./runtime"), { db } = await import("./core/db"); for (const r of db().query("SELECT id, name FROM agents WHERE provider != ? AND archived_at IS NULL").all(DEFAULT_PROVIDER) as { id: string; name: string }[]) void runtimeFor(r.id).restart(r.name, { by: "boot" }); } catch (e) { logEvent("warn", "boot start of in-server agents failed", { error: String(e) }); } // an adapter with no process (api) runs inside this server: its loops start again
+  try { const { DEFAULT_PROVIDER, runtimeFor } = await import("./runtime"), { db } = await import("./core/db"); for (const r of db().query("SELECT id, name FROM agents WHERE provider != ? AND archived_at IS NULL").all(DEFAULT_PROVIDER) as { id: string; name: string }[]) if (!runtimeFor(r.id).caps.process) void runtimeFor(r.id).restart(r.name, { by: "boot" }); } catch (e) { logEvent("warn", "boot start of in-server agents failed", { error: String(e) }); } // an adapter with no process (api) runs inside this server; one with a process keeps it across a restart: its loops start again
   try { const n = backfillLaunch().length; if (n) logEvent("info", "boot: launch records read from live processes", { agents: n }); } catch (e) { logEvent("warn", "launch backfill failed", { error: String(e) }); } // spec 3.6: before liveness marks any gone
   try { const n = resumeMarking(); if (n) logEvent("info", "boot: unmarked frames queued for marking", { frames: n }); } catch (e) { logEvent("warn", "boot marking resume failed", { error: String(e) }); } // a restart ends a marking call in flight
   try { runPostUpdate(); } catch (e) { logEvent("warn", "post-update step failed", { error: String(e) }); } // once ever, before the standing agents restart (docs/director.md)

@@ -1,0 +1,31 @@
+// The providers section of Connections.vue (Providers.vue): each provider's own CLI, drawn from the registry's answer
+// (GET /v1/panel/connections/providers). Nothing here names a provider: the label, the methods and the words come from the answer.
+// The page never holds a key after it sends it, and never reads one back.
+import type { ProviderView } from "../../../../src/net/connections/providers";
+import type { Status } from "./connections";
+
+export type { ProviderView };
+type Login = NonNullable<ProviderView["login"]>;
+
+/** The badge: connected (with the account word), not connected, or unknown (the CLI could not be asked). */
+export function badgeOf(p: Pick<ProviderView, "status">): Pick<Status, "tone" | "word" | "note"> {
+  const s = p.status;
+  if (s.connected === true) return { tone: "ok", word: "Connected", note: s.account ?? "" };
+  if (s.connected === false) return { tone: "", word: "Not connected", note: "" };
+  return { tone: "warn", word: "Unknown", note: "agentnet could not read the sign-in." };
+}
+/** A sign-in that still waits for the owner: the code is on the page. */
+export const waiting = (p: Pick<ProviderView, "login">): Login | null => (p.login && (p.login.state === "waiting" || p.login.state === "starting") ? p.login : null);
+/** The reason of a sign-in that ended without a login; null while one waits, or when it worked. */
+export const failedWhy = (p: Pick<ProviderView, "login" | "status">): string | null => {
+  const l = p.login;
+  if (!l || p.status.connected === true || l.state === "waiting" || l.state === "starting" || l.state === "done" || l.state === "cancelled") return null;
+  return l.state === "timeout" ? "The code ran out. Start again." : l.reason ? l.reason.charAt(0).toUpperCase() + l.reason.slice(1) + "." : "The sign-in did not finish.";
+};
+/** "14:05": the time left until `at`, never below 0:00. */
+export function leftText(at: number | null, now: number): string {
+  const s = at === null ? 0 : Math.max(0, Math.ceil((at - now) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+/** The first method of a kind, or null. */
+export const methodOf = (p: Pick<ProviderView, "methods">, kind: string) => p.methods.find((m) => m.kind === kind) ?? null;

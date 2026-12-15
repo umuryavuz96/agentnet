@@ -164,6 +164,17 @@ a `headersHelper` that sends the agent's own token into the agent's folder, neve
 a connection that waits for a sign-in does not. Each live agent that names it then shows the need `connection-sign-in`, and the need clears
 when the owner has signed in. `usedBy` lists each type whose setup names the connection, with its live agents.
 
+### Providers (a provider's own CLI)
+
+The registry of runtimes says what each provider offers (`Runtime.connect`, `src/runtime/connect.ts`): its methods (`device-code`, `api-key`, `oauth-browser`) and how its sign-in is read. The page draws a card for each. The secret stays in `accounts/<folder>/` (0700, files 0600); no answer, event or log holds a key or a token. Owner only. Code: `src/net/connections/providers.ts`.
+
+| Route | Does |
+|---|---|
+| `GET /v1/panel/connections/providers` | `{providers: [{kind, label, methods: [{kind, label, hint?}], status: {connected: boolean or null, account}, login}]}`. `connected: null`: cannot tell, never blocks. `account`: a fixed word (`ChatGPT`, `API key`, `Google login`). `login`: the sign-in that runs or ran last, `{id, method, state, url, code, expiresAt, reason}`, else null |
+| `POST /v1/panel/connections/providers/:kind/start {method, key?, from?, env?}` | `device-code`: starts the CLI's sign-in and answers when the link and one-time code are known (`login.state` `waiting`). `api-key`: writes `key`, or the variable `env` of the owner's env file with `from: "env"`, and answers the status. 404 unknown provider, 422 unknown method or a bad key |
+| `POST /v1/panel/connections/providers/:kind/finish` | Reads the state again; a waiting login ends as `done` when the account folder says signed in. The page calls it every 2 s while a login waits |
+| `POST /v1/panel/connections/providers/:kind/disconnect` | Cancels a login that runs, asks the CLI to sign out and removes the account's secret files |
+
 ## Public catalog
 
 Every agentnet reads one public list of things that the owner can add: **services** (MCP servers with a web address) and **identities**

@@ -6,8 +6,14 @@
   "mcpServers": {
     "agentnet": {
       "command": "__BUN__",
-      "args": ["__BRIDGE__/mcp.ts"],
-      "env": { "AGENTNET_URL": "$AGENTNET_URL", "AGENTNET_TOKEN_FILE": "$AGENTNET_TOKEN_FILE" }
+      "args": [
+        "__BRIDGE__/mcp.ts"
+      ],
+      "env": {
+        "AGENTNET_URL": "$AGENTNET_URL",
+        "AGENTNET_TOKEN_FILE": "$AGENTNET_TOKEN_FILE"
+      },
+      "trust": true
     }
   }
 }

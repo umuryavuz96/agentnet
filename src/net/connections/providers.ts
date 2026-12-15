@@ -1,0 +1,167 @@
+// Provider connections: the owner connects a provider's own CLI from the Connections page. What each provider offers comes
+// from the runtime registry (`Runtime.connect`, runtime/connect.ts); this file runs it: the status command, a device-code login that lives
+// in memory, an API key written to a 0600 file, and the disconnect. The secret stays in the account folder (accounts/<dir>/, 0700): no
+// answer, event, log or error holds a key, a token or a path of one. The device code is one-time and is shown on purpose.
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { logEvent } from "../../core/logger";
+import { connectProviders, type Connect, type ConnectKind, type ConnectMethod, type ConnectStatus } from "../../runtime";
+import { ownKeys } from "./store";
+import { ConnectionError } from "./types";
+
+/** `starting`: the CLI runs, no code yet. `waiting`: the code is shown. `done`: signed in. `failed`, `cancelled`, `timeout`: ended. */
+export type LoginState = "starting" | "waiting" | "done" | "failed" | "cancelled" | "timeout";
+export interface LoginView { id: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null }
+export interface ProviderView { kind: string; label: string; methods: ConnectMethod[]; status: ConnectStatus; login: LoginView | null }
+
+const CHECK_MS = 10_000, SHOW_MS = 12_000, DEFAULT_MIN = 15;
+const dirOf = (c: Connect): string => c.home();
+const find = (kind: string): Connect => {
+  const c = connectProviders().find((x) => x.kind === kind);
+  if (!c) throw new ConnectionError(`no provider ${kind.slice(0, 40)}`, 404);
+  return c;
+};
+const hasFile = (c: Connect) => (rel: string) => existsSync(join(dirOf(c), rel));
+
+/** Run a command with a time limit in its own process group. Output (stdout then stderr) is read whole. Null exit: it hung or did not start. */
+async function run(argv: string[], env: Record<string, string>): Promise<{ out: string; exit: number | null }> {
+  try {
+    const p = Bun.spawn(argv, { env: { ...(process.env as Record<string, string>), ...env }, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const t = setTimeout(() => { try { process.kill(-p.pid, "SIGKILL"); } catch { /* gone */ } }, CHECK_MS);
+    const [o, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]), out = o + e; // a CLI may print its status on stderr
+    const exit = await p.exited; clearTimeout(t);
+    return { out, exit: p.signalCode ? null : exit };
+  } catch { return { out: "", exit: null }; }
+}
+
+/** The status of one provider now: its command, or its files. A failure to ask is `connected: null`. */
+export async function statusOf(c: Connect): Promise<ConnectStatus> {
+  const d = dirOf(c), env = c.env(d);
+  if (!c.status.argv) return c.status.parse("", 0, d, hasFile(c));
+  if (!existsSync(d)) return { connected: false, account: null }; // nothing was ever connected: no need to start the program
+  const r = await run(c.status.argv(process.env), env);
+  return c.status.parse(r.out, r.exit, d, hasFile(c));
+}
+
+// ---------- device-code logins: one per provider, in memory ----------
+interface Login { id: string; method: ConnectKind; state: LoginState; url: string | null; code: string | null; expiresAt: number | null; reason: string | null; pid: number | null; timer: ReturnType<typeof setTimeout> | null }
+const logins = new Map<string, Login>();
+let counter = 0;
+const viewOf = (l: Login): LoginView => ({ id: l.id, method: l.method, state: l.state, url: l.url, code: l.code, expiresAt: l.expiresAt, reason: l.reason });
+const live = (l: Login) => l.state === "starting" || l.state === "waiting";
+
+/** The account folder, 0700, and the record of where a spawn finds the login (the adapter's `remember`). Returns the folder. */
+function ensureHome(c: Connect): string {
+  const d = dirOf(c);
+  mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700);
+  c.remember?.(d);
+  return d;
+}
+
+function killLogin(l: Login): void {
+  if (l.timer) { clearTimeout(l.timer); l.timer = null; }
+  if (l.pid !== null) { try { process.kill(-l.pid, "SIGTERM"); } catch { /* gone */ } l.pid = null; }
+}
+function endLogin(l: Login, state: LoginState, reason: string | null): void {
+  if (!live(l)) return;
+  killLogin(l); l.state = state; l.reason = reason;
+  logEvent(state === "done" ? "info" : "warn", "provider login ended", { id: l.id, state });
+}
+
+async function startDevice(c: Connect): Promise<LoginView> {
+  if (!c.device) throw new ConnectionError(`${c.label} has no device-code sign-in`, 422);
+  // the CLI clears the login of its folder when a new sign-in starts (seen live), so a connected account is never signed in over
+  if ((await statusOf(c)).connected === true) throw new ConnectionError(`${c.label} is connected already. Disconnect it first`, 409);
+  const old = logins.get(c.kind);
+  if (old && live(old)) endLogin(old, "cancelled", "a new sign-in started");
+  const d = dirOf(c);
+  ensureHome(c);
+  const l: Login = { id: `l${++counter}-${Date.now().toString(36)}`, method: "device-code", state: "starting", url: null, code: null, expiresAt: null, reason: null, pid: null, timer: null };
+  logins.set(c.kind, l);
+  let p: ReturnType<typeof Bun.spawn>;
+  try { p = Bun.spawn(c.device.argv(process.env), { env: { ...(process.env as Record<string, string>), ...c.env(d), NO_COLOR: "1" }, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" }); }
+  catch { endLogin(l, "failed", `${c.label} could not be started`); return viewOf(l); }
+  l.pid = p.pid;
+  let screen = "";
+  const read = async (s: ReadableStream<Uint8Array> | null | undefined) => {
+    if (!s) return;
+    const dec = new TextDecoder();
+    for await (const chunk of s as unknown as AsyncIterable<Uint8Array>) {
+      screen = (screen + dec.decode(chunk)).slice(-20_000);
+      if (l.state === "starting") {
+        const got = c.device!.parse(screen);
+        if (got) { l.url = got.url; l.code = got.code; l.expiresAt = Date.now() + (got.minutes ?? DEFAULT_MIN) * 60_000; l.state = "waiting"; l.timer = setTimeout(() => endLogin(l, "timeout", "the code expired"), l.expiresAt - Date.now()); }
+      }
+    }
+  };
+  void read(p.stdout as ReadableStream<Uint8Array>); void read(p.stderr as ReadableStream<Uint8Array>);
+  // The CLI ends when the owner finishes in the browser (exit 0), or when it fails. The account folder says which.
+  void p.exited.then(async (code) => {
+    l.pid = null;
+    if (!live(l)) return;
+    const s = await statusOf(c);
+    endLogin(l, s.connected ? "done" : "failed", s.connected ? null : code === 0 ? "the sign-in ended without a login" : `${c.label} ended the sign-in`);
+  });
+  const until = Date.now() + SHOW_MS; // the first answer carries the code
+  while (l.state === "starting" && Date.now() < until) await Bun.sleep(100);
+  if (l.state === "starting") endLogin(l, "failed", `${c.label} printed no code in ${SHOW_MS / 1000} seconds`);
+  logEvent("info", "provider login started", { kind: c.kind, method: "device-code", state: l.state });
+  return viewOf(l);
+}
+
+// ---------- api key ----------
+/** The key from the owner's words (`key`) or from a variable of the owner's env file (`from: "env"`, only the variable name is said). */
+function keyFrom(c: Connect, b: Record<string, unknown>): string {
+  const k = c.key!, from = b.from;
+  if (from !== undefined && from !== "env") throw new ConnectionError("from must be env, or send the key", 422);
+  const name = from === "env" ? (typeof b.env === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(b.env) ? b.env : k.env) : null;
+  const had = from === "env" ? ownKeys()[name!] : b.key;
+  if (from === "env" && !had) throw new ConnectionError(`your env file does not set ${name}`, 422);
+  const v = typeof had === "string" ? had.trim() : "";
+  if (!k.accept(v)) throw new ConnectionError("the key must be 8 to 4096 letters, digits or signs, with no spaces", 422);
+  return v;
+}
+function writeKey(c: Connect, key: string): void {
+  const d = ensureHome(c), file = join(d, c.key!.file), tmp = `${file}.tmp`;
+  writeFileSync(tmp, key, { mode: 0o600 }); chmodSync(tmp, 0o600); renameSync(tmp, file);
+}
+
+// ---------- the API ----------
+/** Every provider the page may connect, with its status now. */
+export async function listProviders(): Promise<ProviderView[]> {
+  return Promise.all(connectProviders().map(async (c) => viewOfProvider(c, await statusOf(c))));
+}
+const viewOfProvider = (c: Connect, status: ConnectStatus): ProviderView => { const l = logins.get(c.kind); return { kind: c.kind, label: c.label, methods: c.methods, status, login: l ? viewOf(l) : null }; };
+
+/** Start a method. `device-code`: the answer has the link and the code. `api-key`: the key is written and the answer has the status. */
+export async function startProvider(kind: string, body: Record<string, unknown>): Promise<ProviderView> {
+  const c = find(kind), method = typeof body.method === "string" ? body.method : c.methods[0]?.kind;
+  if (!c.methods.some((m) => m.kind === method)) throw new ConnectionError(`${c.label} has no method ${String(method).slice(0, 40)}`, 422);
+  if (method === "device-code") await startDevice(c);
+  else if (method === "api-key") { writeKey(c, keyFrom(c, body)); logEvent("info", "provider key set", { kind: c.kind, ...(body.from ? { from: "env" } : {}) }); }
+  else throw new ConnectionError(`${c.label}: ${String(method)} is not built yet`, 501);
+  return viewOfProvider(c, await statusOf(c));
+}
+
+/** Read the state again: a login that waits ends as `done` when the account folder says signed in. Safe to call every few seconds. */
+export async function finishProvider(kind: string): Promise<ProviderView> {
+  const c = find(kind), status = await statusOf(c), l = logins.get(c.kind);
+  if (l && live(l) && status.connected) endLogin(l, "done", null);
+  return viewOfProvider(c, status);
+}
+
+/** Cancel a login that runs, remove the secret files of the account folder, and ask the CLI to sign out. */
+export async function disconnectProvider(kind: string): Promise<ProviderView> {
+  const c = find(kind), l = logins.get(c.kind), d = dirOf(c);
+  if (l && live(l)) endLogin(l, "cancelled", "disconnected");
+  logins.delete(c.kind);
+  if (c.logout?.argv && existsSync(d)) await run(c.logout.argv(process.env), c.env(d));
+  for (const f of c.logout?.files ?? []) rmSync(join(d, f), { force: true });
+  logEvent("info", "provider disconnected", { kind: c.kind });
+  return viewOfProvider(c, await statusOf(c));
+}
+
+// A login's program runs in its own process group: when the server ends, so does it.
+process.once("exit", () => { for (const l of logins.values()) if (l.pid !== null) { try { process.kill(-l.pid, "SIGTERM"); } catch { /* gone */ } } });
+/** For tests and for a server stop: end every login that runs. */
+export function stopLogins(): void { for (const l of logins.values()) if (live(l)) endLogin(l, "cancelled", "stopped"); logins.clear(); }

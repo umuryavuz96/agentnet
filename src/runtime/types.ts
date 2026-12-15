@@ -1,6 +1,7 @@
 // The runtime seam: what the server asks of the thing that runs an agent. One adapter per provider kind (design:
 // docs/research/provider-agnostic.md). The core calls this interface and never a provider's process, folder or key names.
 // Step 1 of the migration: the types are neutral, and the one adapter (claude.ts) delegates to the code that exists today.
+import type { Connect } from "./connect";
 
 /** The events an adapter reports, one vocabulary for every provider. The plugin posts them to POST /v1/events (routes.ts). */
 export const NEUTRAL_EVENT_TYPES = [
@@ -71,7 +72,8 @@ export interface RestartOpts { by: string; host?: string; force?: boolean }
 export type Refused = { ok: false; code: string; detail: string };
 export type RestartResult = { ok: true; session: string; done: Promise<StartResult> } | Refused;
 
-export interface Inbound { text: string }
+/** `queued`: the text is in the agentnet queue already (an adapter whose hooks deliver it only tells the terminal that mail waits). */
+export interface Inbound { text: string; queued?: boolean }
 export type SendResult = { ok: true; session: string } | Refused;
 export type AnswerResult = { ok: true; kind: string } | { ok: false; reason: string };
 
@@ -148,6 +150,8 @@ export interface Runtime {
   /** The names of the adapter's folders (core/layout.ts providerDir). Absent: <kind> and <kind>-config. */
   readonly dirs?: { agent: string; home: string };
   readonly cmd: Command;
+  /** How the owner connects this provider from the Connections page (connect.ts). Absent: nothing to connect here. */
+  readonly connect?: Connect;
   /** `deps`: a test seam, the adapter's own helpers (its terminal, clock, process table) in place of the real ones. Absent in production. */
   start(spec: StartSpec, deps?: unknown): Promise<StartResult>;
   stop(h: Handle, deps?: unknown): Promise<boolean>;

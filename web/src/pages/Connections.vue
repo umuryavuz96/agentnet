@@ -11,6 +11,7 @@ import WhoSheet, { type WhoTarget } from "../next/pagekit/WhoSheet.vue";
 import ChipLine from "../next/pagekit/ChipLine.vue";
 import ReturnAddress from "../next/pagekit/ReturnAddress.vue";
 import Bots from "../next/pagekit/Bots.vue";
+import Providers from "../next/pagekit/Providers.vue";
 import { isBuiltin } from "../next/pagekit/bots";
 import { usedChips, whoPath, whoQuery, type Choice, type WhoAnswer } from "../next/pagekit/who";
 import Confirm from "../next/pagekit/Confirm.vue";
@@ -262,6 +263,8 @@ async function remove() {
               </div>
             </TransitionGroup>
           </section>
+
+          <Providers />
 
           <Bots />
 

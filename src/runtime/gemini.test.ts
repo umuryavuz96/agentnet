@@ -87,14 +87,8 @@ test("launch: argv, GEMINI_CLI_HOME in the env, first prompt last as -i", () => 
   expect("GEMINI_CLI_HOME" in rt.launch({ ...PLAN, configDir: "" }).env).toBe(false);
 });
 
-test("start/stop/send/interrupt/answer/prepareConfig are not yet built (G2, G3)", async () => {
-  const h: Handle = { agent: "a", session: "s", pid: 1, conversation: null, project: null };
-  await expect(rt.start({} as never)).rejects.toThrow(/not yet/);
-  await expect(rt.stop(h)).rejects.toThrow(/not yet/);
-  await expect(rt.send(h, { text: "x" })).rejects.toThrow(/not yet/);
-  await expect(rt.interrupt!(h)).rejects.toThrow(/not yet/);
-  await expect(rt.answer!("x")).rejects.toThrow(/not yet/);
-  expect(() => rt.prepareConfig("a", { project: "/p" })).toThrow(/not yet/);
+test("answer: a permission has no dialog to answer (the BeforeTool hook asks)", async () => {
+  expect(await rt.answer!("x")).toMatchObject({ ok: false });
 });
 
 // ---------- the parser, on the real fixture ----------
@@ -248,4 +242,11 @@ test("requests: no chat folder gives zero", () => {
   process.env.AGENTNET_GEMINI_HOME = home;
   try { expect(rt.requestsToday!(1).count).toBe(0); }
   finally { if (old === undefined) delete process.env.AGENTNET_GEMINI_HOME; else process.env.AGENTNET_GEMINI_HOME = old; rmSync(home, { recursive: true, force: true }); }
+});
+
+test("argvHead: node options before the script stay in the head", () => {
+  const cmd = geminiRuntime().cmd, argv = ["/opt/node", "--max-old-space-size=8192", "/x/.bin/gemini", "-m", "flash-lite", "--skip-trust", "-i", "boot"];
+  const r = cmd.resumeArgv(argv, "8f35a75e-0a18", null, "");
+  expect(r.slice(0, 3)).toEqual(argv.slice(0, 3));
+  expect(r.indexOf("--resume")).toBe(3);
 });
