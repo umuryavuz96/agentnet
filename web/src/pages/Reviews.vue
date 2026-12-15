@@ -106,7 +106,7 @@ void api; void toast; void loadQueue; void posting;
                 <span v-if="c.dryRun" class="rv-chip warn">Dry run</span>
                 <span class="rv-chip" :class="c.risk === 'high' ? 'bad' : c.risk === 'medium' ? 'warn' : ''">{{ RISK_LABEL[c.risk] }}</span>
                 <span v-if="c.unsure" class="rv-sure u"><Icon name="circle-question" :size="13" />Unsure</span>
-                <span v-if="c.author" class="au">{{ c.author }}</span>
+                <span v-if="c.author" class="au" data-clamp :title="c.author">{{ c.author }}</span>
                 <span v-if="c.add !== null" class="rv-sz"><span class="a">{{ signedAdd(c.add) }}</span><span class="d">{{ signedDel(c.del) }}</span></span>
                 <span class="grow" /><span class="mdl"><span class="fam" :data-slot="modelSlot(c.model)" />{{ modelLabel(c.model) }}</span>
               </span>

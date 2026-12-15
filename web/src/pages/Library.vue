@@ -302,7 +302,7 @@ const tint = (w: string) => ({ "--th": hue(w) });
             </div>
           </div>
         </div>
-        <footer class="foot"><span class="d">Skills are read-only here. Edit SKILL.md in its folder.</span><span class="sp" /><button type="button" class="sx-b" @click="copy"><Icon name="copy" :size="13" />Copy {{ mention(sel) }}</button><button type="button" class="sx-b pri" @click="useInChat(sel)">Use in chat<Icon name="arrow-right" :size="13" /></button></footer>
+        <footer class="foot"><span class="d">Skills are read-only here. Edit SKILL.md in its folder.</span><span class="sp" /><button type="button" class="sx-b cp" @click="copy"><Icon name="copy" :size="13" /><span class="cpt" data-clamp :title="`Copy ${mention(sel)}`">Copy {{ mention(sel) }}</span></button><button type="button" class="sx-b pri" @click="useInChat(sel)">Use in chat<Icon name="arrow-right" :size="13" /></button></footer>
       </section>
       <section v-else class="det wide"><p class="none"><b>Pick an item</b><span>Its card shows here.</span></p></section>
     </div>
@@ -389,7 +389,9 @@ kbd{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 
 .prev code{font:500 13px var(--an-mono);color:var(--an-pend)}
 .warn{display:flex;align-items:center;gap:8px;margin:18px 0 0;font:var(--an-font-sx-v);color:var(--an-sx-soft)}.warn .icon{color:var(--an-pend)}
 .foot{display:flex;align-items:center;gap:10px;flex:none;min-height:60px;padding:12px 20px;border-top:1px solid var(--an-sx-rule);font:var(--an-font-sx-v)}
-.foot .sx-b{height:34px;padding:0 14px}
+.foot .sx-b{height:34px;padding:0 14px;flex:none}
+/* a long skill name never pushes Use in chat out of the card: the Copy button shrinks and cuts its name with a full title */
+.foot{flex-wrap:wrap;row-gap:8px}.foot .d{min-width:0;flex:1 1 180px}.foot .sp{display:none}.foot .sx-b.cp{flex:0 1 auto;min-width:0;max-width:100%}.foot .sx-b.pri{margin-left:auto}.foot .cpt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sx .foot .sx-b.pri:disabled{opacity:.4;cursor:default}
 .side{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:24px 20px;border-left:1px solid var(--an-sx-rule)}
 .side .lab:first-child{margin-top:0}
