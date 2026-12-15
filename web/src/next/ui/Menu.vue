@@ -47,7 +47,7 @@ button.on:not(:disabled){background:var(--an-sel);color:var(--an-on-accent)}
 button.danger{color:var(--an-bad)}
 button.danger.on{background:var(--an-bad);color:var(--an-on-accent)}
 button:disabled{opacity:.45;cursor:default}
-.tick{width:14px;display:inline-flex}
+.tick{flex:none;width:14px;display:inline-flex}
 /* the page-10 switcher (SidekickStates "Title tapped"): 36 px rows at radius 10, 13.5 px, the cursor row and the current one a
    quiet 11 % ink, a group label 12/600, a hint column */
 .soft button{gap:10px;min-height:36px;padding:0 10px;border-radius:10px;font:var(--an-font-menu)}
@@ -55,10 +55,10 @@ button:disabled{opacity:.45;cursor:default}
 .soft button.now{background:color-mix(in srgb,var(--an-ink) 11%,transparent)}
 .soft .grp{padding:10px 10px 4px;font:var(--an-font-nav-head)}
 .soft .hint{font:var(--an-font-note)}
-.soft .l{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .grp{padding:8px 10px 2px;font:var(--an-font-card-title);color:var(--an-muted)}
 .hint{flex:none;margin-left:auto;padding-left:12px;font:var(--an-font-note);color:var(--an-muted);white-space:nowrap}
-.l{flex:1;white-space:nowrap}
+.l{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.on:not(:disabled) .hint{color:inherit;opacity:.85}
 kbd{font:var(--an-font-meta);opacity:.7}
 hr{width:calc(100% - 20px);margin:4px 10px;border:0;border-top:1px solid var(--an-ink-12)}
 </style>
