@@ -111,9 +111,10 @@ export async function channelTaken(name: string, d: AgentDeps): Promise<string |
  *  `conversation` (null: a new one), and wait for its hello. The caller holds the agent (restartHold.ts); this releases the hold. */
 export async function startSession(o: { id: string; name: string; session: string; tokenFile: string; conversation: string | null; model: string | null; launch: Launch; prompt?: string; by: string }, d: AgentDeps): Promise<Restarted> {
   const { id, name, session, by } = o;
+  const restart = isHeld(id); // only a restart holds the agent first; a first start (spawn route, startFirst) has no hold and is no restart
   const end = (detail?: string): Restarted => {
     releaseHold(id); wakeByName(name);
-    logEvent(detail ? "error" : "info", detail ? "agentnet: agent restart failed" : "agentnet: agent restarted", { by, agent: name, session, ...(detail ? { detail } : {}) });
+    logEvent(detail ? "error" : "info", detail ? `agentnet: agent ${restart ? "restart" : "start"} failed` : `agentnet: agent ${restart ? "restarted" : "started"}`, { by, agent: name, session, ...(detail ? { detail } : {}) });
     return detail ? { state: "failed", detail } : { state: "done" };
   };
   /** The old process is stopped and no new one runs: the card goes, unread mail waits for a respawn. One that stays is asleep: sleep.ts tries again. */
