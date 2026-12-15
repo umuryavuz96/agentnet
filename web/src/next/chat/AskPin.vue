@@ -24,15 +24,17 @@ async function answer(option: string, typed = false) {
 <template>
   <div class="ask">
     <div class="head">
+      <div class="top">
       <button type="button" class="q" :aria-expanded="open" :title="ask.question" @click="emit('toggle')">
         <Icon name="triangle-alert" :size="15" class="warn" /><span>{{ ask.question }}</span>
       </button>
+      <button v-if="folds" type="button" class="cv" :aria-label="open ? 'Fold the question' : 'Show the whole question'" @click="emit('toggle')"><Icon name="chevron-down" :size="14" /></button>
+      </div>
       <Transition name="opts">
         <span v-if="!open" class="opts">
           <button v-for="(o, n) in ask.options.slice(0, 2)" :key="o.label" type="button" class="opt" :class="{ first: n === 0 }" :disabled="busy" @click="answer(o.label)">{{ o.label }}</button>
         </span>
       </Transition>
-      <button v-if="folds" type="button" class="cv" :aria-label="open ? 'Fold the question' : 'Show the whole question'" @click="emit('toggle')"><Icon name="chevron-down" :size="14" /></button>
     </div>
     <!-- the header shows the whole question, wrapped; the body adds the detail and every answer -->
     <PinBody :open="open">
@@ -52,17 +54,21 @@ async function answer(option: string, typed = false) {
 </template>
 
 <style scoped>
-.head{display:flex;align-items:flex-start;gap:8px;min-height:32px}
+.ask{container-type:inline-size}
+/* the question and the quick answers share a row while they fit; else the answers wrap under the question */
+.head{display:flex;flex-wrap:wrap;align-items:flex-start;column-gap:8px;min-height:32px}
+.top{display:flex;flex:1 1 14rem;align-items:flex-start;gap:8px;min-width:0}
 .q{display:flex;flex:1;align-items:flex-start;gap:8px;min-width:0;min-height:32px;padding:6px 0;border:0;background:none;color:var(--an-ink);font:var(--an-font-card-title);text-align:left;cursor:pointer}
 .q span{min-width:0;overflow-wrap:anywhere;white-space:normal}
 .warn{flex:none;margin-top:1px;color:var(--an-pend)}
-.opts{display:flex;flex:none;gap:6px;max-width:55%;margin-top:2px}
+.opts{display:flex;flex:0 1 auto;flex-wrap:wrap;gap:6px;min-width:0;max-width:100%;margin-top:2px}
+@container (max-width:30rem){.opts{flex-basis:100%;padding:0 0 4px 23px;margin-top:0}}
 .all{display:flex;flex-wrap:wrap;gap:6px}
 .own{display:flex;gap:6px;margin-top:8px}
 .own input{flex:1;min-width:0;height:28px;padding:0 10px;border:0;border-radius:var(--an-radius-small);background:var(--an-ink-11);color:var(--an-ink);font:var(--an-font-button-sm);outline:none}
 .own input:focus{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--an-ink) 55%,transparent)}
 .own input::placeholder{color:var(--an-muted)}
-.opt{min-width:0;max-width:100%;height:28px;padding:0 12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;border-radius:var(--an-radius-small);background:var(--an-ink-11);color:var(--an-ink);font:var(--an-font-button-sm);cursor:pointer}
+.opt{min-width:0;max-width:100%;min-height:28px;padding:4px 12px;white-space:normal;overflow-wrap:anywhere;text-align:left;border:0;border-radius:var(--an-radius-small);background:var(--an-ink-11);color:var(--an-ink);font:var(--an-font-button-sm);cursor:pointer}
 .opt.first{background:var(--an-ink);color:var(--an-bg)}
 .opt:disabled{opacity:.5;cursor:default}
 .cv{display:grid;margin-top:2px;place-items:center;flex:none;width:24px;height:28px;padding:0;border:0;background:none;color:var(--an-muted);cursor:pointer}

@@ -34,6 +34,14 @@ describe("owner-ask text is never cut", () => {
     const r = rule(css("./AskPin.vue"), ".q span").join("");
     expect(r).not.toMatch(/line-clamp|text-overflow|nowrap|overflow:hidden/);
   });
+  test("answer buttons wrap their label and the options row can wrap", () => {
+    const c = css("./AskPin.vue");
+    const o = rule(c, ".opt").join("");
+    expect(o).not.toMatch(/text-overflow|nowrap|overflow:hidden/);
+    expect(c).toMatch(/\.head\{[^}]*flex-wrap:wrap/);
+    expect(rule(c, ".opts").join("")).toMatch(/flex-wrap:wrap/);
+    expect(c).toMatch(/@container/);
+  });
   test("a 300 character ask renders whole in the map strip", async () => {
     expect(long.length).toBe(300);
     const app = createSSRApp(MapAsk, { agent: "a1", ask: { kind: "question", text: long } });
