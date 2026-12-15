@@ -2,6 +2,7 @@
 // Library (design boards Library, LibraryStates): the skills and prompts of the account in two panes. At the left the
 // index: one search, kind tabs, source chips, one row each. At the right the card of the picked item: a prompt is a form
 // with {blanks}, a skill shows where it comes from. Data: GET v1/panel/library; figures and search: next/pagekit/library.ts.
+import BasePage from "../next/pagekit/BasePage.vue";
 import { setScope } from "../works/panel";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { api, toast } from "../ui/api";
@@ -138,12 +139,13 @@ const tint = (w: string) => ({ "--th": hue(w) });
 </script>
 
 <template>
-  <div class="sx lb">
-    <div class="sx-top">
-      <h1>Library</h1>
-      <span class="acct"><i class="dot" />Your account<span class="d">· on {{ host }}</span></span>
-      <div class="acts"><button type="button" class="sx-b" @click="openImport"><Icon name="download" :size="14" />Import skills</button><button type="button" class="sx-b pri" @click="edit(null)"><Icon name="plus" :size="14" />New prompt</button></div>
-    </div>
+  <BasePage class="lb" title="Library">
+    <template #head>
+<span class="acct"><i class="dot" />Your account<span class="d">· on {{ host }}</span></span>
+    </template>
+    <template #actions>
+<button type="button" class="sx-b" @click="openImport"><Icon name="download" :size="14" />Import skills</button><button type="button" class="sx-b pri" @click="edit(null)"><Icon name="plus" :size="14" />New prompt</button>
+    </template>
 
     <div v-if="lib.err" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" /><span class="grow">Could not load the library: {{ lib.err }}</span><button type="button" class="sx-b" @click="loadLibrary">Retry</button></div>
 
@@ -304,7 +306,7 @@ const tint = (w: string) => ({ "--th": hue(w) });
       </section>
       <section v-else class="det wide"><p class="none"><b>Pick an item</b><span>Its card shows here.</span></p></section>
     </div>
-  </div>
+  </BasePage>
 </template>
 
 <style scoped>

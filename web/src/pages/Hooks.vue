@@ -14,7 +14,7 @@ import Sheet from "../next/pagekit/Sheet.vue";
 import "../next/agentsetup/setup.css";
 import { failingList, failingText, groupHooks, hookSections, msText as ms, promptWait, tilde, timeText, type HookGroup, type HooksData as Res, type HookInfo, type MomentId } from "../next/pagekit/hooks";
 import HookAddSheet from "./HookAddSheet.vue";
-import { vMore } from "../next/pagekit/more";
+import BasePage from "../next/pagekit/BasePage.vue";
 
 const hooks = ref<HookInfo[]>([]), backups = ref<string[]>([]), err = ref(""), loaded = ref(false), busy = ref<string | null>(null);
 const groups = computed(() => groupHooks(hooks.value));
@@ -125,12 +125,8 @@ const rid = (g: HookGroup) => "hk-" + g.key.replace(/\W/g, "_");
 </script>
 
 <template>
-  <div class="sx hk">
-    <div v-more class="sx-fill hk-fill">
-    <div class="sx-page">
-    <div class="sx-top">
-      <h1>Hooks</h1>
-      <div class="acts">
+  <BasePage title="Hooks">
+    <template #actions>
         <p v-if="canUndo" class="hk-undo" role="status">{{ undo?.name }} added. <button type="button" class="sx-b" @click="undoAdd">Undo</button></p>
         <p v-else-if="sw" class="hk-undo" role="status">{{ sw.name }} switched {{ sw.to ? "on" : "off" }}. A backup of settings was made. <button type="button" class="sx-b" @click="undoSwitch">Undo</button></p>
         <span class="hk-bk" @keydown.esc="menu = false">
@@ -140,8 +136,7 @@ const rid = (g: HookGroup) => "hk-" + g.key.replace(/\W/g, "_");
           </span>
         </span>
         <button type="button" class="sx-b pri" :disabled="!!busy" @click="adding = true"><Icon name="plus" :size="13" />Add hook</button>
-      </div>
-    </div>
+    </template>
     <HookAddSheet :open="adding" :starter="starter" @close="closeSheet" @added="added" @switch-on="switchOn" @show="reveal" />
     <p v-if="err" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" />{{ err }}</p>
 
@@ -197,8 +192,7 @@ const rid = (g: HookGroup) => "hk-" + g.key.replace(/\W/g, "_");
             </section>
         </div>
     </div>
-    </div>
-    </div>
+  </BasePage>
 
     <Sheet :open="!!picked" fit :width="600" :height="760" :label="`Hook ${picked?.name ?? ''}`" @close="closeHook">
       <div v-if="picked" class="sx hk-win">
@@ -233,7 +227,6 @@ const rid = (g: HookGroup) => "hk-" + g.key.replace(/\W/g, "_");
         <p class="hk-sm">A change applies to new sessions. Settings are backed up first; Undo stays for 10 s.</p>
       </div>
     </Sheet>
-  </div>
 </template>
 
 <style scoped>
@@ -255,8 +248,6 @@ button:focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
 .hk-wait>span>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sx-tile .f.hk-wrap{flex-wrap:wrap;white-space:normal}
 .hk-ph{display:none;font:var(--an-font-sx-sub);color:var(--an-sx-soft)}
-/* the list scrolls inside the page: a gutter on both edges keeps the column centred as on Settings, whether or not a scrollbar shows */
-.hk-fill{flex:1;scrollbar-gutter:stable both-edges}
 .hk-list>.sx-foot{margin:0}
 /* the sheet pads 20 on every side; a window taller than the sheet scrolls inside that padding, so the last line keeps its 20 px */
 .hk-win{flex:none;gap:12px;min-height:0;max-height:calc(min(760px,100dvh - 32px) - 40px);overflow:auto;overscroll-behavior:contain}

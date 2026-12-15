@@ -1,0 +1,4 @@
+{
+  "base": ["home", "reviews", "works", "usage", "scores", "trails", "lines", "search", "activity", "routing", "library", "evals", "commit", "hooks", "agents", "connections", "settings"],
+  "exceptions": ["home map"]
+}

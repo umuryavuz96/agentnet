@@ -17,7 +17,7 @@ import { usedChips, whoPath, whoQuery, type Choice, type WhoAnswer } from "../ne
 import Confirm from "../next/pagekit/Confirm.vue";
 import { accountsOf, awakeWord, browserStatusOf, connectionFor, endOf, rowSignIns, MAIN, sentence, statusOf, toolsText, usedText, type Account, type Intent } from "../next/pagekit/connections";
 import { conn, loadConnections, showConnections } from "../next/pagekit/connectionsStore";
-import { vMore } from "../next/pagekit/more";
+import BasePage from "../next/pagekit/BasePage.vue";
 import Icon from "../ui/Icon.vue";
 import { api, toast } from "../ui/api";
 import Discover from "../next/pagekit/Discover.vue";
@@ -200,13 +200,8 @@ async function remove() {
     <template #end="{ card }"><p v-if="readyRow(card.id)" class="s">{{ toolsText(readyRow(card.id)!) }}</p></template>
     <template #none="{ q }"><p>No service matches "{{ q }}". You can sign in to any site in agentnet's own browser.</p><button type="button" class="sx-b pri" @click="anotherSite(q)"><Icon name="globe" :size="14" />Another site: {{ q }}</button></template>
   </Discover>
-  <div class="sx cn">
-    <div v-more class="hub sx-fill">
-      <div class="col sx-page">
-        <div class="sx-top">
-          <h1>Connections</h1>
-          <div class="acts"><button type="button" class="sx-b pri" @click="discover"><Icon name="plus" :size="14" />Connect new</button></div>
-        </div>
+  <BasePage title="Connections">
+    <template #actions><button type="button" class="sx-b pri" @click="discover"><Icon name="plus" :size="14" />Connect new</button></template>
         <p class="sub">Sign in once per service. Your agents use it and never see the key.</p>
 
         <div v-if="conn.err" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" /><span class="grow">Could not read the connections: {{ conn.err }}</span><button type="button" class="sx-b" @click="loadConnections">Retry</button></div>
@@ -306,19 +301,15 @@ async function remove() {
 
           <ReturnAddress />
         </template>
-      </div>
-    </div>
+  </BasePage>
 
     <WhoSheet :target="choosing" @close="choosing = null" @saved="saved" />
     <Confirm :open="!!asked" :anchor="asked?.at" :title="`Remove ${asked ? asked.a.label + (asked.a.account ? ` (${asked.a.account})` : '') : ''}?`" :note="asked ? removeNote(asked.a) : ''" action="Remove" danger @yes="remove" @close="asked = null" />
-  </div>
   <ConnectSheet :open="!!sheet" :intent="sheet" @close="sheetClosed" />
 </template>
 
 <style scoped>
-/* one centred column, like a settings hub: it scrolls as a whole inside the page, the page never scrolls */
-.hub{flex:1;min-height:0}
-.sub{margin:-16px 0 0;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
+.sub{margin:-8px 0 0;font:var(--an-font-sx-v);color:var(--an-sx-soft)}
 /* room for two lines in every part: a new state never changes the row's height */
 .row{display:grid;grid-template-columns:minmax(0,1fr) 400px 200px;gap:20px;align-items:center;min-height:96px;padding:12px 14px 12px 16px;font:var(--an-font-sx-v)}
 /* a program's lines never change: they wrap, so the whole command shows */

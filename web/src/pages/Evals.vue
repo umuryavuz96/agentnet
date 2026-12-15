@@ -2,6 +2,7 @@
 // Evals (design file "Evals"): the fixed exam per brain (docs/internal/SPEC-brain-evals.md). Read only. Pick a brain: four tiles
 // put the lessons arm against the base arm, then its frozen tasks (a row opens its steps), the pass rate and cost charts
 // (the shaded band on the cost chart is the A/A noise around the first arm) and the whole-system estimate.
+import BasePage from "../next/pagekit/BasePage.vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { api } from "../ui/api";
 import Icon from "../ui/Icon.vue";
@@ -58,14 +59,11 @@ const line = (points: { x: number; y: number }[]) => points.map((q) => `${q.x.to
 </script>
 
 <template>
-  <div class="sx fp ev">
-    <div class="sx-top">
-      <h1>Evals</h1>
-      <div class="acts">
-        <Seg v-if="tabs.length > 0" :items="tabs" :model-value="brain?.name ?? ''" label="Identity" @update:model-value="picked = String($event)" />
+  <BasePage class="ev" title="Evals">
+    <template #actions>
+<Seg v-if="tabs.length > 0" :items="tabs" :model-value="brain?.name ?? ''" label="Identity" @update:model-value="picked = String($event)" />
         <button type="button" class="sx-b ico" aria-label="Reload" title="Reload" @click="load"><Icon name="refresh-cw" :size="14" /></button>
-      </div>
-    </div>
+    </template>
     <p v-if="loading" class="sx-foot">Loading evals…</p>
     <div v-else-if="err" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" /><span>Could not load the evals: {{ err }}</span><i class="grow" /><button type="button" class="sx-b" @click="load">Retry</button></div>
     <div v-else-if="!brain" class="sx-card ev-none"><b>No exam run yet.</b><span>Run <code>bun scripts/evals/run.ts &lt;task&gt; --brain &lt;name&gt;</code> and the charts appear here.</span></div>
@@ -164,7 +162,7 @@ const line = (points: { x: number; y: number }[]) => points.map((q) => `${q.x.to
         <p v-else class="sx-foot">{{ brains.length }} {{ brains.length === 1 ? "brain" : "brains" }} examined</p>
       </div>
     </template>
-  </div>
+  </BasePage>
 </template>
 
 <style scoped>

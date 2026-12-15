@@ -1,9 +1,10 @@
 /* The page layout of the design file (canvas mac.css, ".sx" and "pages (06)", 30 Nov): status tiles on top, then plain
    sections of rows, no box in a box, round controls, 44 px rows. Class names are the artboards' own, so a page's markup
    reads like its artboard. Colour and type come from tokens.css. The page itself never scrolls: a list takes .sx-fill. */
-.sx{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:16px;overflow:hidden}
+.sx{--sx-col:960px;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:16px;overflow:hidden}
 /* a part that scrolls by itself, fading out at its lower edge; the padding keeps its last row clear of the fade */
 .sx-fill{min-height:0;overflow:auto;overscroll-behavior:contain;padding-bottom:24px}
+.sx>.sx-fill{scrollbar-gutter:stable both-edges}
 .sx-fill.more{-webkit-mask-image:linear-gradient(var(--an-shade) calc(100% - 24px),transparent);mask-image:linear-gradient(var(--an-shade) calc(100% - 24px),transparent)}
 .sx .mono{font-family:var(--an-mono);font-variant-numeric:tabular-nums}
 .sx .grow{flex:1;min-width:0}
@@ -39,8 +40,10 @@
 
 /* columns, sections, cards, rows */
 /* the page column (G969): a page that is one list of rows reads in 960 px in the middle, not across the whole window (G969 principle.md) */
-.sx-page{display:flex;flex-direction:column;gap:20px;width:100%;max-width:960px;margin:0 auto;padding:8px 0 0}
+.sx-page{display:flex;flex-direction:column;gap:20px;width:100%;max-width:var(--sx-col);margin:0 auto;padding:8px 0 0}
 .sx-page .sx-top{margin:0}
+/* the head row of a base page (BasePage.vue) reads in the same column as the body below it */
+.sx>.sx-top{width:100%;max-width:var(--sx-col);margin-inline:auto}
 .sx-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:24px;align-items:start;min-width:0}
 .sx-col{display:flex;flex-direction:column;gap:16px;min-width:0;min-height:0}
 .sx-sec{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;margin:0}

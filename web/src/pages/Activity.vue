@@ -2,6 +2,7 @@
 // Activity (design file "Activity"): every message on the network, newest first, with from and to, its subject, kind and
 // time; the picked one in full in the pane at the right (a half sheet on a phone). A team post fans out to each member;
 // the feed shows it once. Data: the live stream (net.messages), no new polling. Rows and figures: next/pagekit/activity.ts.
+import BasePage from "../next/pagekit/BasePage.vue";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import Seg from "../next/ui/Seg.vue";
@@ -73,11 +74,9 @@ const onScroll = () => { if ((box.value?.scrollTop ?? 0) <= 40) fresh.value = 0;
 </script>
 
 <template>
-  <div class="sx ac">
-    <div class="sx-top">
-      <h1>Activity</h1>
-      <div class="acts">
-        <Seg v-model="kind" class="kinds" :items="kinds" label="Kind" fill />
+  <BasePage class="ac" title="Activity">
+    <template #actions>
+<Seg v-model="kind" class="kinds" :items="kinds" label="Kind" fill />
         <div ref="pickBox" class="pick">
           <button type="button" class="popb" aria-haspopup="listbox" :aria-expanded="open" :aria-label="`Filter by agent: ${who ?? 'any agent'}`" @click="toggle"><span class="clip">{{ who ?? "Any agent" }}</span><Icon name="chevrons-up-down" :size="12" /></button>
           <Transition name="fd">
@@ -91,8 +90,7 @@ const onScroll = () => { if ((box.value?.scrollTop ?? 0) <= 40) fresh.value = 0;
             </div>
           </Transition>
         </div>
-      </div>
-    </div>
+    </template>
 
     <div class="sx-split">
       <div class="col">
@@ -137,7 +135,7 @@ const onScroll = () => { if ((box.value?.scrollTop ?? 0) <= 40) fresh.value = 0;
       </section>
     </div>
     <p class="sx-foot"><template v-if="feed.length"><span><span class="mono">{{ feed.length }}</span> {{ feed.length === 1 ? "message" : "messages" }}<template v-if="span(feed)"> · last <span class="mono">{{ span(feed) }}</span></template></span></template></p>
-  </div>
+  </BasePage>
 </template>
 
 <style scoped>

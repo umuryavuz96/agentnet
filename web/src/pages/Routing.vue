@@ -3,6 +3,7 @@
 // last picks ran and the pick list with a "why" pane. Rules: every tunable of var/config/model-routing.json as a form
 // (the same file scripts/pick-model.sh reads). Save checks every value on the server, backs the file up and writes it
 // atomically. Each usage window has its own stop line (reserve), 50-99%.
+import BasePage from "../next/pagekit/BasePage.vue";
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { route, toHash } from "../router";
 import { lists, takeLists } from "../lists";
@@ -148,11 +149,10 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
 </script>
 
 <template>
-  <div class="sx rp" :class="{ pk: !!pickedPick && view === 'picks' }">
-    <div class="sx-top">
-      <h1>Routing</h1>
-      <div class="acts"><Seg :items="[['picks', 'Picks'], ['rules', dirty.length ? 'Rules •' : 'Rules']]" :model-value="view" label="View" @update:model-value="setView" /></div>
-    </div>
+  <BasePage class="rp" title="Routing" :class="{ pk: !!pickedPick && view === 'picks' }">
+    <template #actions>
+<Seg :items="[['picks', 'Picks'], ['rules', dirty.length ? 'Rules •' : 'Rules']]" :model-value="view" label="View" @update:model-value="setView" />
+    </template>
     <p v-if="data?.error" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" />{{ data.error }}</p>
     <p v-if="!data && err" class="sx-ban" role="alert"><Icon name="triangle-alert" :size="15" />{{ err }}</p>
     <template v-if="view === 'picks'">
@@ -346,7 +346,7 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
         </div>
       </Transition>
     </section>
-  </div>
+  </BasePage>
 </template>
 
 <style scoped>

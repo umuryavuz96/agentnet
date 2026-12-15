@@ -3,6 +3,7 @@
 // the left, risk first then oldest; one review is always open on the right and the next opens by itself after each decision.
 // The verdict button holds (8 s, 15 s for high risk) and can be undone; then the owning agent gets the final answer and posts it.
 // A review with its agent stays listed until the agent's result (src/net/works/reviews.ts); this page reads and asks.
+import BasePage from "../next/pagekit/BasePage.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import { api, toast } from "../ui/api";
@@ -68,10 +69,9 @@ void api; void toast; void loadQueue; void posting;
 </script>
 
 <template>
-  <div class="sx fp rv" :aria-label="`Reviews, ${waitingOwner(q).length} waiting`">
-    <div class="rv-top">
-      <h1>Reviews</h1>
-      <div v-if="q" class="rv-prog"><span class="bar"><b :style="{ width: progress + '%' }" /></span><span><strong>{{ q.reviewedToday }}</strong> of {{ q.total }} reviewed today</span><template v-if="oldestMs !== null"><i class="sep" /><span>oldest <span :class="{ old: oldIsLate(oldestMs) }">{{ ageText(oldestMs) }}</span></span></template></div>
+  <BasePage class="rv" title="Reviews" :label="`Reviews, ${waitingOwner(q).length} waiting`">
+    <template #head>
+<div v-if="q" class="rv-prog"><span class="bar"><b :style="{ width: progress + '%' }" /></span><span><strong>{{ q.reviewedToday }}</strong> of {{ q.total }} reviewed today</span><template v-if="oldestMs !== null"><i class="sep" /><span>oldest <span :class="{ old: oldIsLate(oldestMs) }">{{ ageText(oldestMs) }}</span></span></template></div>
       <span class="grow" />
       <div v-if="pill" class="rv-hold" :class="{ done: pill.kind === 'posted', rej: pill.kind === 'back' }" role="status" aria-live="polite">
         <template v-if="pill.kind === 'hold'">
@@ -83,7 +83,7 @@ void api; void toast; void loadQueue; void posting;
         <template v-else-if="pill.kind === 'posted'"><Icon name="circle-check" :size="14" /><span>Posted <span class="rv-grf"><Icon name="git-pull-request" :size="12" />{{ pill.t.repo }}<i>#{{ pill.t.number }}</i></span> <span class="m">· {{ verdictOf(pill.t.event) }} · {{ clock(pill.t.at) }}</span></span><a v-if="pill.t.url" class="rv-btn nk" :href="pill.t.url" target="_blank" rel="noopener noreferrer"><Icon name="arrow-up-right" :size="13" />View</a></template>
         <template v-else-if="pill.kind === 'back'"><Icon name="x" :size="14" /><span>Sent back <span class="m">· {{ pill.t.reason }}</span></span></template>
       </div>
-    </div>
+    </template>
 
     <p v-if="!q && !reviews.error" class="rv-load">Loading reviews…</p>
     <div v-else-if="!q" class="rv-err" role="alert"><Icon name="triangle-alert" :size="15" /><span>Could not load the reviews: {{ reviews.error }}</span><button type="button" class="rv-btn nk" @click="loadQueue()">Retry</button></div>
@@ -143,13 +143,10 @@ void api; void toast; void loadQueue; void posting;
         <button type="button" class="rv-btn nk" @click="help = false">Close<span class="rv-kc">Esc</span></button>
       </div>
     </div>
-  </div>
+  </BasePage>
 </template>
 
 <style scoped>
-.rv{gap:12px}
-.rv-top{display:flex;align-items:center;gap:16px;flex:none;min-width:0;height:40px;margin:0 0 -4px}
-.rv-top h1{margin:0;font:700 26px/1.1 var(--body);letter-spacing:-.26px;white-space:nowrap}
 .grow{flex:1;min-width:0}
 .rv-prog{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--muted);white-space:nowrap}
 .rv-prog .bar{width:168px;height:6px;border-radius:999px;background:var(--track);overflow:hidden}
