@@ -34,10 +34,10 @@ const brains = (roles: Record<string, string>) => {
 test("a spawn gets a model, an effort and an audit line with the hours", async () => {
   usage(10); reader(10);
   const r = await routeSpawn({ name: "backend-1", job: "check a typo", goal: "the typo is gone" });
-  expect(r.model).toBe("haiku"); expect(r.effort).toBe("low");
+  expect(r.model).toBe("haiku"); expect(r.effort).toBe("low"); expect(r.audit).not.toMatch(/(?:^|\s)model=/);
   const row = JSON.parse(readFileSync(join(d, "logs", "model-routing.jsonl"), "utf8").trim());
   expect(row.id).toBe(r.pickId); expect(r.pickId).toBeTruthy();
-  expect(r.audit).toMatch(/^mode=normal tier=small model=haiku effort=low hours=0\.\d+ pct=\d+ usage=10 pace=five_hour:1\.79 reason=0\.\d+h in 1 piece, priority balance; risk1 backend$/);
+  expect(r.audit).toMatch(/^mode=normal tier=small effort=low hours=0\.\d+ pct=\d+ usage=10 pace=five_hour:1\.79 reason=0\.\d+h in 1 piece, priority balance; risk1 backend$/);
 });
 
 test("the hours change the pick; the risk sets a floor under it", async () => {
@@ -95,9 +95,9 @@ test("role candidates: name, trailing dash parts dropped, the brain's role, the 
 test("a name that is no role is routed by its stripped name, else its brain, else the default role (never left on the default model)", async () => {
   usage(85); // eco (H 0.21)
   const stripped = await routeSpawn({ name: "web-dev-brains-1", brainName: "web-dev" });
-  expect(stripped.audit).toMatch(/^mode=eco tier=medium model=sonnet .* risk1 web-dev(;|$)/);
+  expect(stripped.audit).toMatch(/^mode=eco tier=medium .* risk1 web-dev(;|$)/);
   const byBrain = await routeSpawn({ name: "house-mcp-1", brainName: "backend" });
-  expect(byBrain.audit).toMatch(/^mode=eco tier=medium model=sonnet .* risk1 backend(;|$)/);
+  expect(byBrain.audit).toMatch(/^mode=eco tier=medium .* risk1 backend(;|$)/);
   brains({ motion: "designer" });
   const mapped = await routeSpawn({ name: "merge-color-3", brainName: "motion" });
   expect(mapped.audit).toContain("risk1 designer");

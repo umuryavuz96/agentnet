@@ -38,9 +38,11 @@ describe("spawn takes the top suggestion of the router", () => {
   test("no provider named: the top suggestion runs it; the audit line has final=, account=, tier=, from=router", async () => {
     answer = () => [sug(ALT, "alt-big"), sug("claude-code", "claude-x")];
     const r = await spawn({ name: "sr-top" }); expect(r.status).toBe(201);
-    expect(await r.json()).toMatchObject({ provider: ALT, model: "alt-big" });
+    const result = await r.json() as { provider: string; model: string; audit: string };
+    expect(result).toMatchObject({ provider: ALT, model: "alt-big" });
+    expect(result.audit).toContain(`final=${ALT}/alt-big`); expect(result.audit).not.toMatch(/(?:^|\s)model=/);
     const a = row("sr-top"); expect(a?.provider).toBe(ALT); expect(a?.model).toBe("alt-big");
-    expect(a?.audit).toContain(`final=${ALT}/alt-big`); expect(a?.audit).toMatch(/tier=(small|medium|big|top)/); expect(a?.audit).toContain("account=main"); expect(a?.audit).toContain("from=router");
+    expect(a?.audit).toContain(`final=${ALT}/alt-big`); expect(a?.audit).toMatch(/tier=(small|medium|big|top)/); expect(a?.audit).toContain("account=main"); expect(a?.audit).toContain("from=router"); expect(a?.audit).not.toMatch(/(?:^|\s)model=/);
     expect(asked.at(-1)?.tier).toMatch(/^(small|medium|big|top)$/);
   });
   test("a named provider wins; only its own top suggestion counts", async () => {

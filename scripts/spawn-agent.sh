@@ -179,9 +179,8 @@ RNAME="-"; IFS=$'\t' read -r MODEL_ID EFFORT SOUL COMPACT RBOSS RPROJECT RNAME R
 [ "${RLEAD:--}" != True ] || { LEAD=1; [ "${RLEADT:--}" = "-" ] || LEAD_TYPE="$RLEADT"; }   # AGENT-1169: a name or role that is a lead type made a lead
 # The service chose the provider (the --provider argument, else the definition of the agent's type: src/net/defRuntime.ts). When it is not the one
 # resolved above, resolve that provider's program now, so the start below runs the right CLI.
-RPROV="" RFROM="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("provider_from") or "")' 2>/dev/null || true)"
+RPROV="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("provider") or "")' 2>/dev/null || true)" RFROM="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("provider_from") or "")' 2>/dev/null || true)"
 if [ "$RFROM" = definition ]; then
-  RPROV="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("provider") or "")' 2>/dev/null || true)"
   PROVIDER="$RPROV"
   if [ -x "$BUN_BIN" ]; then PROVIDER_BIN="$("$BUN_BIN" "$REPO_DIR/src/cli.ts" launch-plan --provider "$PROVIDER" --bin 2>&1)" || die "provider $PROVIDER: $PROVIDER_BIN"; fi
   OWN_BOOT=0; if [ -x "$BUN_BIN" ] && "$BUN_BIN" "$REPO_DIR/src/cli.ts" launch-plan --provider "$PROVIDER" --info 2>/dev/null | grep -q '"ownBoot":true'; then OWN_BOOT=1; fi

@@ -30,6 +30,20 @@ function setup() {
 }
 
 describe("spawn-agent.sh", async () => {
+  test("reports the provider returned by the router when the service starts it", async () => {
+    for (const flags of [{ no_process: true }, { service_starts: true }]) {
+      const t = tmp("an-route-output-");
+      const f = fakeServer({ "POST /api/v1/agentnet/spawn": () => json({ token_file: join(t, "token"), name: "routed", provider: "sample", provider_from: "default", ...flags }, 201) });
+      servers.push(f);
+      const env = { PATH: process.env.PATH!, HOME: t, AGENTNET_HOME: join(t, "data"), AGENTNET_URL: `${f.url}/api/v1/agentnet` };
+      const p = Bun.spawn(["bash", join(REPO, "scripts/spawn-agent.sh"), "routed", "--job", "j", "--no-wait"], { env, cwd: REPO, stdout: "pipe", stderr: "pipe" });
+      const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+      expect(code).toBe(0);
+      expect(out).toContain("runs on provider sample");
+      expect(err).not.toContain("spawn refused");
+      expect(f.calls[0]!.body).not.toHaveProperty("provider");
+    }
+  });
   test("registers, places, starts tmux, writes souls without house paths", async () => {
     const { t, log, f, run } = setup();
     const r = await run();

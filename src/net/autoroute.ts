@@ -77,7 +77,7 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
     "--ask", ask ?? "", "--job", i.job ?? "", "--goal", i.goal ?? "", ...(bf ? ["--facts", bf.facts] : []), ...(readBrief(i.brief) ? ["--brief", i.brief!] : []), ...(wins === null ? [] : ["--windows", wins]), ...(noLog ? ["--no-log"] : []), ...(explicit ? ["--explicit", explicit] : []), ...(lead ? ["--lead-type", i.leadType!, "--lead-pick", lead] : [])], noLog ? undefined : res.pickId); }
   if (m.code === 2) throw new RouteBlocked(`usage reserve: ${m.err.split("\n").find((l) => l.startsWith("BLOCKED")) ?? m.out}`);
   if (m.code === 0 && m.out.startsWith("mode=")) {
-    lines.push(m.out);
+    lines.push(m.out.replace(/(?:^|\s)model=\S+/, ""));
     res.model ??= field(m.out, "model"); res.effort ??= field(m.out, "effort");
     // The tier for rankModels is the UNCAPPED one: the picker's mode comes from the default provider's windows, so its tier= is eco-capped,
     // and rankModels caps each provider by its own mode. In eco, ask the picker again on idle windows (no log, no risk of a block).
