@@ -105,7 +105,7 @@ function stillPage(paints: boolean) {
   } } as unknown as Cdp;
   tab = new TabWatch("b", `still-${paints}`, "agent", cdp, "S");
   const stop = tab.watch((j) => got.push(Buffer.from(j).toString()), () => {});
-  return { got, stop, shots: () => shots, set: (p: string) => { page = p; } };
+  return { got, stop, tab, shots: () => shots, set: (p: string) => { page = p; } };
 }
 test("a still page is one picture: the backup capture and the frame it causes never take turns (the picture shook)", async () => {
   const p = stillPage(true); await Bun.sleep(3300); p.stop();
@@ -116,3 +116,8 @@ test("a window Chrome does not paint still shows its changes, from the captures"
   const p = stillPage(false); await Bun.sleep(2600); p.set("next"); await Bun.sleep(1300); p.stop();
   expect(p.got).toEqual(["small page", "big page", "big next"]);
 }, 10_000);
+test("a second viewer of a still page gets the picture at once", async () => {
+  const p = stillPage(true); await Bun.sleep(50);
+  const second: string[] = [], stop = p.tab.watch((j) => second.push(Buffer.from(j).toString()), () => {});
+  expect(second).toEqual(["small page"]); stop(); p.stop();
+});

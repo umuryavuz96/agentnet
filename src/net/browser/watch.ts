@@ -226,7 +226,8 @@ export class TabWatch {
     if (this.closed) { end(); return () => {}; }
     const v: Viewer = { frame, end, paced: !!o.paced, size: o.size ?? null };
     this.viewers.add(v); this.noHandBack();
-    if (this.viewers.size === 1) this.cast(true); else this.recast();
+    if (this.viewers.size === 1) this.cast(true);
+    else { if (this.lastSent) frame(Buffer.from(this.lastSent, "base64")); this.recast(); } // a still page sends no new frame: the new viewer gets the one the others see
     this.changed();
     return () => {
       if (!this.viewers.delete(v)) return;
