@@ -1,4 +1,4 @@
-// What an agent needs from the owner before it can go on: a sign-in, or the end of a provider's usage limit (src/net/needs.ts). The card on the map and in Cards, the
+// What an agent needs from the owner, or a provider status (src/net/needs.ts). The card on the map and in Cards, the
 // chat and the details panel show it from the agent's own row, so it comes and goes with the stream. No side effects at import (the rows come through director.ts), so pure modules and tests can read it.
 import { computed, reactive } from "vue";
 import { directorState } from "./director";
@@ -24,16 +24,17 @@ function limitTitle(n: Pick<Need, "what" | "until">, now: number): string {
   return `${head}, ${n.until <= now ? "reset was" : "resets"} ${at}`;
 }
 /** `name`: an agent that signs in by itself has its own name as `what`. */
-export const needTitle = (n: Pick<Need, "kind" | "what" | "until">, name: string, now = Date.now()): string =>
+export const needTitle = (n: Pick<Need, "kind" | "what" | "until" | "attempt">, name: string, now = Date.now()): string =>
   n.kind === "usage-limit" ? limitTitle(n, now)
+  : n.kind === "busy" ? `${n.what} busy, retrying (attempt ${n.attempt ?? 1})`
   : n.kind === "browser-ask" || n.kind === "browser-sign-in" ? browserTitle(n)
   : n.kind === "api-turn" ? "The api endpoint failed"
   : n.kind === "mcp-sign-in" ? `Sign in to the ${n.what} server` : n.kind === "connection-sign-in" ? `Sign in to the connection ${n.what}` : n.what === name || n.what === "claude" ? "Sign in to Claude" : `Sign in to Claude, account ${n.what}`;
-/** The short chip of a row: "Sign in", "Usage limit", or a count. A usage limit is waited out, not signed in to. */
+/** The short chip of a row: "Sign in", "Usage limit", "Retrying", or a count. */
 export const needChip = (ns: readonly Pick<Need, "kind">[]): string =>
-  !ns.length ? "" : ns.length === 1 ? (ns[0]!.kind === "usage-limit" ? "Usage limit" : "Sign in") : ns.some((n) => n.kind === "usage-limit") ? `${ns.length} needs` : `${ns.length} sign-ins`;
-/** The icon of a need: an hourglass for a usage limit, else a key. */
-export const needIcon = (ns: readonly Pick<Need, "kind">[]): "hourglass" | "key-round" => (ns.length && ns.every((n) => n.kind === "usage-limit") ? "hourglass" : "key-round");
+  !ns.length ? "" : ns.length === 1 ? (ns[0]!.kind === "usage-limit" ? "Usage limit" : ns[0]!.kind === "busy" ? "Retrying" : "Sign in") : ns.some((n) => n.kind === "usage-limit" || n.kind === "busy") ? `${ns.length} needs` : `${ns.length} sign-ins`;
+/** The icon of a need: an hourglass for a usage limit or busy status, else a key. */
+export const needIcon = (ns: readonly Pick<Need, "kind">[]): "hourglass" | "key-round" => (ns.length && ns.every((n) => n.kind === "usage-limit" || n.kind === "busy") ? "hourglass" : "key-round");
 /** The action's text in pieces: a command in backticks is code. */
 export const actionParts = (action: string): { text: string; code: boolean }[] => action.split("`").map((text, i) => ({ text, code: i % 2 === 1 })).filter((p) => p.text);
 

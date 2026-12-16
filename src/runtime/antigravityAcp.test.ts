@@ -299,3 +299,12 @@ describe("usage limit", () => {
     }
   });
 });
+
+test("the recorded 503 no-capacity response ends with a busy signal (AGENT-1291)", async () => {
+  const { a, f, events } = await boot();
+  await a.deliver("hi");
+  const msg = "API error (attempt 1): transport error (Unavailable, HTTP 503): No capacity available for model gemini-4-hydrogen-high on the server: UNAVAILABLE (code 503): No capacity available for model gemini-4-hydrogen-high on the server";
+  f.push({ id: f.method("session/prompt")[0]!.id, error: { code: -32603, message: msg } });
+  await f.settle();
+  expect(events.at(-1)).toMatchObject({ type: "turnEnded", reason: "error", limit: { kind: "busy", text: msg } });
+});

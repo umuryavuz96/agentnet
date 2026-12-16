@@ -1,10 +1,10 @@
 // Shared interface of protocol adapters: a process the server drives over stdio (Codex app-server, an ACP agent). The core reads Caps.protocol, never a provider name.
 export type ProtocolKind = "app-server" | "acp";                       // Caps.protocol: the core reads this field, never a provider name
-/** A turn that ended at the provider's usage or spend limit: the provider's own words and the reset (ms) when it gives one. Each adapter says how it knows. */
-export interface UsageLimit { text: string; resetsAt?: number }
+/** A provider signal attached to a turn end: usage limit or temporary lack of capacity. */
+export interface ProviderLimit { kind?: "usage" | "busy"; text: string; resetsAt?: number }
 export type ProtocolEvent =
   | { type: "turnStarted"; turn: string }
-  | { type: "turnEnded"; turn: string; reason: "done" | "interrupted" | "error"; detail?: string; limit?: UsageLimit }
+  | { type: "turnEnded"; turn: string; reason: "done" | "interrupted" | "error"; detail?: string; limit?: ProviderLimit }
   | { type: "message"; role: "agent" | "thought"; text: string }      // chunks are joined by the adapter
   | { type: "toolCall"; id: string; title: string; status: "pending" | "running" | "done" | "failed"; input?: unknown; output?: string }
   | { type: "permissionAsk"; id: string; tool: string; detail: string; options: { id: string; label: string; allow: boolean }[] }

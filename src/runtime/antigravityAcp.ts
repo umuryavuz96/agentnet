@@ -1,15 +1,16 @@
 // The Antigravity ProtocolAgent: `agy acp` as a stdio child, JSON-RPC (Agent Client Protocol, newline-delimited). No terminal.
 // Turn end = the session/prompt response (stopReason). agy STEERS on a second session/prompt, so only steer() sends one mid-turn; the server queue calls deliver() when idle.
 // Stop = session/cancel only. A permission is a client request: no answer is never an allow (a stop or a closed pipe answers "cancelled").
-import type { ProtocolAgent, ProtocolEvent, UsageLimit } from "./protocolAgent";
+import type { ProtocolAgent, ProtocolEvent, ProviderLimit } from "./protocolAgent";
 
 /** agy says a usage or quota limit only in words: "5-hour usage limit reached", "5-hour third-party usage limit reached", "Usage limit reached",
  *  "You have exhausted your quota on this model.", RESOURCE_EXHAUSTED, NON_RETRYABLE_QUOTA_EXCEEDED (strings of the agy 1.5.31 binary). */
 const LIMIT_TEXT = /usage limit reached|quota reached|exhausted your quota|RESOURCE_EXHAUSTED|QUOTA_EXCEEDED/i;
+const BUSY_TEXT = /no capacity available/i;
 
 const MAX_LIMIT_ANSWER = 512;
 
-function usageLimit(text: string): UsageLimit | undefined {
+function usageLimit(text: string): ProviderLimit | undefined {
   if (!LIMIT_TEXT.test(text)) return;
   const reset = /resets in (?:(\d+)d)?(\d+)h(\d+)m(\d+)s\b/i.exec(text);
   if (!reset) return { text };
@@ -155,7 +156,7 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
     if (!session || exited) throw new Error("agy acp is not running");
     if (open === 0) { turn = `t${++turnSeq}`; cancelled = false; answer = ""; emit({ type: "turnStarted", turn }); }
     open++;
-    const done = (reason: "done" | "interrupted" | "error", detail?: string, limit?: UsageLimit) => {
+    const done = (reason: "done" | "interrupted" | "error", detail?: string, limit?: ProviderLimit) => {
       if (exited) return;
       open = Math.max(0, open - 1);
       if (open > 0) return; // a steered turn ends when its last prompt answers
@@ -167,7 +168,7 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
     // The prompt answer comes at the end of the turn: no timer. deliver() returns when the line is written.
     void request("session/prompt", { sessionId: session, prompt: [{ type: "text", text: t }] }, false).then(
       (r) => { const s = String(r.stopReason ?? "end_turn"); done(s === "cancelled" ? "interrupted" : s === "end_turn" || s === "max_turn_requests" ? "done" : "error", s === "end_turn" || s === "cancelled" ? undefined : s); },
-      (e: Error) => done("error", e.message, usageLimit(e.message)),
+      (e: Error) => done("error", e.message, BUSY_TEXT.test(e.message) ? { kind: "busy", text: e.message } : usageLimit(e.message)),
     );
   };
 

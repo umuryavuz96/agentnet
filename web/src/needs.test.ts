@@ -34,6 +34,11 @@ test("a usage limit names the provider and the reset when it has one (AGENT-1279
   expect(needTitle({ kind: "usage-limit", what: "Codex", until: new Date(2026, 11, 15, 13, 0).getTime() }, "a", now)).toBe("Codex usage limit reached, reset was 13:00");
 });
 
+test("a busy need shows the provider and consecutive attempt (AGENT-1291)", () => {
+  expect(needTitle({ kind: "busy", what: "Codex", attempt: 1 }, "a")).toBe("Codex busy, retrying (attempt 1)");
+  expect(needTitle({ kind: "busy", what: "Antigravity", attempt: 3 }, "a")).toBe("Antigravity busy, retrying (attempt 3)");
+});
+
 test("the short chip of a row says a usage limit, not a sign-in (AGENT-1279)", () => {
   const limit = { kind: "usage-limit", what: "Codex" } as const, sign = { kind: "mcp-sign-in", what: "docs" } as const;
   expect(needChip([])).toBe("");

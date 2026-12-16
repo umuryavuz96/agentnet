@@ -64,7 +64,7 @@ export function codexAppServer(o: CodexOpts): ProtocolAgent & { threadId: string
       const id0 = String(p.turn?.id ?? turn ?? ""), s = p.turn?.status;
       turn = null; busy = false;
       emit({ type: "usage", input: Math.max(0, usageNow.i - usageBase.i), output: Math.max(0, usageNow.o - usageBase.o) });
-      const err = p.turn?.error, detail = String(err?.message ?? "the turn failed"), limit = s === "failed" && LIMIT_INFOS.has(err?.codexErrorInfo) ? { text: detail, ...(resetAt ? { resetsAt: resetAt } : {}) } : null;
+      const err = p.turn?.error, detail = String(err?.message ?? "the turn failed"), limit = s === "failed" && err?.codexErrorInfo === "serverOverloaded" ? { kind: "busy" as const, text: detail } : s === "failed" && LIMIT_INFOS.has(err?.codexErrorInfo) ? { text: detail, ...(resetAt ? { resetsAt: resetAt } : {}) } : null;
       emit({ type: "turnEnded", turn: id0, reason: s === "interrupted" ? "interrupted" : s === "failed" ? "error" : "done", ...(s === "failed" ? { detail } : {}), ...(limit ? { limit } : {}) });
     }
     else if (method === "item/started") item(true, p.item ?? {});

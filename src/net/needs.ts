@@ -1,4 +1,4 @@
-// What an agent needs from a person before it can go on: one list on the agent, {kind, what, why, action, button}, in its snapshot (NeedChanged in store.ts).
+// Needs and provider status on one agent: {kind, what, why, action, button}, in its snapshot (NeedChanged in store.ts).
 // Three kinds now. claude-sign-in: Claude Code has no valid sign-in in this agent's own config. mcp-sign-in: a server that its setup or its repo
 // names wants one. connection-sign-in: a connection that its setup names waits for the owner's sign-in (connections/). A row says which account or server and what to do; the words come from the kind alone. Each row clears by itself. Never a secret.
 import { existsSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
@@ -35,11 +35,11 @@ const MCP_TODO: Todo = { action: "Open the agent's terminal, run /mcp and sign i
 const WHY = { browser: "The browser is not signed in to this service: its pages do not work for the agent.", none: "Claude Code has no valid sign-in for this agent.", refused: "Claude refused the sign-in in the last turn.", mcp: "The server wants a sign-in before its tools work.", connection: "The connection waits for a sign-in before its tools work." };
 
 /** Open a need (`todo`) or clear it (null). Says nothing when it is so already. */
-export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Todo & { why: string; connect?: NeedConnect; until?: number }) | null, by: Need["by"] = "check") {
+export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Todo & { why: string; connect?: NeedConnect; until?: number; attempt?: number }) | null, by: Need["by"] = "check") {
   const had = get(id)?.needs?.find((x) => x.kind === kind && x.what === what), same = (a?: NeedConnect, b?: NeedConnect) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   if (!had && !todo) return;
-  if (had && todo && had.button === todo.button && had.why === todo.why && had.until === todo.until && same(had.connect, todo.connect)) return;
-  emit({ agent: id, type: "NeedChanged", data: { kind, what, ...(todo ? { why: todo.why, action: todo.action, button: todo.button, ...(todo.connect ? { connect: todo.connect } : {}), ...(todo.until ? { until: todo.until } : {}) } : { action: null }), by }, source: "service" }); flush(); // the next question reads the row
+  if (had && todo && had.button === todo.button && had.why === todo.why && had.until === todo.until && had.attempt === todo.attempt && same(had.connect, todo.connect)) return;
+  emit({ agent: id, type: "NeedChanged", data: { kind, what, ...(todo ? { why: todo.why, action: todo.action, button: todo.button, ...(todo.connect ? { connect: todo.connect } : {}), ...(todo.until ? { until: todo.until } : {}), ...(todo.attempt ? { attempt: todo.attempt } : {}) } : { action: null }), by }, source: "service" }); flush(); // the next question reads the row
 }
 
 // ---------- the Claude sign-in ----------
@@ -135,12 +135,15 @@ export function apiTurnOver(id: string, reason: string, text: string) {
 }
 
 // ---------- a provider's usage limit ----------
-/** A turn ended (routes.ts /events): `limit` is what the runtime said of a usage or spend limit (protocolAgent.ts UsageLimit, or the plugin's
- *  TurnFailed), null for a good turn, which clears it. The need names the runtime's label, never a provider word of the core. */
-export function limitTurnOver(id: string, limit: { text: string; resetsAt?: number } | null) {
+/** A turn ended (routes.ts /events): `limit` is a runtime signal, null for a good turn, which clears it. The line uses the runtime's label. */
+export function limitTurnOver(id: string, limit: { kind?: "usage" | "busy"; text: string; resetsAt?: number } | null) {
   const what = labelOf(readRuntime({ provider: providerOf(id) }));
-  for (const x of (get(id)?.needs ?? []).filter((n) => n.kind === "usage-limit" && (limit === null || n.what !== what))) setNeed(id, x.kind, x.what, null, "turn");
-  if (limit) setNeed(id, "usage-limit", what, { action: "Wait for the reset, or pick another model, then send the agent a message.", button: null, why: sentence(limit.text), ...(Number(limit.resetsAt) > 0 ? { until: Number(limit.resetsAt) } : {}) }, "turn");
+  const kind = limit?.kind === "busy" ? "busy" : "usage-limit";
+  for (const x of (get(id)?.needs ?? []).filter((n) => (n.kind === "usage-limit" || n.kind === "busy") && (limit === null || n.kind !== kind || n.what !== what))) setNeed(id, x.kind, x.what, null, "turn");
+  if (limit?.kind === "busy") {
+    const attempt = (get(id)?.needs ?? []).find((n) => n.kind === "busy" && n.what === what)?.attempt ?? 0;
+    setNeed(id, "busy", what, { action: "The provider is temporarily unavailable; retry the agent shortly.", button: null, why: sentence(limit.text), attempt: attempt + 1 }, "turn");
+  } else if (limit) setNeed(id, "usage-limit", what, { action: "Wait for the reset, or pick another model, then send the agent a message.", button: null, why: sentence(limit.text), ...(Number(limit.resetsAt) > 0 ? { until: Number(limit.resetsAt) } : {}) }, "turn");
 }
 
 /** The provider's words as one sentence of at most 200 characters: the action text follows it. */
@@ -148,8 +151,8 @@ const sentence = (t: string) => { const s = t.replace(/\s+/g, " ").trim().slice(
 /** One event of /events (routes.ts): a TurnEnded or TurnFailed with `data.limit` opens the need; a TurnEnded answer clears it. */
 export function limitEvent(id: string, e: { type?: unknown; data?: unknown }) {
   if (e.type !== "TurnEnded" && e.type !== "TurnFailed") return;
-  const d = (e.data ?? {}) as { reason?: unknown; limit?: { text?: unknown; resetsAt?: unknown } | null };
-  if (d.limit && typeof d.limit.text === "string" && d.limit.text) limitTurnOver(id, { text: d.limit.text, ...(Number(d.limit.resetsAt) > 0 ? { resetsAt: Number(d.limit.resetsAt) } : {}) });
+  const d = (e.data ?? {}) as { reason?: unknown; limit?: { kind?: unknown; text?: unknown; resetsAt?: unknown } | null };
+  if (d.limit && typeof d.limit.text === "string" && d.limit.text) limitTurnOver(id, { kind: d.limit.kind === "busy" ? "busy" : "usage", text: d.limit.text, ...(Number(d.limit.resetsAt) > 0 ? { resetsAt: Number(d.limit.resetsAt) } : {}) });
   else if (e.type === "TurnEnded" && d.reason === "answer") limitTurnOver(id, null);
 }
 

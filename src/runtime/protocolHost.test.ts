@@ -129,13 +129,18 @@ test("after polls fail (a server restart) the host says hello again, with the sa
   await h.stop();
 });
 
-test("a turn end with a usage limit posts TurnEnded with its limit (AGENT-1279)", async () => {
+test("a turn end with a provider signal posts TurnEnded with its limit (AGENT-1279/1291)", async () => {
   const n = net(), f = fake(), h = await runProtocolHost(f.a, opts(n));
+  const ended = () => n.calls.flatMap((c) => c.body?.events ?? []).filter((e: any) => e.type === "TurnEnded");
   f.emit({ type: "turnStarted", turn: "t1" });
   f.emit({ type: "turnEnded", turn: "t1", reason: "error", detail: "limit", limit: { text: "limit", resetsAt: 5 } });
-  await wait(() => n.calls.some((c) => c.body?.events?.[0]?.type === "TurnEnded"));
-  const ev = n.calls.find((c) => c.body?.events?.[0]?.type === "TurnEnded")!.body.events[0];
-  expect(ev.data).toMatchObject({ reason: "error", limit: { text: "limit", resetsAt: 5 } });
+  await wait(() => ended().length === 1);
+  expect(ended()[0]!.data).toMatchObject({ reason: "error", limit: { text: "limit", resetsAt: 5 } });
+  f.emit({ type: "turnStarted", turn: "t2" });
+  f.emit({ type: "turnEnded", turn: "t2", reason: "error", detail: "busy", limit: { kind: "busy", text: "busy" } });
+  await wait(() => ended().length === 2);
+  expect(ended()[1]!.data).toMatchObject({ reason: "error", limit: { kind: "busy", text: "busy" } });
+  await h.stop();
 });
 
 test("settings on a poll answer reach the adapter before the delivery of the same answer", async () => {

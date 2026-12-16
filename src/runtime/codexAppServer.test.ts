@@ -160,7 +160,7 @@ test("a usage-limit turn ends with a limit: the provider's text and the reset of
 });
 
 test("a spend limit is a limit too; a short throttle or another failure is not", async () => {
-  for (const [info, want] of [["apiKeySpendLimitExceeded", true], ["organizationSpendLimitExceeded", true], ["rateLimitExceeded", false], ["serverOverloaded", false]] as const) {
+  for (const [info, want] of [["apiKeySpendLimitExceeded", true], ["organizationSpendLimitExceeded", true], ["rateLimitExceeded", false], ["otherFailure", false]] as const) {
     const s = server(basic), a = mk(s), ev = events(a);
     await a.start(start); await a.deliver("go");
     s.push(failed(info)); await Bun.sleep(10);
@@ -184,4 +184,13 @@ test("setSettings: the next turn/start carries model, effort and the mode's poli
   a.setSettings!({ sandbox: "danger-full-access", approval: "never" });
   await a.deliver("three");
   expect(s.got.at(-1).params).toMatchObject({ model: "m2", effort: "high", approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } }); // earlier values stay
+});
+
+test("a server-overloaded turn ends with a busy signal (AGENT-1291)", async () => {
+  const s = server(basic), a = mk(s), ev = events(a);
+  await a.start(start); await a.deliver("go");
+  const msg = "The server is overloaded; please try again shortly";
+  s.push({ method: "turn/completed", params: { threadId: "th1", turn: { id: "tu1", status: "failed", error: { message: msg, codexErrorInfo: "serverOverloaded", additionalDetails: null } } } });
+  await Bun.sleep(10);
+  expect(ev.at(-1)).toMatchObject({ type: "turnEnded", reason: "error", limit: { kind: "busy", text: msg } });
 });

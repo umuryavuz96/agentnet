@@ -1,4 +1,4 @@
-// A turn that ended at a provider's usage limit opens a usage-limit need, named by the runtime's label (needs.ts limitTurnOver); the next good turn clears it.
+// A provider limit or busy turn opens its own need, named by the runtime's label; the next good turn clears it.
 import { beforeEach, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,12 +19,22 @@ function agent(id: string, provider: string) {
   st.flush();
 }
 
-test("a limit opens the need with the provider's words and the reset; a good turn clears it", () => {
+test("a usage limit opens the need with the provider's words and the reset; a good turn clears it", () => {
   agent("codex-dev#1", "codex");
   limitTurnOver("codex-dev#1", { text: "You’ve hit your usage limit.\n Try again at 3:05 PM.", resetsAt: 1_797_366_300_000 });
   expect(st.get("codex-dev#1")?.needs).toMatchObject([{ kind: "usage-limit", what: labelOf(readRuntime({ provider: "codex" })), why: "You’ve hit your usage limit. Try again at 3:05 PM.", button: null, by: "turn", until: 1_797_366_300_000 }]);
   limitTurnOver("codex-dev#1", null);
   expect(st.get("codex-dev#1")?.needs ?? []).toEqual([]);
+});
+
+test("busy attempts count consecutively and clear on a good turn", () => {
+  agent("codex-dev#busy", "codex");
+  limitTurnOver("codex-dev#busy", { kind: "busy", text: "The server is overloaded" });
+  expect(st.get("codex-dev#busy")?.needs).toMatchObject([{ kind: "busy", what: labelOf(readRuntime({ provider: "codex" })), attempt: 1 }]);
+  limitTurnOver("codex-dev#busy", { kind: "busy", text: "The server is overloaded" });
+  expect(st.get("codex-dev#busy")?.needs).toMatchObject([{ kind: "busy", attempt: 2 }]);
+  limitTurnOver("codex-dev#busy", null);
+  expect(st.get("codex-dev#busy")?.needs ?? []).toEqual([]);
 });
 
 test("a limit with no reset has no until", () => {
@@ -44,6 +54,10 @@ test("the /events reader: a TurnEnded or TurnFailed with a limit opens it; an an
   expect(st.get("codex-dev#2")?.needs?.[0]?.why).toBe("You’ve hit your usage limit.");
   limitEvent("codex-dev#2", { type: "TurnEnded", data: { reason: "interrupted-by-owner" } });
   expect(st.get("codex-dev#2")?.needs).toHaveLength(1);
+  limitEvent("codex-dev#2", { type: "TurnEnded", data: { reason: "answer" } });
+  expect(st.get("codex-dev#2")?.needs ?? []).toEqual([]);
+  limitEvent("codex-dev#2", { type: "TurnEnded", data: { reason: "error", limit: { kind: "busy", text: "No capacity available" } } });
+  expect(st.get("codex-dev#2")?.needs?.[0]).toMatchObject({ kind: "busy", attempt: 1 });
   limitEvent("codex-dev#2", { type: "TurnEnded", data: { reason: "answer" } });
   expect(st.get("codex-dev#2")?.needs ?? []).toEqual([]);
   agent("claude-dev#2", "claude-code");
