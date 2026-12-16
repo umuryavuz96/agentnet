@@ -66,7 +66,7 @@ export async function handle(d: Deps, msg: Json): Promise<Json | null> {
 }
 
 async function main() {
-  const url = (process.env.AGENTNET_URL ?? "").replace(/\/$/, ""), tokenFile = process.env.AGENTNET_TOKEN_FILE ?? "";
+  const url = (process.env.AGENTNET_URL ?? "").replace(/\/$/, ""), tokenFile = process.env.AGENTNET_TOKEN_FILE || (process.env.AGENTNET_AGENT && process.env.AGENTNET_HOME ? `${process.env.AGENTNET_HOME}/agents/${process.env.AGENTNET_AGENT}/token` : ""); // the env scrub may strip the first
   if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url + "/") || !tokenFile) { process.stderr.write("agentnet-mcp: set AGENTNET_URL (a local address) and AGENTNET_TOKEN_FILE\n"); process.exit(1); }
   const d: Deps = { url, tokenFile }, dec = new TextDecoder();
   let buf = "";

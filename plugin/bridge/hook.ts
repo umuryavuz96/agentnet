@@ -275,7 +275,7 @@ async function main() {
   const provider = process.argv[2] as Provider;
   if (!(provider in TABLES)) { process.stderr.write("usage: hook.ts <codex|antigravity>\n"); return; }
   try {
-    const url = process.env.AGENTNET_URL ?? "", file = process.env.AGENTNET_TOKEN_FILE ?? "";
+    const url = process.env.AGENTNET_URL ?? "", file = process.env.AGENTNET_TOKEN_FILE || (process.env.AGENTNET_AGENT && process.env.AGENTNET_HOME ? `${process.env.AGENTNET_HOME}/agents/${process.env.AGENTNET_AGENT}/token` : ""); // the env scrub may strip the first
     if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url) || !file) return; // the bearer token only ever goes to this machine
     const token = readFileSync(file, "utf8").trim(), ev = JSON.parse(await Bun.stdin.text()) as Json;
     const ac = new AbortController();

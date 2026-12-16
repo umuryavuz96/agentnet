@@ -20,6 +20,8 @@ export type { PastePrompts, Connect, ConnectKind, ConnectMethod, ConnectStatus }
 export const DEFAULT_PROVIDER = CLAUDE_KIND;
 /** The status line file of another account of the default provider (its agents write it; its reader reads it). */
 export { accountUsageFile as accountUsagePath } from "./claudeUsage";
+/** Settings env that keeps the account token out of what an agent's tools start (Bash, hooks, MCP servers); the agent process keeps it. */
+export const childEnvGuard: Record<string, string> = { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" };
 registerFlatAccountKind(DEFAULT_PROVIDER); // the default provider keeps accounts/<id>; the others are accounts/<kind>-<id> (accountDir)
 
 const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()], [CODEX_KIND, codexRuntime()], [ANTIGRAVITY_KIND, antigravityRuntime()]]);

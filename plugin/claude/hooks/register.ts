@@ -782,6 +782,7 @@ async function joinHere($: $, url: string): Promise<string | null> {
 export const register: Register = (on) => {
   on("session.start", async ($, e, next) => {
     let file = await $.env.get("AGENTNET_TOKEN_FILE");
+    if (!file) { const ag = await $.env.get("AGENTNET_AGENT"), home = await $.env.get("AGENTNET_HOME"); if (ag && home) file = `${home}/agents/${ag}/token`; } // the env scrub may strip AGENTNET_TOKEN_FILE
     const u = (await $.env.get("AGENTNET_URL")) ?? DEFAULT_URL;
     if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(u)) return next(e); // the bearer token only ever goes to this machine
     if (!file && (e as { isInteractive?: boolean }).isInteractive === true) file = await joinHere($, u); // a terminal session the owner started himself joins as one member row; a `claude -p` run (the triage hook's, a script's) never does

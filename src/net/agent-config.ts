@@ -6,7 +6,7 @@ import { constants, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { dirname, join, relative } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
-import { accountUsagePath, DEFAULT_PROVIDER } from "../runtime";
+import { accountUsagePath, childEnvGuard, DEFAULT_PROVIDER } from "../runtime";
 import { agentRecordsDir, claudeStateFile, providerDir, transcriptsDir, type ProviderKind } from "../core/layout";
 import { assertInHome } from "../core/paths";
 import { agentHome, homeNames, homesDir, makeHome, DefError } from "./agentHome";
@@ -105,8 +105,9 @@ export function prepareConfig(name: string, o: { project: string; mcp?: string[]
   const perms = (s.permissions && typeof s.permissions === "object" && !Array.isArray(s.permissions) ? { ...(s.permissions as Record<string, unknown>) } : {}) as Record<string, unknown>;
   perms.deny = [...new Set([...(Array.isArray(perms.deny) ? (perms.deny as unknown[]).filter((x): x is string => typeof x === "string") : []), ...denyRules(), ...ownTranscriptDeny(name)])];
   s.permissions = perms;
+  // env scrub on: the agent's Bash, hooks and MCP servers do not inherit the account token (the Claude process keeps it).
   // auto-update off: Claude Code 2.1.x migrates the legacy autoUpdates:false preference into env DISABLE_AUTOUPDATER (checked in the binary)
-  s.env = { ...(s.env && typeof s.env === "object" && !Array.isArray(s.env) ? s.env as Record<string, unknown> : {}), DISABLE_AUTOUPDATER: "1" };
+  s.env = { ...(s.env && typeof s.env === "object" && !Array.isArray(s.env) ? s.env as Record<string, unknown> : {}), DISABLE_AUTOUPDATER: "1", ...childEnvGuard };
   s.statusLine = statusLine(base.statusLine, account);
   if (showThinking()) s[THINKING_KEY] = true; // else the base or the agent's own file decides (thinking.ts)
   writeJson(sf, s);
@@ -206,7 +207,7 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
   const settings = {
     $comment: note, ...ACCOUNT_DEFAULTS, ...r.settings, ...(showThinking() ? { [THINKING_KEY]: true } : {}), hooks: r.hooks, statusLine: statusLine(r.settings.statusLine, own || seat ? null : d.account), autoMemoryDirectory: r.settings.autoMemoryDirectory === "$PROJECT_MEMORY" ? memoryDir(o.project) : r.settings.autoMemoryDirectory ?? join(agentHome(name), "memory"),
     permissions: { ...r.permissions, deny: [...new Set([...r.permissions.deny, ...denyRules(), ...ownTranscriptDeny(name, DEFAULT_PROVIDER, relative(root, dir), root)])] },
-    env: { ...(r.settings.env as Record<string, unknown> | undefined), DISABLE_AUTOUPDATER: "1" },
+    env: { ...(r.settings.env as Record<string, unknown> | undefined), DISABLE_AUTOUPDATER: "1", ...childEnvGuard },
     enableAllProjectMcpServers: true, // the repo's own .mcp.json belongs to the project; without an answer the start stops at a question
     ...offInRepo(Object.keys(d.connections).filter((n) => n in r.mcpServers), work, r.settings.disabledMcpjsonServers),
   };

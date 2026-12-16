@@ -94,7 +94,10 @@ const ROOT_TOKEN = () => rootTokenFile(ROOT);
 const readToken = (f: string): string => { try { return readFileSync(f, "utf8").trim(); } catch { return ""; } };
 /** The token file the CLI sends. Inside an agent (AGENTNET_TOKEN_FILE set) it is that agent's own token, never root.token:
  *  an agent that runs `agentnet spawn` must not act as root. Outside an agent: AGENTNET_ROOT_TOKEN_FILE, else run/root.token. */
-const tokenFile = (): string => process.env.AGENTNET_TOKEN_FILE || process.env.AGENTNET_ROOT_TOKEN_FILE || ROOT_TOKEN();
+// The agent's own file also when AGENTNET_TOKEN_FILE is missing (Claude Code's env scrub strips it from the agent's shell): <home>/agents/<agent>/token.
+// Inside an agent (AGENTNET_AGENT set) it never falls back to root's file.
+const ownTokenFile = (): string => process.env.AGENTNET_AGENT ? join(process.env.AGENTNET_HOME || ROOT, "agents", process.env.AGENTNET_AGENT, "token") : "";
+const tokenFile = (): string => process.env.AGENTNET_TOKEN_FILE || ownTokenFile() || process.env.AGENTNET_ROOT_TOKEN_FILE || ROOT_TOKEN();
 /** JSON headers plus the bearer above: the server needs a token on every API route. */
 const authed = (): Record<string, string> => { const t = readToken(tokenFile()); return { "content-type": "application/json", ...(t ? { authorization: `Bearer ${t}` } : {}) }; };
 // loaded on demand: core/config reads the env file, which the CLI loads itself first
