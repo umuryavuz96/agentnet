@@ -200,6 +200,22 @@ describe("restart", () => {
     } finally { db().run("UPDATE agents SET provider = ? WHERE name = 'builder-one'", [was]); rtm.unregisterRuntime("fake-own-start"); }
   });
 
+  test("a first start (no hold) is logged as a start; only a held start is logged as a restart (AGENT-1270 round 2)", async () => {
+    const { readFileSync, existsSync } = await import("node:fs"), { dir } = await import("../core/config");
+    const file = `${dir("logs")}/agentnet.jsonl`, lines = () => (existsSync(file) ? readFileSync(file, "utf8").split("\n") : []).filter((l) => l.includes('"builder-one"'));
+    const spec = { id: ids.id, name: "builder-one", session: "agentnet-builder-one", tokenFile: "/h/token", conversation: null, model: null, launch: { argv: ["claude"], env: {}, cwd: "/work/project" }, by: "test" };
+    const before = lines().length;
+    expect(await ar.startSession(spec, world().deps as never)).toEqual({ state: "done" }); // nobody holds the agent: a first start
+    const first = lines().slice(before).join("\n");
+    expect(first).toContain("agentnet: agent started"); expect(first).not.toContain("agentnet: agent restarted");
+    hold.holdAgent(ids.id, 1); // the restart path holds the agent before it starts
+    const mid = lines().length, { deps } = world();
+    const run = ar.startSession({ ...spec, conversation: "sid-1" }, deps as never);
+    hold.releaseHold(ids.id); // the new process said hello
+    expect(await run).toEqual({ state: "done" });
+    expect(lines().slice(mid).join("\n")).toContain("agentnet: agent restarted");
+  });
+
   test("an ended session of the same name is cleared before the start, so the name is free", async () => {
     const { w, deps } = world({ deadBefore: true });
     const r = await ar.startSession({ id: ids.id, name: "builder-one", session: "agentnet-builder-one", tokenFile: "/h/token", conversation: "sid-1", model: null, launch: { argv: ["claude"], env: {}, cwd: "/work/project" }, by: "test" }, deps as never);
