@@ -182,6 +182,8 @@ export const lightModel = (cfg: Cfg | null = readConfig()) => aliasOf(ecoTier("l
 export const builderModel = (cfg: Cfg | null = readConfig()) => aliasOf(ecoTier("builder_max_model", cfg));
 /** The owner's provider order (provider_order): kinds first to last; empty when unset. */
 export const providerOrder = (cfg: Cfg | null = readConfig()): string[] => { const v = V(cfg?.provider_order); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; };
+/** The plan table and the room each size needs (plans, size_min_room): the data of the router's plan layer (src/net/planRoom.ts). */
+export const planData = (cfg: Cfg | null = readConfig()) => ({ plans: (V(cfg?.plans) ?? V(shippedRouting().plans)) as Record<string, any>, minRoom: (V(cfg?.size_min_room) ?? V(shippedRouting().size_min_room)) as Record<Size, number> });
 export interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
 const GROUPS: Record<string, string> = { complexity: "Job size", roles: "Roles", floors: "Risk floors", usage: "Usage modes", provider_order: "Providers" };
 export const LOG = () => process.env.AGENTNET_ROUTING_LOG ?? process.env.MODEL_ROUTING_LOG ?? join(dir("logs"), "model-routing.jsonl");

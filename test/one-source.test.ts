@@ -125,7 +125,7 @@ test("background helpers and the scores baseline read the routing config", async
 test("the shipped routing config holds no score: no points, no score bands, no model floor on a role", async () => {
   const { shippedRouting } = await import("../src/net/routing");
   const c = shippedRouting();
-  expect(Object.keys(c).sort()).toEqual(["complexity", "description", "floors", "provider_order", "roles", "usage", "version"]);
+  expect(Object.keys(c).sort()).toEqual(["complexity", "description", "floors", "plans", "provider_order", "roles", "size_min_room", "usage", "version"]);
   for (const r of Object.values(c.roles as Record<string, object>)) expect(Object.keys(r).sort()).toEqual(["description", "light"]);
   expect(Object.keys(c.floors)).toEqual(["risk_sonnet_high", "risk_opus"]);
 });

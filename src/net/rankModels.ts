@@ -2,7 +2,7 @@
 // Names no provider: kinds, accounts, windows and models come from the snapshot; the owner's provider_order is data in model-routing.json.
 // Rank key, in order: (1) the account is not stopped; (2) the model size equals the tier, else the nearest size up, then down;
 // (3) the provider's mode (normal, careful, eco); (4) the place in provider_order (absent: the default provider first);
-// (5) the most room under the stop line over the account's windows; (6) known lower output price, then family slot.
+// (5) the most real room (plan layer, src/net/planRoom.ts: plan size x room under the stop line, tightest of 5-hour and weekly; it also caps the size), else percent room; (6) known lower output price, then family slot.
 // Fallback: a signed-out or reserve provider, or one with every account stopped, is out with its reason; no candidate left throws RouteBlocked.
 import { join } from "node:path";
 import { EFFORTS } from "../core/efforts";
@@ -12,7 +12,8 @@ import { labelOf } from "../runtime/providerMeta";
 import { SIZES, type Size } from "../runtime/types";
 import { RouteBlocked } from "./autoroute";
 import { providerSnapshot, type Snapshot, type SnapshotAccount, type SnapshotModel, type SnapshotProvider } from "./providerSnapshot";
-import { CONFIG_PATH, ecoTiers, LIMIT_FILE, providerOrder, readConfig, SCRIPTS, stopLines } from "./routing";
+import { realRoom, type PlanData } from "./planRoom";
+import { CONFIG_PATH, ecoTiers, LIMIT_FILE, planData, providerOrder, readConfig, SCRIPTS, stopLines } from "./routing";
 
 /** One per connected provider, from pick-model.sh --mode-json on that provider's windows. */
 export type ProviderMode = "normal" | "careful" | "eco" | "reserve";
@@ -33,6 +34,7 @@ export interface RankInput {
   snapshot: Snapshot;
   modes: Record<string, ProviderMode>;   // key: provider kind; a missing kind counts as "normal"
   order?: string[];                      // provider_order from config/model-routing.json
+  plans?: PlanData;                      // plans + size_min_room: real room per account and the biggest size it may run (absent: percent room, no cap)
 }
 
 const MODE_RANK: Record<ProviderMode, number> = { normal: 0, careful: 1, eco: 2, reserve: 3 };
@@ -92,13 +94,20 @@ export function rankModels(i: RankInput): Suggestion[] {
       eco ??= ecoTiers(readConfig()).builder;
       if (SIZES.indexOf(want) > SIZES.indexOf(eco)) { want = eco; notes.push(`eco on ${name} caps ${requested} to ${eco}`); }
     }
-    const m = modelFor(p.models, want);
-    if (!m) { reasons.push(`${name} has no model with a size`); continue; }
-    if (m.size !== want) notes.push(`no ${want} model on ${name}, ${m.size} used`);
+    if (!modelFor(p.models, want)) { reasons.push(`${name} has no model with a size`); continue; }
     for (const a of open) {
-      const room = roomOf(a, lines);
+      // the plan layer: the account's plan and its tightest window (5-hour or weekly) give its real room, which caps the size it may run now
+      const own: string[] = [];
+      let size = want, room = roomOf(a, lines), roomText = `room ${Math.round(room)}%`;
+      if (i.plans) {
+        const r = realRoom(i.plans, p.kind, a, lines);
+        room = r.room; roomText = `plan ${a.plan ?? "unknown"} (${r.plan.known ? "" : "not in table, "}week ${r.plan.week}), real room ${r.room.toFixed(2)} by ${r.window}`;
+        if (SIZES.indexOf(size) > SIZES.indexOf(r.maxSize)) { own.push(`room allows ${r.maxSize}, not ${size}`); size = r.maxSize; }
+      }
+      const m = modelFor(p.models, size)!;
+      if (m.size !== size) own.push(`no ${size} model on ${name}, ${m.size} used`);
       out.push({ provider: p.kind, account: a.id, model: m.id, effort: clampEffort(i.effort, m.efforts), tier: requested,
-        reason: [`${m.size} on ${name} (${mode}), account ${a.id}, room ${Math.round(room)}%`, ...notes].join("; "),
+        reason: [`${m.size} on ${name} (${mode}), account ${a.id}, ${roomText}`, ...notes, ...own].join("; "),
         key: [distance(m.size, requested), MODE_RANK[mode], place(p.kind), -room, ...costKey(m)] });
     }
   }
@@ -139,5 +148,5 @@ async function refreshWindows(): Promise<void> {
 export async function suggest(tier: Size, effort: string | null, now = Date.now(), standardTier?: Size): Promise<Suggestion[]> {
   await refreshWindows();
   const snapshot = providerSnapshot(Date.now());
-  return rankModels({ tier, standardTier, effort, snapshot, modes: await providerModes(snapshot, now), order: providerOrder(readConfig()) });
+  return rankModels({ tier, standardTier, effort, snapshot, modes: await providerModes(snapshot, now), order: providerOrder(readConfig()), plans: planData(readConfig()) });
 }
