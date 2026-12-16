@@ -16,7 +16,7 @@ export const API_KIND = "api";
 const CAPS: Caps = { resume: true, sleep: true, transcript: false, screen: false, permissions: false, interrupt: false, mcp: false, plugin: false, channels: false, ownDir: false, accountWindows: false, process: false };
 
 /** The one config entry: `api` in <AGENTNET_HOME>/config/runtimes.json (AGENTNET_RUNTIMES_FILE wins). */
-export interface ApiModel extends ModelInfo { id: string; window?: number }
+export interface ApiModel extends ModelInfo { id: string; /** Per-model context limit from the API runtime's own config entry. */ window?: number }
 export interface ApiConfig { baseUrl: string; keyEnv?: string; models: ApiModel[]; maxTurns?: number; tools?: string[] }
 export const runtimesFile = () => process.env.AGENTNET_RUNTIMES_FILE ?? join(ROOT, "config", "runtimes.json");
 export function apiConfig(file = runtimesFile()): ApiConfig | null {
@@ -226,7 +226,10 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
     transcriptFiles: () => [],
     usage: (raw) => toUsage(raw),
     tokens(raw): Tok { const u = toUsage(raw); return [u.input, u.output, u.cacheRead, 0, 0, 1]; },
-    models: () => (cfg()?.models ?? []).map(({ id, window: _w, ...m }) => ({ ...m, match: m.match ?? id })),
+    models: () => (cfg()?.models ?? []).map(({ id, window, ...m }) => {
+      const contextWindow = window ?? m.contextWindow;
+      return { ...m, match: m.match ?? id, ...(contextWindow ? { contextWindow } : {}) };
+    }),
   };
   return rt;
 }

@@ -27,6 +27,7 @@ export type Size = (typeof SIZES)[number];
 
 /** One model of a provider: the text its id contains (first row wins) and its list price in USD per million tokens. */
 export interface ModelInfo { match: string; /** USD per million tokens; absent when the provider publishes none: the cost shows unknown */ in?: number; out?: number; cacheRead?: number; cacheWrite5m?: number; cacheWrite1h?: number; label?: string; family?: string;
+  /** The model's context limit, when its runtime provides one. */ contextWindow?: number;
   /** The exact id the CLI takes with -m. A row with none is a price row only: the spawn dialog does not list it. */ id?: string;
   /** Who made the model ("anthropic"). The web draws the maker's mark from it, never from the model id. */ vendor?: string;
   /** The effort levels the model takes (each from EFFORTS, src/net/routing.ts), low to high. Empty or absent: the model has no effort setting, so no effort is passed and the UI hides the control. */ efforts?: readonly string[];

@@ -40,7 +40,7 @@ test("caps: no screen, no transcript, resume and sleep", () => {
 });
 
 test("models come from the config entry", () => {
-  expect(apiRuntime({ config: () => cfg }).models()).toEqual([{ match: "stub-model", label: "Stub", family: "stub", in: 1, out: 2 }]);
+  expect(apiRuntime({ config: () => cfg }).models()).toEqual([{ match: "stub-model", label: "Stub", family: "stub", in: 1, out: 2, contextWindow: 1000 }]);
 });
 
 test("the registry knows the api kind", () => {
