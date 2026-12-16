@@ -5,6 +5,7 @@
 //   turn/completed ends a turn, the approval requests of the server become permission asks.
 // Different from Orca: the server owns the queue, so this file never starts a turn while one runs. It steers only when the host says Send now.
 import { commandTitle } from "./codexExec";
+import { limitsOf, noteLimits } from "./codexLimits";
 import type { ProtocolAgent, ProtocolEvent } from "./protocolAgent";
 
 type Json = Record<string, any>;
@@ -70,6 +71,7 @@ export function codexAppServer(o: CodexOpts): ProtocolAgent & { threadId: string
     else if (method === "item/started") item(true, p.item ?? {});
     else if (method === "item/completed") item(false, p.item ?? {});
     else if (method === "account/rateLimits/updated") { // the reset of a window that is full: the latest such report wins
+      noteLimits(((l) => l && { ...l, source: "app-server" as const })(limitsOf(p, Date.now() / 1000))); // the stored windows follow each turn
       const full = [p.rateLimits?.primary, p.rateLimits?.secondary].filter((w: Json | null) => w && Number(w.usedPercent) >= 100 && Number(w.resetsAt) > 0).map((w: Json) => Number(w.resetsAt) * 1000);
       resetAt = full.length ? Math.max(...full) : undefined;
     }

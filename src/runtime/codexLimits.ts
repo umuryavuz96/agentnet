@@ -2,10 +2,11 @@
 // No turn is sent. account() is synchronous, so one reading is kept and refreshed in the background; the rollout lines stay the fallback.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { fetchCodexUsage, type CodexApiDeps } from "./codexUsageApi";
 import type { AccountWindow } from "./types";
 
 type Json = Record<string, any>;
-export interface Limits { windows: AccountWindow[]; plan: string | null; at: number }
+export interface Limits { windows: AccountWindow[]; plan: string | null; at: number; source?: "api" | "app-server" }
 
 /** The windows of one `rateLimits` object of the answer. The length comes from `windowDurationMins`, never from the place (primary, secondary). */
 export function limitsOf(result: Json | null | undefined, at: number): Limits | null {
@@ -50,6 +51,14 @@ export async function readLimits(bin: string, home: string, timeoutMs = 20_000):
   finally { clearTimeout(timer); try { p?.kill(); } catch { /* gone */ } }
 }
 
+/** The usage endpoint first (the account's own login, read here), the app server when that gives nothing. */
+export async function readAccountLimits(bin: string, home: string, timeoutMs = 20_000, api: CodexApiDeps = {}): Promise<Limits | null> {
+  const r = await fetchCodexUsage(home, api);
+  if (r.ok) return { ...r.limits, source: "api" };
+  const l = await readLimits(bin, home, timeoutMs);
+  return l && { ...l, source: "app-server" };
+}
+
 export const REFRESH_S = 5 * 60, RETRY_S = 30;
 let kept: Limits | null = null, tried = 0, reading: Promise<unknown> | null = null;
 /** The kept reading when it is younger than REFRESH_S. An old one, or none, starts one read in the background (a failure waits RETRY_S).
@@ -58,7 +67,7 @@ export function keptLimits(bin: string, home: string | null, now = Date.now() / 
   const fresh = kept && now - kept.at < REFRESH_S ? kept : null;
   if (read && !fresh && !reading && home && existsSync(join(home, "auth.json")) && now - tried >= RETRY_S) {
     tried = now;
-    reading = readLimits(bin, home).then((l) => { if (l) kept = l; }).finally(() => { reading = null; });
+    reading = readAccountLimits(bin, home).then((l) => { if (l) kept = l; }).finally(() => { reading = null; });
   }
   return fresh;
 }
@@ -66,10 +75,12 @@ export function keptLimits(bin: string, home: string | null, now = Date.now() / 
 export async function freshLimits(bin: string, home: string | null): Promise<Limits | null> {
   if (!home || !existsSync(join(home, "auth.json"))) return null;
   if (reading) await reading.catch(() => {});
-  const l = await readLimits(bin, home, 10_000).catch(() => null);
+  const l = await readAccountLimits(bin, home, 10_000).catch(() => null);
   if (l) kept = l;
   return l;
 }
 /** Tests: wait for the read in flight, and forget the kept reading. */
 export const _waitLimits = async (): Promise<void> => { await reading; };
+/** A rate-limit event of a turn: a newer reading replaces the kept one. */
+export function noteLimits(l: Limits | null): void { if (l && (!kept || l.at >= kept.at)) kept = l; }
 export const _resetLimits = (): void => { kept = null; tried = 0; reading = null; };

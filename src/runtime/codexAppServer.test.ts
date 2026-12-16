@@ -205,3 +205,15 @@ test("native inner items keep their ids and label skill reads like rollout rows"
   await Bun.sleep(5);
   expect(ev).toMatchObject([{ id: "a", title: "house.ask" }, { id: "b", title: "skill: sample" }]);
 });
+
+test("a rate-limit event of a turn updates the stored Codex windows at once", async () => {
+  const { keptLimits, _resetLimits } = await import("./codexLimits");
+  _resetLimits();
+  const s = server(basic), a = mk(s);
+  await a.start(start); await a.deliver("go");
+  s.push({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex", planType: "plus", primary: { usedPercent: 63, windowDurationMins: 300, resetsAt: 1797366300 }, secondary: { usedPercent: 9, windowDurationMins: 10080, resetsAt: 1797900000 } } } });
+  await Bun.sleep(10);
+  const l = keptLimits("codex", null, Date.now() / 1000, false);
+  expect(l!.windows.map((w) => [w.pct, w.hours])).toEqual([[63, 5], [9, 168]]);
+  _resetLimits();
+});

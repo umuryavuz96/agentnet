@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import PRICES from "../core/modelPrices.json";
 import { readUsage } from "./claudeUsage";
+import { refreshUsage } from "./claudeUsageApi";
 import { onlyDefaultAccount } from "./oneAccount";
 import { developmentAsk, pressPermission } from "./paneDialog";
 import type { AgentDeps } from "../net/agentRestart";
@@ -242,6 +243,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
       return { ok: true, wire: w };
     },
     priceDoc: () => (PRICES as { _doc?: string })._doc ?? null,
+    async refreshAccount(): Promise<void> { await refreshUsage(); },
     account(now, id): AccountState { onlyDefaultAccount(id); return readUsage(now); },
   };
 }

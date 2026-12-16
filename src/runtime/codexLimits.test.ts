@@ -48,3 +48,35 @@ test("keptLimits: no login file, no read; with one, a background read is kept an
     expect(keptLimits(f.bin, f.home, now + 15 * 60 + 1)).toBeNull(); // too old: not served
   } finally { f.done(); }
 });
+
+// Recorded answer of /backend-api/wham/usage (shape from Orca's types; fixture values only).
+import { fetchCodexUsage, limitsOfBackend } from "./codexUsageApi";
+import { readAccountLimits } from "./codexLimits";
+const WHAM = { plan_type: "plus", rate_limit: { primary_window: { used_percent: 40, limit_window_seconds: 18000, reset_at: 1800003600 }, secondary_window: { used_percent: 7, limit_window_seconds: 604800, reset_at: 1800400000 } } };
+const login = () => ({ token: "tok-test-123", accountId: "acct-test" });
+const ans = (status: number, body: unknown = {}) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+
+test("limitsOfBackend: 5-hour and weekly by window length", () => {
+  expect(limitsOfBackend(WHAM, 9)).toEqual({ windows: [{ key: "primary", pct: 40, resetsAt: 1800003600, hours: 5 }, { key: "secondary", pct: 7, resetsAt: 1800400000, hours: 168 }], plan: "plus", at: 9 });
+  expect(limitsOfBackend({ plan_type: "free", rate_limit: null }, 9)).toBeNull();
+});
+test("fetchCodexUsage: sends token and account id to the one URL; 401 and timeout give kinds", async () => {
+  let seen: [string, any] | null = null;
+  const f = (async (u: string, init: any) => { seen = [u, init.headers]; return new Response(JSON.stringify(WHAM)); }) as unknown as typeof fetch;
+  expect((await fetchCodexUsage("h", { login, fetch: f })).ok).toBe(true);
+  expect(seen![0]).toBe("https://chatgpt.com/backend-api/wham/usage");
+  expect([seen![1].Authorization, seen![1]["ChatGPT-Account-Id"]]).toEqual(["Bearer tok-test-123", "acct-test"]);
+  expect(await fetchCodexUsage("h", { login, fetch: ans(401) })).toEqual({ ok: false, kind: "unauthorized" });
+  expect(await fetchCodexUsage("h", { login: () => null, fetch: ans(200, WHAM) })).toEqual({ ok: false, kind: "no-token" });
+  const hang = ((_u: string, init: any) => new Promise((_, rej) => init.signal.addEventListener("abort", () => rej(new Error("x"))))) as unknown as typeof fetch;
+  expect(await fetchCodexUsage("h", { login, fetch: hang, timeoutMs: 20 })).toEqual({ ok: false, kind: "timeout" });
+});
+test("readAccountLimits: the API answer wins; on 401 the app server answers", async () => {
+  const f = fake(PAID);
+  try {
+    const a = await readAccountLimits(f.bin, f.home, 5000, { login, fetch: ans(200, WHAM) });
+    expect([a!.source, a!.windows.map((w) => w.hours)]).toEqual(["api", [5, 168]]);
+    const b = await readAccountLimits(f.bin, f.home, 5000, { login, fetch: ans(401) });
+    expect([b!.source, b!.plan]).toEqual(["app-server", "plus"]);
+  } finally { f.done(); }
+});

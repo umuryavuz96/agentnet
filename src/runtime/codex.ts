@@ -300,7 +300,7 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
       // first the CLI's own answer (app-server account/rateLimits/read, kept 15 min), else the rollout lines of every home
       const asked = keptLimits(bin(process.env), configuredAccountHome(), now, !peek), lines = newestLimits(allCodexHomes());
       const found = asked && (!lines || asked.at >= lines.at) ? asked : lines;
-      if (found === asked && asked) base.source = "app-server";
+      if (found === asked && asked) base.source = asked.source ?? "app-server";
       if (!found) return { ...base, windows: [], reason: "No Codex usage reading yet. The numbers arrive with the first reply of a Codex session." };
       const live = found.windows.filter((w) => !(w.resetsAt && w.resetsAt < now));
       const common = { ...base, readAt: found.at, plan: found.plan };

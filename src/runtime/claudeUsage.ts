@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { dir } from "../core/config";
+import { keptUsage } from "./claudeUsageApi";
 import { lastSignIn, NOT_SIGNED_IN, signedOutAt } from "./signin";
 
 export interface UsageWindow { key: "five_hour" | "seven_day"; pct: number; resetsAt: number | null; hours: number }
@@ -16,7 +17,7 @@ export interface Reading {
   windows: UsageWindow[];
   /** Epoch seconds of the newest reading, also when it is too old to show; null when there is none. */
   readAt: number | null;
-  source: "host" | "usage-guard" | "none (stale or missing)";
+  source: "api" | "host" | "usage-guard" | "none (stale or missing)";
   /** Why there is no percentage; null when there is one. */
   reason: string | null;
   plan: string | null;
@@ -43,6 +44,8 @@ function newest(last: Json | undefined): Raw | null {
   const found: Raw[] = [];
   if (Array.isArray(last?.windows)) found.push({ ts: Number(last.fetchedAt) || 0, source: "host", windows: last.windows.flatMap((w: Json) => window(w?.key, w?.pct, w?.resetsAt)) });
   if (snap?.windows) found.push({ ts: Number(snap.ts) || 0, source: "usage-guard", windows: Object.entries<Json>(snap.windows).flatMap(([k, w]) => window(k, w?.used, w?.resets_at)) });
+  const api = keptUsage();
+  if (api) found.push({ ts: api.at, source: "api", windows: api.windows });
   return found.filter((r) => r.ts && r.windows.length).sort((a, b) => b.ts - a.ts)[0] ?? null;
 }
 
@@ -50,7 +53,8 @@ const ago = (s: number) => (s < 3600 ? `${Math.round(s / 60)} min` : s < 48 * 36
 
 export function readUsage(now = Date.now() / 1000, staleHours = 3): Reading {
   const last = json(usageFile())?.last as Json | undefined, r = newest(last), auth = lastSignIn(), out = signedOutAt();
-  const base = { readAt: r?.ts ?? null, plan: auth?.plan ?? last?.plan ?? null, noSessionLimit: last?.noSessionLimit === true };
+  // An API answer with no 5-hour window says the plan has none (weekly only); a file source says it with noSessionLimit.
+  const base = { readAt: r?.ts ?? null, plan: auth?.plan ?? last?.plan ?? null, noSessionLimit: r?.source === "api" ? !r.windows.some((w) => w.key === "five_hour") : last?.noSessionLimit === true };
   const none = (reason: string): Reading => ({ ...base, windows: [], source: "none (stale or missing)", reason });
   if (auth?.signedIn === false) return none(auth.error ?? NOT_SIGNED_IN);
   if (!r) return none(NO_SOURCE);
