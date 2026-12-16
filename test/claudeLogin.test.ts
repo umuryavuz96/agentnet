@@ -17,3 +17,14 @@ test("loginEnv: the folder and plain variables only, never a token or the caller
   const e = loginEnv("/x/claude", { PATH: "/bin", HOME: "/h", CLAUDE_CODE_OAUTH_TOKEN: "t", CLAUDE_CONFIG_DIR: "/other", AGENTNET_TOKEN_FILE: "/f" });
   expect(e).toEqual({ PATH: "/bin", HOME: "/h", CLAUDE_CONFIG_DIR: "/x/claude", NO_COLOR: "1" });
 });
+
+test("the service's own calls use the default account's sign-in folder, and the CLI's own login without one", async () => {
+  const { serviceEnv, markLogin, loginDir } = await import("../src/runtime/claudeLogin");
+  const { mkdtempSync, mkdirSync, rmSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
+  const root = mkdtempSync(join(tmpdir(), "an-svc-"));
+  try {
+    expect(serviceEnv(root).CLAUDE_CONFIG_DIR).toBe(process.env.CLAUDE_CONFIG_DIR);
+    mkdirSync(join(root, "accounts", "main", "claude"), { recursive: true }); markLogin("main", root);
+    expect(serviceEnv(root)).toMatchObject({ CLAUDE_CONFIG_DIR: loginDir("main", root), AGENTNET_TOKEN_FILE: "", AGENTNET_AGENT: "" });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

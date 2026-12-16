@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "../core/config";
-import { accountDir } from "../core/layout";
+import { accountDir, DEFAULT_ACCOUNT } from "../core/layout";
 import { CLAUDE_KIND } from "./claude";
 import { CONFIG_DIR_ENV } from "./claudeEnv";
 
@@ -33,6 +33,13 @@ export function loginEnv(dir: string, env: Record<string, string | undefined> = 
   for (const k of ["PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "TMPDIR"]) if (env[k] !== undefined) out[k] = env[k]!;
   out[CONFIG_DIR_ENV] = dir; out.NO_COLOR = "1";
   return out;
+}
+
+/** The env of the service's own small `claude -p` calls (goals, summaries, marks): the default account's normal sign-in in its agentnet
+ *  folder, never the owner's ~/.claude. Without such an account the CLI uses the login it finds. No agent's name or token goes along. */
+export function serviceEnv(root: string = ROOT): Record<string, string | undefined> {
+  const id = DEFAULT_ACCOUNT, out = { ...process.env, AGENTNET_AGENT: "", AGENTNET_URL: "", AGENTNET_TOKEN_FILE: "" };
+  return isLoginAccount(id, root) ? { ...out, [CONFIG_DIR_ENV]: loginDir(id, root) } : out;
 }
 
 export interface LoginStatus { signedIn: boolean; /** when the sign-in ends (ms), as Claude Code says; null when it does not say */ until: number | null; at: number }
