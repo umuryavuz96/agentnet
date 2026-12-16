@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mapShows } from "./director";
 import { buildHomeTree, type TreeRow } from "./homeTree";
-import { oldFailedStarts, startFailedOld, startFailedWords } from "./startFailed";
+import { failedFor, oldFailedStarts, startFailedOld, startFailedWords } from "./startFailed";
 
 const base = { id: "a#1", name: "test-agent-3", life: "failed", boss: "root", state: "idle" } as unknown as TreeRow;
 test("AGENT-1273: the map keeps an agent whose start failed, and drops one closed on purpose", () => {
@@ -50,4 +50,24 @@ test("AGENT-1273r2: the map and the Home list drop an old failure, and keep a fr
   const names = JSON.stringify(tree);
   expect(names).not.toContain('"a#1"'); expect(names).toContain('"b#1"');
   expect(oldFailedStarts(rows, NOW).map((r: { id: string }) => r.id)).toEqual(["a#1"]);
+});
+
+// AGENT-1273 round 3
+test("AGENT-1273r3: the tree key changes when a failed start turns old, so the Home tree regroups and drops it", async () => {
+  const src = await Bun.file(new URL("./components/HomeTree.vue", import.meta.url)).text();
+  expect(src).toContain("oldFailedStarts"); expect(src).toMatch(/const key = computed\([^\n]*oldFailedStarts/);
+  expect(src).toMatch(/buildHomeTree\([^\n]*net\.now/);
+});
+test("AGENT-1273r3: a failed card and row show the time since the failure, not the run time before it", () => {
+  const f = fr({ id: "a#1", spawnedAt: NOW - 16 * 60_000, lifeSince: NOW - 16 * 60_000 + 500 });
+  expect(failedFor(f, NOW)).toBe(16 * 60_000 - 500);
+  expect(failedFor({ name: "a", life: "live", spawnedAt: 1 } as never, NOW)).toBeNull();
+});
+test("AGENT-1273r3: the card and the row read the same age field as the 15 min rule", async () => {
+  for (const f of ["AgentCard.vue", "HomeRow.vue"]) expect(await Bun.file(new URL("./components/" + f, import.meta.url)).text()).toContain("failedFor(");
+});
+test("AGENT-1273r3: the chip list wraps the full reason", async () => {
+  const src = await Bun.file(new URL("./components/FailedStarts.vue", import.meta.url)).text();
+  const ffw = /\.ffw\{[^}]*\}/.exec(src)![0];
+  expect(ffw).not.toContain("text-overflow:ellipsis"); expect(ffw).not.toContain("white-space:nowrap");
 });

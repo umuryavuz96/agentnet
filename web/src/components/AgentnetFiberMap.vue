@@ -24,7 +24,8 @@ import { selectedNodeId } from "../mapSelect";
 import { crewState } from "../crewTree";
 import ModelLabel from "./ModelLabel.vue";
 import Chip from "./chat/Chip.vue";
-import { oldFailedStarts, startFailedWords } from "../startFailed";
+import { oldFailedStarts } from "../startFailed";
+import FailedStarts from "./FailedStarts.vue";
 import { stopAgent } from "../next/agents/despawn";
 import { agoWords } from "../trail";
 import MapNode from "./MapNode.vue";
@@ -902,9 +903,7 @@ provide(MAP, {
     </div>
     <button type="button" class="fit" aria-label="Fit map to view" @click="refit">Fit</button>
     <button v-if="oldFails.length" type="button" class="ffail" :aria-expanded="failsOpen" aria-label="Failed starts" @click="failsOpen = !failsOpen"><Chip tone="warn" :text="oldFails.length + (oldFails.length === 1 ? ' failed start' : ' failed starts')" /></button>
-    <div v-if="oldFails.length" :class="['ffl', { on: failsOpen }]" role="dialog" aria-label="Failed starts" :aria-hidden="failsOpen ? undefined : 'true'" :inert="!failsOpen">
-      <div v-for="f in oldFails" :key="f.id" class="ffr"><span class="ffn">{{ f.name }}</span><span class="ffw" :title="startFailedWords(f.startFailed)">{{ startFailedWords(f.startFailed) }}</span><button type="button" class="ffx" :disabled="failsBusy === f.name" @click="removeFail(f.name)">Remove</button></div>
-    </div>
+    <FailedStarts v-if="oldFails.length" :rows="oldFails" :open="failsOpen" :busy="failsBusy" @remove="removeFail" />
   </section>
 </template>
 
@@ -928,7 +927,7 @@ provide(MAP, {
 .fm[data-wire] .fst :deep(.vue-flow__node[data-no]){opacity:.4}
 .fm[data-wire="out"] .fst :deep(.vue-flow__node[data-ok] .dock.in),.fm[data-wire="in"] .fst :deep(.vue-flow__node[data-ok] .dock.out){opacity:1}
 .fm[data-wire="out"] .fst :deep(.vue-flow__node[data-drop] .dock.in::after),.fm[data-wire="in"] .fst :deep(.vue-flow__node[data-drop] .dock.out::after){transform:scale(1.8)}
-@media (prefers-reduced-motion:reduce){.fst :deep(.vue-flow__node){transition:none}.ffl{transition:none}}
+@media (prefers-reduced-motion:reduce){.fst :deep(.vue-flow__node){transition:none}}
 .fwire{position:absolute;inset:0;z-index:6;width:100%;height:100%;pointer-events:none}
 .fwire path{fill:none;stroke:var(--sel);stroke-width:2;stroke-dasharray:6 4}
 .fwire circle{fill:var(--sel)}
@@ -954,13 +953,6 @@ provide(MAP, {
 .fit{position:absolute;right:calc(12px + var(--cover,0px));top:12px;z-index:6;height:32px;padding:0 14px;border:0;border-radius:999px;background:var(--cd);box-shadow:0 0 0 .75px var(--cdl),var(--nd);color:var(--ink);font:600 12px/1 var(--body);cursor:pointer;transition:box-shadow var(--hv-d) var(--hv-e)}
 .ffail{position:absolute;right:calc(12px + var(--cover,0px));bottom:12px;z-index:6;height:32px;min-width:44px;padding:0 10px;border:0;border-radius:16px;background:var(--cd);box-shadow:0 0 0 .75px var(--cdl),var(--nd);cursor:pointer}
 .ffail:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
-.ffl{position:absolute;right:calc(12px + var(--cover,0px));bottom:52px;z-index:7;width:420px;max-width:calc(100% - 24px);max-height:50%;overflow:auto;padding:4px;border-radius:12px;background:var(--cd);box-shadow:0 0 0 .75px var(--cdl),var(--nd);opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity .16s ease,transform .16s ease}
-.ffl.on{opacity:1;transform:none;pointer-events:auto}
-.ffr{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 6px 0 10px;border-radius:8px;font:500 12px/1.3 var(--body);color:var(--ink)}
-.ffn{flex:none;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
-.ffw{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
-.ffx{flex:none;height:32px;padding:0 12px;border:0;border-radius:8px;background:color-mix(in srgb,var(--ink) 10%,transparent);color:var(--ink);font:600 12px/1 var(--body);cursor:pointer}
-.ffx:disabled{opacity:.5}
 .fit:hover{box-shadow:0 0 0 .75px var(--muted),var(--nd)}
 .fit:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){

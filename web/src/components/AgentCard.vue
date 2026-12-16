@@ -35,7 +35,7 @@ import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
 import { can, finishLeft, freshView, runsNow } from "../next/agents/agent";
 import { restartAgent } from "../next/agents/actions";
 import { stopAgent } from "../next/agents/despawn";
-import { startFailedWords } from "../startFailed";
+import { failedFor, startFailedWords } from "../startFailed";
 
 const props = withDefaults(defineProps<{
   row: AgentRow | null; name: string; id?: string; dir?: boolean; lead?: boolean; sel?: boolean;
@@ -121,7 +121,7 @@ const hooked = computed<ReturnType<typeof hookCard>>((prev) => {
 const marks = computed(() => marksOf(props.row?.recentTools));
 const cost = computed(() => costText(props.row?.cost));
 const finish = computed(() => finishLeft(props.row, net.now)); // a finished agent waits for its boss: the server finishes it then
-const runTime = computed(() => { const r = props.row, t0 = r?.spawnedAt; return t0 ? runText((gone.value ? r.lifeSince : net.now) - t0) : ""; });
+const runTime = computed(() => { const r = props.row, t0 = r?.spawnedAt, f = r ? failedFor(r, net.now) : null; if (f != null) return `failed ${runText(f)} ago`; return t0 ? runText((gone.value ? r.lifeSince : net.now) - t0) : ""; });
 const needs = computed(() => (props.row && props.row.life !== "gone" ? props.row.needs ?? [] : []));
 const foot = computed(() => !!props.row && (!!finish.value || !!cost.value || !!runTime.value || marks.value.length > 0 || !!props.kids));
 

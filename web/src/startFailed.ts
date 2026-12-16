@@ -23,3 +23,5 @@ export function startFailedOld(r: SfRow, rows: readonly SfRow[], now: number): b
 }
 /** The old failed starts among the rows: the ones the chip lists. */
 export const oldFailedStarts = <T extends SfRow>(rows: readonly T[], now: number): T[] => rows.filter((r) => startFailedOld(r, rows, now));
+/** AGENT-1273 round 3: ms since a failed start failed (`lifeSince`, the field the 15 min rule reads), else null. The run time before the failure is about 0 s and says nothing. */
+export const failedFor = (r: SfRow, now: number): number | null => (r.startFailed && r.lifeSince ? Math.max(0, now - r.lifeSince) : null);
