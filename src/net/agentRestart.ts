@@ -17,6 +17,7 @@ import { channelOf, holderOf, withChannelEnv } from "./channels";
 import { holdUnread } from "./liveness";
 import { ownsRow, ownsSession } from "./owns";
 import { resolveRuntime, runsNoProcess, runtimeFor } from "../runtime";
+import { runnerArgv, runnerInner } from "../runtime/protocolRun";
 import { newSession } from "../runtime/terminal";
 import { clearPermits } from "./permits";
 import { holdAgent, isHeld, releaseHold } from "./restartHold";
@@ -136,13 +137,15 @@ export async function startSession(o: { id: string; name: string; session: strin
     if (built?.missing.length) (await import("./sleep")).tellBoss(byName(name)!, `${name} starts with its last good folder, because its setup cannot be used now: ${built.missing.join(", ")}`);
     const had = channel && !(built && !built.setup) && !next ? withChannelEnv(channel, launch.env) : launch.env;
     const env = had.AGENTNET_MOD ? { ...had, AGENTNET_MOD: outOfBundle(had.AGENTNET_MOD) } : had; // the manual is read from there
-    const cmd = runtimeFor(id).cmd, launcher = o.conversation == null ? launcherOf(row) : null; // a start of the same conversation replays the command; a fresh one may run the owner's own start command
+    const rt = runtimeFor(id), cmd = rt.cmd, launcher = o.conversation == null && !rt.caps.protocol ? launcherOf(row) : null; // a start of the same conversation replays the command; a fresh one may run the owner's own start command
     let command: string;
     if (launcher) { // it sets its own environment, flags and channels; it gets the old model and the prompt
       const rest = cmd.launcherArgs(launch.argv, o.prompt ?? RESUME_PROMPT, cmd.statusSettings());
       command = built ? scriptCommand(script, [launcher, ...built.args, ...rest], env) : launcherCommand(launcher, rest);
     } else {
-      writeFileSync(script, cmd.startScript(cmd.withStatus(cmd.resumeArgv(launch.argv, o.conversation, o.model, o.prompt ?? RESUME_PROMPT, get(id)?.effort ?? null), env), env), { mode: 0o600 });
+      const argv = cmd.withStatus(cmd.resumeArgv(rt.caps.protocol ? runnerInner(launch.argv) : launch.argv, o.conversation, o.model, o.prompt ?? RESUME_PROMPT, get(id)?.effort ?? null), env);
+      writeFileSync(script, cmd.startScript(rt.caps.protocol ? runnerArgv(rt.kind, argv) : argv, env), { mode: 0o600 }); // a protocol adapter: the runner drives the child over stdio
+      if (rt.caps.protocol) useAgentd(session); // no terminal program: agentd hosts the runner, so a server restart does not end it
       command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;
     }
     // A folder the agent never ran in stops at Claude Code's trust question: answer it ahead, in the config dir the process uses

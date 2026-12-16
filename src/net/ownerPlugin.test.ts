@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { CUT_TTL, GO_TURN_WAIT, cutLately, cutTurn, ownerCancel, ownerCapable, ownerHas, ownerHeld, ownerRelease, ownerPush, ownerReady, ownerReset, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerBusy, setOwnerCapable, setOwnerTurns, setOwnerWaker } from "./ownerPlugin";
+import { CUT_TTL, GO_TURN_WAIT, cutLately, cutTurn, ownerCancel, ownerCapable, ownerHas, ownerHeld, ownerRelease, ownerPush, ownerReady, ownerReset, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerBusy, setOwnerCapable, setOwnerSteers, setOwnerTurns, setOwnerWaker } from "./ownerPlugin";
 import { pollOpened } from "./liveness";
 
 const routesWaker = setOwnerWaker(() => {}); afterAll(() => { setOwnerWaker(routesWaker); }); // the routes tests run in this process too
@@ -68,6 +68,19 @@ describe("held while the turn runs", () => {
     expect(ownerTake("h-4")).toEqual([]);
     expect(ownerTake("h-4", Date.now() + GO_TURN_WAIT + 1).map((i) => i.nonce)).toEqual(["d"]); // no turn came: nothing waits forever
     setOwnerBusy(was);
+  });
+  test("a host that steers (owner-steer): Send now goes into the running turn, so the rest leave when that turn ends, and a new row to the idle agent goes at once", () => {
+    // Live 2026-12-15 (agy over ACP): B steered 16:43:51, the turn ended 16:44:11, A and a new row C left only at 16:44:51 (GO_TURN_WAIT)
+    ownerReset(); setOwnerWaker(() => {}); setOwnerCapable("h-5", true); setOwnerSteers("h-5", true); let busy = true; const turns = 1; const was = setOwnerBusy(() => busy), wasT = setOwnerTurns(() => turns);
+    ownerPush("h-5", { nonce: "a", text: "A", at: 1 }); ownerPush("h-5", { nonce: "b", text: "B", at: 2 });
+    expect(ownerRelease("h-5", "b")).toBe(true);
+    expect(ownerTake("h-5").map((i) => i.nonce)).toEqual(["b"]);
+    expect(ownerHeld("h-5").map((i) => i.nonce)).toEqual(["a"]); // the turn still runs
+    busy = false; // the steered turn ended: no new turn comes for B
+    expect(ownerHeld("h-5")).toEqual([]);
+    ownerPush("h-5", { nonce: "c", text: "C", at: 3 });
+    expect(ownerTake("h-5").map((i) => i.nonce)).toEqual(["a", "c"]);
+    setOwnerSteers("h-5", false); setOwnerBusy(was); setOwnerTurns(wasT);
   });
 });
 

@@ -38,7 +38,7 @@ import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
 import { helloFrom, isHeld } from "./restartHold";
 import { nudgeIdle } from "./nudge";
 import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatAnswers";
-import { cutEndsCommands, cutTurn, ownerHeld, ownerReady, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerCapable, setOwnerWaker } from "./ownerPlugin";
+import { cutEndsCommands, cutTurn, ownerHeld, ownerReady, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerCapable, setOwnerSteers, setOwnerWaker } from "./ownerPlugin";
 import { loadedSaid, mcpReady, mcpReported, mcpTake, setMcpCapable, setMcpWaker } from "./mcpControl";
 import { linkPosted, linkReady, linkTake, setLinkCapable, setLinkWaker } from "./linkCards";
 import { installReadDoor, readAnswer, setSourceCapable, setSourceWaker, sourcePosted, sourceReady, sourceTake } from "./works/sourceRead";
@@ -659,7 +659,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       enqueueMessage({ ...ADMIN, id: "@agentnet", name: "agentnet" }, a, `agentnet is now ${plugin} (was ${prev.plugin}). Read the manual again: ${manualFile()}`, "info", null, `agentnet is now ${plugin}`, now);
     flush();
     const caps: unknown[] = Array.isArray(b.caps) ? b.caps : [];
-    setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setSourceCapable(a.name, caps.includes("source-read")); setAnswerCapable(a.name, caps.includes("ui-answer"));
+    setOwnerAbortable(a.name, caps.includes("owner-abort")); setOwnerSteers(a.name, caps.includes("owner-steer")); setOwnerCapable(a.name, caps.includes("owner-chat")); setMcpCapable(a.name, caps.includes("mcp")); setLinkCapable(a.name, a.id, caps.includes("links")); setSourceCapable(a.name, caps.includes("source-read")); setAnswerCapable(a.name, caps.includes("ui-answer"));
     audit(`agent:${a.name}`, "agentnet.hello", a.id, "ok", c.get("trace"));
     const snap = get(a.id); // null for the root pseudo-row (root.token): it has no card
     const sets = toolsetsOn() ? { toolsets: toolsetsOf(a) } : {};

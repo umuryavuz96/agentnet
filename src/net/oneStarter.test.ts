@@ -33,13 +33,11 @@ const failed = (id: string) => st.get(id)?.life === "failed";
 
 describe("one starter per spawn", () => {
   const spawn = (name: string, extra: Record<string, unknown>) => call(director.token, "POST", "/spawn", { name, job: "j", goal: "the agent starts and reports", provider: "codex", project: join(top, "user"), ...extra });
-  test("a runtime with its own boot script (ownBoot) is started by the script, not by the route", async () => {
+  test("a protocol runtime (Codex app-server) is started by the route, not by the script", async () => {
     const r = await spawn("cx-launch", {});
     expect(r.status).toBe(201);
     const j = (await r.json()) as { agent: string; service_starts: boolean };
-    await Bun.sleep(400); // a second start would have failed here: the account folder holds no login
-    expect(failed(j.agent)).toBe(false);
-    expect(j.service_starts).toBe(false);
+    expect(j.service_starts).toBe(true);
   });
   test("a runtime with no boot script is started by the route and says so; a refused start marks the row failed", async () => {
     const r = await spawn("gm-direct", { provider: "gemini" });

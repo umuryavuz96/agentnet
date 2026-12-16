@@ -200,6 +200,24 @@ describe("restart", () => {
     } finally { db().run("UPDATE agents SET provider = ? WHERE name = 'builder-one'", [was]); rtm.unregisterRuntime("fake-own-start"); }
   });
 
+  test("a protocol runtime (caps.protocol) starts the runner under agentd with its own command after --, never a terminal program", async () => {
+    const rtm = await import("../runtime"), base = rtm.resolveRuntime({});
+    rtm.registerRuntime({ ...base, kind: "fake-proto", caps: { ...base.caps, protocol: "app-server" }, start: (spec, deps) => ar.startSession(spec, deps as typeof ar.realDeps) });
+    const was = (db().query("SELECT provider FROM agents WHERE name = 'builder-one'").get() as { provider: string }).provider;
+    try {
+      db().run("UPDATE agents SET provider = 'fake-proto' WHERE name = 'builder-one'");
+      leaveAgentd("agentnet-builder-one");
+      const { w, deps } = world();
+      // a restart reads the running process, which is the runner: it is unwrapped, never wrapped twice (live run: `bun app-server` exited at once)
+      deps.proc = () => ({ argv: [process.execPath, "--no-env-file", "/r/src/runtime/protocolRun.ts", "fake-proto", "--", "claude", "--model", "sonnet"], env: { AGENTNET_TOKEN_FILE: "/h/token", TMUX: "" } });
+      const r = ar.restartAgent("builder-one", "test", deps);
+      expect(r.ok && await r.done).toEqual({ state: "done" });
+      expect(w.scriptText.match(/protocolRun\.ts/g)).toHaveLength(1);
+      expect(w.scriptText).toMatch(/exec '[^']*' '--no-env-file' '[^']*src\/runtime\/protocolRun\.ts' 'fake-proto' '--' 'claude' /);
+      expect(inAgentd("agentnet-builder-one")).toBe(true); // the field decides the host, not the machine's switch
+    } finally { db().run("UPDATE agents SET provider = ? WHERE name = 'builder-one'", [was]); rtm.unregisterRuntime("fake-proto"); leaveAgentd("agentnet-builder-one"); }
+  });
+
   test("a first start (no hold) is logged as a start; only a held start is logged as a restart (AGENT-1270 round 2)", async () => {
     const { readFileSync, existsSync } = await import("node:fs"), { dir } = await import("../core/config");
     const file = `${dir("logs")}/agentnet.jsonl`, lines = () => (existsSync(file) ? readFileSync(file, "utf8").split("\n") : []).filter((l) => l.includes('"builder-one"'));

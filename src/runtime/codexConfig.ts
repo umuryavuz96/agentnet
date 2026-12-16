@@ -12,6 +12,8 @@ import { docMaxBytes, startFolderSkills } from "./codexSetup";
 import type { ConfigSetup, Prepared } from "./types";
 
 export interface ConfigDeps {
+  /** False: no agentnet plugin (hooks) in the home. The app-server adapter reports events itself, so hooks would count each turn twice. Absent: install it. */
+  plugin?: boolean;
   /** the agent's CODEX_HOME (default: its provider folder) */
   dir?: string;
   /** the folder that holds auth.json and auth.lock (default: see accountHome) */
@@ -98,6 +100,6 @@ async function prepareOnce(dir: string, setup: ConfigSetup, deps: ConfigDeps): P
   linkLogin(dir, deps.accountHome ?? accountHome());
   const file = join(dir, "config.toml");
   writeFileSync(file, withManagedBlock(existsSync(file) ? readFileSync(file, "utf8") : "", { model: setup.model, effort: setup.effort, permissionMode: setup.permissionMode, project: setup.project, isolate: setup.setup ? { skills: startFolderSkills(setup.project), docMaxBytes: docMaxBytes(setup.setup.rules.text) } : undefined }), { mode: 0o600 });
-  await installCodexPlugin(dir, deps.repo, { codexBin: deps.bin ?? codexBinary() });
+  if (deps.plugin !== false) await installCodexPlugin(dir, deps.repo, { codexBin: deps.bin ?? codexBinary() });
   return { dir, own: true, account: setup.account ?? "default", kind: "codex", enabled: [], mcpServers: ["agentnet"] };
 }

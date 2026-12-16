@@ -166,7 +166,7 @@ test("caps: the Claude adapter has the flags the UI reads; interrupt, answer and
 });
 
 test("the event vocabulary is the one the events route accepts", async () => {
-  expect([...NEUTRAL_EVENT_TYPES]).toEqual(["TurnStarted", "ToolStarted", "ToolFinished", "TurnEnded", "AwaitingInput", "ContextMeasured", "CostMeasured", "RateWindow", "TaskAdded", "TaskStarted", "TaskDone", "SubagentStarted", "SubagentFinished"]);
+  expect([...NEUTRAL_EVENT_TYPES]).toEqual(["TurnStarted", "ToolStarted", "ToolFinished", "TurnEnded", "AwaitingInput", "ContextMeasured", "CostMeasured", "RateWindow", "TaskAdded", "TaskStarted", "TaskDone", "SubagentStarted", "SubagentFinished", "AgentMessage"]);
 });
 
 // ---- registry ----

@@ -16,31 +16,21 @@ import { press, sessionTarget, typeText } from "./terminal";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Runtime, Usage } from "./types";
 import { CODEX_SETUP } from "./setup";
 import { applyCodexSetup, type SetupDeps } from "./codexSetup";
+import { codexAppServer, spawnTransport } from "./codexAppServer";
+import type { ProtocolStart } from "./protocolRun";
 
 export const CODEX_KIND = "codex";
-const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: false, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true };
+const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: false, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true, protocol: "app-server" };
 /** The modules the adapter delegates to, loaded on the first call (the same shape as the Claude adapter's). A test hands in fakes. */
 export interface CodexParts { agentRestart: () => Promise<Pick<typeof import("../net/agentRestart"), "startSession" | "stopSession" | "restartAgent" | "realDeps">> }
 export const codexParts: CodexParts = { agentRestart: () => import("../net/agentRestart") };
 
-/** The fixed text `codex queue` carries to wake an idle agent. The message itself reaches it through its hooks (plugin/bridge/hook.ts): never typed. */
-export const NUDGE_TEXT = "agentnet: new message";
 const targetOf = (h: Handle): string => h.terminal ?? sessionTarget(h.session);
 /** Bracketed paste: the bytes a terminal sends for pasted text, so a long first prompt is one paste and its newlines do not submit. */
 export const pasteBytes = (text: string): string => `\x1b[200~${text}\x1b[201~`;
 /** Paste text into the pane as one paste, then Enter. False: the terminal refused. */
 export function pasteText(target: string, text: string): boolean { return typeText(target, pasteBytes(text)) && press(target, ["Enter"]); }
 
-/** Run `codex queue --thread <id> --message <fixed text>` on the agent's own CODEX_HOME (it opens a turn in the open session). */
-async function queueNudge(h: Handle): Promise<{ ok: boolean; detail: string }> {
-  if (!h.conversation) return { ok: false, detail: "no thread yet" };
-  const p = Bun.spawn([bin(process.env), "queue", "--thread", h.conversation, "--message", NUDGE_TEXT], { env: { ...process.env, CODEX_HOME: codexHome(h.agent) } as Record<string, string>, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const timer = setTimeout(() => p.kill(), 20_000);
-  try {
-    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-    return { ok: (await p.exited) === 0, detail: `${out}\n${err}`.trim().slice(0, 200) };
-  } finally { clearTimeout(timer); }
-}
 /** End the app-server daemons Codex left in an agent's CODEX_HOME (their pid files): they outlive the TUI. */
 function endDaemons(home: string): void {
   for (const f of ["daemon.pid", "daemon-updater.pid"]) {
@@ -81,6 +71,24 @@ export function resumeArgv(argv: string[], conversation: string | null, model: s
   if (model) setKept(args, "-m", model);
   if (effort) setKept(args, "-c", `${EFFORT}${effort}`, EFFORT);
   return [argv[0] ?? bin(process.env), ...(conversation ? ["resume", conversation] : []), ...args, ...(prompt ? [prompt] : [])];
+}
+/** The agent of a start command as resumeArgv makes it (`<bin> [resume <thread>] <flags> [prompt]`), for `codex <-c flags> app-server`.
+ *  follows orca main/codex/structured/launch/codex-structured-launch-args.ts: only root `-c` options reach the app-server; the model goes on
+ *  the thread; approval and sandbox come from the agent's config.toml (codexConfig.ts), as Orca sets them on the thread RPC and drops -a/-s. */
+export function codexProtocolStart(argv: string[], env: Record<string, string>, make = codexAppServer): ProtocolStart {
+  let i = 1, resume: string | null = null, model: string | null = null, prompt: string | null = null;
+  if (argv[1] === "resume" && argv[2] && !argv[2].startsWith("-")) { resume = argv[2]; i = 3; }
+  const root: string[] = [];
+  for (; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--") break;
+    if (!a.startsWith("-")) { prompt = a; continue; }
+    if (!ONE.has(a)) continue;
+    const v = argv[++i] ?? "";
+    if (a === "-m" || a === "--model") model = v; else if (a === "-c" || a === "--config") root.push("-c", v);
+  }
+  const b = argv[0] || bin(env), cwd = env.PWD || process.cwd();
+  return { resume, prompt, model, agent: make({ transport: () => spawnTransport(b, cwd, env, root), model }) };
 }
 export function setFlag(x: string[], flag: string, v?: string): string[] {
   if (!v) return x;
@@ -219,11 +227,12 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     maker: "openai",
     dirs: { agent: "codex", home: "codex-config" },
     caps: CAPS, setup: CODEX_SETUP, applySetup: (agent, bundle, deps) => applyCodexSetup(agent, bundle, deps as SetupDeps | undefined),
-    ownBoot: true,
+    // no ownBoot: a protocol runtime is started by the service (providerStart.ts), so the runner, not spawn-agent.sh, runs under agentd
     cmd: codexCommand,
     connect: codexConnect,
     launch,
-    prepareConfig: (agent, setup) => prepareCodexConfig(agent, setup),
+    prepareConfig: (agent, setup) => prepareCodexConfig(agent, setup, { plugin: false }), // the runner reports turns itself: hooks would poll too
+    protocolStart: (argv, env) => codexProtocolStart(argv, env),
     beforeStart: () => ({}),
     env: () => ({}),
     async start(spec, deps) { const m = await parts.agentRestart(); return m.startSession(spec, (deps as AgentDeps | undefined) ?? m.realDeps); },
@@ -234,13 +243,9 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
       return ok;
     },
     async restart(agent, o) { const m = await parts.agentRestart(); return m.restartAgent(agent, o.by, {}, o.host as "tmux" | "agentd" | undefined, o.force ?? false); },
-    // Delivery is by hooks. This wakes an idle session: it never types the text of the message.
-    async send(h) {
-      if (!h.conversation) return { ok: false, code: "no-conversation", detail: `${h.agent} has no thread yet, so nothing can be queued.` };
-      const r = await queueNudge(h);
-      return r.ok ? { ok: true, session: h.session } : { ok: false, code: "failed", detail: `codex queue failed: ${r.detail}` };
-    },
-    async nudge(h) { return (await queueNudge(h)).ok; },
+    // The runner takes mail on its poll (protocolHost.ts) and starts the turn itself. `codex queue` would open a second process on the thread.
+    async send(h) { return { ok: true, session: h.session }; },
+    async nudge() { return true; },
     // One Escape ends the turn; the Interrupt hook tells the server.
     async interrupt(h) { return press(targetOf(h), ["Escape"]); },
     // A permission is answered through the bridge (the PermissionRequest hook), never by a key press.

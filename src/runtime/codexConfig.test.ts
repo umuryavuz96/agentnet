@@ -92,6 +92,6 @@ describe("prepareCodexConfig", () => {
 
 test("launch-plan --info says which adapter boots itself", async () => {
   const run = (...a: string[]) => Bun.spawnSync(["bun", "src/cli.ts", "launch-plan", ...a], { cwd: join(import.meta.dir, "..", "..") }).stdout.toString().trim();
-  expect(JSON.parse(run("--provider", "codex", "--info"))).toEqual({ ownBoot: true });
+  expect(JSON.parse(run("--provider", "codex", "--info"))).toEqual({ ownBoot: false }); // the app-server runner is started by the service
   expect(JSON.parse(run("--info"))).toEqual({ ownBoot: false });
 });

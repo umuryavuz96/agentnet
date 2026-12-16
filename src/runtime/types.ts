@@ -8,6 +8,8 @@ import type { SetupBundle, SetupCaps, SetupReport } from "./setup";
 export const NEUTRAL_EVENT_TYPES = [
   "TurnStarted", "ToolStarted", "ToolFinished", "TurnEnded", "AwaitingInput", "ContextMeasured", "CostMeasured", "RateWindow",
   "TaskAdded", "TaskStarted", "TaskDone", "SubagentStarted", "SubagentFinished",
+  /** A message of a protocol adapter's agent (protocolHost.ts): {turn, role: "agent" | "thought", text}. */
+  "AgentMessage",
 ] as const;
 export type AgentEventType = (typeof NEUTRAL_EVENT_TYPES)[number];
 export interface AgentEvent { type: AgentEventType; data: Record<string, unknown>; ts?: number; dedup?: string }
@@ -36,6 +38,8 @@ export interface Caps {
   interruptHook?: boolean;
   /** Can the owner start an agent of this kind from the UI? Absent means yes; false lists the kind disabled (GET /v1/panel/runtimes). */
   spawn?: boolean;
+  /** The runtime is a protocol adapter (protocolAgent.ts): a process the server drives over stdio, no terminal. The core reads this field, never a name. Absent: not one. */
+  protocol?: import("./protocolAgent").ProtocolKind;
 }
 
 /** An agent's running session as the adapter knows it. */
@@ -175,6 +179,8 @@ export interface Runtime {
   restart(agent: string, o: RestartOpts): Promise<RestartResult>;
   /** The command and environment of a new start, from what the launcher knows. Pure: no file, no process. */
   launch(plan: LaunchPlan): LaunchOut;
+  /** Only when caps.protocol: the agent of the start command `argv` (what cmd.resumeArgv made), run by protocolRun.ts under agentd. */
+  protocolStart?(argv: string[], env: Record<string, string>): import("./protocolRun").ProtocolStart;
   /** Make or refresh the agent's config folder (settings, trust, links). Throws for a kind without one. */
   prepareConfig(agent: string, setup: ConfigSetup): Prepared | Promise<Prepared>;
   /** Steps before a process starts: answer the questions the provider asks on a first run in a folder. `error` says why one failed (a warning, never a stop). */

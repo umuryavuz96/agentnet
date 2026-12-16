@@ -343,6 +343,20 @@ describe("a transcript that is not Claude Code's", () => {
       expect(kinds.has("assistant")).toBe(true);
     }
   });
+  test("an owner line from a runtime's parser loses the chat mark and claims the sent bubble, as a Claude line does", () => {
+    // Live 2026-12-15 (Codex app-server): the host sends the owner text with the chat mark; the page showed it twice, once with the mark
+    const dir = mkdtempSync(join(tmpdir(), "feed-own-")), path = join(dir, "r.jsonl"), ts = "2026-12-15T16:49:53.000Z";
+    const line = { timestamp: ts, type: "response_item", payload: { type: "message", role: "user", id: "u1", content: [{ type: "input_text", text: withChatOrigin("Reply PONG") }] } };
+    const boot = { ...line, payload: { ...line.payload, id: "u0", content: [{ type: "input_text", text: "[agentnet:boot] You are x on agentnet (boss: root)." }] } };
+    writeFileSync(path, JSON.stringify(boot) + "\n" + JSON.stringify(line) + "\n");
+    const claims: string[] = [];
+    const p = new FeedParser(path, "x", (_a, t) => { claims.push(t); return { nonce: "n1" }; }).reading(resolveRuntime({ provider: "codex" })); p.update();
+    const own = p.items.filter((i) => i.kind === "owner");
+    expect(own.map((i) => i.text)).toEqual(["Reply PONG"]);
+    expect(own[0]?.nonce).toBe("n1");
+    expect(claims).toEqual(["Reply PONG"]);
+    expect(p.items.filter((i) => i.kind === "event").length).toBe(1); // the boot prompt is agentnet's, never the owner
+  });
   test("a Claude runtime keeps the Claude reader", () => {
     const p = new FeedParser(fx, "x", () => null).reading(resolveRuntime({})); p.update();
     expect(p.items.length).toBeGreaterThan(0);
