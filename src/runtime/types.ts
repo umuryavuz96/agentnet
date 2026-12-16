@@ -1,6 +1,7 @@
 // The runtime seam: what the server asks of the thing that runs an agent. One adapter per provider kind (design:
 // docs/research/provider-agnostic.md). The core calls this interface and never a provider's process, folder or key names.
 // Step 1 of the migration: the types are neutral, and the one adapter (claude.ts) delegates to the code that exists today.
+import type { PaneAsk } from "./paneDialog";
 import type { Connect } from "./connect";
 import type { PermissionModeView } from "./permissionModes";
 import type { SetupBundle, SetupCaps, SetupReport } from "./setup";
@@ -167,6 +168,13 @@ export interface EnvSpec { contextWindow?: number | null }
 /** The maker's mark as inline vector paths: the web draws it and names no maker. A fill of "currentColor" follows the text colour. */
 export interface Mark { viewBox: string; paths: { d: string; fill?: string }[] }
 
+/** A command waiting on the owner's existing permission card. */
+export interface LiveQuestion {
+  dialog: PaneAsk;
+  confirmed(): Promise<boolean>;
+  cancel(): boolean;
+}
+
 /** What a running agent can change without a restart. `mode`: the permission modes it takes; model, effort: true when it takes them. */
 export interface LiveSettings { mode?: boolean; /** the allowed modes are Runtime.startModes() */ model?: boolean; effort?: boolean }
 /** One partial change of a running agent. */
@@ -187,6 +195,8 @@ export interface Runtime {
   readonly liveSettings?: LiveSettings;
   /** How liveWire's values reach the running agent. "poll" (absent): the host takes them with its poll and sends them with the next turn. "terminal": each value is one line typed into the agent's session (a slash command); a failed send is an error and nothing restarts. */
   readonly liveVia?: "poll" | "terminal";
+  /** Only liveVia "terminal": type the wire line of `key` (model or effort) and check the change shows before it answers ok. A question the session asks is not answered: `asked` hands it to the caller. */
+  liveType?(h: Handle, key: "model" | "effort", line: string): Promise<{ ok: true; /** the session asks a question: nothing is answered, the caller raises it to the owner */ asked?: LiveQuestion } | { ok: false; reason: string }>;
   /** Only liveVia "terminal": put the running session in permission mode `mode` with keys, between turns. Never presses past one full cycle of modes. */
   setMode?(h: Handle, mode: string): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Only with liveSettings: the patch in the adapter's words for its process, or why it is refused. Pure. */

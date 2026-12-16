@@ -12,7 +12,7 @@ export interface PermitOption { id: "yes" | "always" | "no" | `pane:${string}`; 
 /** What the chat shows. `detail` is what the call was given; `clipped` says the chat does not hold all of it. */
 export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: PermitOption[]; terminal?: true; /** the agent has no terminal to read: only the owner at the machine can answer */ nopane?: true; /** read from the session's pane */ pane?: true; /** the dialog's own question */ ask?: string; since: number }
 export type Decision = { behavior: "allow"; updatedPermissions?: unknown[] } | { behavior: "deny"; message: string };
-interface Held { agent: string; shown: Permit; rules: unknown[]; decision: Decision | null; polled: number; waiting: Set<() => void>; /** a terminal notice before its pane was read */ plain: Permit; /** the pane has shown its dialog */ read?: true; /** since when the pane has shown no prompt */ unseen?: number }
+interface Held { pinned?: string; agent: string; shown: Permit; rules: unknown[]; decision: Decision | null; polled: number; waiting: Set<() => void>; /** a terminal notice before its pane was read */ plain: Permit; /** the pane has shown its dialog */ read?: true; /** since when the pane has shown no prompt */ unseen?: number }
 
 export const DETAIL_MAX = 4_000;
 /** A plugin asks again at once after each wait; one silent this long has ended or lost the call. */
@@ -22,12 +22,13 @@ export const NO_WORDS = "The owner said no to this tool call in the agentnet cha
 export const GONE_AFTER_MS = 1_000;
 const PER_AGENT = 20;
 const held = new Map<string, Held>();
-const subs = new Map<string, Set<() => void>>();
+const subs = new Map<string, Set<(error?: string) => void>>();
+export function permitError(agent: string, error: string) { for (const f of subs.get(agent) ?? []) f(error); }
 const anyone = new Set<() => void>();
 const told = (agent: string) => { for (const f of subs.get(agent) ?? []) f(); for (const f of anyone) f(); };
 /** Any agent's asks changed (the map's stream). */
 export function onAnyPermit(f: () => void): () => void { anyone.add(f); return () => { anyone.delete(f); }; }
-export function onPermits(agent: string, f: () => void): () => void {
+export function onPermits(agent: string, f: (error?: string) => void): () => void {
   const set = subs.get(agent) ?? subs.set(agent, new Set()).get(agent)!;
   set.add(f);
   return () => { set.delete(f); if (!set.size) subs.delete(agent); };
@@ -65,7 +66,7 @@ export function alwaysOf(suggestions: unknown): { rules: unknown[]; label: strin
 }
 
 export interface AskInput { tool: string; input?: unknown; suggestions?: unknown; reason?: unknown; terminal?: unknown }
-export function addPermit(agent: string, a: AskInput, now = Date.now()): Permit {
+export function addPermit(agent: string, a: AskInput, now = Date.now(), dialog?: PaneAsk): Permit {
   const input = (a.input && typeof a.input === "object" ? a.input : {}) as Record<string, unknown>;
   const tool = a.tool.slice(0, 120), full = safe(detailOf(tool, input)).trim(), always = alwaysOf(a.suggestions);
   const reason = str(a.reason).trim(), terminal = a.terminal === true;
@@ -81,6 +82,12 @@ export function addPermit(agent: string, a: AskInput, now = Date.now()): Permit 
   const mine = [...held].filter(([, h]) => h.agent === agent);
   for (const [id] of mine.slice(0, Math.max(0, mine.length - PER_AGENT + 1))) drop(id);
   held.set(shown.id, { agent, shown, plain: shown, rules: always?.rules ?? [], decision: null, polled: now, waiting: new Set() });
+  if (dialog) {
+    const h = held.get(shown.id)!;
+    h.pinned = dialog.hash;
+    showPane(shown.id, dialog, now);
+    return h.shown;
+  }
   told(agent);
   return shown;
 }
@@ -110,6 +117,7 @@ export function waitingPermits(now = Date.now()): Record<string, Permit> {
 export function showPane(id: string, dialog: PaneAsk | "unread" | "nopane" | null, now = Date.now()) {
   const h = held.get(id);
   if (!h?.shown.terminal || h.decision) return;
+  if (h.pinned && dialog !== null && (typeof dialog === "string" || dialog.hash !== h.pinned)) dialog = null;
   if (dialog === null) {
     if (!h.read) return;
     h.unseen ??= now;
@@ -135,11 +143,15 @@ export function showPane(id: string, dialog: PaneAsk | "unread" | "nopane" | nul
   if (h.decision) for (const f of h.waiting) f();
   told(h.agent);
 }
+/** A command question has no polling plugin. Its successful keypress settles the card immediately. */
+export function settleCommand(agent: string, id: string, option: string) {
+  if (held.get(id)?.pinned) answerPermit(agent, id, option);
+}
 /** The owner's tap. False: the ask is gone or answered, or it has no such option. */
 export function answerPermit(agent: string, id: string, option: string): Permit | null {
   const h = held.get(id);
   if (!h || h.agent !== agent || h.decision || !permitsOf(agent).some((p) => p.id === id) || !h.shown.options.some((o) => o.id === option)) return null;
-  h.decision = option === "no" ? { behavior: "deny", message: NO_WORDS } : { behavior: "allow", ...(option === "always" ? { updatedPermissions: h.rules } : {}) };
+  h.decision = option === "no" || (h.pinned && option === h.shown.options[1]?.id) ? { behavior: "deny", message: NO_WORDS } : { behavior: "allow", ...(option === "always" ? { updatedPermissions: h.rules } : {}) };
   for (const f of h.waiting) f();
   told(agent);
   return h.shown;

@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 (globalThis as { location?: URL }).location ??= new URL("http://page.test/");
 const { switchView, outcome, modelPatch } = await import("./switches");
 
+test("a pending switch keeps the current value", () => { expect(outcome(null, "asked")).toEqual({ kind: "asked", text: "Asked you" }); });
 const caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: true, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true };
 const mod = (id: string, efforts: string[]) => ({ id, label: id.toUpperCase(), family: id, price: null, efforts });
 const LIST = [

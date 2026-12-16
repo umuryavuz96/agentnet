@@ -25,7 +25,8 @@ import { loadedReport, mcpSwitch, mcpView } from "./mcpControl";
 import { terminalDo, WORDS } from "../agentd/host";
 import { pluginStaleRoutes } from "./pluginStale";
 import { pluginInstallRoutes } from "../runtime/pluginInstall";
-import { HOSTS, moveTo, reloadPlugins, restartAgent, setLiveMode, typeCommand, type AgentDeps, type Host, type Refusal } from "./agentRestart";
+import { HOSTS, moveTo, reloadPlugins, restartAgent, type AgentDeps, type Host, type Refusal } from "./agentRestart";
+import { runLive, type LiveTermDeps } from "./liveTerminal";
 import { isHeld } from "./restartHold";
 import { startAgent, stopAgent, wakeAgent } from "./sleep";
 
@@ -114,7 +115,7 @@ export function adminAction(target: AgentRow, action: "stop" | "close" | "run-no
 }
 
 // ---------- run now ----------
-export interface RunDeps { spawn: (command: string, onExit?: (code: number) => void) => void; tmux: Tmux; kill?: Parameters<typeof retireAgent>[3]; /** types one line into an agent session (tests inject it) */ type?: (name: string, command: string) => ReturnType<typeof typeCommand>; /** presses the keys of a mode change (tests inject it) */ mode?: (name: string, mode: string) => ReturnType<typeof setLiveMode> }
+export interface RunDeps extends LiveTermDeps { spawn: (command: string, onExit?: (code: number) => void) => void; tmux: Tmux; kill?: Parameters<typeof retireAgent>[3]; }
 const realRun: RunDeps = { tmux: realTmux, spawn: (command, onExit) => { const p = Bun.spawn(["/bin/bash", "-c", command], { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true }); p.unref(); if (onExit) void p.exited.then(onExit, () => onExit(-1)); } };
 /** all.cron escapes a literal % as \% (cron itself treats a bare % as a newline); the shell wants the plain character. */
 const unescapePct = (c: string) => c.replace(/\\%/g, "%");
@@ -216,14 +217,12 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     const w = rt.liveWire?.(patch);
     if (!w) return problem(c, 409, "Can't do that", `${rt.label ?? rt.kind} cannot change settings in a running session.`);
     if (!w.ok) return bad(w.reason);
-    if (rt.liveVia === "terminal") { // each wire value is a line typed into the session (mode: the key presses); a refused line is an error, nothing restarts
-      for (const [k, line] of Object.entries(w.wire)) {
-        const r = k === "mode" ? await (deps.mode ?? setLiveMode)(t.name, line) : await (deps.type ?? typeCommand)(t.name, line);
-        if (!r.ok) return problem(c, 409, "Can't do that", r.detail, { code: r.code });
-        db().run(`UPDATE agents SET ${k === "model" ? "model" : k === "mode" ? "permission_mode" : "effort"} = ? WHERE id = ?`, [patch[k as "model" | "effort" | "mode"]!, t.id]);
-      }
-      audit(c.get("actor"), "agentnet.live-settings", `${t.name}:${Object.keys(patch).join(",")}:session`, "ok", c.get("trace"));
-      return c.json({ agent: t.name, applied: patch, from: "session" });
+    if (rt.liveVia === "terminal") { // each wire value is a step typed into the session (mode: the key presses); a refused step is an error, nothing restarts
+      const steps = Object.entries(w.wire).map(([k, line]) => ({ key: k as "model" | "effort" | "mode", line, value: patch[k as "model" | "effort" | "mode"]! }));
+      const ran = await runLive(t.name, t.id, steps, deps);
+      if (!ran.ok) return problem(c, 409, "Can't do that", ran.detail, { code: ran.code });
+      audit(c.get("actor"), "agentnet.live-settings", `${t.name}:${Object.keys(patch).join(",")}:${ran.asked ? "asked" : "session"}`, "ok", c.get("trace"));
+      return ran.asked ? c.json({ agent: t.name, detail: "waiting for your answer", asked: ran.asked, from: "asked" }, 202) : c.json({ agent: t.name, applied: patch, from: "session" });
     }
     for (const [col, v] of [["model", patch.model], ["effort", patch.effort], ["permission_mode", patch.mode]] as const) if (v) db().run(`UPDATE agents SET ${col} = ? WHERE id = ?`, [v, t.id]);
     livePut(t.id, w.wire);

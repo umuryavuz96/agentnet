@@ -25,7 +25,7 @@ import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { lastSites, linked } from "./linkCards";
 import { JobFeed, LOOK_WAIT_MS, type JobEvent } from "../runtime/jobtail";
 import { parsePermission, promptUp } from "../runtime/paneDialog";
-import { answerPermit, onAnyPermit, onPermits, permitsOf, showPane, waitingPermits } from "./permits";
+import { answerPermit, settleCommand, onAnyPermit, onPermits, permitsOf, showPane, waitingPermits } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
 import { ADMIN, agentByToken, byName, NAME_RE, wakeByName, releaseOwnerHold } from "./routes";
 import { all, live, onPatch, type Snapshot } from "./store";
@@ -171,8 +171,10 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     if (ask?.pane) {
       const pane = terminalOf(name, d), option = String(b.option ?? ""), [, hash, n] = /^pane:(\w+):(\d+)$/.exec(option) ?? [];
       if (!hash) return problem(c, 409, "Not answered", "That choice is not in the dialog. Nothing was pressed.");
+      if (!ask.options.some(o => o.id === option)) return problem(c, 409, "Not answered", "The terminal screen changed. Nothing was pressed.");
       const why = !pane ? "The agent's terminal is not in tmux any more. Nothing was pressed."
         : (runtimeOfName(name).answerPermission?.(handleOf(name, pane), hash, Number(n)) ?? "This agent's runtime cannot press a choice. Nothing was pressed.");
+      if (!why) settleCommand(name, ask.id, option);
       lookAtPane(name, d);
       if (why) return problem(c, 409, "Not answered", why);
       audit(c.get("actor"), "agentnet.permission-answer", name, "ok", c.get("trace"), { tool: ask.title, option: ask.options.find((o) => o.id === option)?.label ?? option });
@@ -295,7 +297,8 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
   let watcher: FSWatcher | null = null, watched: string | null = null, dirty = false, wake: (() => void) | null = null;
   const poke = () => { dirty = true; wake?.(); };
   const unwatch = () => { try { watcher?.close(); } catch { /* closed */ } watcher = null; watched = null; };
-  const unact = onActivity(name, poke), unask = onPermits(name, poke), unanswer = onAnswers(name, poke);
+  let permitFailure = "";
+  const unact = onActivity(name, poke), unask = onPermits(name, why => { if (why) permitFailure = why; poke(); }), unanswer = onAnswers(name, poke);
   let given = "{}"; // the answered questions as last sent
   let look: Promise<JobEvent[]> | null = null, slow = false; // the job look in flight (one at a time); `slow`: a turn went on without it
   let line = "null", asks = "[]"; // the activity line and the permission prompts as last sent
@@ -333,6 +336,7 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
     lookAtPane(name, d);
     const waits = permitsOf(name), now = JSON.stringify(waits);
     if (now !== asks) { asks = now; await sink.write("permits", waits); }
+    if (permitFailure) { const message = permitFailure; permitFailure = ""; await sink.write("permitError", message); }
     if (jobs) {
       look ??= jobs.look();
       const got = await Promise.race([look, new Promise<null>((res) => setTimeout(res, LOOK_WAIT_MS, null))]);

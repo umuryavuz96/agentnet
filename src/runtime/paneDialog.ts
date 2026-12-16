@@ -33,7 +33,26 @@ const MORE = /^\s*[↑↓] \d+ more lines?$/;
 /** The key hints under a dialog, parts joined by " · " in any order and set ("Tab to amend · … · Esc to cancel"). */
 /** Claude Code draws the hint as "Esc to cancel" in one version and "esc to cancel" in another (AGENT-1268): match it without case. */
 const footer = (line: string) => line.trim().split(" · ").some((p) => p.toLowerCase() === "esc to cancel");
-export function parsePermission(text: string): PaneAsk | null {
+/** The title of a question Claude Code asks after a command of the owner's (/model, /effort). It has no rule above and no "Do you want to" line: the title is the question. */
+const SWITCH = /^\s*(Switch model\?|Change effort level\?)\s*$/;
+/** Seen live ("Switch model?", 1. Yes, switch to <Model>, 2. No, go back, "enter to confirm · esc to cancel"). The options are read as in a permission dialog. */
+export function parseSwitch(text: string): PaneAsk | null {
+  const lines = text.split("\n").map((l) => l.trimEnd());
+  while (lines.length && !lines.at(-1)) lines.pop();
+  if (!footer(lines.at(-1) ?? "")) return null;
+  const at = lines.findLastIndex((l) => SWITCH.test(l));
+  if (at < 0 || lines.slice(at + 1).some(l => RULE.test(l) || QUESTION.test(l))) return null;
+  const first = lines.findIndex((l, i) => i > at && OPTION.test(l));
+  if (first < 0) return null;
+  const options: PaneAsk["options"] = [];
+  let i = first;
+  for (; i < lines.length - 1 && lines[i]; i++) { const m = OPTION.exec(lines[i]!); if (!m || Number(m[2]) !== options.length + 1) return null; options.push({ label: m[3]!, selected: !!m[1] }); }
+  if (lines.slice(i, -1).some(Boolean) || options.length < 2 || options.filter((o) => o.selected).length !== 1) return null;
+  const detail = lines.slice(at + 1, first).map((l) => l.trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim(), title = lines[at]!.trim();
+  return { title, detail, question: title, options, hash: Bun.hash(JSON.stringify([title, detail, title, options.map((o) => o.label)])).toString(36) };
+}
+export const parsePermission = (text: string): PaneAsk | null => parseSwitch(text) ?? parseMain(text);
+function parseMain(text: string): PaneAsk | null {
   const lines = text.split("\n").map((l) => l.trimEnd()).filter((l) => !MORE.test(l));
   const trim = () => { while (lines.length && !lines.at(-1)) lines.pop(); };
   trim();
@@ -81,6 +100,11 @@ export function pressPermission(hash: string, n: number, d: Keys & { capture: ()
   if (!first) return "The terminal shows no permission dialog. Nothing was pressed.";
   const option = first.options[n];
   if (first.hash !== hash || !option || switchesMode(option.label)) return "The terminal screen changed. Nothing was pressed.";
+  if (SWITCH.test(first.title) && n === 1) {
+    d.keys(["Escape"]);
+    d.pause();
+    return parsePermission(d.capture())?.hash === hash ? "Escape was pressed, but the same dialog is still on screen." : "";
+  }
   const cursor = () => { const now = parsePermission(d.capture()); return now?.hash === hash ? now.options.findIndex((o) => o.selected) : null; };
   if (!chooseOption(first.options.findIndex((o) => o.selected), n, cursor, d)) return "The cursor did not move to that choice. Nothing was confirmed.";
   d.pause();

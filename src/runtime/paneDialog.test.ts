@@ -122,3 +122,25 @@ describe("a choice pressed in the pane", () => {
     expect(pressPermission(hashOf(p.text), 0, p)).toBe("Enter was pressed, but the same dialog is still on screen.");
   });
 });
+
+// The question Claude Code asks after /model (captured live: root's captures/4-model-dialog.txt).
+const SWITCH_DIALOG = screen("model-switch");
+test("parsePermission reads the Switch model dialog: title, detail and both options", () => {
+  const d = parsePermission(SWITCH_DIALOG)!;
+  expect(d.title).toBe("Switch model?"); expect(d.detail).toContain("slower and use more tokens");
+  expect(d.options).toEqual([{ label: "Yes, switch to Sonnet 5.5", selected: true }, { label: "No, go back", selected: false }]);
+  expect(parsePermission(SWITCH_DIALOG.replace("❯ 1.", "  1.").replace("    2.", "❯ 2."))!.hash).toBe(d.hash); // the cursor does not change the hash
+});
+test("a screen with no such dialog is no dialog", () => { expect(parsePermission("Haiku 5.5\n❯ \n")).toBeNull(); expect(parsePermission(SWITCH_DIALOG.replace("Switch model?", "Something else"))).toBeNull(); });
+for (const title of ["Switch model?", "Change effort level?"]) {
+  test(title + " sends only the owner's Enter or Escape", () => {
+    for (const [n, key] of ["Enter", "Escape"].entries()) {
+      let text = SWITCH_DIALOG.replace("Switch model?", title);
+      const sent: string[][] = [];
+      expect(pressPermission(parsePermission(text)!.hash, n, {
+        capture: () => text, pause() {}, keys(k) { sent.push(k); text = ""; },
+      })).toBe("");
+      expect(sent).toEqual([[key]]);
+    }
+  });
+}

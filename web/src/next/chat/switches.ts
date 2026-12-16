@@ -29,14 +29,15 @@ export function switchView(list: readonly RuntimeView[], a: AgentFacts | null | 
 const modelLabel = (ms: { id: string; label: string }[], id: string) => ms.find((m) => m.id === id)?.label ?? id;
 
 export type Patch = { mode?: string; model?: string; effort?: string };
-export interface Outcome { kind: "live" | "bad"; text: string }
+export interface Outcome { kind: "live" | "asked" | "bad"; text: string }
 /** What the owner reads after a post. `err` is the thrown api error (null: 200). */
-export function outcome(err: { status?: number; message: string } | null): Outcome {
+export function outcome(err: { status?: number; message: string } | null, from?: string): Outcome {
+  if (from === "asked") return { kind: "asked", text: "Asked you" };
   return err ? { kind: "bad", text: err.message } : { kind: "live", text: "from next turn" };
 }
 /** Post one change. */
 export async function change(agent: string, p: Patch): Promise<Outcome> {
-  try { await api(`v1/panel/agents/${encodeURIComponent(agent)}/live-settings`, { body: p }); return outcome(null); }
+  try { const r = await api<{ from?: string }>(`v1/panel/agents/${encodeURIComponent(agent)}/live-settings`, { body: p }); return outcome(null, r.from); }
   catch (e) { return outcome(e as { status?: number; message: string }); }
 }
 

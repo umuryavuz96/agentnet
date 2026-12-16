@@ -96,6 +96,7 @@ export function useChat(name: string) {
       const wait = showWait(a, Date.now());
       if (wait > 0) early = setTimeout(() => { activity.value = a; }, wait); else activity.value = a;
     },
+    permitError: (data) => { error.value = String(data); },
     permits: (data) => { permits.value = data as Permit[]; },
     answers: (data) => { answers.value = { ...answers.value, ...(data as Record<string, string>) }; },
     answered: (data) => { kept.value = data as Answered[]; },

@@ -31,7 +31,9 @@ const spawned: string[] = [], exits: ((code: number) => void)[] = [], keys: stri
 const tmux: import("./windows").Tmux = { run: (a) => { keys.push(a); if (a[0] === "has-session") return { code: sessions.has(a[2]!.replace(/^=/, "")) ? 0 : 1, out: "" }; return { code: 0, out: "" }; } };
 setTerminal({ tmux }); afterAll(() => setTerminal(null));
 const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); const typed: string[] = []; let typeRefusal: { ok: false; code: "input-busy"; detail: string } | null = null;
-ct.agentControlRoutes(api, { spawn: (c, onExit) => { spawned.push(c); if (onExit) exits.push(onExit); }, tmux, kill: () => {}, mode: async (name, mode) => { if (typeRefusal) return { ok: false, code: "failed", detail: typeRefusal.detail }; typed.push(`${name}: mode ${mode}`); return { ok: true }; }, type: async (name, command) => { if (typeRefusal) return typeRefusal; typed.push(`${name}: ${command}`); return { ok: true, session: "agentnet-ctl-agent" }; }, }); app.route("/api/v1", api);
+let askWaitMs: number | undefined;
+let simulated: import("./liveTerminal").LiveTermDeps["type"];
+ct.agentControlRoutes(api, { get askWaitMs() { return askWaitMs; }, spawn: (c, onExit) => { spawned.push(c); if (onExit) exits.push(onExit); }, tmux, kill: () => {}, mode: async (name, mode) => { if (typeRefusal) return { ok: false, code: "failed", detail: typeRefusal.detail }; typed.push(`${name}: mode ${mode}`); return { ok: true }; }, type: async (name, key, command) => { if (simulated) return simulated(name, key, command); if (typeRefusal) return typeRefusal; typed.push(`${name}: ${command}`); return { ok: true, session: "agentnet-ctl-agent" }; }, }); app.route("/api/v1", api);
 const req = (method: string, path: string, body?: unknown) => app.request(`/api/v1/agentnet/agents/ctl-agent${path}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
 const inbox = (to: string) => (rt.nameMap(), (useDatabaseRows(to)));
 let dbh: InstanceType<typeof Database>;
@@ -227,6 +229,51 @@ describe("routes", () => {
 describe("live settings route: Claude Code takes /model and /effort typed into the running session", () => {
   const live = (body: unknown) => req("POST", "/live-settings", body);
   const row = () => dbh.query("SELECT model, effort FROM agents WHERE name = 'ctl-agent'").get() as { model: string | null; effort: string | null };
+  for (const result of ["confirmed", "declined", "timeout", "wrong model"]) test("a model question: " + result, async () => {
+    const { permitsOf, onPermits, clearPermits } = await import("./permits");
+    const { screen } = await import("../../test/fixtures/dialogs/fake");
+    const name = "ctl-agent", runtime = (await import("../runtime")).runtimeFor(aid(name));
+    const h = { agent: name, session: "test", terminal: "%1", conversation: null, project: null, pid: null };
+    const was = row(), idle = "──────────\n❯ \n──────────\n  Haiku 5.5 · 7d 89%";
+    let pane = idle, error = "";
+    const sent: string[] = [], off = onPermits(name, (why) => { if (why) error = why; });
+    setTerminal({ sleep: async () => {}, tmux: { run(args) {
+      if (args[0] === "capture-pane") return { code: 0, out: pane };
+      const key = args.at(-1)!;
+      sent.push(key);
+      if (key === "Escape") pane = idle;
+      if (key === "Enter") pane = pane === idle ? screen("model-switch") : result === "confirmed" ? idle.replace("Haiku", "Sonnet") : "Set model to Other";
+      return { code: 0, out: "" };
+    } } });
+    simulated = async (_, key, line) => {
+      const r = await runtime.liveType!(h, key, line);
+      return r.ok ? { ...r, session: h.session } : { ok: false, code: "failed", detail: r.reason };
+    };
+    askWaitMs = result === "timeout" ? 5 : 1000;
+    try {
+      const model = runtime.models().find(m => m.family === "sonnet" && m.id?.endsWith("5-5"))!.id!, r = await live({ model });
+      expect(r.status).toBe(202);
+      expect(await r.json()).toMatchObject({ from: "asked", detail: "waiting for your answer" });
+      expect(row()).toEqual(was);
+      const card = permitsOf(name)[0]!;
+      expect(card.title).toBe("Switch model?");
+      expect(card.options.map(o => o.label)).toEqual(["Yes, switch to Sonnet 5.5", "No, go back"]);
+      expect(sent).toEqual(["/model " + model, "Enter"]);
+      if (result !== "timeout") {
+        const n = result === "declined" ? 1 : 0, option = card.options[n]!.id;
+        const chat = new Hono<Env>();
+        chat.use("*", tracing);
+        (await import("./ownerChat")).ownerChatRoutes(chat, { tmux });
+        const tap = await chat.request("/agentnet/agents/ctl-agent/permission", { method: "POST", body: JSON.stringify({ id: card.id, option }) });
+        expect(tap.status).toBe(200);
+      }
+      await Bun.sleep(result === "timeout" ? 25 : 1);
+      expect(permitsOf(name)).toEqual([]);
+      expect(sent.slice(2)).toEqual([result === "timeout" || result === "declined" ? "Escape" : "Enter"]);
+      expect(row()).toEqual(result === "confirmed" ? { ...was, model } : was);
+      if (result === "timeout") expect(error).toContain("timed out");
+    } finally { off(); clearPermits(name); simulated = undefined; askWaitMs = undefined; setTerminal({ tmux }); }
+  });
   test("model and effort are typed as slash commands, model first; the row takes them", async () => {
     const r = await live({ model: "claude-sonnet-5-5", effort: "high" }); expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ applied: { model: "claude-sonnet-5-5", effort: "high" }, from: "session" });
@@ -249,9 +296,13 @@ describe("live settings route: Claude Code takes /model and /effort typed into t
     const r = await live({ mode: "acceptEdits" }); expect(r.status).toBe(409); expect(JSON.stringify(await r.json())).toContain("the mode never showed"); expect(dbMode()).toBe("plan");
   });
   test("a runtime with no live setting answers 409 with a plain reason; nothing is typed or stored", async () => {
-    dbh.run("UPDATE agents SET provider = 'antigravity' WHERE name = 'ctl-agent'");
-    const r = await live({ mode: "plan" }); expect(r.status).toBe(409);
-    const text = JSON.stringify(await r.json()); expect(text).toMatch(/cannot change mode in a running session/); expect(text).not.toMatch(/restart/i); expect(typed).toEqual([]);
+    const rtm = await import("../runtime");
+    rtm.registerRuntime({ ...rtm.runtimeFor(aid("ctl-agent")), kind: "fake-no-live", liveSettings: undefined });
+    try {
+      dbh.run("UPDATE agents SET provider = 'fake-no-live' WHERE name = 'ctl-agent'");
+      const r = await live({ mode: "plan" }); expect(r.status).toBe(409);
+      const text = JSON.stringify(await r.json()); expect(text).toMatch(/cannot change mode in a running session/); expect(text).not.toMatch(/restart/i); expect(typed).toEqual([]);
+    } finally { rtm.unregisterRuntime("fake-no-live"); }
   });
   test("an unsafe model text is refused before any key is typed", async () => {
     const r = await live({ model: "x\n/exit" }); expect(r.status).toBe(422); expect(typed).toEqual([]);

@@ -16,6 +16,7 @@ import { firstUrl, plain, type Connect, type PastePrompts } from "./connect";
 import { defaultConfigDir } from "../core/layout";
 import { CONFIG_DIR_ENV } from "./claudeEnv";
 import { claudeJsonPath, preAnswerProject } from "./claude-trust";
+import { look } from "./claudeLive";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
 import type { AccountState, Caps, Handle, Mark, ModelInfo, Runtime, Tok, Usage } from "./types";
 import { CLAUDE_SETUP } from "./setup";
@@ -210,6 +211,15 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
     // Model and effort: the CLI's own /model and /effort, typed into the session between turns (Claude Code queues a line typed mid-turn until the turn ends).
     // Mode has no slash command: Shift+Tab presses go through setMode until the footer shows it.
     liveSettings: { mode: true, model: true, effort: true },
+    async liveType(h, key, line) {
+      const t = targetOf(h), shown = screen(t, { codes: true });
+      if (shown === null || !inputReady(shown)) return { ok: false, reason: `${h.agent}'s terminal shows a dialog or typed text, so nothing was typed. Open its window.` };
+      const before = screen(t, { history: 2000 });
+      if (before === null || !typeText(t, line)) return { ok: false, reason: "tmux refused the command." };
+      await wait(MENU_MS);
+      if (!press(t, ["Enter"])) return { ok: false, reason: "tmux refused the keys." };
+      return look(t, key, line.slice(line.indexOf(" ") + 1), before);
+    },
     async setMode(h, mode) {
       const t = targetOf(h), read = () => { const s = screen(t, { codes: true }); return s === null ? null : { ready: inputReady(s), mode: modeOf(s) }; };
       let now = read();

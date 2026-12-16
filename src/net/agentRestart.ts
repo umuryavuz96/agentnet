@@ -17,7 +17,7 @@ import { channelOf, holderOf, withChannelEnv } from "./channels";
 import { holdUnread } from "./liveness";
 import { ownsRow, ownsSession } from "./owns";
 import { resolveRuntime, runsNoProcess, runtimeFor } from "../runtime";
-import type { Runtime } from "../runtime/types";
+import type { LiveQuestion, Runtime } from "../runtime/types";
 import { runnerArgv, runnerInner } from "../runtime/protocolRun";
 import { newSession } from "../runtime/terminal";
 import { clearPermits } from "./permits";
@@ -71,6 +71,15 @@ export async function typeCommand(name: string, command: string, deps: Partial<A
   if (!sent.ok) return no(sent.code as Refusal["code"], sent.detail);
   logEvent("info", `agentnet: ${command} typed`, { agent: name, session: t.session });
   return { ok: true, session: t.session };
+}
+/** Change model or effort of the running session by its runtime's own way (type, answer its question, check it shows); a runtime with none: the line is typed as it is. */
+export async function typeLive(name: string, key: "model" | "effort", line: string, deps: Partial<AgentDeps> = {}): Promise<{ ok: true; session: string; asked?: LiveQuestion } | Refusal> {
+  const d: AgentDeps = { ...realDeps, ...deps }, t = target(name, d);
+  if (!t.ok) return t;
+  const rt = runtimeFor(t.id);
+  if (!rt.liveType) return typeCommand(name, line, deps);
+  const r = await rt.liveType({ agent: name, session: t.session, pid: t.pid, conversation: null, project: null, terminal: t.pane }, key, line);
+  return r.ok ? { ok: true, session: t.session, ...(r.asked ? { asked: r.asked } : {}) } : no("failed", r.reason);
 }
 /** Put the agent's running session in a permission mode with keys, through its runtime. Not every runtime can: then it is refused with the reason. */
 export async function setLiveMode(name: string, mode: string, deps: Partial<AgentDeps> = {}): Promise<{ ok: true } | Refusal> {
