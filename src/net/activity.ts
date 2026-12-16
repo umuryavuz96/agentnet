@@ -71,6 +71,11 @@ export function turnEnded(agent: string) {
 /** The plugin took a prompt (owner chat). The plugin's own hook span comes 156-507 ms later and ends before TurnStarted
  *  (G567 round 2): from this moment until the turn starts the agent runs its prompt hooks. */
 export function promptTaken(agent: string, at = Date.now()) { taken.set(agent, at); tell(agent); }
+/** Only a turn at or after delivery can retire the prompt and wake its listeners. */
+export function turnStarted(agent: string, startedAt: number) {
+  const at = taken.get(agent);
+  if (at !== undefined && startedAt >= at) promptDropped(agent);
+}
 /** Claude Code dropped the prompt: no turn comes. */
 export function promptDropped(agent: string) { if (taken.delete(agent)) tell(agent); }
 export function onActivity(agent: string, f: () => void): () => void {
@@ -177,12 +182,12 @@ function psAll(): string {
 
 /** A taken prompt speaks from its delivery until its turn starts, unless a newer span speaks: the configured prompt hooks, or "Sending" with none. Clears the prompt when `turnAt` is its turn. Shared by the chat line and the map card. */
 function takenLine(agent: string, spans: Span[], turnAt: number | null, project: string | null, hooks: (p: string | null) => KnownHook[]): Line | null {
+  if (turnAt !== null) turnStarted(agent, turnAt);
   const at = taken.get(agent);
-  if (at !== undefined && turnAt !== null && turnAt >= at) taken.delete(agent);
-  if (taken.get(agent) === undefined || spans.some((s) => s.kind !== "block" && s.since >= at!)) return null;
+  if (at === undefined || spans.some((s) => s.kind !== "block" && s.since >= at)) return null;
   const names = configuredFor("UserPromptSubmit", undefined, hooks(project));
-  if (!names.length) return { kind: "send", text: "Sending", since: at!, turn: true };
-  const line = lineOf([{ id: "prompt", kind: "hook", event: "UserPromptSubmit", since: at! }], () => names);
+  if (!names.length) return { kind: "send", text: "Sending", since: at, turn: true };
+  const line = lineOf([{ id: "prompt", kind: "hook", event: "UserPromptSubmit", since: at }], () => names);
   return line && { ...line, turn: true };
 }
 /** The hook list a card of `agent` may name: Claude settings hooks only for a runtime whose hooks come from them (caps.settingsHooks), else none. */

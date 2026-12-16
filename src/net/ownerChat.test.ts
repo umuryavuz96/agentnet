@@ -462,6 +462,27 @@ describe("the director's chat after a reset", () => {
 });
 
 describe("GET /feed: the activity line", () => {
+  test("TurnStarted clears Sending and wakes the chat feed before its next tick", async () => {
+    const { activityOf, onActivity, promptTaken, promptDropped } = await import("./activity");
+    const name = "oc-1", at = Date.now(), agent = st.live().find((a) => a.name === name)!.id;
+    const line = () => activityOf(name, null, null, () => "", () => [])?.text ?? null;
+    const updates: (string | null)[] = [];
+    const off = onActivity(name, () => updates.push(line()));
+    try {
+      promptTaken(name, at);
+      expect(updates).toEqual(["Sending"]);
+      const start = (ts: number) => {
+        st.emit({ agent, type: "TurnStarted", ts, data: { turn: String(ts) }, source: "mod" });
+        st.flush();
+      };
+      start(at - 1); // an earlier turn cannot clear this delivery
+      expect(line()).toBe("Sending");
+      start(at);
+      expect(line()).toBeNull();
+      expect(updates).toEqual(["Sending", null]);
+    } finally { off(); promptDropped(name); }
+  });
+
   test("the stream says what runs, and null when it ends", async () => {
     const { setActivity } = await import("./activity");
     const res = await app.request("/api/v1/agentnet/agents/oc-1/feed"), reader = res.body!.getReader(), dec = new TextDecoder();

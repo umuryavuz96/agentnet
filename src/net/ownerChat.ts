@@ -20,7 +20,7 @@ import { streamSSE } from "hono/streaming";
 import { audit } from "../core/logger";
 import { bearer, problem, type Env } from "../core/http";
 import { isRootToken } from "../core/auth";
-import { activeAgents, hooksOnce, mapHookOf, onActivity, onAnyActivity, promptTaken, type MapHook } from "./activity";
+import { activeAgents, hooksOnce, mapHookOf, onActivity, onAnyActivity, promptTaken, turnStarted, type MapHook } from "./activity";
 import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { lastSites, linked } from "./linkCards";
 import { JobFeed, LOOK_WAIT_MS, type JobEvent } from "../runtime/jobtail";
@@ -28,7 +28,7 @@ import { parsePermission, promptUp } from "../runtime/paneDialog";
 import { answerPermit, onAnyPermit, onPermits, permitsOf, showPane, waitingPermits } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
 import { ADMIN, agentByToken, byName, NAME_RE, wakeByName, releaseOwnerHold } from "./routes";
-import { all, live, type Snapshot } from "./store";
+import { all, live, onPatch, type Snapshot } from "./store";
 import { isMarked } from "../core/autoPrompts";
 import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerIsHeld, ownerItems, ownerPersist, ownerPush, ownerQueued, ownerRelease, ownerTook, setOwnerBusy, setOwnerOnTake, setOwnerTurns } from "./ownerPlugin";
 import { ownerQueueStore } from "./ownerQueueStore";
@@ -63,6 +63,10 @@ setOwnerBusy((name) => { const r = whoIs(name)?.row; return !!r && r.state === "
 setOwnerTurns((name) => whoIs(name)?.row?.turns ?? 0);
 /** A held item handed out now is dated now in the send list, so the transcript line it becomes claims it after any hold. */
 setOwnerOnTake((name, items) => { for (const i of items) if (i.nonce) { sent.drop(name, i.nonce); sent.add(name, i.text, i.nonce); } promptTaken(name); });
+// Wake open feeds as soon as the store sees the turn, even if the transcript has not changed yet.
+onPatch((patches) => {
+  for (const { snapshot } of patches) if (snapshot.turn) turnStarted(snapshot.name, snapshot.turn.startedAt);
+});
 /** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). A prompt agentnet wrote itself is no send of the page. */
 export function pendingOf(name: string): { text: string; nonce: string | null; at: number; failed?: boolean; why?: string }[] {
   const mine = sent.pending(name), known = new Set(mine.map((e) => e.nonce));
