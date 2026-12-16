@@ -52,3 +52,16 @@ test("an agent with no setup of its own has no bundle: null, no error", () => {
   expect(bundleOf({ id: "x#1", name: "x", env_def: null }, project)).toBeNull();
   expect(bundleOf({ id: "x#1", name: "x", env_def: JSON.stringify({ shared: "why" }) }, project)).toBeNull();
 });
+
+test("another kind gets its role in the bundle, before the rules; the default kind gets it from the launcher", async () => {
+  const { useDatabase, db } = await import("../core/db"), { Database } = await import("bun:sqlite"), { createAgent } = await import("./routes"), keepBrains = process.env.AGENTNET_BRAINS_DIR;
+  useDatabase(new Database(":memory:")); (await import("./store"))._reset();
+  put(join(t, "brains", "index.json"), { roles: { maker: "maker" }, default: "maker" }); put(join(t, "brains", "maker.md"), "---\nname: maker\nversion: 2\n---\nYou make things.\n"); process.env.AGENTNET_BRAINS_DIR = join(t, "brains");
+  try {
+    put(def, { skills: ["tdd"] });
+    const a = createAgent({ name: "maker-9", boss: "root", job: "j", goal: "g", by: "test" }); db().query("UPDATE agents SET soul = 'maker@v2' WHERE id = ?").run(a.id);
+    const r = { id: a.id, name: "maker-9", env_def: JSON.stringify({ def }) }, other = bundleOf(r, project, { kind: "codex" })!.rules.text;
+    expect(other.indexOf("You make things.")).toBeGreaterThanOrEqual(0); expect(other.indexOf("core rules")).toBeGreaterThan(other.indexOf("You make things."));
+    expect(bundleOf(r, project)!.rules.text).not.toContain("You make things.");
+  } finally { if (keepBrains === undefined) delete process.env.AGENTNET_BRAINS_DIR; else process.env.AGENTNET_BRAINS_DIR = keepBrains; }
+});

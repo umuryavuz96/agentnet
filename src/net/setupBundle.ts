@@ -6,6 +6,7 @@ import { agentHome, DefError, homesDir } from "./agentHome";
 import { browserText, readDef, resolveDef, withLinks } from "./agentEnv";
 import { denyRules, ownTranscriptDeny } from "./agent-config";
 import { readEnvFile } from "./channels";
+import { roleText } from "./roleText";
 import { agentTextOf } from "./standing";
 import { DEFAULT_PROVIDER, providerOf } from "../runtime";
 import { providerDir } from "../core/layout";
@@ -19,8 +20,10 @@ export function bundleOf(row: { id: string; name: string; env_def?: string | nul
   const vars = e.env_file ? readEnvFile(e.env_file) : {};
   const r = resolveDef({ ...d, permissions: mode === "bypassPermissions" ? { ...rights, defaultMode: undefined } : d.permissions, skills: [...d.skills, ...(e.add_skills ?? [])], servers: [...d.servers, ...(e.add_servers ?? [])] }, { project: work, vars });
   if (r.missing.length) throw new DefError(`${row.name} cannot start from ${e.def}, missing: ${r.missing.join(", ")}`);
+  const kind = o.kind ?? (() => { try { return providerOf(row.id); } catch { return DEFAULT_PROVIDER; } })();
   const texts = r.rules.map((f) => readFileSync(f, "utf8")), who = agentTextOf(d); if (who) texts.splice(d.common ? 1 : 0, 0, who);
-  const kind = o.kind ?? (() => { try { return providerOf(row.id); } catch { return DEFAULT_PROVIDER; } })(), root = homesDir(), dir = providerDir(row.name, kind, { home: agentHome(row.name) }); // the same folder rule as buildEnv, for this agent's kind
+  else if (kind !== DEFAULT_PROVIDER) { const role = roleText(row.id, from); if (role) texts.unshift(role); } // the default kind gets its role from the launcher; the rules come after it and win
+  const root = homesDir(), dir = providerDir(row.name, kind, { home: agentHome(row.name) }); // the same folder rule as buildEnv, for this agent's kind
   const list = (k: string) => { const x = (r.permissions as unknown as Record<string, unknown>)[k]; return Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []; };
   const hooks = r.hooks as unknown as SetupHooks, odd = Object.entries(hooks).flatMap(([ev, gs]) => gs.flatMap((g) => g.hooks.filter((h) => h.type !== "command").map((h) => `hook ${ev} ${h.type}: not a command`)));
   return {
