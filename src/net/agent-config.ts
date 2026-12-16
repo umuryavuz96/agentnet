@@ -86,8 +86,9 @@ export function statusLine(theirs: unknown, account?: string | null): Record<str
   const cmd = o.type === "command" && typeof o.command === "string" ? o.command : "";
   if (cmd.includes("agentnet-statusline.py")) return o;
   // an agent on another account writes that account's file: its numbers never land on the main login's reading (the runtime's accountUsagePath)
-  const file = account && account !== DEFAULT_ACCOUNT ? `AGENTNET_USAGE_FILE=${shq(accountUsagePath(account))} ` : "";
-  return { ...o, type: "command", command: `AGENTNET_HOME=${shq(ROOT)} ${file}python3 ${shq(STATUS_SCRIPT)}${cmd ? ` ${shq(cmd)}` : ""}` };
+  // and it does not run the base's own status line: that one records the main login's numbers (seen live: a second account's reading landed on main)
+  const other = !!account && account !== DEFAULT_ACCOUNT, file = other ? `AGENTNET_USAGE_FILE=${shq(accountUsagePath(account!))} ` : "", wrap = cmd && !other ? ` ${shq(cmd)}` : "";
+  return { ...o, type: "command", command: `AGENTNET_HOME=${shq(ROOT)} ${file}python3 ${shq(STATUS_SCRIPT)}${wrap}` };
 }
 
 export type { Prepared };
