@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { atText, clampLine, costIn, costTotal, fiveNote, liveCosts, markLefts, modeRule, shareText, usageRows, usd, weekMarks, weekStatus, windowStatus } from "./usage";
+import { atText, clampLine, costIn, costTotal, listTotal, LIVE_COST_NOTE, fiveNote, liveCosts, markLefts, modeRule, shareText, usageRows, usd, weekMarks, weekStatus, windowStatus } from "./usage";
 import type { UsageAgent } from "../../net";
 
 const t = (input: number) => ({ input, output: 0, cacheRead: 0, cacheWrite: 0, turns: 1 });
@@ -74,4 +74,18 @@ describe("cost in a window", () => {
     const l = [a("x", 1, { cost: { fiveHour: 0.1, weekly: 0.105 } }), a("y", 1, { live: false, cost: { fiveHour: 0.2, weekly: 0.204 } })];
     expect(usd(costTotal(l, "weekly"))).toBe("$0.31"); expect(usd(costTotal(l, "fiveHour"))).toBe("$0.30");
   });
+});
+
+describe("the list total equals the tile", () => {
+  test("many small rows: the sum is rounded once, not row by row", () => {
+    const l = Array.from({ length: 10 }, (_, i) => a("r" + i, 1, { cost: { fiveHour: 0.004, weekly: 0.004 } }));
+    expect(usd(costTotal(l, "weekly"))).toBe("$0.04"); // row by row each rounds to 0.00
+  });
+  test("the server total of the window wins over the rows; a total of another window does not", () => {
+    const l = [a("x", 1, { cost: { fiveHour: 1, weekly: 2 } })];
+    expect(listTotal({ usd: 183.76, window: "five_hour" }, l, "fiveHour")).toBe(183.76);
+    expect(listTotal({ usd: 183.76, window: "five_hour" }, l, "weekly")).toBe(2);
+    expect(listTotal(null, l, "weekly")).toBe(2);
+  });
+  test("the live cost block says at list price", () => { expect(LIVE_COST_NOTE).toBe("at list price, since they started"); });
 });
