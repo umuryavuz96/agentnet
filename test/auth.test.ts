@@ -71,6 +71,19 @@ describe("auth", () => {
     expect((await req(SNAP, { token: agentTok })).status).toBe(200);
     expect((await req("/api/v1/agentnet/inbox", { token: agentTok })).status).not.toBe(403);
   });
+  test("6d every per-agent panel write action in the one list needs root: an agent token gets 403 on both mounts", async () => {
+    const { AGENT_WRITE_ACTIONS } = await import("../src/net/mount");
+    expect(AGENT_WRITE_ACTIONS.length).toBeGreaterThan(10);
+    for (const a of AGENT_WRITE_ACTIONS) for (const base of ["/api/v1/agentnet/agents", "/api/v1/panel/agents"]) {
+      expect((await req(`${base}/auth-w-1/${a}`, { method: "POST", body: {}, token: agentTok })).status, `${base}/${a}`).toBe(403);
+    }
+    // the provider sign-in actions (start, finish, disconnect, code, choice) are root only too
+    const { PROVIDER_ACTIONS } = await import("../src/net/mount");
+    expect(PROVIDER_ACTIONS).toContain("choice");
+    for (const a of PROVIDER_ACTIONS) for (const base of ["/api/v1/connections", "/api/v1/panel/connections"]) {
+      expect((await req(`${base}/providers/claude/${a}`, { method: "POST", body: {}, token: agentTok })).status, `${base}/${a}`).toBe(403);
+    }
+  });
   test("6c an agent cannot speak as the owner: the owner prompt route refuses its token, nothing reaches the owner queue", async () => {
     const op = await import("../src/net/ownerPlugin"); op.ownerReset();
     for (const p of ["/api/v1/agentnet/agents/auth-r-1/prompt", "/api/v1/panel/agents/auth-r-1/prompt"]) {
