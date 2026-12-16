@@ -11,7 +11,7 @@ const { Database } = await import("bun:sqlite");
 const { PORT, ROOT } = await import("../../core/config");
 const { buildApp, makeFetch } = await import("../../server");
 const gateway = await import("./gateway"), s = await import("./store");
-const { accessToken, checkConnections, finishSignIn, signOut, startSignIn } = await import("./oauth");
+const { accessToken, checkConnections, CLIENT_PAGE, finishSignIn, signOut, startSignIn } = await import("./oauth");
 
 const HOUR = 3600_000, DAY = 24 * HOUR, RETURN = `http://127.0.0.1:${PORT}/connections/callback`;
 const OWNER = { id: "owner-client", secret: "shhh-CLIENTSECRET" };
@@ -111,6 +111,24 @@ test("a service that gives none asks the owner for a client ID, and signs in wit
   expect(state()).toBe("ready");
   expect(s.readSecret("mail").client).toEqual({ ...OWNER, returnTo: RETURN }); // made for the address of this sign-in
   expect(await startSignIn("mail")).toHaveProperty("url"); // the next start asks no more
+});
+
+test("a service that reads the client's public page gets agentnet's, and signs in with no question to the owner", async () => {
+  svc.st.registers = false; svc.st.meta = { client_id_metadata_document_supported: true }; svc.st.clients.set(CLIENT_PAGE, undefined);
+  const url = await page(), q = new URL(url).searchParams;
+  expect([q.get("client_id"), q.get("redirect_uri")]).toEqual([CLIENT_PAGE, RETURN]);
+  await finishSignIn(svc.agree(url));
+  expect(state()).toBe("ready");
+  setSystemTime(Date.now() + 2 * HOUR);
+  expect(await accessToken("mail")).toStartWith("shhh-ACCESS-"); // the refresh goes with the same client
+  expect(svc.st.refreshes).toBe(1);
+  // The page names loopback alone: a start from another address returns there too, and the owner's page says why.
+  expect(await startSignIn("mail", "https://agentnet.example")).toMatchObject({ returnTo: RETURN, refused: "https://agentnet.example" });
+});
+
+test("agentnet's public page names its own address and the default return address", async () => {
+  const doc = await Bun.file(new URL("../../../docs/site/oauth-client.json", import.meta.url)).json();
+  expect(doc).toMatchObject({ client_id: CLIENT_PAGE, client_name: "agentnet", redirect_uris: ["http://127.0.0.1:3096/connections/callback"], token_endpoint_auth_method: "none" });
 });
 
 test("a client ID that the service refuses is asked again", async () => {

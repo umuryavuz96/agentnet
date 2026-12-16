@@ -19,6 +19,10 @@ import { ConnectionError, type Connection, type Secret, type Service, type SignI
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const OPEN_MS = 15 * MINUTE, ANSWER_MS = 10_000, SIGN_OUT_MS = 3000;
 
+/** The public page that says who agentnet is (docs/site/oauth-client.json). Its address is the client ID at a service that registers no
+ *  client but reads such a page (OAuth Client ID Metadata Documents). */
+export const CLIENT_PAGE = "https://umuryavuz96.github.io/agentnet/oauth-client.json";
+
 /** Where a sign-in was made. The tokens go only there, also when the service names another server later. */
 interface Origin { url: string; server: string; metadata: AuthorizationServerMetadata; resource?: string; client: OAuthClientInformationMixed }
 /** secret.json: `client` is the owner's own; a client that the service gave is in `origin`. `refreshed`: epoch ms of the last new token. */
@@ -78,7 +82,8 @@ export function signInRunning(name: string): SignInRunning | null {
   return null;
 }
 
-/** Start a sign-in. It uses the client of the secret, else asks the service for one, else answers `needsClient`. `page`: the https
+/** Start a sign-in. It uses the client of the secret, else asks the service for one, else shows
+ *  agentnet's public page (`CLIENT_PAGE`), else answers `needsClient`. `page`: the https
  *  origin of the page that asked (returnTo.ts pageOrigin). The service returns to the fixed address, else there, else to loopback; an
  *  owner's own client returns to the address it was made for. */
 export async function startSignIn(name: string, page: string | null = null): Promise<SignInStart> {
@@ -103,7 +108,12 @@ export async function startSignIn(name: string, page: string | null = null): Pro
     const prefer = firstOrigin(page), asks = { needsClient: true, returnTo: returnAt(prefer) } as const;
     let client: OAuthClientInformationMixed | undefined = own && { client_id: own.id, ...(own.secret ? { client_secret: own.secret } : {}) };
     let returnTo = own ? own.returnTo ?? LOOPBACK : returnAt(prefer), refused: string | undefined;
-    if (!client && !registration_endpoint) return asks;
+    if (!client && !registration_endpoint) {
+      if (metadata.client_id_metadata_document_supported !== true) return asks;
+      // The service reads who agentnet is from its public page. That page names loopback alone, so a sign-in from elsewhere pastes the address.
+      client = { client_id: CLIENT_PAGE }; returnTo = LOOPBACK;
+      if (prefer) refused = prefer;
+    }
     if (!client) {
       const methods = metadata.token_endpoint_auth_methods_supported ?? ["none"];
       const register = (to: string) => registerClient(server, { metadata, scope, fetchFn, clientMetadata: {
