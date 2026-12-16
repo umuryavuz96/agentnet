@@ -9,6 +9,7 @@ import { providerDir } from "../core/layout";
 import { ensureAgentHome } from "./agentHome";
 import { installCodexPlugin } from "./bridgeInstall";
 import { docMaxBytes, startFolderSkills } from "./codexSetup";
+import { startMode } from "./permissionModes";
 import type { ConfigSetup, Prepared } from "./types";
 
 export interface ConfigDeps {
@@ -52,6 +53,12 @@ export function policyOf(mode: string | null | undefined): { approval: string; s
   if (mode === "plan") return { approval: "on-request", sandbox: "read-only" };
   return { approval: "never", sandbox: "danger-full-access" }; // the owner's choice (AGENT-1270): start free, restrict later; workspace-write blocks loopback, so the agentnet CLI could not reach the server
 }
+
+/** The modes with a distinct effect in policyOf: acceptEdits, auto and bypassPermissions have the row of default, so they are not offered. */
+export const CODEX_START_MODES = [
+  startMode("default", "Full access", "Never asks; runs with full access (approval never, sandbox danger-full-access).", true),
+  startMode("plan", "Plan only", "Read-only sandbox; asks on request (approval on-request, sandbox read-only)."),
+] as const;
 
 const BEGIN = "# agentnet:begin (agentnet writes this block again at each start)", END = "# agentnet:end";
 const TBEGIN = "# agentnet:tables-begin", TEND = "# agentnet:tables-end";

@@ -11,7 +11,8 @@ export interface Price { in: number; out: number; source: string | null; readAt:
 export interface RuntimeModel extends ModelInfo { price?: Price | null; /** the effort levels the model takes, low to high; empty or absent: none (the server sends it, ModelInfo.efforts) */ efforts?: string[] }
 /** One fit rule of a kind (src/runtime/index.ts FitRule): a saved id or alias fits when it contains `match`. */
 export interface FitRule { match: string; family: string; label: string }
-export interface RuntimeView { kind: string; label: string; /** the declared Connect.method kind (paysPerToken decides plan or key); null: none */ connectKind?: ConnectKind | null; /** the maker's mark the runtime declares; null: none */ mark?: Mark | null; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: RuntimeModel[]; rules?: FitRule[]; defaultModel?: string | null; priceNote?: { source: string | null; readAt: string | null } }
+export interface RuntimeView { kind: string; label: string; /** the declared Connect.method kind (paysPerToken decides plan or key); null: none */ connectKind?: ConnectKind | null; /** the maker's mark the runtime declares; null: none */ mark?: Mark | null; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: RuntimeModel[]; rules?: FitRule[]; defaultModel?: string | null; priceNote?: { source: string | null; readAt: string | null }; /** the start modes the kind takes (server list: src/runtime/permissionModes.ts); empty or absent: none */ permissionModes?: PermissionModeView[] }
+export interface PermissionModeView { value: string; label: string; hint: string; danger?: boolean }
 export const loadRuntimes = (): Promise<RuntimeView[]> => api<RuntimeView[]>("v1/panel/runtimes");
 
 /** The kind the dialog opens on: the first the owner can start (the server lists the default first). */
@@ -25,12 +26,15 @@ export const modelsOf = (list: readonly RuntimeView[], kind: string): RuntimeMod
 export const effortsOf = (list: readonly RuntimeView[], kind: string, model: string): string[] => (model ? modelsOf(list, kind).find((m) => m.id === model)?.efforts ?? [] : []);
 /** The pick after the model (or kind) changed: kept when the new model lists it, else "" (the model's own default). */
 export const effortValue = (list: readonly RuntimeView[], kind: string, model: string, effort: string): string => (effort && effortsOf(list, kind, model).includes(effort) ? effort : "");
-/** The fields the dialog adds to the spawn body: the kind, the model only when the owner chose one that the kind lists, and the effort only when that model lists it. */
-export function spawnFields(list: readonly RuntimeView[], kind: string, model: string, effort = ""): { provider?: string; model?: string; effort?: string } {
+/** The start modes of a kind, as the server lists them; none for an unknown kind. The first is the default (no flag sent). */
+export const modesOf = (list: readonly RuntimeView[], kind: string): PermissionModeView[] => list.find((r) => r.kind === kind)?.permissionModes ?? [];
+/** The fields the dialog adds to the spawn body: the kind, the model only when the owner chose one that the kind lists, the effort only when that model lists it,
+ *  and the start mode only when the kind lists it and it is not the default (the server's first row). */
+export function spawnFields(list: readonly RuntimeView[], kind: string, model: string, effort = "", mode = ""): { provider?: string; model?: string; effort?: string; permissionMode?: string } {
   const r = list.find((x) => x.kind === kind && x.spawn.ok);
   if (!r) return {};
-  const e = effortValue(list, kind, model, effort);
-  return { provider: r.kind, ...(model && r.models.some((m) => m.id === model) ? { model } : {}), ...(e ? { effort: e } : {}) };
+  const e = effortValue(list, kind, model, effort), modes = modesOf(list, kind);
+  return { provider: r.kind, ...(model && r.models.some((m) => m.id === model) ? { model } : {}), ...(e ? { effort: e } : {}), ...(mode && mode !== modes[0]?.value && modes.some((m) => m.value === mode) ? { permissionMode: mode } : {}) };
 }
 
 // ---- the definition editor (AGENT-1223): a type or a standing agent names a provider and a model ----

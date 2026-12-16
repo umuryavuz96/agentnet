@@ -9,6 +9,7 @@ import { chatBrief } from "../core/chatKinds";
 import { answerCapabilities } from "../core/capabilities";
 import { manualFile, ownFolder } from "../runtime/pluginDir";
 import { ensureDirectorHome } from "./director";
+import { PERMISSION_MODES } from "../runtime/permissionModes";
 import { launchSpawn, type Runner } from "./spawnLaunch";
 import { providerGuard } from "./providerUsage";
 import { effortError, effortFor } from "../runtime/modelInfo";
@@ -118,7 +119,7 @@ export const deliveryText = (msgs: { id: number; from: string; kind: string; sub
 
 export interface AgentRow { id: string; name: string; gen: number; job: string | null; boss: string | null; model: string | null; effort: string | null; soul: string | null; goal?: string | null; audit?: string | null; project: string | null; spawned_by: string | null; spawned_at: number; token_hash: string | null; archived_at: number | null; placement?: string | null; token_file: string | null; kind: "agent" | "member"; standing?: number; keep_list?: string | null; account?: string | null; permission_mode?: string | null; /** Its own channel, JSON (channels.ts). */ channel?: string | null; /** Its definition, JSON (agentStart.ts). */ env_def?: string | null; /** Roles (roles.ts): 1 = yes. */ director?: number; protected?: number; singleton?: number; scan?: number; lead?: number; /** The repo a lead leads; the lead row a copy serves; its hierarchy.json lead type. */ product?: string | null; copy_of?: string | null; lead_type?: string | null; /** Where it runs (paneOf.ts). */ origin?: AgentOrigin; /** AGENT-1164/1165 (leads.ts rowFacts). */ spawn_reason?: string | null; member_types?: string | null }
 /** What `claude --permission-mode` takes. Unset = no flag: Claude's own setting. */
-export const PERMISSION_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"] as const;
+export { PERMISSION_MODES };
 const badMode = (m: unknown) => m != null && !(PERMISSION_MODES as readonly unknown[]).includes(m);
 const MODE_ERROR = `permissionMode must be one of ${PERMISSION_MODES.join(", ")}`;
 const BYPASS_ERROR = "bypassPermissions is for the owner only: this call carried no root token (spawn-agent.sh: set AGENTNET_ROOT_TOKEN_FILE)";

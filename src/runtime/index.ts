@@ -1,6 +1,7 @@
 // The runtime registry: which adapter runs an agent. agents.provider holds the kind (default "claude-code"); a row with no
 // value gets the default. The core asks here and never names a provider.
 import { labelOf } from "./providerMeta";
+import { type PermissionModeView } from "./permissionModes";
 import { db } from "../core/db";
 import { registerFlatAccountKind, registerProviderDirs } from "../core/layout";
 import { antigravityRuntime, ANTIGRAVITY_KIND } from "./antigravity";
@@ -108,7 +109,7 @@ function defaultModelOf(rt: Runtime, listed: ModelView[]): string | null {
 export interface RuntimeModel extends ModelView { /** The effort levels the model takes, low to high; empty: none, the picker hides itself. */ efforts: string[]; price: PriceView | null; /** The runtime's mark, on a model with a vendor. */ mark?: Mark }
 /** One fit rule of a kind: a saved id or alias fits when it contains `match` (modelFits). The rows with no id ("opus") are rules too: they are not listed, but a saved alias fits them. */
 export interface FitRule { match: string; family: string; label: string }
-export interface RuntimeView { kind: string; label: string; /** The mark of the maker of the kind's models; null: none is drawn. */ mark: Mark | null; /** The kind of the declared Connect.method; null: the runtime declares none. The picker reads plan or key from it (paysPerToken). */ connectKind: ConnectKind | null; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: RuntimeModel[]; /** The kind's fit rules in the server's order (first match wins): the editor checks a saved model with them, the same rule as modelFits. */ rules: FitRule[]; /** Where the list prices of this kind come from and when they were read. */ priceNote: { source: string | null; readAt: string | null };
+export interface RuntimeView { kind: string; label: string; /** The mark of the maker of the kind's models; null: none is drawn. */ mark: Mark | null; /** The kind of the declared Connect.method; null: the runtime declares none. The picker reads plan or key from it (paysPerToken). */ connectKind: ConnectKind | null; caps: Caps; spawn: { ok: boolean; reason: string | null }; models: RuntimeModel[]; /** The kind's fit rules in the server's order (first match wins): the editor checks a saved model with them, the same rule as modelFits. */ rules: FitRule[]; /** Where the list prices of this kind come from and when they were read. */ priceNote: { source: string | null; readAt: string | null }; /** The start modes the dialog offers; what the runtime declares in `startModes` (permissionModes.ts); empty: none. */ permissionModes: readonly PermissionModeView[];
   /** The id a start with no model runs on: a listed id. Null for the default kind (the router picks). The spawn dialog preselects it. */ defaultModel: string | null }
 /** The registry for the web (GET /v1/panel/runtimes): every adapter in registry order, the default first. A model has the id its
  *  row matches ("opus"), the adapter's label and family. The web reads this and names no provider. */
@@ -119,7 +120,7 @@ export function runtimeViews(): RuntimeView[] {
       if (!m.id || seen.has(m.id)) continue; seen.add(m.id); // a price row with no id is not spawnable: the dialog never lists it
       const v = modelViewOf(rt, m.id); if (v) models.push({ ...v, id: m.id, label: m.label ?? v.label.charAt(0).toUpperCase() + v.label.slice(1), efforts: [...(modelEfforts(rt, m.id) ?? [])], price: priceViewOf(rt, m.id), ...(v.vendor && rt.mark ? { mark: rt.mark } : {}) });
     }
-    return { kind: rt.kind, label, mark: rt.mark ?? null, connectKind: rt.connect?.method.kind ?? null, caps: rt.caps, spawn: { ok, reason: ok ? null : "Cannot start agents yet." }, models, defaultModel: defaultModelOf(rt, models), rules: rt.models().map((m) => ({ match: m.match, family: m.family ?? m.match, label: modelViewOf(rt, m.match)?.label ?? m.match })), priceNote: priceNote(rt.priceDoc?.()) };
+    return { kind: rt.kind, label, mark: rt.mark ?? null, connectKind: rt.connect?.method.kind ?? null, caps: rt.caps, spawn: { ok, reason: ok ? null : "Cannot start agents yet." }, models, defaultModel: defaultModelOf(rt, models), rules: rt.models().map((m) => ({ match: m.match, family: m.family ?? m.match, label: modelViewOf(rt, m.match)?.label ?? m.match })), priceNote: priceNote(rt.priceDoc?.()), permissionModes: rt.startModes?.() ?? [] };
   });
 }
 

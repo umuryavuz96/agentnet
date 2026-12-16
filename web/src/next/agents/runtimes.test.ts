@@ -220,3 +220,24 @@ test("the agent card shows the effort next to the model (map peek, agents list)"
   expect(read("../../components/AgentnetFiberMap.vue")).toMatch(/rows\.push\(\["Model", r\.effort \?/);
   expect(read("../../pages/Agents.vue")).toContain("effort ${r.effort}");
 });
+
+describe("start mode of the create dialog (AGENT-1282)", () => {
+  const modes = [{ value: "default", label: "Ask", hint: "h" }, { value: "plan", label: "Plan", hint: "h" }, { value: "bypassPermissions", label: "Bypass", hint: "h", danger: true }];
+  const L = [{ ...LIST[0]!, permissionModes: modes }, LIST[1]!];
+  test("the modes come from the server list, none for a kind without", async () => {
+    const { modesOf } = await import("./runtimes");
+    expect(modesOf(L, "kind-a").map((x) => x.value)).toEqual(["default", "plan", "bypassPermissions"]);
+    expect(modesOf(L, "kind-b")).toEqual([]);
+  });
+  test("the body carries the pick; the default and an unlisted mode send nothing", () => {
+    expect(spawnFields(L, "kind-a", "", "", "plan")).toEqual({ provider: "kind-a", permissionMode: "plan" });
+    expect(spawnFields(L, "kind-a", "", "", "bypassPermissions")).toEqual({ provider: "kind-a", permissionMode: "bypassPermissions" });
+    expect(spawnFields(L, "kind-a", "", "", "default")).toEqual({ provider: "kind-a" });
+    expect(spawnFields(L, "kind-a", "", "", "")).toEqual({ provider: "kind-a" });
+    expect(spawnFields(L, "kind-b", "", "", "plan")).toEqual({ provider: "kind-b" });
+  });
+  test("the dialog names no mode itself", () => {
+    const src = readFileSync(new URL("../../components/MapCreate.vue", import.meta.url), "utf8");
+    expect(src).not.toMatch(/acceptEdits|bypassPermissions/);
+  });
+});

@@ -9,7 +9,7 @@ import { accountDir, providerDir } from "../core/layout";
 import { codexAccount, codexDeviceScreen, type Connect } from "./connect";
 import MODELS from "./codexModels.json";
 import type { AgentDeps } from "../net/agentRestart";
-import { codexBinary, configuredAccountHome, prepareCodexConfig, rememberCodexMachine } from "./codexConfig";
+import { CODEX_START_MODES, codexBinary, configuredAccountHome, prepareCodexConfig, rememberCodexMachine } from "./codexConfig";
 import { keptLimits } from "./codexLimits";
 import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
 import { press, sessionTarget, typeText } from "./terminal";
@@ -274,6 +274,7 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     },
     tokens: (raw) => tokOf(raw),
     models: codexModels,
+    startModes: () => CODEX_START_MODES,
     priceDoc: () => (MODELS as { _doc?: string })._doc ?? null,
     defaultModel: codexDefaultModel,
     parseTranscript: parseRolloutLine,

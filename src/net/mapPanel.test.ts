@@ -161,3 +161,40 @@ describe("the runtime registry for the dialog", () => {
     expect(ran).toBe(false); rt._setLauncher();
   });
 });
+describe("the start mode of the dialog (AGENT-1282)", () => {
+  test("each runtime lists the start modes it honors, from its own field", async () => {
+    const { PERMISSION_MODES } = await import("./routes");
+    const list = await (await call("GET", "/agentnet-panel/runtimes")).json() as { kind: string; permissionModes: { value: string; label: string; hint: string; danger?: boolean }[] }[];
+    const of = (k: string) => list.find((x) => x.kind === k)!.permissionModes;
+    expect(of("claude-code").map((m) => m.value)).toEqual([...PERMISSION_MODES]);
+    expect(of("claude-code").map((m) => m.label)).toEqual(["Ask before edits", "Accept edits", "Plan only", "Auto", "Bypass: no checks"]);
+    expect(of("claude-code").filter((m) => m.danger).map((m) => m.value)).toEqual(["bypassPermissions"]);
+    expect(of("codex").map((m) => m.value)).toEqual(["default", "plan"]); // policyOf: acceptEdits, auto and bypass all give the row of default
+    expect(of("antigravity").map((m) => m.value)).toEqual(["default", "acceptEdits", "auto", "plan"]); // MODE_FLAGS: bypass has the row of default
+    expect(of("api")).toEqual([]);
+    // a mode with no permission checks carries the red note, also as the preselected default (policyOf never/danger-full-access; MODE_FLAGS --dangerously-skip-permissions)
+    expect(of("codex").filter((m) => m.danger).map((m) => m.value)).toEqual(["default"]);
+    expect(of("antigravity").filter((m) => m.danger).map((m) => m.value)).toEqual(["default"]);
+  });
+  test("a listed mode of each runtime has a distinct effect", async () => {
+    const { policyOf } = await import("../runtime/codexConfig"); const { MODE_FLAGS } = await import("../runtime/antigravity");
+    const codex = rtmod.resolveRuntime({ provider: "codex" }).startModes!().map((m) => JSON.stringify(policyOf(m.value)));
+    expect(new Set(codex).size).toBe(codex.length);
+    const agy = rtmod.resolveRuntime({ provider: "antigravity" }).startModes!().map((m) => JSON.stringify(MODE_FLAGS[m.value]));
+    expect(new Set(agy).size).toBe(agy.length);
+  });
+  test("the permissionMode of the body goes to the launcher; none: no flag", async () => {
+    let argv: string[] = []; rt._setLauncher(async (a) => { argv = a; return { ok: true, output: "" }; });
+    expect((await call("POST", "/agentnet-panel/map/spawn", { role: "web-dev", job: "j", goal: "hello is reported", permissionMode: "plan" })).status).toBe(200);
+    expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("plan");
+    expect((await call("POST", "/agentnet-panel/map/spawn", { role: "web-dev", job: "j", goal: "hello is reported" })).status).toBe(200);
+    expect(argv).not.toContain("--permission-mode");
+    rt._setLauncher();
+  });
+  test("an unknown mode, or one the provider does not list, is a 422 and starts nothing", async () => {
+    let ran = false; rt._setLauncher(async () => { ran = true; return { ok: true, output: "" }; });
+    expect((await call("POST", "/agentnet-panel/map/spawn", { role: "web-dev", job: "j", goal: "hello is reported", provider: "codex", permissionMode: "bypassPermissions" })).status).toBe(422);
+    expect((await call("POST", "/agentnet-panel/map/spawn", { role: "web-dev", job: "j", goal: "hello is reported", permissionMode: "nope" })).status).toBe(422);
+    expect(ran).toBe(false); rt._setLauncher();
+  });
+});

@@ -2,6 +2,7 @@
 // docs/research/provider-agnostic.md). The core calls this interface and never a provider's process, folder or key names.
 // Step 1 of the migration: the types are neutral, and the one adapter (claude.ts) delegates to the code that exists today.
 import type { Connect } from "./connect";
+import type { PermissionModeView } from "./permissionModes";
 import type { SetupBundle, SetupCaps, SetupReport } from "./setup";
 
 /** The events an adapter reports, one vocabulary for every provider. The plugin posts them to POST /v1/events (routes.ts). */
@@ -222,6 +223,8 @@ export interface Runtime {
   defaultModel?(): string | null;
   /** The `_doc` text of the provider's price file: it names the source and the date the prices were read. Optional: no file, no note. */
   priceDoc?(): string | null;
+  /** The start modes this runtime really honors, the default first. Two modes with the same effect are listed once. Absent or empty: the dialog shows no Start mode field. */
+  startModes?(): readonly PermissionModeView[];
   /** One line of the provider's transcript file in what agentnet reads: a feed item, price-math tokens, the model id, the account windows (and plan). Null for a line it does not read. Pure. Optional while the Claude side still reads its file in net/feed.ts. */
   parseTranscript?(line: string): { history?: HistoryItem; /** more feed items of the same record (a text answer with tool calls) */ more?: HistoryItem[]; tok?: Tok; model?: string; window?: AccountWindow[]; plan?: string; /** the record id: a record written again repeats it, a reader counts each key once */ key?: string } | null;
   /** Only when caps.accountWindows. */

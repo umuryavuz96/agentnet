@@ -5,6 +5,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { startMode } from "./permissionModes";
 import { useAgentd } from "../agentd/host";
 import { ROOT } from "../core/config";
 import { accountDir, bridgeDir, providerDir } from "../core/layout";
@@ -136,6 +137,13 @@ export const MODE_FLAGS: Readonly<Record<string, readonly string[]>> = {
   "": ["--dangerously-skip-permissions"], default: ["--dangerously-skip-permissions"], bypassPermissions: ["--dangerously-skip-permissions"],
   plan: ["--mode", "plan"], acceptEdits: ["--mode", "accept-edits"], auto: ["--mode", "auto"],
 };
+/** The modes with a distinct effect in MODE_FLAGS: bypassPermissions has the row of default, so it is not offered twice. */
+export const AGY_START_MODES = [
+  startMode("default", "Skip the CLI prompts", "The agentnet hook asks the owner; the CLI itself never prompts (--dangerously-skip-permissions).", true),
+  startMode("acceptEdits", "Accept edits", "agy --mode accept-edits: edits go through; other tools ask."),
+  startMode("auto", "Auto", "agy --mode auto: a check decides what runs."),
+  startMode("plan", "Plan only", "agy --mode plan: reads and plans; changes nothing."),
+] as const;
 const modeFlags = (m: string): string[] => [...(MODE_FLAGS[m] ?? MODE_FLAGS[""]!)];
 /** `--gemini_dir=<abs>` (a flag `agy --help` does not list): the default is the relative ".gemini", which the CLI refuses and logs as an error. */
 const geminiDir = (home: string): string[] => (home ? [`--gemini_dir=${join(home, ".gemini")}`] : []);
@@ -253,6 +261,7 @@ export function antigravityRuntime(): Runtime {
     usage: usageOf,
     tokens: (raw) => { const u = usageOf(raw); return [u.input, u.output, u.cacheRead, 0, 0, u.turns]; },
     models: antigravityModels,
+    startModes: () => AGY_START_MODES,
     parseTranscript: parseAntigravityLine,
     /** The account windows of `agy usage --json`, kept 15 minutes (no model turn). */
     account(now = Date.now() / 1000): AccountState {

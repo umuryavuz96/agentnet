@@ -2,6 +2,7 @@
 // seam existed (agentRestart.ts, launch.ts, feed.ts). Typing, interrupting and answering a prompt are here, on the tmux helpers of terminal.ts.
 // The transcript path is the exception: where Claude Code keeps a session's file is Claude's own rule, so the rule lives here.
 // The pieces that are pure data mapping live here, moved from their callers: the usage keys, the price table, the account windows.
+import { PERMISSION_MODE_VIEWS } from "./permissionModes";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -197,6 +198,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
       return tokOf(source === "event" ? { ...raw, cache_creation: { ephemeral_5m_input_tokens: raw.ephemeral_5m_input_tokens, ephemeral_1h_input_tokens: raw.ephemeral_1h_input_tokens } } : raw);
     },
     models: () => claudeModels(),
+    startModes: () => PERMISSION_MODE_VIEWS,
     priceDoc: () => (PRICES as { _doc?: string })._doc ?? null,
     account(now): AccountState { return readUsage(now); },
   };
