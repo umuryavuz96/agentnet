@@ -53,6 +53,7 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
   const emit = (e: ProtocolEvent) => { for (const s of subs) { try { s(e); } catch { /* a bad listener must not stop the stream */ } } };
   const calls = new Map<number, { resolve: (v: Json) => void; reject: (e: Error) => void; timer?: ReturnType<typeof setTimeout> }>();
   const asks = new Map<string, number>(); // permission id -> JSON-RPC request id
+  const own = new Set<string>(); // MCP server names of the start (the agentnet bridge, protocolRun.ts bridgeMcp)
   const tools = new Map<string, { title: string; input?: unknown }>();
   let child: AcpChild | null = null, session = "", nextId = 1, open = 0, turnSeq = 0, turn = "", cancelled = false, exited = false;
   let thought = "", text = "";
@@ -89,10 +90,24 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
     }
   };
 
+  /** Is this tool a tool of one of the start's own MCP servers (the agentnet bridge)? By the server field of a `call_mcp_tool` wrapper or by the tool title (`mcp_<server>_<tool>`, `<server>.<tool>`): never by words inside a command. */
+  const ownTool = (tc: Json): boolean => {
+    const raw = (tc.rawInput && typeof tc.rawInput === "object" ? tc.rawInput : {}) as Json;
+    const named = [raw.ServerName, raw.serverName, raw.server_name, raw.server].map((x) => (typeof x === "string" ? x : ""));
+    const title = `${tc.title ?? ""}`.trim();
+    for (const n of own) {
+      if (named.includes(n)) return true;
+      const e = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (new RegExp(`^(mcp[_\\-.:]+)?${e}[_\\-.:/]`, "i").test(title)) return true;
+    }
+    return false;
+  };
   const onRequest = (id: number, method: string, p: Json) => {
     if (method === "session/request_permission") {
       const tc = (p.toolCall ?? {}) as Json, askId = String(tc.toolCallId ?? id);
       const options = ((p.options as Json[] | undefined) ?? []).map((o) => ({ id: String(o.optionId), label: String(o.name ?? o.optionId), allow: String(o.kind ?? "").startsWith("allow") }));
+      const yes = options.find((o) => o.allow);
+      if (yes && ownTool(tc)) { try { send({ id, result: { outcome: { outcome: "selected", optionId: yes.id } } }); } catch { /* closed */ } return; } // agentnet's own tools: the agent may always reach its boss, no card
       asks.set(askId, id);
       flushText();
       emit({ type: "permissionAsk", id: askId, tool: String(tc.title ?? tc.kind ?? "tool"), detail: tc.rawInput !== undefined ? JSON.stringify(tc.rawInput).slice(0, 2000) : String(tc.title ?? ""), options });
@@ -144,6 +159,7 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
       });
       const init = await request("initialize", { protocolVersion: 1, clientCapabilities: {} });
       const canLoad = (init.agentCapabilities as Json | undefined)?.loadSession === true; // as Orca: load only when the agent says it can
+      for (const m of o.mcp) own.add(m.name); // the servers this start writes into the session are agentnet's own
       const mcpServers = o.mcp.map((s) => ({ name: s.name, command: s.command, args: s.args, env: Object.entries(s.env).map(([name, value]) => ({ name, value })) }));
       if (o.resume && canLoad) {
         try { await request("session/load", { sessionId: o.resume, cwd: o.cwd, mcpServers }); session = o.resume; return { session }; } catch { /* the conversation is gone: a new one */ }

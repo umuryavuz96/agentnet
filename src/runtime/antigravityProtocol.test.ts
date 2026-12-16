@@ -105,3 +105,20 @@ test("mode: plan, acceptEdits and auto give no skip flag; default, bypassPermiss
   for (const m of ["default", "bypassPermissions", ""]) expect(acpArgvOf(m)).toContain("--dangerously-skip-permissions");
   expect(acpArgvOf("plan").slice(0, 2)).toEqual(["agy", "acp"]);
 });
+
+test("own tools: a tool of the agentnet bridge is allowed with no card; a shell command still gets a card", async () => {
+  const f = child({ loadSession: false }), n = net(() => ({ state: "answered", decision: { behavior: "deny" } }));
+  const { host } = await run(f, n, ["agy"]);
+  const opts = [{ optionId: "allow1", name: "Allow", kind: "allow_once" }, { optionId: "deny1", name: "Reject", kind: "reject_once" }];
+  const send = (id: number, toolCall: object) => f.push({ id, method: "session/request_permission", params: { sessionId: "S", toolCall, options: opts } });
+  const got = (id: number) => f.written.find((w) => w.id === id && w.result)?.result.outcome.optionId;
+  send(91, { toolCallId: "m1", title: "mcp_agentnet_inbox", rawInput: {} });
+  send(92, { toolCallId: "m2", title: "call_mcp_tool", rawInput: { ServerName: "agentnet", ToolName: "report" } });
+  send(93, { toolCallId: "m3", title: "run_command", rawInput: { CommandLine: "echo mcp_agentnet_inbox" } });
+  send(94, { toolCallId: "m4", title: "call_mcp_tool", rawInput: { ServerName: "other", ToolName: "inbox" } });
+  await wait(() => got(93) !== undefined && got(94) !== undefined);
+  expect([got(91), got(92)]).toEqual(["allow1", "allow1"]);
+  expect([got(93), got(94)]).toEqual(["deny1", "deny1"]); // asked the owner (the fake answers deny)
+  expect(n.calls.filter((c) => c.method === "POST" && c.path === "/permission")).toHaveLength(2); // cards: only the shell command and the other server
+  await host.stop();
+});
