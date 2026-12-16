@@ -16,7 +16,7 @@ import type { ProtocolStart } from "./protocolRun";
 import { parseAntigravityLine, readRecords } from "./antigravityTranscript";
 import { keptLimits, usageOf } from "./antigravityUsage";
 import { firstUrl, plain, type Connect, type PastePrompts } from "./connect";
-import { argvHead, setFlag, startScript } from "./argv";
+import { argvHead, pickFlagsOf, setFlag, startScript } from "./argv";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Prepared, Runtime, SendResult, StartResult, StartSpec } from "./types";
 import { ensureAgentHome } from "./agentHome";
@@ -124,7 +124,7 @@ export function recordFiles(home: string): string[] {
 }
 
 const antigravityCommand: Command = {
-  bin, passEnv: [], argvHead, keptArgs, freshArgv, resumeArgv, setFlag, startScript, authStatus: "agy login --status",
+  bin, passEnv: [], argvHead, keptArgs, freshArgv, resumeArgv, setFlag, pickFlags: pickFlagsOf(setFlag), startScript, authStatus: "agy login --status",
   withStatus: (a) => a, statusSettings: () => "", launcherArgs: (a, p) => { const i = a.indexOf("--model"); return [...(i >= 0 && a[i + 1] ? ["--model", a[i + 1]!] : []), ...prompt(p)]; }, directorFlags: () => [],
   directorCommand: () => { throw new Error("antigravity directorCommand: unsupported. The director stays on Claude Code."); },
   hasConversation: (env, _cwd, id) => transcriptOf(env.HOME || homedir(), id) !== null,

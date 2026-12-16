@@ -1,7 +1,6 @@
 <script setup lang="ts">
 // Model, effort and run mode of the agent in view, in the composer's button bar (AGENT-1282 job d). The choices come only from the
-// runtime view (switches.ts). A change posts to live-settings: 200 shows "from next turn"; 409 shows its reason and a "Restart and
-// resume" button (the restart happens only after that click); 422 shows the server's text. The note sits in the bar's own line: no jump.
+// runtime view (switches.ts). A change posts to live-settings: 200 shows "from next turn"; 409 and 422 show the server's text. Nothing restarts. The note sits in the bar's own line: no jump.
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import Menu from "../ui/Menu.vue";
@@ -19,24 +18,22 @@ watch(() => [props.chat.agent.value?.model, props.chat.agent.value?.effort, prop
 type Key = "model" | "effort" | "mode";
 const KEYS: { key: Key; label: string }[] = [{ key: "model", label: "Model" }, { key: "effort", label: "Effort" }, { key: "mode", label: "Mode" }];
 const open = ref<Key | null>(null), anchors = ref<Partial<Record<Key, HTMLElement | null>>>({});
-const note = ref<Outcome | null>(null), pending = ref<Patch | null>(null), busy = ref(false);
+const note = ref<Outcome | null>(null), busy = ref(false);
 const shown = (k: Key) => { const s = view.value[k]; return s.items.find((i) => i.value === s.value)?.label ?? (s.value || "Default"); };
 const title = (k: Key, label: string) => view.value[k].off ?? `${label}: ${shown(k)}`;
 const items = (k: Key): MenuItem[] => view.value[k].items.map((i) => ({ label: i.label, ...(i.hint ? { hint: i.hint } : {}), checked: i.value === view.value[k].value, run: () => void pick(k, i.value) }));
-async function send(p: Patch, restart: boolean) {
-  busy.value = true; pending.value = p;
-  const o = await change(props.chat.name, p, restart);
-  busy.value = false; note.value = o; if (o.kind !== "restart") { pending.value = null; if (o.kind === "live") Object.assign(sent, p); }
+async function send(p: Patch) {
+  busy.value = true;
+  const o = await change(props.chat.name, p);
+  busy.value = false; note.value = o; if (o.kind === "live") Object.assign(sent, p);
 }
-function pick(k: Key, value: string) { if (value === view.value[k].value) return; note.value = null; return send(k === "model" ? modelPatch(list.value, { ...props.chat.agent.value, effort: view.value.effort.value }, value) : { [k]: value }, false); }
-const dismiss = () => { note.value = null; pending.value = null; };
-const restart = () => (pending.value ? send(pending.value, true) : undefined);
+function pick(k: Key, value: string) { if (value === view.value[k].value) return; note.value = null; return send(k === "model" ? modelPatch(list.value, { ...props.chat.agent.value, effort: view.value.effort.value }, value) : { [k]: value }); }
+const dismiss = () => { note.value = null; };
 </script>
 
 <template>
   <div v-if="note && note.kind !== 'live'" class="cswitch ask" :class="note.kind" role="alert">
-    <span class="why" :title="note.text">{{ note.kind === 'restart' ? 'Applies after a restart' : note.text }}</span>
-    <button v-if="note.kind === 'restart'" type="button" class="again" :disabled="busy" @click="restart">Restart and resume</button>
+    <span class="why" :title="note.text">{{ note.text }}</span>
     <button type="button" class="dismiss" aria-label="Dismiss" title="Dismiss" @click="dismiss"><Icon name="x" :size="13" /></button>
   </div>
   <div v-else class="cswitch" role="group" aria-label="Model, effort and mode">
@@ -64,6 +61,4 @@ const restart = () => (pending.value ? send(pending.value, true) : undefined);
 .ask.bad .why{color:var(--an-bad)}
 .dismiss{display:inline-grid;place-items:center;flex:none;width:26px;height:26px;padding:0;border:0;border-radius:var(--an-radius-button);background:none;color:var(--an-muted);cursor:pointer}
 .dismiss:hover{background:var(--an-ink-9);color:var(--an-ink)}
-.again{flex:none;height:26px;padding:0 10px;border:0;border-radius:var(--an-radius-button);background:var(--an-ink);color:var(--an-bg);font:var(--an-font-small);cursor:pointer}
-.again:disabled{opacity:.5;cursor:default}
 </style>

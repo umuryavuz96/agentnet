@@ -8,6 +8,7 @@ import { basename, dirname, join } from "node:path";
 import { outOfBundle, pluginSource } from "./pluginDir";
 // statusLineSettings reaches net/agent-config and so runtime/index.ts: read at call time, as claude.ts does for agent-config, or the first load fails
 const status = () => require("./statusLineSettings") as typeof import("./statusLineSettings");
+import { pickFlagsOf } from "./argv";
 import type { Command, DirectorOpts, LaunchOut, LaunchPlan } from "./types";
 
 const RESUME_VALUE = new Set(["--resume", "-r", "--session-id"]), RESUME_BARE = new Set(["--continue", "-c", "--fork-session"]);
@@ -130,4 +131,4 @@ export function launch(p: LaunchPlan): LaunchOut {
 }
 
 /** The command-line half of the Claude Code adapter. */
-export const claudeCommand: Command = { bin, passEnv: ["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], withStatus: (argv, env) => status().withStatusLine(argv, status().claudeConfigDir(env)), statusSettings: (dir) => status().launchSettings(dir), argvHead, keptArgs, freshArgv, resumeArgv, setFlag, launcherArgs, directorFlags, startScript, directorCommand, authStatus: AUTH_STATUS, hasConversation, ensureConversation };
+export const claudeCommand: Command = { bin, passEnv: ["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], withStatus: (argv, env) => status().withStatusLine(argv, status().claudeConfigDir(env)), statusSettings: (dir) => status().launchSettings(dir), argvHead, keptArgs, freshArgv, resumeArgv, setFlag, pickFlags: pickFlagsOf(setFlag), launcherArgs, directorFlags, startScript, directorCommand, authStatus: AUTH_STATUS, hasConversation, ensureConversation };

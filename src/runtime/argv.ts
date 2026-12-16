@@ -12,6 +12,10 @@ export function setFlag(x: string[], flag: string, v?: string): string[] {
   return i >= 0 ? x.map((y, k) => (k === i + 1 ? v : y)) : [...x.slice(0, argvHead(x)), flag, v, ...x.slice(argvHead(x))];
 }
 
+/** `Command.pickFlags` for a program that takes --model, --effort and --permission-mode, over its own `set` (setFlag). */
+export const pickFlagsOf = (set: (x: string[], flag: string, v?: string) => string[]) => (argv: string[], p: { model?: string | null; effort?: string | null; mode?: string | null }): string[] =>
+  set(set(set(argv, "--model", p.model ?? undefined), "--effort", p.effort ?? undefined), "--permission-mode", p.mode ?? undefined);
+
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 /** Set by the old terminal for itself: the new process gets its own. */
 const OWN_ENV = /^(TMUX|TMUX_PANE|TERM|TERM_PROGRAM|TERM_PROGRAM_VERSION|SHLVL|PWD|OLDPWD|_)$/;

@@ -132,6 +132,8 @@ export interface Command {
   resumeArgv(argv: string[], conversation: string | null, model: string | null, prompt: string, effort?: string | null): string[];
   /** `flag value` set in an argv. No value: unchanged. */
   setFlag(argv: string[], flag: string, value?: string): string[];
+  /** The argv with the owner's pick written as this program's own flags. An empty field changes nothing. */
+  pickFlags(argv: string[], pick: { model?: string | null; effort?: string | null; mode?: string | null }): string[];
   /** What the owner's own launcher gets after its own flags. */
   launcherArgs(argv: string[], prompt: string, settings: string): string[];
   /** The flags the director's start adds: the conversation to resume, then the settings. */
@@ -181,8 +183,12 @@ export interface Runtime {
   /** The vendor this kind is the own CLI of (for example "google" for a Google CLI). A catalog row of that vendor draws this kind's mark, even when another kind runs the same maker's models. Absent: the kind owns no vendor. */
   readonly maker?: string;
   readonly caps: Caps;
-  /** What a running agent of this kind changes live. Absent: nothing (restart and resume). */
+  /** What a running agent of this kind changes live. Absent: nothing. */
   readonly liveSettings?: LiveSettings;
+  /** How liveWire's values reach the running agent. "poll" (absent): the host takes them with its poll and sends them with the next turn. "terminal": each value is one line typed into the agent's session (a slash command); a failed send is an error and nothing restarts. */
+  readonly liveVia?: "poll" | "terminal";
+  /** Only liveVia "terminal": put the running session in permission mode `mode` with keys, between turns. Never presses past one full cycle of modes. */
+  setMode?(h: Handle, mode: string): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Only with liveSettings: the patch in the adapter's words for its process, or why it is refused. Pure. */
   liveWire?(patch: LivePatch): { ok: true; wire: LiveWire } | { ok: false; reason: string };
   /** What part of a setup.json this kind can carry: one level per part, a note for each part that is not full. */

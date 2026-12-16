@@ -14,6 +14,7 @@ import { CODEX_START_MODES, codexBinary, configuredAccountHome, policyOf, prepar
 import { keptLimits } from "./codexLimits";
 import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
 import { press, sessionTarget, typeText } from "./terminal";
+import { pickFlagsOf } from "./argv";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Runtime, Usage } from "./types";
 import { CODEX_SETUP } from "./setup";
 import { applyCodexSetup, type SetupDeps } from "./codexSetup";
@@ -131,7 +132,7 @@ export function rolloutOf(home: string, id: string | null): string | null {
 const hasConversation = (env: Record<string, string>, _cwd: string, id: string): boolean => rolloutOf(env.CODEX_HOME || join(env.HOME || homedir(), ".codex"), id) !== null;
 
 const codexCommand: Command = {
-  bin, passEnv: ["CODEX_HOME", "CODEX_API_KEY"], argvHead, keptArgs, freshArgv, resumeArgv, setFlag, startScript, authStatus: "codex login status",
+  bin, passEnv: ["CODEX_HOME", "CODEX_API_KEY"], argvHead, keptArgs, freshArgv, resumeArgv, setFlag, pickFlags: pickFlagsOf(setFlag), startScript, authStatus: "codex login status",
   withStatus: (a) => a, statusSettings: () => "", launcherArgs: (a, p) => { const i = a.indexOf("-m"); return [...(i >= 0 && a[i + 1] ? ["-m", a[i + 1]!] : []), p]; }, directorFlags: () => [],
   directorCommand: () => { throw new Error("codex directorCommand: unsupported. The director stays on Claude Code."); },
   hasConversation, ensureConversation: (_dir, id, own) => (own ? rolloutOf(own, id) !== null : rolloutOf(codexHome(), id) !== null),

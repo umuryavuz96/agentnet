@@ -1,7 +1,7 @@
 // AGENT-1282 job d: the composer's model, effort and mode switches list only what the runtime view advertises, and read the server's answer.
 import { describe, expect, test } from "bun:test";
 (globalThis as { location?: URL }).location ??= new URL("http://page.test/");
-const { switchView, outcome, patchBody, modelPatch } = await import("./switches");
+const { switchView, outcome, modelPatch } = await import("./switches");
 
 const caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: true, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true };
 const mod = (id: string, efforts: string[]) => ({ id, label: id.toUpperCase(), family: id, price: null, efforts });
@@ -29,7 +29,7 @@ describe("switchView", () => {
     for (const k of ["model", "effort", "mode"] as const) expect(b[k].off).toBeTruthy();
   });
   test("the director gets the lists of its provider, like any agent; nothing is disabled", () => {
-    const r = switchView(LIST, row({}));
+    const r = switchView([{ ...LIST[0]!, liveSettings: { mode: true, model: true, effort: true } }], row({}));
     expect(r.model.items.map((i) => i.value)).toEqual(["a1", "a2"]);
     expect(r.effort.items.map((i) => i.value)).toEqual(["low", "high"]);
     for (const k of ["model", "effort", "mode"] as const) expect(r[k].off).toBeNull();
@@ -42,19 +42,19 @@ describe("switchView", () => {
     expect(switchView(LIST, row({})).mode.items.some((i) => i.value === "auto" || i.value === "bypassPermissions")).toBe(false);
   });
 });
+describe("a field the runtime does not change live", () => {
+  test("its switch is off with a plain reason, the others keep working", () => {
+    const L = [{ ...LIST[0]!, liveSettings: { mode: false, model: true, effort: true } }], v = switchView(L, row({}));
+    expect(v.mode.off).toBe("Alpha cannot change mode in a running session."); expect(v.model.off).toBeNull(); expect(v.effort.off).toBeNull();
+    expect(JSON.stringify(v)).not.toMatch(/restart/i);
+  });
+});
 describe("outcome", () => {
-  test("200 is live; 409 with the restart hint offers Restart and resume; 422 shows the server text; other errors show text", () => {
+  test("200 is live; every error shows the server text, nothing offers a restart", () => {
     expect(outcome(null)).toEqual({ kind: "live", text: "from next turn" });
-    expect(outcome({ status: 409, message: "Alpha cannot change model on a running agent. Use restart and resume." })).toEqual({ kind: "restart", text: "Alpha cannot change model on a running agent. Use restart and resume." });
+    expect(outcome({ status: 409, message: "Alpha cannot change mode in a running session." })).toEqual({ kind: "bad", text: "Alpha cannot change mode in a running session." });
     expect(outcome({ status: 422, message: "effort ultra is not offered" })).toEqual({ kind: "bad", text: "effort ultra is not offered" });
     expect(outcome({ status: 500, message: "boom" }).kind).toBe("bad");
-  });
-  test("a restart answer says the agent restarts and resumes", () => { expect(outcome(null, "restart").text).toMatch(/restart/i); });
-});
-describe("patchBody", () => {
-  test("restart is sent only when asked", () => {
-    expect(patchBody({ model: "a2" }, false)).toEqual({ model: "a2" });
-    expect(patchBody({ model: "a2" }, true)).toEqual({ model: "a2", restart: true });
   });
 });
 

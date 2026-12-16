@@ -133,3 +133,41 @@ test("confirmStart presses Enter only while the development question is on scree
   expect(claudeRuntime().confirmStart!(H)).toBe(false);
   expect(none.argv).toEqual([["capture-pane", "-p", "-t", "=agentnet-web-dev-1:"]]);
 });
+
+// ---------- the permission mode: Shift+Tab presses until the footer shows the asked mode ----------
+/** A pane whose footer names the mode; each BTab moves to the next mode of `cycle` (null: no mode line, the default mode). */
+function modePane(cycle: (string | null)[], busy = false) {
+  let at = 0;
+  const foot = (m: string | null) => (m ? `  ⏵⏵ ${m} (shift+tab to cycle)` : "  ? for shortcuts");
+  const t = fakeTmux(() => (busy ? ["output", "─".repeat(20), "❯ half", "─".repeat(20), foot(cycle[at]!)] : ["output", "─".repeat(20), "❯ ", "─".repeat(20), foot(cycle[at]!)]).join("\n"));
+  const run = t.tmux.run; t.tmux.run = (a: string[]) => { if (a[0] === "send-keys" && a.includes("BTab")) at = (at + 1) % cycle.length; return run(a); };
+  return t;
+}
+const presses = (t: ReturnType<typeof fakeTmux>) => t.argv.filter((a) => a[0] === "send-keys").length;
+
+test("modeOf reads the footer of the pane", () => {
+  const { modeOf } = require("./claude") as typeof import("./claude");
+  expect(modeOf("x\n  ? for shortcuts")).toBe("default");
+  expect(modeOf("x\n  ⏵⏵ accept edits on (shift+tab to cycle)")).toBe("acceptEdits");
+  expect(modeOf("x\n  ⏸ plan mode on (shift+tab to cycle)")).toBe("plan");
+  expect(modeOf("x\n  ⏵⏵ bypass permissions on (shift+tab to cycle)")).toBe("bypassPermissions");
+  expect(modeOf("x\n  ⏵⏵ auto mode on (shift+tab to cycle)")).toBe("auto");
+});
+test("setMode presses Shift+Tab until the footer shows the mode, then stops", async () => {
+  const t = modePane([null, "accept edits on", "plan mode on"]); use(t);
+  expect(await claudeRuntime().setMode!(H, "plan")).toEqual({ ok: true });
+  expect(presses(t)).toBe(2);
+});
+test("setMode does nothing when the mode shows already", async () => {
+  const t = modePane([null, "plan mode on"]); use(t);
+  expect(await claudeRuntime().setMode!(H, "default")).toEqual({ ok: true }); expect(presses(t)).toBe(0);
+});
+test("setMode stops after one full cycle with a plain error when the mode never shows", async () => {
+  const t = modePane([null, "accept edits on", "plan mode on"]); use(t);
+  const r = await claudeRuntime().setMode!(H, "bypassPermissions");
+  expect(r.ok).toBe(false); expect(JSON.stringify(r)).toMatch(/bypassPermissions/); expect(presses(t)).toBeLessThanOrEqual(3);
+});
+test("setMode presses nothing when the pane shows a dialog or typed text", async () => {
+  const t = modePane([null, "plan mode on"], true); use(t);
+  const r = await claudeRuntime().setMode!(H, "plan"); expect(r.ok).toBe(false); expect(presses(t)).toBe(0);
+});

@@ -68,6 +68,13 @@ export const claudeConnect: Connect = {
   disconnect: false,
 };
 
+/** The permission mode the footer of the pane shows. No mode line: the default mode. */
+export function modeOf(shown: string): string {
+  const foot = shown.replace(ANSI, "").split("\n").slice(-4).join("\n").toLowerCase();
+  return /bypass permissions on/.test(foot) ? "bypassPermissions" : /accept edits on/.test(foot) ? "acceptEdits" : /plan mode on/.test(foot) ? "plan" : /auto mode on/.test(foot) ? "auto" : "default";
+}
+const MODE_PRESSES = PERMISSION_MODE_VIEWS.length; // one full cycle at most: the modes of the list
+
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 /** Does the pane (`capture-pane -e`) show an empty input box? Keys typed over a dialog would answer it, and over a draft
  *  would send it. Dim text in the box is Claude Code's own hint. */
@@ -200,6 +207,30 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
     },
     models: () => claudeModels(),
     startModes: () => PERMISSION_MODE_VIEWS,
+    // Model and effort: the CLI's own /model and /effort, typed into the session between turns (Claude Code queues a line typed mid-turn until the turn ends).
+    // Mode has no slash command: Shift+Tab presses go through setMode until the footer shows it.
+    liveSettings: { mode: true, model: true, effort: true },
+    async setMode(h, mode) {
+      const t = targetOf(h), read = () => { const s = screen(t, { codes: true }); return s === null ? null : { ready: inputReady(s), mode: modeOf(s) }; };
+      let now = read();
+      if (!now) return { ok: false, reason: "tmux refused to show the session" };
+      if (now.mode === mode) return { ok: true };
+      if (!now.ready) return { ok: false, reason: `${h.agent}'s terminal shows a dialog or typed text, so no key was pressed.` };
+      const start = now.mode; // one full cycle: stop when the footer is back at the mode it began with (the cap is for a footer that never changes)
+      for (let i = 0; i < MODE_PRESSES; i++) { if (!press(t, ["BTab"])) return { ok: false, reason: "tmux refused the keys." }; await wait(MENU_MS); now = read(); if (now?.mode === mode || now?.mode === start) break; }
+      return now?.mode === mode ? { ok: true } : { ok: false, reason: `The mode ${mode} did not show after one full cycle of Shift+Tab. Claude Code may not offer it in this session.` };
+    },
+    liveVia: "terminal",
+    liveWire(p) {
+      const w: Record<string, string> = {}, safe = /^[A-Za-z0-9._:[\]-]+$/;
+      for (const [k, v] of [["model", p.model], ["effort", p.effort]] as const) {
+        if (!v) continue;
+        if (!safe.test(v)) return { ok: false, reason: `${k} ${JSON.stringify(v)} has characters a command cannot carry` };
+        w[k] = `/${k} ${v}`;
+      }
+      if (p.mode) w.mode = p.mode; // a start mode of the list (the route checked it); setMode presses the keys
+      return { ok: true, wire: w };
+    },
     priceDoc: () => (PRICES as { _doc?: string })._doc ?? null,
     account(now, id): AccountState { onlyDefaultAccount(id); return readUsage(now); },
   };

@@ -17,6 +17,7 @@ import { channelOf, holderOf, withChannelEnv } from "./channels";
 import { holdUnread } from "./liveness";
 import { ownsRow, ownsSession } from "./owns";
 import { resolveRuntime, runsNoProcess, runtimeFor } from "../runtime";
+import type { Runtime } from "../runtime/types";
 import { runnerArgv, runnerInner } from "../runtime/protocolRun";
 import { newSession } from "../runtime/terminal";
 import { clearPermits } from "./permits";
@@ -71,6 +72,15 @@ export async function typeCommand(name: string, command: string, deps: Partial<A
   logEvent("info", `agentnet: ${command} typed`, { agent: name, session: t.session });
   return { ok: true, session: t.session };
 }
+/** Put the agent's running session in a permission mode with keys, through its runtime. Not every runtime can: then it is refused with the reason. */
+export async function setLiveMode(name: string, mode: string, deps: Partial<AgentDeps> = {}): Promise<{ ok: true } | Refusal> {
+  const d: AgentDeps = { ...realDeps, ...deps }, t = target(name, d);
+  if (!t.ok) return t;
+  const rt = runtimeFor(t.id);
+  if (!rt.setMode) return no("failed", `${rt.label ?? rt.kind} has no way to change the mode in a running session.`);
+  const r = await rt.setMode({ agent: name, session: t.session, pid: t.pid, conversation: null, project: null, terminal: t.pane }, mode);
+  return r.ok ? { ok: true } : no("failed", r.reason);
+}
 export const reloadPlugins = (name: string, deps: Partial<AgentDeps> = {}) => typeCommand(name, "/reload-plugins", deps);
 
 const STOP_MS = 15_000, FORCED_MS = 3_000, HELLO_MS = 120_000, POLL_MS = 500, CHANNEL_MS = 10_000;
@@ -91,10 +101,9 @@ export function resumable(name: string, d: AgentDeps, needConversation = true) {
 
 /** The owner's pick for the director (row property `director`): its row's model, effort and mode go into the start command, so the restart
  *  starts with them and the same conversation. The row is the one place the pick lives; a row that is no director keeps its launch. */
-export function pickedLaunch(row: { director?: unknown; model?: string | null; effort?: string | null; permission_mode?: string | null } | null, launch: Launch, cmd: { setFlag(argv: string[], flag: string, value?: string): string[] }): { launch: Launch; model: string | null } {
+export function pickedLaunch(row: { director?: unknown; model?: string | null; effort?: string | null; permission_mode?: string | null } | null, launch: Launch, cmd: Pick<Runtime["cmd"], "pickFlags">): { launch: Launch; model: string | null } {
   if (!row?.director) return { launch, model: null };
-  let argv = cmd.setFlag(launch.argv, "--model", row.model ?? undefined);
-  argv = cmd.setFlag(argv, "--effort", row.effort ?? undefined); argv = cmd.setFlag(argv, "--permission-mode", row.permission_mode ?? undefined);
+  const argv = cmd.pickFlags(launch.argv, { model: row.model, effort: row.effort, mode: row.permission_mode });
   return { launch: { ...launch, argv }, model: row.model ?? null };
 }
 

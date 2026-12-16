@@ -33,6 +33,10 @@ describe("the command helpers", () => {
     expect(cmd.directorFlags("sid", "/s.json")).toEqual(["--resume", "sid", "--settings", "/s.json"]);
     expect(cmd.directorFlags(undefined, "/s.json")).toEqual(["--settings", "/s.json"]);
   });
+  test("pickFlags writes model, effort and mode as the program's flags; an empty field changes nothing", () => {
+    expect(cmd.pickFlags(["claude", "--model", "a", "-n", "x"], { model: "b", effort: "high", mode: "plan" })).toEqual(["claude", "--permission-mode", "plan", "--effort", "high", "--model", "b", "-n", "x"]);
+    expect(cmd.pickFlags(["claude", "-n", "x"], { model: null, effort: undefined, mode: null })).toEqual(["claude", "-n", "x"]);
+  });
   test("setFlag replaces the value in place, else puts the flag in front of the flags, and leaves an empty value alone", () => {
     expect(cmd.setFlag(["claude", "--model", "a", "-n", "x"], "--model", "b")).toEqual(["claude", "--model", "b", "-n", "x"]);
     expect(cmd.setFlag(["claude", "-n", "x"], "--effort", "low")).toEqual(["claude", "--effort", "low", "-n", "x"]);

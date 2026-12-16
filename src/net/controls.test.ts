@@ -30,8 +30,8 @@ const { sent } = await import("./feed");
 const spawned: string[] = [], exits: ((code: number) => void)[] = [], keys: string[][] = [], sessions = new Set<string>(["agentnet-ctl-agent"]);
 const tmux: import("./windows").Tmux = { run: (a) => { keys.push(a); if (a[0] === "has-session") return { code: sessions.has(a[2]!.replace(/^=/, "")) ? 0 : 1, out: "" }; return { code: 0, out: "" }; } };
 setTerminal({ tmux }); afterAll(() => setTerminal(null));
-const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); const restarted: { name: string; by: string }[] = [];
-ct.agentControlRoutes(api, { spawn: (c, onExit) => { spawned.push(c); if (onExit) exits.push(onExit); }, tmux, kill: () => {}, restart: (name, by) => { restarted.push({ name, by }); return { ok: true, session: "agentnet-ctl-agent", done: Promise.resolve({ state: "done" }) }; } }); app.route("/api/v1", api);
+const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); const typed: string[] = []; let typeRefusal: { ok: false; code: "input-busy"; detail: string } | null = null;
+ct.agentControlRoutes(api, { spawn: (c, onExit) => { spawned.push(c); if (onExit) exits.push(onExit); }, tmux, kill: () => {}, mode: async (name, mode) => { if (typeRefusal) return { ok: false, code: "failed", detail: typeRefusal.detail }; typed.push(`${name}: mode ${mode}`); return { ok: true }; }, type: async (name, command) => { if (typeRefusal) return typeRefusal; typed.push(`${name}: ${command}`); return { ok: true, session: "agentnet-ctl-agent" }; }, }); app.route("/api/v1", api);
 const req = (method: string, path: string, body?: unknown) => app.request(`/api/v1/agentnet/agents/ctl-agent${path}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
 const inbox = (to: string) => (rt.nameMap(), (useDatabaseRows(to)));
 let dbh: InstanceType<typeof Database>;
@@ -39,7 +39,7 @@ const useDatabaseRows = (to: string) => (dbh.query("SELECT m.* FROM messages m W
 const aid = (n: string) => st.live().find((s) => s.name === n)!.id;
 
 beforeEach(() => {
-  restarted.length = 0;
+  typed.length = 0; typeRefusal = null;
   dbh = new Database(":memory:"); useDatabase(dbh); st._reset(); op.ownerReset(); spawned.length = 0; keys.length = 0; sessions.clear(); sessions.add("agentnet-ctl-agent");
   rt.createAgent({ name: "lead-1", boss: "root", job: "t", by: "test" });
   rt.createAgent({ name: "ctl-agent", boss: "lead-1", job: "t", by: "test" });
@@ -224,14 +224,44 @@ describe("routes", () => {
   });
 });
 
+describe("live settings route: Claude Code takes /model and /effort typed into the running session", () => {
+  const live = (body: unknown) => req("POST", "/live-settings", body);
+  const row = () => dbh.query("SELECT model, effort FROM agents WHERE name = 'ctl-agent'").get() as { model: string | null; effort: string | null };
+  test("model and effort are typed as slash commands, model first; the row takes them", async () => {
+    const r = await live({ model: "claude-sonnet-5-5", effort: "high" }); expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ applied: { model: "claude-sonnet-5-5", effort: "high" }, from: "session" });
+    expect(typed).toEqual(["ctl-agent: /model claude-sonnet-5-5", "ctl-agent: /effort high"]);
+    expect(row()).toEqual({ model: "claude-sonnet-5-5", effort: "high" });
+  });
+  test("one field types one command", async () => {
+    expect((await live({ effort: "low" })).status).toBe(200); expect(typed).toEqual(["ctl-agent: /effort low"]);
+  });
+  test("a failed send is a plain error: the row keeps its values", async () => {
+    const was = row(); typeRefusal = { ok: false, code: "input-busy", detail: "the terminal shows a dialog" };
+    const r = await live({ model: "claude-sonnet-5-5" }); expect(r.status).toBe(409);
+    expect(JSON.stringify(await r.json())).toContain("the terminal shows a dialog"); expect(row()).toEqual(was);
+  });
+  test("a mode is asked of the session after model and effort; the row takes it; a refusal is a plain error", async () => {
+    const dbMode = () => (dbh.query("SELECT permission_mode FROM agents WHERE name = 'ctl-agent'").get() as { permission_mode: string | null }).permission_mode;
+    expect((await live({ mode: "plan", effort: "low" })).status).toBe(200);
+    expect(typed).toEqual(["ctl-agent: /effort low", "ctl-agent: mode plan"]); expect(dbMode()).toBe("plan");
+    typeRefusal = { ok: false, code: "input-busy", detail: "the mode never showed" }; typed.length = 0;
+    const r = await live({ mode: "acceptEdits" }); expect(r.status).toBe(409); expect(JSON.stringify(await r.json())).toContain("the mode never showed"); expect(dbMode()).toBe("plan");
+  });
+  test("a runtime with no live setting answers 409 with a plain reason; nothing is typed or stored", async () => {
+    dbh.run("UPDATE agents SET provider = 'antigravity' WHERE name = 'ctl-agent'");
+    const r = await live({ mode: "plan" }); expect(r.status).toBe(409);
+    const text = JSON.stringify(await r.json()); expect(text).toMatch(/cannot change mode in a running session/); expect(text).not.toMatch(/restart/i); expect(typed).toEqual([]);
+  });
+  test("an unsafe model text is refused before any key is typed", async () => {
+    const r = await live({ model: "x\n/exit" }); expect(r.status).toBe(422); expect(typed).toEqual([]);
+  });
+});
+
 describe("live settings route", () => {
   const live = (body: unknown) => req("POST", "/live-settings", body);
   const row = () => dbh.query("SELECT model, effort, permission_mode FROM agents WHERE name = 'ctl-agent'").get() as { model: string | null; effort: string | null; permission_mode: string | null };
   const asCodex = () => dbh.run("UPDATE agents SET provider = 'codex', model = 'gpt-5.5' WHERE name = 'ctl-agent'");
-  test("a runtime with no live setting answers 409 with the restart hint; nothing is stored", async () => {
-    const r = await live({ model: "claude-sonnet-5-5" }); expect(r.status).toBe(409);
-    expect(JSON.stringify(await r.json())).toMatch(/restart and resume/i); expect(row().model).not.toBe("claude-sonnet-5-5");
-  });
   test("an unknown agent is 404, an empty body 422", async () => {
     expect((await app.request("/api/v1/agentnet/agents/nobody-here/live-settings", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(404);
     asCodex(); expect((await live({})).status).toBe(422);
@@ -256,28 +286,5 @@ describe("live settings route", () => {
     await live({ effort: "low" }); ls.liveAck(id, 1); // a newer patch stays after an ack of the older one
     expect(ls.liveTake(id)).toEqual({ rev: 2, wire: { ...want, effort: "low" } });
     ls.liveAck(id, 2); ls._liveReset(); expect(ls.liveReady(id)).toBe(false); expect(ls.liveTake(id)).toBeNull();
-  });
-  test("restart:true on a runtime with no live setting writes the row, calls restart once, answers 202 from restart", async () => {
-    const r = await live({ model: "claude-sonnet-5-5", restart: true }); expect(r.status).toBe(202);
-    expect(await r.json()).toMatchObject({ applied: { model: "claude-sonnet-5-5" }, from: "restart" });
-    expect(row().model).toBe("claude-sonnet-5-5"); expect(restarted).toHaveLength(1); expect(restarted[0]!.name).toBe("ctl-agent");
-  });
-  test("restart:true checks the values first: a bad value answers 422, writes nothing and restarts nothing", async () => {
-    for (const b of [{ mode: "nonsense" }, { effort: "ultra" }]) expect((await live({ ...b, restart: true })).status).toBe(422);
-    expect(restarted).toHaveLength(0); expect(row().permission_mode).toBeNull();
-  });
-  test("without restart the same patch still answers 409 and restarts nothing", async () => {
-    expect((await live({ model: "claude-sonnet-5-5" })).status).toBe(409); expect(restarted).toHaveLength(0);
-  });
-  test("a director row (property director, any name): restart:true stores the pick and restarts it; a refused restart rolls the pick back", async () => {
-    rt.createAgent({ name: "boss-agent", job: "x", by: "test", kind: "member", director: true } as never);
-    const dir = () => dbh.query("SELECT model, effort FROM agents WHERE director = 1").get() as { model: string | null; effort: string | null };
-    expect(dbh.query("SELECT name FROM agents WHERE director = 1").get()).toBeTruthy();
-    const name = (dbh.query("SELECT name FROM agents WHERE director = 1").get() as { name: string }).name;
-    const r = await app.request(`/api/v1/agentnet/agents/${name}/live-settings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ effort: "high", restart: true }) });
-    expect(r.status).toBe(202); expect(dir().effort).toBe("high"); expect(restarted.map((x) => x.name)).toEqual([name]);
-  });
-  test("restart:true on a runtime that applies live applies live (200), no restart", async () => {
-    asCodex(); const r = await live({ effort: "high", restart: true }); expect(r.status).toBe(200); expect(restarted).toHaveLength(0);
   });
 });
