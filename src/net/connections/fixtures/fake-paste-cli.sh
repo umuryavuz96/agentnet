@@ -5,6 +5,7 @@
 #   "Enter plan number (1-N, or q to cancel): ", then reads a line. A valid number: "Signed in (x)." and exit 0. "q": cancelled, exit 1.
 #   Anything else: the "Invalid selection" line and the prompt again. Stdin closed (end of file) at a prompt: "Error: login cancelled: no input was entered."
 #   any other code: "Error: the code <line> was refused", exit 1. $FAKE_BADURL=1: "Invalid callback URL. ..." and exit 1.
+#   $FAKE_PLANFMT=partial prints every plan line in the known format except the last one.
 #   $FAKE_PLANFMT=odd prints the plan lines in a format no parser knows (only the prompt is reliable).
 # Every line it reads is appended to $FAKE_DIR/.picks. `login --status` is exit 0 once $FAKE_DIR/.signed exists, else exit 1.
 case "$*" in
@@ -17,7 +18,7 @@ case "$*" in
     if [ "$line" != "good-code" ]; then printf '\nError: the code %s was refused\n' "$line"; exit 1; fi
     n=${FAKE_PLANS:-0}
     if [ "$n" -gt 0 ]; then
-      printf '\nSelect a plan:\n'; i=1; while [ $i -le "$n" ]; do if [ "$FAKE_PLANFMT" = odd ]; then printf '* plan-%d (x)\n' $i; else printf '  %d. Plan %d\n' $i $i; fi; i=$((i+1)); done
+      printf '\nSelect a plan:\n'; i=1; while [ $i -le "$n" ]; do if [ "$FAKE_PLANFMT" = odd ] || { [ "$FAKE_PLANFMT" = partial ] && [ $i -eq $n ]; }; then printf '* plan-%d (x)\n' $i; else printf '  %d. Plan %d\n' $i $i; fi; i=$((i+1)); done
       while :; do
         printf 'Enter plan number (1-%d, or q to cancel): ' "$n"
         read -r pick || { printf '\nError: login cancelled: no input was entered.\n'; exit 1; }
