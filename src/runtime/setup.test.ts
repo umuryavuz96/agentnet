@@ -24,7 +24,7 @@ test("the default runtime declares every part full and its applySetup does nothi
 });
 
 test("another runtime reports each part as dropped with the note, and writes nothing", async () => {
-  for (const rt of runtimes().filter((r) => r.kind !== "claude-code" && r.kind !== "antigravity")) { // antigravity has its writer (antigravitySetup.test.ts)
+  for (const rt of runtimes().filter((r) => !["claude-code", "antigravity", "codex"].includes(r.kind))) { // antigravity and codex have their writers (antigravitySetup.test.ts, codexSetup.test.ts)
     const rep = await rt.applySetup("a-1", bundle());
     expect(rep.files, rt.kind).toEqual([]);
     expect(rep.dropped.map((d) => d.part).sort(), rt.kind).toEqual([...SETUP_PARTS].sort());

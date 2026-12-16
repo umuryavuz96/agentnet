@@ -69,6 +69,7 @@ export function setHookTrust(toml: string, entries: { key: string; hash: string;
   let skip = false;
   for (const line of toml.split("\n")) {
     if (line.startsWith("[")) skip = heads.has(line.trim());
+    else if (line.startsWith("#")) skip = false; // a comment (the managed block's marker) ends the table before it
     if (!skip) kept.push(line);
   }
   const base = kept.join("\n").trimEnd();
@@ -77,7 +78,7 @@ export function setHookTrust(toml: string, entries: { key: string; hash: string;
 }
 
 /** The hooks of one plugin as `codex app-server` lists them (hooks/list over stdio JSON-RPC). The server is killed by pid when done. */
-async function listHooks(bin: string, home: string, pluginId: string): Promise<{ key: string; hash: string; contentHash: string }[]> {
+export async function listHooks(bin: string, home: string, pluginId: string): Promise<{ key: string; hash: string; contentHash: string }[]> {
   const p = Bun.spawn([bin, "app-server"], { env: { ...process.env, CODEX_HOME: home } as Record<string, string>, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   const send = (o: object) => { p.stdin.write(JSON.stringify(o) + "\n"); p.stdin.flush(); };
   const timer = setTimeout(() => p.kill(), 30_000);
@@ -102,13 +103,24 @@ async function listHooks(bin: string, home: string, pluginId: string): Promise<{
   } finally { clearTimeout(timer); try { p.kill(); } catch { /* gone */ } }
 }
 
-const BLOCK = ["<!-- agentnet:begin -->", "<!-- agentnet:end -->"] as const;
-/** `old` with the agentnet block set to `body`: an old block is replaced, text around it stays. Same input, same output. */
-export function setInstructionBlock(old: string, body: string): string {
+/** `old` with the block `name` (default agentnet; the setup writer uses agentnet-setup) set to `body`: an old block is replaced, text around it stays. Same input, same output. */
+export function setInstructionBlock(old: string, body: string, name = "agentnet"): string {
+  const BLOCK = [`<!-- ${name}:begin -->`, `<!-- ${name}:end -->`] as const;
   const a = old.indexOf(BLOCK[0]), b = old.indexOf(BLOCK[1]);
   const block = `${BLOCK[0]}\n${body.trim()}\n${BLOCK[1]}\n`;
   if (a >= 0 && b > a) return old.slice(0, a) + block + old.slice(b + BLOCK[1].length).replace(/^\n/, "");
   return old.trim() ? old.trimEnd() + "\n\n" + block : block;
+}
+
+/** Trust the hooks of one installed plugin: ask `codex app-server` for their hashes and write a [hooks.state."<key>"] table each into config.toml.
+ *  The bridge install and the setup writer share this one call. Throws when the plugin lists no hooks and `needHooks` is set. */
+export async function trustPluginHooks(codexHome: string, bin: string, pluginId: string, needHooks = true): Promise<number> {
+  const hooks = await listHooks(bin, codexHome, pluginId);
+  if (!hooks.length) { if (needHooks) throw new Error(`codex lists no hooks for the ${pluginId.split("@")[0]} plugin`); return 0; }
+  const file = join(codexHome, "config.toml"), old = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const next = setHookTrust(old, hooks);
+  if (next !== old) writeFileSync(file, next, { mode: 0o600 });
+  return hooks.length;
 }
 
 /** Install the agentnet Codex plugin into `codexHome` (CODEX_HOME of one agent) from the repo checkout, then trust its hooks. */
@@ -117,14 +129,10 @@ export async function installCodexPlugin(codexHome: string, repo: string = REPO,
   renderPackage(pluginPackageDir(repo, "codex"), dir, { bun: deps.bun ?? process.execPath, bridge: bridgeDir(repo) });
   await must(bin, ["plugin", "marketplace", "add", dir], env);
   await must(bin, ["plugin", "add", CODEX_PLUGIN_ID, "--json"], env);
-  const hooks = await listHooks(bin, codexHome, CODEX_PLUGIN_ID);
-  if (!hooks.length) throw new Error("codex lists no hooks for the agentnet plugin");
   const agents = join(codexHome, INSTRUCTION_FILES.codex), mine = renderInstructions(INSTRUCTION_STYLES.codex).text;
   const prev = existsSync(agents) ? readFileSync(agents, "utf8") : "", nextAgents = setInstructionBlock(prev, mine);
   if (nextAgents !== prev) writeFileSync(agents, nextAgents);
-  const file = join(codexHome, "config.toml"), old = existsSync(file) ? readFileSync(file, "utf8") : "";
-  const next = setHookTrust(old, hooks);
-  if (next !== old) writeFileSync(file, next, { mode: 0o600 });
+  await trustPluginHooks(codexHome, bin, CODEX_PLUGIN_ID);
 }
 
 /** Install the agentnet Gemini extension into `geminiHome` (GEMINI_CLI_HOME of one agent) from the repo checkout. */

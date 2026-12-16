@@ -77,7 +77,7 @@ export const unwritten = (setup: SetupCaps): { setup: SetupCaps; applySetup: (ag
 export const CODEX_SETUP: SetupCaps = {
   skills: "full", mcpServers: "full", plugins: "partial", rules: "full", permissions: "partial", hooks: "full",
   notes: { plugins: "skills, MCP servers and hooks are lifted; slash commands, agents and output styles are dropped", permissions: "best effort via a shell hook" },
-  visible: ["start-folder .agents/skills: not verified how to shut (B1 checks)", "/etc/codex config and skills, if present", "built-in skills and cloud-managed config: not verified (B1 checks)"],
+  visible: ["start-folder skills added after the start: each skill found at start is shut by path, a later one shows", "/etc/codex config and skills, if present", "start-folder skills shut by path still list, with enabled=false", "codex_apps, the built-in apps connector, in the app-server MCP status", "cloud-managed or admin config of the account, if any: not verified"],
 };
 export const GEMINI_SETUP: SetupCaps = {
   skills: "full", mcpServers: "full", plugins: "partial", rules: "full", permissions: "partial", hooks: "full",

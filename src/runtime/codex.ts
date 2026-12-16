@@ -14,7 +14,8 @@ import { keptLimits } from "./codexLimits";
 import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
 import { press, sessionTarget, typeText } from "./terminal";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Runtime, Usage } from "./types";
-import { CODEX_SETUP, unwritten } from "./setup";
+import { CODEX_SETUP } from "./setup";
+import { applyCodexSetup, type SetupDeps } from "./codexSetup";
 
 export const CODEX_KIND = "codex";
 const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: false, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true };
@@ -134,7 +135,7 @@ export function launch(p: LaunchPlan): LaunchOut {
   argv.push(...p.extraArgs, "--no-alt-screen");
   if (p.firstPrompt) argv.push(p.firstPrompt);
   const env: Record<string, string> = { AGENTNET_AGENT: p.name, AGENTNET_JOB: p.job, AGENTNET_BOSS: p.boss, AGENTNET_URL: p.url, AGENTNET_TOKEN_FILE: p.tokenFile, AGENTNET_MOD: p.mod, LANG: p.lang };
-  if (p.configDir) env.CODEX_HOME = p.configDir;
+  if (p.configDir) { env.CODEX_HOME = p.configDir; env.HOME = join(p.configDir, "home"); } // the agent's own HOME (agentHome.ts): the owner's ~/.agents/skills is not read
   return { argv, env, files: [] };
 }
 
@@ -217,7 +218,7 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     mark: CODEX_MARK,
     maker: "openai",
     dirs: { agent: "codex", home: "codex-config" },
-    caps: CAPS, ...unwritten(CODEX_SETUP),
+    caps: CAPS, setup: CODEX_SETUP, applySetup: (agent, bundle, deps) => applyCodexSetup(agent, bundle, deps as SetupDeps | undefined),
     ownBoot: true,
     cmd: codexCommand,
     connect: codexConnect,
