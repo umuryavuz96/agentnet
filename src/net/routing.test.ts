@@ -154,6 +154,24 @@ test("a file of the old score system: the hours settings come from the shipped f
   expect(again.complexity.priority.value).toBe("quality"); expect(again.complexity.weights).toEqual(shippedRouting().complexity.weights); expect(again.roles.mine).toEqual(c.roles.mine);
 });
 
+test("tiers (AGENT-1289): migrate() maps an old user file keyed by Claude alias to tiers; the shipped file is keyed by tier and has provider_order", async () => {
+  const { migrate, readConfig, shippedRouting, TIERS } = await import("./routing");
+  expect(TIERS).toEqual(["small", "medium", "big", "top"]);
+  const m = migrate({ complexity: { cost: { value: { haiku: 0.5, opus: 2 } }, fail_rate: { haiku: 0.9, opus: 0.6 }, default: { value: { model: "opus", effort: "low" } } },
+    usage: { modes: { eco: { builder_max_model: { value: "opus" }, light_model: "fable" } } } });
+  expect(m.complexity.cost.value).toEqual({ small: 0.5, big: 2 }); expect(m.complexity.fail_rate).toEqual({ small: 0.9, big: 0.6 });
+  expect(m.complexity.default.value).toEqual({ tier: "big", effort: "low" });
+  expect(m.usage.modes.eco.builder_max_model.value).toBe("big"); expect(m.usage.modes.eco.light_model).toBe("top");
+  const s = shippedRouting();
+  for (const k of ["cost", "fail_rate"]) for (const t of Object.keys(s.complexity[k].value)) expect(TIERS as readonly string[]).toContain(t);
+  expect(TIERS).toContain(s.complexity.default.value.tier); expect(s.usage.modes.eco.builder_max_model.options).toEqual(TIERS);
+  expect(Array.isArray(s.provider_order.value)).toBe(true);
+  const c0 = structuredClone(cfg) as any; c0.usage.modes.eco = { builder_max_model: { value: "opus" } }; c0.complexity = { cost: { value: { haiku: 0.4, sonnet: 1, opus: 3 } } };
+  writeFileSync(process.env.AGENTNET_ROUTING_FILE!, JSON.stringify(c0));
+  const c = readConfig()!;
+  expect(c.usage.modes.eco.builder_max_model.value).toBe("big"); expect(c.complexity.cost.value).toEqual({ small: 0.4, medium: 1, big: 3 });
+});
+
 test("decisions carry the routed model and flag an explicit override", async () => {
   writeFileSync(process.env.AGENTNET_ROUTING_LOG!, [
     { ts: "t1", agent: "designer-1", model: "sonnet", routed: "fable", warnings: ["explicit model overrode routing: fable -> sonnet"], reason: "x" },
@@ -230,4 +248,11 @@ test("the usage mode: callers share one picker run, no route runs it synchronous
     writeFileSync(process.env.AGENTNET_USAGE_LIMIT_FILE!, JSON.stringify({ limit: 99, until: now() + 3600 }));
     expect((await usageModeLater()).stoppedBy).toBeNull();
   } finally { sync.mockRestore(); later.mockRestore(); delete process.env.AGENTNET_PANEL_LOGIN; }
+});
+
+test("tiers (AGENT-1289): the mode's hour bands carry the tier and, for the Routing page, its old alias", async () => {
+  const { usageModeLater, readConfig } = await import("./routing");
+  const m = await usageModeLater(readConfig(), 1e9);
+  expect(m.bands.map((b) => `${b.tier}=${b.model}`)).toEqual(["small=haiku", "medium=sonnet", "medium=sonnet", "big=opus", "big=opus"]);
+  for (const bs of Object.values(m.limits)) for (const b of bs) expect(b.model).toBeTruthy();
 });

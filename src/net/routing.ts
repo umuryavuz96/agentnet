@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { dir } from "../core/config";
 import { planWindows, readUsage, type Reading, type UsageWindow } from "../runtime/claudeUsage";
+import { SIZES, type Size } from "../runtime/types";
 
 export type Mode = "normal" | "careful" | "eco" | "reserve";
 export type WindowUse = UsageWindow;
@@ -17,8 +18,8 @@ export interface StopLines { five_hour: number; seven_day: number; source: "conf
 /** One window's pace ratio H = (stop - used%) / (stop x hours_left / window_hours); 1 = exactly on pace to reach the stop line at the reset.
  *  `h` is null when the window has no reset time (nothing to judge). carefulAt/ecoAt: the used % where this window turns careful/eco at this moment. */
 export interface WindowPace { key: WindowKey; pct: number; hoursLeft: number | null; stop: number; h: number | null; mode: Mode; carefulAt: number | null; ecoAt: number | null }
-/** One hour band: jobs up to max_hours run on this model and effort; the last band has no limit. */
-export interface HourBand { max_hours: number | null; model: string; effort: string }
+/** One hour band: jobs up to max_hours run on this tier and effort; the last band has no limit. */
+export interface HourBand { max_hours: number | null; tier: Size; effort: string; /** deprecated: the tier's old alias, for the Routing page until it reads `tier` (AGENT-1289 job 4) */ model: string }
 export interface ModeInfo { mode: Mode; /** the priority whose limits apply now (careful mode has its own) and its hour bands; `limits`: the bands of every priority */ priority: string; bands: HourBand[]; limits: Record<string, HourBand[]>; basePct: number; usagePct: number; windows: WindowUse[]; paces: WindowPace[]; cuts: { careful: number; eco: number }; source: string; override: boolean; stop: StopLines; stoppedBy: WindowKey | null;
   /** The used % where each mode starts now for the week (its own pace and stop line); they move up as the week runs out. */
   thresholds: { careful: number; eco: number; reserve: number } }
@@ -66,8 +67,25 @@ const clampLine = (x: unknown) => { const n = Math.round(Number(x)); return Numb
 const cutNode = (m: "careful" | "eco") => structuredClone(shippedRouting().usage.modes[m].below_h);
 const lineNode = (value: number, w: WindowKey) => ({ value, type: "int", min: LINE_MIN, max: LINE_MAX,
   description: `Usage % of the ${w === "five_hour" ? "5-hour" : "weekly"} window where heavy work stops` });
-/** Old configs carry one reserve.min_pct for the higher window: copy it to both windows (in memory; a save writes the new shape). */
+/** The router picks a tier, never a provider's model: rankModels.ts turns it into a model of a connected provider (AGENT-1289). */
+export const TIERS: readonly Size[] = SIZES;
+/** The old config keys and values (model aliases) and the tier each one means. Also the deprecated `model=` of the picker line, removed in AGENT-1289 job 4. */
+export const OLD_TIER: Record<string, Size> = { haiku: "small", sonnet: "medium", opus: "big", fable: "top" };
+const tierOf = (x: unknown) => (typeof x === "string" && x in OLD_TIER ? OLD_TIER[x] : x);
+/** A file keyed by the old aliases: the keys of cost and fail_rate, default.model and the eco caps become tiers (pick-model.sh migrate_tiers does the same). */
+function migrateTiers(cfg: Cfg): void {
+  const node = (parent: any, k: string, fn: (x: any) => any) => {
+    if (!isNode(parent) || !(k in parent)) return;
+    if (isNode(parent[k]) && "value" in parent[k]) parent[k].value = fn(parent[k].value); else parent[k] = fn(parent[k]);
+  };
+  const cx = cfg?.complexity;
+  for (const k of ["cost", "fail_rate"]) node(cx, k, (d) => (isNode(d) ? Object.fromEntries(Object.entries(d).map(([m, v]) => [tierOf(m), v])) : d));
+  node(cx, "default", (d) => { if (!isNode(d) || !("model" in d)) return d; const { model, ...rest } = d; return { ...rest, tier: tierOf(d.tier ?? model) }; });
+  for (const k of ["builder_max_model", "light_model"]) node(cfg?.usage?.modes?.eco, k, tierOf);
+}
+/** Old configs carry one reserve.min_pct for the higher window: copy it to both windows (in memory; a save writes the new shape). Old alias keys become tiers. */
 export function migrate(cfg: Cfg): Cfg {
+  if (isNode(cfg)) migrateTiers(cfg);
   const modes = cfg?.usage?.modes; if (!modes || typeof modes !== "object") return cfg;
   // The fixed careful/eco % lines and the pace projection are gone: the H cuts replace them (a saved cut stays).
   delete cfg.usage.pace;
@@ -126,12 +144,13 @@ function modeQuestion(cfg: Cfg | null, now: number): { key: string; cmd: string[
   let r: { mode: Mode; windows: WindowPace[]; cuts: ModeInfo["cuts"]; stoppedBy: WindowKey | null; usage: number; priority: string; bands: HourBand[]; limits: Record<string, HourBand[]> } | null = null;
   try { if (out !== null) r = JSON.parse(out); } catch { /* the picker is missing or broken: the mode stays normal, never an error on the page */ }
   const paces = r?.windows ?? [];
+  const withAlias = (bs: HourBand[] = []) => bs.map((b) => ({ ...b, model: aliasOf(b.tier) }));
   // Where the week turns careful/eco now: H = cut at used = stop x (1 - cut x hours_left / 168). No reset time: no pace line, so only the stop line is left.
   const wk = paces.find((w) => w.key === "seven_day"), share = wk ? (wk.hoursLeft == null ? 0 : wk.hoursLeft / 168) : 1;
   const at = (m: "careful" | "eco") => Math.round(Math.max(0, stop.seven_day * (1 - (r?.cuts ?? cuts)[m] * share)) * 10) / 10;
   let override = false;
   try { override = existsSync(OVERRIDE()) && now - (statSync(OVERRIDE()).mtimeMs / 1000) < 7200; } catch { /* none */ }
-  return { mode: r?.mode ?? "normal", priority: r?.priority ?? "", bands: r?.bands ?? [], limits: r?.limits ?? {}, basePct: r?.usage ?? 0, usagePct: r?.usage ?? 0, windows: ws, paces, cuts: r?.cuts ?? cuts, source, override, stop, stoppedBy: r?.stoppedBy ?? null,
+  return { mode: r?.mode ?? "normal", priority: r?.priority ?? "", bands: withAlias(r?.bands), limits: Object.fromEntries(Object.entries(r?.limits ?? {}).map(([p, bs]) => [p, withAlias(bs)])), basePct: r?.usage ?? 0, usagePct: r?.usage ?? 0, windows: ws, paces, cuts: r?.cuts ?? cuts, source, override, stop, stoppedBy: r?.stoppedBy ?? null,
     thresholds: { careful: at("careful"), eco: at("eco"), reserve: Math.min(stop.five_hour, stop.seven_day) } };
   };
   // Not the hours left: they change every second, and the cache time covers them.
@@ -148,15 +167,22 @@ import type { Hono } from "hono";
 import { problem, type Env } from "../core/http";
 import { rootOnly } from "../core/access";
 
-export const MODELS = ["haiku", "sonnet", "opus", "fable"];
+/** The model aliases an agent definition may name (agent-import, the web lists). Not the router's list: that is TIERS. */
+export const MODELS = Object.keys(OLD_TIER);
 export { EFFORTS };
-const ecoModel = (key: "light_model" | "builder_max_model", cfg: Cfg | null) => { const v = V(cfg?.usage?.modes?.eco?.[key]); return MODELS.includes(v) ? v as string : V(shippedRouting().usage.modes.eco[key]) as string; };
-/** The model for light work (usage.modes.eco.light_model): background helpers that call a model use it instead of naming one. */
-export const lightModel = (cfg: Cfg | null = readConfig()) => ecoModel("light_model", cfg);
+const ecoTier = (key: "light_model" | "builder_max_model", cfg: Cfg | null): Size => { const v = V(cfg?.usage?.modes?.eco?.[key]); return TIERS.includes(v) ? v : V(shippedRouting().usage.modes.eco[key]); };
+const aliasOf = (t: Size) => Object.keys(OLD_TIER).find((m) => OLD_TIER[m] === t)!;
+/** The eco caps as tiers: light roles and the highest tier of other roles on a provider in eco mode. */
+export const ecoTiers = (cfg: Cfg | null = readConfig()) => ({ light: ecoTier("light_model", cfg), builder: ecoTier("builder_max_model", cfg) });
+/** The model for light work (usage.modes.eco.light_model): background helpers that call a model use it instead of naming one.
+ *  Still an alias of the default provider's CLI until those helpers take a suggestion (AGENT-1289 job 4). */
+export const lightModel = (cfg: Cfg | null = readConfig()) => aliasOf(ecoTier("light_model", cfg));
 /** The model that builders run on (usage.modes.eco.builder_max_model): the baseline the Scores page compares costs against. */
-export const builderModel = (cfg: Cfg | null = readConfig()) => ecoModel("builder_max_model", cfg);
+export const builderModel = (cfg: Cfg | null = readConfig()) => aliasOf(ecoTier("builder_max_model", cfg));
+/** The owner's provider order (provider_order): kinds first to last; empty when unset. */
+export const providerOrder = (cfg: Cfg | null = readConfig()): string[] => { const v = V(cfg?.provider_order); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; };
 export interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
-const GROUPS: Record<string, string> = { complexity: "Job size", roles: "Roles", floors: "Risk floors", usage: "Usage modes" };
+const GROUPS: Record<string, string> = { complexity: "Job size", roles: "Roles", floors: "Risk floors", usage: "Usage modes", provider_order: "Providers" };
 const LOG = () => process.env.AGENTNET_ROUTING_LOG ?? process.env.MODEL_ROUTING_LOG ?? join(dir("logs"), "model-routing.jsonl");
 
 export function fieldsOf(cfg: Cfg): Field[] {
@@ -252,7 +278,7 @@ export function decisions(limit = 30): Decision[] {
   } catch { return []; }
 }
 
-const payload = async () => { const cfg = readConfig(); return { models: MODELS, efforts: EFFORTS, fields: cfg ? fieldsOf(cfg) : [], mode: await usageModeLater(cfg), decisions: decisions(), backups: backupsOf(), error: cfg ? null : "model-routing.json is missing or broken" }; };
+const payload = async () => { const cfg = readConfig(); return { models: MODELS, tiers: TIERS, efforts: EFFORTS, fields: cfg ? fieldsOf(cfg) : [], mode: await usageModeLater(cfg), decisions: decisions(), backups: backupsOf(), error: cfg ? null : "model-routing.json is missing or broken" }; };
 export function routingRoutes(api: Hono<Env>) {
   api.get("/agent-routing", async (c) => c.json(await payload()));
   api.put("/agent-routing", rootOnly, async (c) => {
