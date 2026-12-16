@@ -58,7 +58,7 @@ const cut = computed(() => long.value && !props.open);
       <button v-if="long" type="button" class="more" :aria-expanded="open" :aria-controls="clipId" @click="emit('toggle', bubble!)">{{ open ? "Show less" : "Show more" }}<Icon name="chevron-down" :size="12" /></button>
     </article>
     <p v-if="row.via" class="sub">via {{ row.via }}</p>
-    <p v-else-if="held && waiting" class="sub" aria-live="polite">{{ working ? (why ?? "Queued") : `Waiting for ${agent} to connect` }}</p>
+    <p v-else-if="held && waiting" class="sub" aria-live="polite">{{ working ? (why ?? "Queued") : `${agent} has no agentnet connection: its plugin or hooks are not loaded` }}</p>
     <p v-else-if="row.state === 'failed'" class="sub fail" role="alert">
       <span><Icon name="triangle-alert" :size="13" />Not sent{{ row.error ? `: ${row.error}` : "" }}</span>
       <template v-if="row.nonce"><button type="button" :disabled="!canSend" @click="emit('retry')"><Icon name="rotate-ccw" :size="12" />Retry</button><button type="button" class="drop" @click="emit('discard')">Discard</button></template>

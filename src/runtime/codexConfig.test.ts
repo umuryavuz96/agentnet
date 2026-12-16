@@ -49,8 +49,8 @@ describe("prepareCodexConfig", () => {
     const toml = readFileSync(join(w.dir, "config.toml"), "utf8");
     expect(toml).toContain('model = "gpt-6-luna"');
     expect(toml).toContain('model_reasoning_effort = "high"');
-    expect(toml).toContain('approval_policy = "on-request"');
-    expect(toml).toContain('sandbox_mode = "workspace-write"');
+    expect(toml).toContain('approval_policy = "never"');
+    expect(toml).toContain('sandbox_mode = "danger-full-access"');
     expect(toml).toContain('[projects."/work/demo"]');
     expect(toml).toContain('trust_level = "trusted"');
     expect(toml).toContain("[hooks.state.");
@@ -73,8 +73,11 @@ describe("prepareCodexConfig", () => {
   });
   test("permission mode picks approval and sandbox", async () => {
     const w = world("c");
-    await prepareCodexConfig("d", { project: "/p", permissionMode: "bypassPermissions" }, w.deps);
+    await prepareCodexConfig("d", { project: "/p", permissionMode: null }, w.deps); // no mode: the shell reaches the agentnet server on loopback
     let toml = readFileSync(join(w.dir, "config.toml"), "utf8");
+    expect(toml).toContain('approval_policy = "never"'); expect(toml).toContain('sandbox_mode = "danger-full-access"');
+    await prepareCodexConfig("d", { project: "/p", permissionMode: "bypassPermissions" }, w.deps);
+    toml = readFileSync(join(w.dir, "config.toml"), "utf8");
     expect(toml).toContain('approval_policy = "never"'); expect(toml).toContain('sandbox_mode = "danger-full-access"');
     await prepareCodexConfig("d", { project: "/p", permissionMode: "plan" }, w.deps);
     toml = readFileSync(join(w.dir, "config.toml"), "utf8");
