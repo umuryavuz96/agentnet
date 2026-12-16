@@ -1,7 +1,7 @@
 // The capability registry (docs/plans/agent-capability-discovery.md §3): a tool or chat kind added without an entry fails here.
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { docsText, genText, manualText } from "../../scripts/sync-capabilities";
+import { docsText, genText, manualShortText, manualText } from "../../scripts/sync-capabilities";
 import { join } from "node:path";
 import { MANUAL_FILE, WRITING_RULES, readRule, ALL_CAPABILITIES, CAPABILITIES, DIRECTOR_TOOLS_MAX, answerCapabilities, descriptionOf, renderDirectorTools, toolsFor, type CapRole } from "./capabilities";
 import { CHAT_KINDS } from "./chatKinds";
@@ -81,6 +81,13 @@ describe("schemas and generation", () => {
     expect(readFileSync(join(REPO, "docs/capabilities.md"), "utf8")).toBe(docsText());
     expect(readFileSync(join(REPO, "plugin", MANUAL_FILE), "utf8")).toBe(manualText(REPO));
     expect(readFileSync(join(REPO, "plugin", "claude", MANUAL_FILE), "utf8")).toBe(manualText(REPO)); // the copy a marketplace install carries
+  });
+  test("the short manual equals its render, names every worker tool and is under 5 KB", () => {
+    const t = readFileSync(join(REPO, "plugin", "MANUAL-SHORT.md"), "utf8");
+    expect(t).toBe(manualShortText());
+    for (const c of toolsFor("worker", false).filter((x) => x.kind === "tool" && !/^Old name/.test(x.summary))) expect(t).toContain(`\`${c.id}\``);
+    expect(t).toContain("## Three rules");
+    expect(Buffer.byteLength(t)).toBeLessThan(5000);
   });
   test("the manual carries the naming rules and spawn has team_name", () => {
     const m = readFileSync(join(REPO, "plugin", MANUAL_FILE), "utf8");

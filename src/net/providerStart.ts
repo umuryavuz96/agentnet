@@ -3,12 +3,14 @@
 // Also: the nudge. A message for an idle agent of an adapter with no plugin channel is handed over by its hooks, so an idle session
 // needs one fixed line typed to start a turn (adapter.send with `queued`).
 import { join } from "node:path";
+import { sharedManualShort } from "../core/layout";
 import { spawnsInAgentd, useAgentd } from "../agentd/host";
 import { HOST, PORT, ROOT } from "../core/config";
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
 import { runtimeFor, type LaunchPlan, type Runtime } from "../runtime";
 import { BASIC_ENV } from "./agentEnv";
+import { INSTRUCTION_FILES } from "../runtime/instructions";
 import { effortFor } from "../runtime/modelInfo";
 import { launchRecord } from "../runtime/launchPlan";
 import { fromBody, saveLaunch } from "./launchRecord";
@@ -18,8 +20,8 @@ import { get } from "./store";
 
 const SHIMS = join(import.meta.dir, "..", "..", "scripts", "shims");
 const BIN = join(import.meta.dir, "..", "..", "bin", "agentnet");
-export const bootPrompt = (name: string, boss: string, job: string, short = false) => short
-  ? `You are ${name} on agentnet (boss: ${boss}). Your job: ${job}. Use the agentnet tools and report to your boss when done.` // a protocol agent: no marker and no pointer to the manual, or it searches the repo for them
+export const bootPrompt = (name: string, boss: string, job: string, short = false, pointer = false) => short
+  ? `You are ${name} on agentnet (boss: ${boss}). Your job: ${job}. Use the agentnet tools and report to your boss when done.${pointer ? ` Read ${sharedManualShort(join(import.meta.dir, "..", ".."))} first: it is short.` : ""}` // a protocol agent: no marker; the pointer to the short manual only when it has no instruction file (the full manual is 45 KB)
   : `[agentnet:boot] You are ${name} on agentnet (boss: ${boss}). Your job: ${job}. Read your instructions, use the agentnet tools, and report to your boss when done.`;
 
 export interface FirstStart { id: string; name: string; tokenFile: string; job: string; boss: string; model: string | null; /** The effort the spawn named or the router picked; dropped for a model that takes none. */ effort?: string | null; cwd: string; permissionMode?: string | null; account?: string | null; by: string }
@@ -27,7 +29,7 @@ export interface FirstStart { id: string; name: string; tokenFile: string; job: 
 export async function startFirst(a: FirstStart, rt: Runtime = runtimeFor(a.id)): Promise<{ state: "done" } | { state: "failed"; detail: string }> {
   try {
     const dir = (await prepareWithSetup({ id: a.id, name: a.name, env_def: envDefOf(a.id) }, a.cwd, rt, { project: a.cwd, account: a.account ?? null, model: a.model, effort: effortFor(rt, a.model, a.effort) || null, permissionMode: a.permissionMode ?? null })).p.dir;
-    const session = `agentnet-${a.name}`, first = bootPrompt(a.name, a.boss, a.job, !!rt.caps.protocol);
+    const session = `agentnet-${a.name}`, first = bootPrompt(a.name, a.boss, a.job, !!rt.caps.protocol, !!rt.caps.protocol && !(rt.kind in INSTRUCTION_FILES));
     const plan: LaunchPlan = { name: a.name, job: a.job, boss: a.boss, url: `http://${HOST}:${PORT}/api/v1/agentnet`, tokenFile: a.tokenFile, mod: "", soulFile: "", model: a.model ?? "", effort: effortFor(rt, a.model, a.effort), permissionMode: a.permissionMode ?? "", settings: "",
       leanFile: "", leanChrome: "", channel: "", channelFlag: "", extraArgs: [], compactWindow: "", configDir: dir, project: a.cwd, firstPrompt: first, session, lang: process.env.LANG ?? "" };
     const out = rt.launch(plan), argv = [rt.cmd.bin(process.env), ...out.argv.slice(1)];

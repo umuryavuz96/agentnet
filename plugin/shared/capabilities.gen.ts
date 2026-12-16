@@ -216,6 +216,8 @@ export function answerCapabilities(role: CapRole, q: CapQuery = {}): Record<stri
 const newest = () => ALL_CAPABILITIES.map((c) => c.since).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1)!;
 /** The manual's file name. It is written beside the plugin (plugin/AGENTNET-MANUAL.md) by scripts/sync-capabilities.ts, so a fresh install has it. */
 export const MANUAL_FILE = "AGENTNET-MANUAL.md";
+/** The short manual for agents that are not Claude (Codex, Antigravity): the tools and three rules, written beside the full manual by scripts/sync-capabilities.ts. */
+export const MANUAL_SHORT_FILE = "MANUAL-SHORT.md";
 /** The one rule every agent gets, in its instructions file, the director prompt, the first prompt and the plugin start note. */
 export function readRule(manualPath: string): string {
   return `Before your first reply, read ${manualPath} whole and follow it. It overrides your guesses about agentnet tools.`;
@@ -305,5 +307,18 @@ export function renderManual(version: string, chatBrief: string, flows: string, 
     section("Tools every agent has", worker),
     `## Director only\n\nThe director (root) also has these tools. A lead has spawn, get_status, grade, ticket_split and goal_switch, for its own work. Only an agent that leads a team spawns: otherwise ask your boss.\n\n${LEAD_GOAL_RULE}\n\n${section("Director tools", dir).replace(/^## Director tools\n\n/, "")}`,
     `## Roles\n\n- **Director:** the owner's single point of contact. Answers chat and small jobs, sends code jobs to spawned agents, grades and retires them.\n- **Worker:** a spawned agent with a boss, a job and a plan. Does the job, reports to the boss, spawns only when it leads a team.`,
+  ].join("\n\n") + "\n";
+}
+
+/** The short manual: three rules, one line per worker tool, and how to load one section of the full manual. Built from the same registry. */
+export function renderManualShort(): string {
+  const tools = toolsFor("worker", false).filter((c) => c.kind === "tool" && !/^Old name/.test(c.summary));
+  const lines = tools.map((c) => `- \`${c.id}\`${c.load === "deferred" ? " (deferred)" : ""}: ${c.summary.split(/(?<=\.)\s/)[0]}`);
+  return [
+    "# The agentnet short manual",
+    "You are an agentnet agent. Tool names are `mcp__agentnet__<name>` (Codex: `agentnet/<name>`). These three rules override your guesses about agentnet tools.",
+    "## Three rules\n1. **Plan first.** Your job has a plan of at most 7 outcome steps. It comes from the `## Steps` section of your brief, else call `plan_set` before other work. Close each step with `step_done` and its proof (commit, file, check, shot, msg or none).\n2. **Search before code.** Before your first Read, Grep or Bash on code, call `trail_search` once. Hits may be stale: verify them.\n3. **Talk through the tools.** Send messages with `send`, read them with `inbox`. Report to your boss with `report`. The `done` report closes the job and is refused while a step is open.",
+    `## Your tools\n${lines.join("\n")}\n\nUnsure which tool fits: call \`capabilities\`.`,
+    `## The full manual\nRead one section only when you need it. Do not read the whole file.\nFile: ${MANUAL_FILE}, in the same folder as this file.\nSections: Work rules, Writing, Features and how they connect, Sidekick: showing your work, Chat: how your replies to the owner are drawn, Tools every agent has (one \`### \`name\`\` entry per tool).\nFind a section: grep -n "^## \\|^### " ${MANUAL_FILE}, then read only those lines.`,
   ].join("\n\n") + "\n";
 }

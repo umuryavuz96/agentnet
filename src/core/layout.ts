@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./config";
-import { MANUAL_FILE } from "./capabilities";
+import { MANUAL_FILE, MANUAL_SHORT_FILE } from "./capabilities";
 
 /** The two credentials of the owner, in run/: the root token and the panel token. The only place that builds them (the plugin hook and the desktop shell cannot import this file: they keep a copy that test/token-paths-one-source.test.ts compares). */
 export const rootTokenFile = (root: string = ROOT): string => join(root, "run", "root.token");
@@ -77,3 +77,5 @@ export const sharedPluginDir = (repo: string): string => join(pluginRoot(repo), 
 export const bridgeDir = (repo: string): string => join(pluginRoot(repo), "bridge");
 /** <repo>/plugin/AGENTNET-MANUAL.md: the shared manual. Boot texts name this path. */
 export const sharedManual = (repo: string): string => join(pluginRoot(repo), MANUAL_FILE);
+/** <repo>/plugin/MANUAL-SHORT.md: the short manual of the agents that are not Claude. */
+export const sharedManualShort = (repo: string): string => join(pluginRoot(repo), MANUAL_SHORT_FILE);
