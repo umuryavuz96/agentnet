@@ -35,7 +35,9 @@ describe("spawn-agent.sh", async () => {
       const t = tmp("an-route-output-");
       const f = fakeServer({ "POST /api/v1/agentnet/spawn": () => json({ token_file: join(t, "token"), name: "routed", provider: "sample", provider_from: "default", ...flags }, 201) });
       servers.push(f);
-      const env = { PATH: process.env.PATH!, HOME: t, AGENTNET_HOME: join(t, "data"), AGENTNET_URL: `${f.url}/api/v1/agentnet` };
+      const bin = join(t, "bin"); mkdirSync(bin); // stand-ins: a CI machine has no claude
+      for (const n of ["tmux", "claude"]) { writeFileSync(join(bin, n), "#!/bin/sh\n"); chmodSync(join(bin, n), 0o755); }
+      const env = { PATH: `${bin}:${process.env.PATH}`, HOME: t, AGENTNET_HOME: join(t, "data"), AGENTNET_URL: `${f.url}/api/v1/agentnet` };
       const p = Bun.spawn(["bash", join(REPO, "scripts/spawn-agent.sh"), "routed", "--job", "j", "--no-wait"], { env, cwd: REPO, stdout: "pipe", stderr: "pipe" });
       const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
       expect(code).toBe(0);
