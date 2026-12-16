@@ -1,3 +1,5 @@
+Gemini was removed on 2026-12-15 (AGENT-1280).
+
 # Plan: full Codex and Gemini runtime adapters
 
 The provider seam, delivery, usage, accounts and guards now live in `docs/research/provider-agnostic.md`. Read that doc first.

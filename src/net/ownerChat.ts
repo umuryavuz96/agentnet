@@ -338,7 +338,7 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
     // `reset` after permits and jobs: the page is loaded at `reset`, and a pin that arrives later moves in as a new one (G787)
     if (fresh) {
       first = false;
-      // a Codex or Gemini transcript is read by its runtime's parser
+      // a Codex or Antigravity transcript is read by its runtime's parser
       p = path ? new FeedParser(path, name).reading(runtimeOfName(name)) : null; p?.update(); cursor = p?.cursor ?? 0;
       const pn = pend(); pending = JSON.stringify(pn);
       // `jobsPending`: a job look is still in flight, so its events follow; without it the page draws at once (G819)

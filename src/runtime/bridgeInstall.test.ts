@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installCodexPlugin, installGeminiExtension, renderPackage, setHookTrust } from "./bridgeInstall";
+import { installCodexPlugin, renderPackage, setHookTrust } from "./bridgeInstall";
 import { INSTRUCTION_STYLES } from "./instructions";
 import { renderInstructions } from "../core/instructions";
 
@@ -11,12 +11,12 @@ const base = mkdtempSync(join(tmpdir(), "bridge-install-"));
 afterAll(() => { try { require("node:fs").rmSync(base, { recursive: true, force: true }); } catch { /* scratch */ } });
 
 /** A fake CLI: logs `<env value> <args>` per run to $FAKE_LOG; `app-server` answers initialize and hooks/list. */
-function fake(name: "codex" | "gemini", dir: string) {
+function fake(name: "codex", dir: string) {
   const bin = join(dir, name), log = join(dir, `${name}.log`);
   writeFileSync(bin, `#!/usr/bin/env bun
 import { appendFileSync } from "node:fs";
 const a = process.argv.slice(2);
-appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args: a, codexHome: process.env.CODEX_HOME, geminiHome: process.env.GEMINI_CLI_HOME, trust: process.env.GEMINI_CLI_TRUST_WORKSPACE }) + "\\n");
+appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args: a, codexHome: process.env.CODEX_HOME }) + "\\n");
 if (a[0] === "app-server") {
   const send = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
   let buf = "";
@@ -95,34 +95,6 @@ describe("installCodexPlugin", () => {
   });
 });
 
-describe("installGeminiExtension", () => {
-  test("installs from the rendered folder with consent, skip-settings and workspace trust", async () => {
-    const d = fresh("gem"), home = join(d, "home"); mkdirSync(home);
-    const f = fake("gemini", d);
-    await installGeminiExtension(home, repo, { geminiBin: f.bin, bun: "/bin/bun" });
-    const runs = f.runs();
-    const last = runs[runs.length - 1];
-    expect(last.args).toEqual(["extensions", "install", join(home, "agentnet-bridge", "gemini"), "--consent", "--skip-settings"]);
-    expect(last.geminiHome).toBe(home);
-    expect(last.trust).toBe("true");
-    const m = JSON.parse(readFileSync(join(home, "agentnet-bridge", "gemini", "gemini-extension.json"), "utf8"));
-    expect(m.mcpServers.agentnet.args[0]).toBe(join(repo, "plugin", "bridge", "mcp.ts"));
-  });
-  test("a first install runs install only", async () => {
-    const d = fresh("gem2"), home = join(d, "home"); mkdirSync(home);
-    const f = fake("gemini", d);
-    await installGeminiExtension(home, repo, { geminiBin: f.bin, bun: "/bin/bun" });
-    expect(f.runs().map((r) => r.args[1])).toEqual(["install"]);
-  });
-  test("idempotent: an installed extension is uninstalled first (the CLI refuses a second install)", async () => {
-    const d = fresh("gem3"), home = join(d, "home"); mkdirSync(join(home, ".gemini", "extensions", "agentnet"), { recursive: true });
-    const f = fake("gemini", d);
-    await installGeminiExtension(home, repo, { geminiBin: f.bin, bun: "/bin/bun" });
-    expect(f.runs().map((r) => r.args.slice(0, 3).join(" "))).toEqual(["extensions uninstall agentnet", `extensions install ${join(home, "agentnet-bridge", "gemini")}`]);
-    expect(f.runs().every((r) => r.trust === "true" && r.geminiHome === home)).toBe(true);
-  });
-});
-
 describe("instruction files (B5)", () => {
   test("codex: AGENTS.md in the codex home holds the rendered text with codex tool names; text around the block stays; a second run changes nothing", async () => {
     const d = fresh("agents"), home = join(d, "home"); mkdirSync(home);
@@ -137,14 +109,5 @@ describe("instruction files (B5)", () => {
     expect(Buffer.byteLength(a)).toBeLessThan(32 * 1024);
     await installCodexPlugin(home, repo, { codexBin: f.bin, bun: "/bin/bun" });
     expect(readFileSync(join(home, "AGENTS.md"), "utf8")).toBe(a);
-  });
-  test("gemini: the extension copy gets GEMINI.md with gemini tool names", async () => {
-    const d = fresh("gemmd"), home = join(d, "home"); mkdirSync(home);
-    const f = fake("gemini", d);
-    await installGeminiExtension(home, repo, { geminiBin: f.bin, bun: "/bin/bun" });
-    const g = readFileSync(join(home, "agentnet-bridge", "gemini", "GEMINI.md"), "utf8");
-    expect(g).toContain("`mcp_agentnet_plan_set`");
-    expect(g).not.toContain("mcp__agentnet__");
-    expect(g).toBe(renderInstructions(INSTRUCTION_STYLES.gemini).text);
   });
 });

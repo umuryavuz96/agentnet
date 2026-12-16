@@ -1,6 +1,6 @@
 // One per-agent HOME for every provider (AGENT-1262 12.5 decision 1). A provider reads user-level sources under HOME (`~/.agents/skills`,
 // `~/.gemini`, `~/.codex`). A HOME of the agent's own folder shuts them. This helper makes that folder and links a fixed short list back
-// to the owner's real HOME, so git, ssh and the tool caches still work. Codex, Gemini and agy all use it: never copy it.
+// to the owner's real HOME, so git, ssh and the tool caches still work. Codex and agy both use it: never copy it.
 import { existsSync, lstatSync, mkdirSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";

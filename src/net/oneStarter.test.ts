@@ -11,7 +11,7 @@ process.env.AGENTNET_HOMES = join(top, "homes"); process.env.AGENTNET_AGENTS_DIR
 const LOG = join(top, "fake.log");
 process.env.AGENTNET_CODEX_BIN = join(import.meta.dir, "..", "..", "test", "fixtures", "codex", "fake-codex.ts"); process.env.FAKE_CODEX_LOG = LOG;
 process.env.AGENTNET_CODEX_ACCOUNT_HOME = join(top, "account"); mkdirSync(process.env.AGENTNET_CODEX_ACCOUNT_HOME, { recursive: true }); // no auth.json: a start that reaches prepareConfig fails with "not signed in"
-afterAll(() => { for (const k of KEEP) { if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; } rmSync(top, { recursive: true, force: true }); });
+afterAll(async () => { (await import("../runtime")).unregisterRuntime("fake-noboot"); for (const k of KEEP) { if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; } rmSync(top, { recursive: true, force: true }); });
 const { Database } = await import("bun:sqlite");
 const { Hono } = await import("hono");
 const { useDatabase, db } = await import("../core/db");
@@ -40,7 +40,9 @@ describe("one starter per spawn", () => {
     expect(j.service_starts).toBe(true);
   });
   test("a runtime with no boot script is started by the route and says so; a refused start marks the row failed", async () => {
-    const r = await spawn("gm-direct", { provider: "gemini" });
+    const rtm = await import("../runtime"), { apiRuntime } = await import("../runtime/api");
+    rtm.registerRuntime({ ...apiRuntime({ config: () => null }), kind: "fake-noboot", async start() { return { state: "failed", detail: "refused" }; } });
+    const r = await spawn("gm-direct", { provider: "fake-noboot" });
     expect(r.status).toBe(201);
     const j = (await r.json()) as { agent: string; service_starts: boolean };
     expect(j.service_starts).toBe(true);

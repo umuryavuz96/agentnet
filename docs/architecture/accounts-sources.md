@@ -46,7 +46,7 @@ Level 4 (code) is out of scope: the code is the diagram.
 | C2-7 | Server to Database: sha256 | `src/core/auth.ts:80-84`, `src/net/pair.ts:50`, `src/core/db.ts:3` (SQLite via `bun:sqlite`) |
 | C2-8 | Server to Home folder: secret files | `src/net/accounts.ts:55-61`, `src/net/connections/store.ts:161-165`, `src/net/browser/store.ts:51-53`, `src/core/auth.ts:27-36` |
 | C2-9 | Server spawns a login run | `src/net/connections/providers.ts:138`, `src/net/connections/providers.ts:89-94` |
-| C2-10 | Login run writes the login | `src/runtime/codex.ts:204` (`CODEX_HOME`), `src/runtime/antigravity.ts:25,57` (`HOME`, file store), `src/runtime/gemini.ts:158` |
+| C2-10 | Login run writes the login | `src/runtime/codex.ts:204` (`CODEX_HOME`), `src/runtime/antigravity.ts:25,57` (`HOME`, file store) |
 | C2-11 | Login run to provider | `src/net/connections/providers.ts:163-171` (the CLI ends when the owner finishes at the provider) |
 | C2-12 | Server gives the secret to agents | `src/net/agentStart.ts:111`, `src/net/agent-config.ts:132`, `src/runtime/codexConfig.ts:64-75`, `src/runtime/antigravityConfig.ts:66-76` |
 | C2-13 | Agent to Server: gateway | `src/net/connections/gateway.ts:141-143` |
@@ -101,7 +101,7 @@ Level 4 (code) is out of scope: the code is the diagram.
 | 10 the def account is `main` | `src/net/agentEnv.ts:144` (`account: typeof fm.account === "string" ? fm.account : DEFAULT_ACCOUNT`; `setup.json` sets none) |
 | 11-13 start reads `main`, not `work` | `src/net/agent-config.ts:185` (`accountFile(d.account)` with the def account), `src/net/agent-config.ts:187` (token env and file) |
 | Fallback to `main` | Fixed in 74dd3b44: the 422 is `src/net/agentEnv.ts:226-228`. Tests: `test/layoutUpgrade`, `test/config-dir.test.ts`. |
-| Other table rows | one folder each: `src/runtime/gemini.ts:148`, `src/runtime/codex.ts:202`, `src/runtime/antigravity.ts:28`, `src/runtime/api.ts:23`. No live switch: only `src/net/routes.ts:344` writes `agents.account` (**inferred** from a search for `SET account`). `own`: `src/net/agentEnv.ts:78`. Removal refused: `src/net/accounts.ts:66-72`. Usage: `src/net/usage.ts:36-45`, `src/net/providerUsage.ts:45-48` (one reading, **inferred** no grouping by account). |
+| Other table rows | one folder each: `src/runtime/codex.ts:202`, `src/runtime/antigravity.ts:28`, `src/runtime/api.ts:23`. No live switch: only `src/net/routes.ts:344` writes `agents.account` (**inferred** from a search for `SET account`). `own`: `src/net/agentEnv.ts:78`. Removal refused: `src/net/accounts.ts:66-72`. Usage: `src/net/usage.ts:36-45`, `src/net/providerUsage.ts:45-48` (one reading, **inferred** no grouping by account). |
 
 ## S1: Claude account token
 
@@ -115,16 +115,10 @@ Level 4 (code) is out of scope: the code is the diagram.
 | 6 201, no token | `src/net/accounts.ts:63` |
 | Note: field cleared | `web/src/tokenSave.ts:11` |
 
-## S2: Key (Gemini key, API endpoint)
+## S2: Endpoint (API provider)
 
 | Msg | Source |
 |---|---|
-| 1-2 start with `key` (`api-key` is read as an alias) | `src/net/connections/routes.ts:48`, `src/net/connections/providers.ts:238-243` |
-| 3 accept the key form | `src/net/connections/providers.ts:184-192`, `src/runtime/gemini.ts:163` |
-| 4 write 0600, rename | `src/net/connections/providers.ts:194`, `src/net/connections/providers.ts:89-94` |
-| 5 status from the file | `src/runtime/gemini.ts:160-162` |
-| 6 provider view | `src/net/connections/providers.ts:232,245` |
-| Note: key into `GEMINI_API_KEY` | `src/runtime/geminiStart.ts:31-33,85-88` |
 | Endpoint variant | `src/net/connections/providers.ts:201-211`, `src/runtime/api.ts:33-58` |
 
 ## S3: Device code (Codex)
@@ -243,7 +237,6 @@ Built on `main` (merge `6d990bcc`).
 |---|---|
 | Claude account token | `src/net/accounts.ts:1-5,55-61` |
 | Codex login and symlink | `src/runtime/codexConfig.ts:22,63-75`, `src/runtime/codex.ts:202,210` |
-| Gemini key | `src/runtime/gemini.ts:148-149,163-164` |
 | Antigravity file store, no Keychain | `src/runtime/antigravity.ts:25,32-33`, `src/runtime/antigravityConfig.ts:65-76` |
 | Claude CLI login (shared home, Keychain not verified) | `src/runtime/claude.ts:53` |
 | Service secrets | `src/net/connections/store.ts:1-2,161-165` |
@@ -265,7 +258,7 @@ Built on `main` (merge `6d990bcc`).
 | Browser sign-in needs a screen | `src/net/browser/nativeSignin.ts:27-33` (hidden page, Linux fallback window) |
 | Telegram outbound only | `src/net/channels.ts:1-3` (poller), `src/net/connections/builtin/telegram.ts:17` |
 | Browser sign-in on the host (S4) | `src/net/connections/providers.ts:114-123` (the server opens the link on its own machine), `web/src/next/pagekit/providers.ts:46-52` (the page offers it on the server machine only). The need for a screen is **inferred** from the loopback redirect. |
-| Key (S1, S2), device code (S3): outbound only | `src/net/connections/providers.ts:194` (key is a file write), `src/net/connections/providers.ts:138` (the CLI is spawned, no listener is opened by agentnet). **inferred** for "no inbound": no server socket in these paths. |
+| Key (S1), device code (S3): outbound only | `src/net/connections/providers.ts:194` (key is a file write), `src/net/connections/providers.ts:138` (the CLI is spawned, no listener is opened by agentnet). **inferred** for "no inbound": no server socket in these paths. |
 | Paste-code (S5): outbound only | `src/net/connections/providers.ts:289-300` (the code goes by stdin), no listener (**inferred**) |
 | Research column "Needs public URL" | **not verified**: the research notes on the public-address need of each provider are written, no run on another host. They are not in this repo |
 

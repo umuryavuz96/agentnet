@@ -97,6 +97,8 @@ describe("schedulesOf", () => {
   });
 });
 
+let pressed = 0;
+afterAll(async () => { (await import("../runtime")).unregisterRuntime("fake-nohook"); });
 describe("routes", () => {
   test("GET schedules lists them; unknown agent is 404", async () => {
     await bg({ id: "j1", kind: "schedule", state: "active", cron: "*/5 * * * *", prompt: "ping" });
@@ -164,24 +166,26 @@ describe("routes", () => {
   test("Stop of an agent whose CLI has no Escape hook (caps.interruptHook false): the turn ends in the store", async () => {
     op.ownerReset();
     const db = (await import("../core/db")).db;
-    db().run("UPDATE agents SET provider = 'gemini' WHERE name = 'ctl-agent'");
+    const rtm = await import("../runtime"), base = rtm.resolveRuntime({ provider: "codex" }); pressed = 0;
+    rtm.registerRuntime({ ...base, kind: "fake-nohook", caps: { ...base.caps, interruptHook: false }, interrupt: async () => { pressed++; return true; } });
+    db().run("UPDATE agents SET provider = 'fake-nohook' WHERE name = 'ctl-agent'");
     st.emit({ agent: aid("ctl-agent"), type: "TurnStarted", data: { turn: "t-gem" }, source: "mod", ts: Date.now() }); st.flush();
     expect(st.get(aid("ctl-agent"))!.state).toBe("working");
     expect((await req("POST", "/stop")).status).toBe(200);
-    expect(keys.filter((k) => k[0] === "send-keys")).toHaveLength(1);
+    expect(pressed).toBe(1);
     const s = st.get(aid("ctl-agent"))!; expect(s.turn).toBeNull(); expect(s.state).toBe("idle");
     expect(db().query("SELECT data FROM agent_events WHERE agent_id = ? AND type = 'TurnEnded'").all(aid("ctl-agent")).map((r: any) => JSON.parse(r.data).reason)).toEqual(["interrupted-by-owner"]);
   });
   test("Stop of an idle agent whose adapter presses nothing: a 200 no-op, not 'Stop failed' (live run 2026-12-15)", async () => {
     op.ownerReset();
     const rtm = await import("../runtime"), db = (await import("../core/db")).db;
-    rtm.registerRuntime({ ...rtm.resolveRuntime({ provider: "gemini" }), kind: "fake-idle", interrupt: async () => false });
+    rtm.registerRuntime({ ...rtm.resolveRuntime({ provider: "fake-nohook" }), kind: "fake-idle", interrupt: async () => false });
     try {
       db().run("UPDATE agents SET provider = 'fake-idle' WHERE name = 'ctl-agent'");
       expect(st.get(aid("ctl-agent"))!.state).toBe("idle");
       const r = await req("POST", "/stop"); expect(r.status).toBe(200);
       expect(await r.json()).toMatchObject({ stopped: false, wasWorking: false, denied: 0 });
-    } finally { db().run("UPDATE agents SET provider = 'gemini' WHERE name = 'ctl-agent'"); rtm.unregisterRuntime("fake-idle"); }
+    } finally { db().run("UPDATE agents SET provider = 'fake-nohook' WHERE name = 'ctl-agent'"); rtm.unregisterRuntime("fake-idle"); }
   });
   test("Stop on an agent that only waits on a background job: no turn was running, queued owner messages stay", async () => {
     op.ownerReset();

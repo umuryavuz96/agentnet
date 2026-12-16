@@ -73,16 +73,11 @@ export const CLAUDE_SETUP: { setup: SetupCaps; applySetup: (agent: string, bundl
 /** A runtime with a level table and no writer yet (B1-B3 replace `applySetup`). */
 export const unwritten = (setup: SetupCaps): { setup: SetupCaps; applySetup: (agent: string, bundle: SetupBundle) => SetupReport } => ({ setup, applySetup: (_a, b) => unwrittenReport(b, setup.visible) });
 
-// The honest level tables (design section 3.3). The writers that make them true are B1 (Codex), B2 (Gemini), B3 (agy).
+// The honest level tables (design section 3.3). The writers that make them true are B1 (Codex), B3 (agy).
 export const CODEX_SETUP: SetupCaps = {
   skills: "full", mcpServers: "full", plugins: "partial", rules: "full", permissions: "partial", hooks: "full",
   notes: { plugins: "skills, MCP servers and hooks are lifted; slash commands, agents and output styles are dropped", permissions: "best effort via a shell hook" },
   visible: ["start-folder skills added after the start: each skill found at start is shut by path, a later one shows", "/etc/codex config and skills, if present", "start-folder skills shut by path still list, with enabled=false", "codex_apps, the built-in apps connector, in the app-server MCP status", "cloud-managed or admin config of the account, if any: not verified"],
-};
-export const GEMINI_SETUP: SetupCaps = {
-  skills: "full", mcpServers: "full", plugins: "partial", rules: "full", permissions: "partial", hooks: "full",
-  notes: { plugins: "skills, MCP servers and hooks are lifted; slash commands, agents and output styles are dropped", permissions: "shell and MCP rules map; path and domain rules are not verified" },
-  visible: ["start-folder .gemini and .agents skills, settings and extensions: not verified how to shut (B2 checks)", "built-in skills and built-in tools"],
 };
 export const AGY_SETUP: SetupCaps = {
   skills: "full", mcpServers: "full", plugins: "partial", rules: "full", permissions: "partial", hooks: "partial",

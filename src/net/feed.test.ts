@@ -331,8 +331,8 @@ describe("automatic prompts are never the owner", () => {
 
 describe("a transcript that is not Claude Code's", () => {
   const { resolveRuntime } = require("../runtime") as typeof import("../runtime");
-  test("Codex and Gemini lines give chat items through the runtime's parser (owner 14326: the chat of both was empty)", () => {
-    for (const [kind, file] of [["codex", "codex/rollout-1.jsonl"], ["gemini", "gemini/session-1.jsonl"]] as const) {
+  test("Codex lines give chat items through the runtime's parser (owner 14326: the chat of both was empty)", () => {
+    for (const [kind, file] of [["codex", "codex/rollout-1.jsonl"]] as const) {
       const path = join(import.meta.dir, "..", "..", "test", "fixtures", file);
       expect(new FeedParser(path, "x", () => null).items.length).toBe(0);
       const claudeOnly = new FeedParser(path, "x", () => null); claudeOnly.update();

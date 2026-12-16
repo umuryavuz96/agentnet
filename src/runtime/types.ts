@@ -16,7 +16,7 @@ export interface AgentEvent { type: AgentEventType; data: Record<string, unknown
 
 /** Tokens of one provider call or one window, in one shape. A provider with no cache reports zero. */
 export interface Usage { input: number; output: number; cacheRead: number; cacheWrite: number; turns: number;
-  /** Requests the call counts against a request cap (Gemini: one per model response). Absent for a provider with no such cap. */ requests?: number }
+  /** Requests the call counts against a request cap (a provider with a request cap counts one per model response). Absent for a provider with no such cap. */ requests?: number }
 /** Tokens as the price math reads them: [input, output, cacheRead, cacheWrite5m, cacheWrite1h, messages]. */
 export type Tok = [number, number, number, number, number, number];
 
@@ -159,7 +159,7 @@ export interface Runtime {
   readonly label?: string;
   /** The mark of the maker of this kind's models. Absent: no mark is drawn. */
   readonly mark?: Mark;
-  /** The vendor this kind is the own CLI of ("google" for Gemini's CLI). A catalog row of that vendor draws this kind's mark, even when another kind runs the same maker's models. Absent: the kind owns no vendor. */
+  /** The vendor this kind is the own CLI of (for example "google" for a Google CLI). A catalog row of that vendor draws this kind's mark, even when another kind runs the same maker's models. Absent: the kind owns no vendor. */
   readonly maker?: string;
   readonly caps: Caps;
   /** What part of a setup.json this kind can carry: one level per part, a note for each part that is not full. */

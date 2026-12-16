@@ -41,7 +41,6 @@ Acronyms: **PKCE** = proof key for code exchange (OAuth). **CDP** = Chrome DevTo
 | A | Claude account (many) | A token from `claude setup-token`, one folder for each id. Agents start with it in `CLAUDE_CODE_OAUTH_TOKEN`. | `accounts/<id>/oauth-token` (0600) | Settings, Accounts: `POST /api/v1/accounts` with id `main` (S1). Other ids: API or `NeedSignIn` card |
 | B | Provider login: Claude CLI | The login of `claude auth login` on the agentnet server. It is a shared home, agentnet never creates it. | Claude Code's own config home (`CLAUDE_CONFIG_DIR` or `~/.claude`). Whether it uses the Keychain: *not verified*. | Connections page, `paste-code` (S5), or its local browser on the server machine (S4) |
 | C | Provider login: Codex | `codex login --device-auth`, `CODEX_HOME` = the account folder | `accounts/codex-main/auth.json` (or the folder in `config/codex.json`) | Connections page, `device-code` (S3) |
-| D | Provider login: Gemini | API key, or a Google login the CLI wrote | `accounts/gemini-main/key` (0600) or `.gemini/oauth_creds.json` | Connections page, `key` (S2) |
 | E | Provider login: Antigravity | `agy login`, `HOME` = the account folder, file token store (no Keychain) | `accounts/antigravity-main/` | Connections page, `paste-code` (S5), or `oauth-browser` on the server machine (S4) |
 | F | Provider login: API endpoint | Base URL, model, key of an OpenAI-compatible endpoint | `accounts/api-main/api.key` (0600) and `runtimes.json` | Connections page, `endpoint` (S2) |
 | G | MCP and API service connection | The owner signs in once for each service. Agents call it through the gateway. | `connections/<name>/secret.json` (0600) | Connections page: OAuth (S6) or key |
@@ -65,7 +64,7 @@ flowchart TB
   classDef wip fill:#c2410c,stroke:#9a3412,color:#fff
   owner(["<b>Owner</b><br/>[Person]<br/>Signs in to agentnet and approves every login"]):::person
   an["<b>agentnet</b><br/>[Software System]<br/>Runs agent sessions and holds every account, login and connection"]:::sys
-  prov["<b>AI providers</b><br/>[Software System, external]<br/>Anthropic Claude, OpenAI Codex, Google Gemini and Antigravity, OpenAI-compatible endpoints"]:::ext
+  prov["<b>AI providers</b><br/>[Software System, external]<br/>Anthropic Claude, OpenAI Codex and Antigravity, OpenAI-compatible endpoints"]:::ext
   svc["<b>MCP and API services</b><br/>[Software System, external]<br/>Services the owner connects, for example Plane or GitHub"]:::ext
   tg["<b>Telegram</b><br/>[Software System, external]<br/>Bot API for channel bots and the telegram service"]:::ext
   sites["<b>Web sites</b><br/>[Software System, external]<br/>Sites an agent browses with a saved sign-in"]:::ext
@@ -101,7 +100,7 @@ flowchart TB
     srv["<b>Server</b><br/>[Container: Bun and Hono, src/server.ts]<br/>Auth, accounts, connections, browsers, gateway"]:::sys
     db[("<b>Database</b><br/>[Container: SQLite, bun:sqlite]<br/>panel_sessions, device_tokens, agents.account")]:::store
     home[("<b>Home folder</b><br/>[Container: files, AGENTNET_HOME]<br/>run/, accounts/, connections/, browsers/, config/")]:::store
-    login["<b>Provider CLI login run</b><br/>[Container: claude, codex, gemini, agy]<br/>Started by the server for one sign-in"]:::sys
+    login["<b>Provider CLI login run</b><br/>[Container: claude, codex, agy]<br/>Started by the server for one sign-in"]:::sys
     agents["<b>Agent sessions</b><br/>[Container: provider CLIs in tmux]<br/>Start with the account secret in env or in their config home"]:::sys
     chrome["<b>Agent Chrome</b><br/>[Container: Chrome, CDP]<br/>One profile folder for each browser"]:::sys
     chan["<b>Channel poller</b><br/>[Container: Telegram plugin]<br/>Polls with its own bot token"]:::sys
@@ -184,7 +183,7 @@ flowchart LR
   spawn -->|"C3-11 env CLAUDE_CODE_OAUTH_TOKEN and config dir<br/>[env]"| agents
 ```
 
-**Component diagram, C3c. Provider connect (Claude CLI, Codex, Gemini, Antigravity, API)**
+**Component diagram, C3c. Provider connect (Claude CLI, Codex, Antigravity, API)**
 
 ```mermaid
 flowchart TB
@@ -273,7 +272,7 @@ flowchart LR
 
 | Question | Answer from code |
 |---|---|
-| How is a second account of the same provider added? | **Claude:** yes. Add another id with `POST /api/v1/accounts` `{id, token}`. The id is 1 to 32 lowercase letters, digits or dashes. **Codex, Gemini, Antigravity, API:** no. Each has one fixed account folder (`codex-main`, `gemini-main`, `antigravity-main`, `api-main`). A second one is *not built*. |
+| How is a second account of the same provider added? | **Claude:** yes. Add another id with `POST /api/v1/accounts` `{id, token}`. The id is 1 to 32 lowercase letters, digits or dashes. **Codex, Antigravity, API:** no. Each has one fixed account folder (`codex-main`, `antigravity-main`, `api-main`). A second one is *not built*. |
 | How is it named? | The id is the folder name `accounts/<id>`. The default is `main`. |
 | How does an agent pick one? | At spawn: the `account` field of the spawn call (the CLI script `scripts/spawn-agent.sh --account` or the API; no web page spawns with an account), stored in `agents.account`. Or `account` in the type's `setup.json`. `own` means the agent keeps its own sign-in in its folder. |
 | How does it switch? | No route changes the account of a live agent. The row is set at spawn. A restart reads the same row. To use another account, spawn a new agent. (inferred: no other `SET account` in `src`.) |
@@ -333,24 +332,6 @@ sequenceDiagram
   Server->>Files: write temp file 0600, rename
   Server-->>Laptop: 201 {id, kind, added, agents} (no token)
   Note over Laptop: field is cleared at once, token never shown again
-```
-
-### S2. Key: Gemini key and API endpoint
-
-```mermaid
-sequenceDiagram
-  autonumber
-  actor Owner
-  participant Laptop as Laptop (web app)
-  participant Server as Server
-  participant Files as accounts/gemini-main/key
-  Owner->>Laptop: paste key (or choose "use the key from my env file")
-  Laptop->>Server: POST /api/v1/connections/providers/gemini/start {method: key, key}
-  Server->>Server: accept: 8 to 4096 signs, no spaces (no network call)
-  Server->>Files: ensure folder 0700, write key 0600, rename
-  Server->>Server: statusOf: key file exists means connected
-  Server-->>Laptop: provider view {connected: true, account: "API key"}
-  Note over Server,Files: later at agent start: key is read from the file into GEMINI_API_KEY
 ```
 
 ### S3. Device code: Codex
@@ -563,7 +544,7 @@ description. The page offers it to a viewer on the machine of the server (a loop
 
 | Kind | What the owner does | Needs an address that the provider reaches | Declared by |
 |---|---|---|---|
-| `key` | Gives a key once; agentnet keeps it and gives it to the CLI only | No | Gemini (`gemini.ts`) |
+| `key` | Gives a key once; agentnet keeps it and gives it to the CLI only | No | no provider today |
 | `device-code` | Opens a link on any device and types the one-time code | No | Codex (`codex.ts`) |
 | `paste-code` | Opens a sign-in page link on any device and pastes the code it shows; may pick a plan after it | No | Claude (`claude.ts`), Antigravity (`antigravity.ts`) |
 | `redirect-to-server` | Signs in on the service's page; the service sends the browser back to agentnet | Yes: the return address of agentnet | MCP and API services (`oauth.ts`) |
@@ -576,7 +557,6 @@ Today's mapping (research G1166, sec. 7.3; `oauth-browser` of Claude and Antigra
 | Claude | `paste-code` (`claude auth login`, reads the code on stdin) | yes | one method; the browser path only for a viewer on the Mini |
 | Antigravity | `paste-code` (`agy login --no-browser`) | yes | same as Claude |
 | Codex | `device-code` | no | none |
-| Gemini | `key` (was `api-key`) | no | rename; the start route reads `api-key` as `key` for one release |
 | API provider | `endpoint` | no | none |
 | Telegram bot | `key` (`builtin/telegram.ts:29`, `auth: "key"`; it is a service of the gateway, not a provider with a Connect description) | no | none |
 | MCP services | `redirect-to-server` (`oauth.ts`; `returnTo.ts` picks the return address) | no | the paste of the callback URL is not built |
@@ -594,7 +574,6 @@ owner's connections store, which this check did not read, so it is not confirmed
 |---|---|---|---|---|
 | Claude account token | `accounts/<id>/oauth-token`, 0600 in 0700 | Server (once) | Server at agent start and for `claude auth status`. It goes into the agent's env. | Page and API answers (never returned). Agent file tools (deny rule). |
 | Codex login | `accounts/codex-main/auth.json` | Codex CLI | Codex CLI. Agent homes get a **symlink** to it, so a refresh lands in one place. | Page, API |
-| Gemini key | `accounts/gemini-main/key` | Server | Server at start: goes into `GEMINI_API_KEY` | Page, API |
 | Antigravity login | `accounts/antigravity-main/` (file store, `HOME`) | `agy` | `agy`. Agent homes link the login files. **The Keychain is not used** (decided against). | Page, API |
 | Claude CLI login | Claude Code's own config home | `claude auth login` | Claude Code | agentnet never reads it. Keychain use: *not verified*. |
 | Service tokens and client | `connections/<name>/secret.json`, 0600 | Server (OAuth, key route) | Server: gateway puts the token into a call | Page, logs, `chatFiles` refuses the folder |
@@ -616,7 +595,6 @@ flowchart LR
   classDef out fill:#6b7280,stroke:#4b5563,color:#fff
   A["accounts/id/oauth-token"]:::sec -->|"env at start"| AG["Agent session"]:::who
   B["accounts/codex-main/auth.json"]:::sec -->|"symlink in agent CODEX_HOME"| AG
-  K["accounts/gemini-main/key"]:::sec -->|"GEMINI_API_KEY at start"| AG
   G["accounts/antigravity-main/"]:::sec -->|"symlink in agent HOME"| AG
   C["connections/name/secret.json"]:::sec -->|"read by gateway only"| GW["MCP gateway"]:::who
   GW -->|"service token added"| S["Service"]:::out
@@ -633,7 +611,7 @@ The map does not change. The server runs on the other person's machine. What cha
 |---|---|---|
 | Panel login (S8) | No public address. Needs a shell on the host, or the panel token. | The link is made by `agentnet login` on the host. |
 | Device pairing (S9) | The app must reach the server (LAN, tailnet or https). Not a public address by itself. | App calls `/v1/pair/*` on the server origin. The server binds only to loopback, private and tailnet addresses (`bindOk`). |
-| Key (S1, S2), device code (S3) | **No.** | Outbound calls only. The owner opens the link on any device. |
+| Key (S1), device code (S3) | **No.** | Outbound calls only. The owner opens the link on any device. |
 | Browser sign-in on the host (S4) | No address, but a **screen on the host**. A headless server has none. | Loopback redirect lands on the host. |
 | Paste-code (S5) | No. | Outbound only. The owner pastes the code. |
 | Redirect to server (S6) | **Yes, an https address** the service accepts as a redirect. Without one it falls back to loopback and the owner pastes the address. | `returnTo.ts`. A service may refuse a plain loopback or private address. |
@@ -660,14 +638,14 @@ flowchart LR
 | Item | State | Note |
 |---|---|---|
 | Claude accounts (many), account folder, token env | **Built** | `accounts.ts`, `agent-config.ts` |
-| Codex device code, Gemini key, API endpoint, Antigravity browser, Claude browser | **Built** | `providers.ts`, `src/runtime/*.ts` |
+| Codex device code, API endpoint, Antigravity browser, Claude browser | **Built** | `providers.ts`, `src/runtime/*.ts` |
 | MCP service OAuth with fixed https return and paste of the address | **Built** | `oauth.ts`, `returnTo.ts` |
 | Agent browser sign-in window | **Built** | `net/browser/signin.ts` |
 | Panel login, pairing | **Built** | `login.ts`, `pair.ts` |
 | Paste-code for Claude and Antigravity from a laptop | **Built** | `providers.ts` `sendCode`, `Connect.paste` in `connect.ts`, route `POST /connections/providers/:kind/code`; the page picks it away from the server machine |
 | Plan-prompt answer for the paste-code sign-in | **Built** | `providers.ts` `afterCode`, `sendChoice`; route `POST /connections/providers/:kind/choice`; state `waiting-choice` (merge `6d990bcc`) |
 | One declared method for each provider: key, device-code, paste-code, redirect-to-server, endpoint (AGENT-1244) | **Built** (local commit) | `Connect.method` in `connect.ts`; `api-key` is read as `key` for one release. A paste of the callback URL for MCP services is not built (proposed as a ticket) |
-| A second account of Codex, Gemini, Antigravity | **Open** | One fixed `*-main` folder each |
+| A second account of Codex, Antigravity | **Open** | One fixed `*-main` folder each |
 | A spawn that names an account never falls back to `main` | **Fixed in 74dd3b44** | `defaultDef` (`agentEnv.ts`) throws a `DefError`; the spawn route answers 422. |
 | Switch the account of a live agent | **Decided: not building** (owner, 15 Dec) | Spawn a new agent on the other account |
 | Usage windows for each account id | **Open** | One reading for a provider |

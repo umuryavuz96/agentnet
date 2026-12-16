@@ -14,8 +14,7 @@ import type { ProtocolStart } from "./protocolRun";
 import { parseAntigravityLine, readRecords } from "./antigravityTranscript";
 import { keptLimits, usageOf } from "./antigravityUsage";
 import { firstUrl, plain, type Connect, type PastePrompts } from "./connect";
-import { argvHead, setFlag, startScript } from "./gemini";
-import * as gstart from "./geminiStart";
+import { argvHead, setFlag, startScript } from "./argv";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Prepared, Runtime, SendResult, StartResult, StartSpec } from "./types";
 import { ensureAgentHome } from "./agentHome";
@@ -164,14 +163,28 @@ export function prepareConfig(agent: string, setup: { account?: string | null; p
 /** The environment of a start: the record's variables and the agent's own home. */
 export const startEnv = (spec: Pick<StartSpec, "name" | "tokenFile" | "launch">): Record<string, string> => ({ ...ANTIGRAVITY_ENV, ...spec.launch.env, AGENTNET_AGENT: spec.name, AGENTNET_TOKEN_FILE: spec.tokenFile, HOME: homeOf(spec.name) });
 
-export async function start(spec: StartSpec, deps: unknown, parts: gstart.GeminiParts = gstart.geminiParts): Promise<StartResult> {
+/** The modules a start uses, loaded on the first call (net/ imports runtime/ at load). A test hands in fakes. */
+export interface AgyParts {
+  agentRestart: () => Promise<Pick<typeof import("../net/agentRestart"), "startSession" | "stopSession" | "realDeps">>;
+  enqueue: (agent: string, text: string) => Promise<boolean>;
+}
+export const agyParts: AgyParts = {
+  agentRestart: () => import("../net/agentRestart"),
+  async enqueue(agent, text) {
+    const r = await import("../net/routes"), to = r.byName(agent);
+    if (!to) return false;
+    return r.enqueueMessage({ ...r.ADMIN, id: "@agentnet", name: "agentnet" }, to, text, "info", null).state !== "gone";
+  },
+};
+
+export async function start(spec: StartSpec, deps: unknown, parts: AgyParts = agyParts): Promise<StartResult> {
   try {
     useAgentd(spec.session); // an Antigravity agent lives in agentd, never in tmux
     const m = await parts.agentRestart();
     return await m.startSession({ ...spec, launch: { ...spec.launch, env: startEnv(spec) } }, (deps as typeof m.realDeps | undefined) ?? m.realDeps);
   } catch (e) { return { state: "failed", detail: (e as Error).message }; }
 }
-export async function stop(h: Handle, deps: unknown, parts: gstart.GeminiParts = gstart.geminiParts): Promise<boolean> {
+export async function stop(h: Handle, deps: unknown, parts: AgyParts = agyParts): Promise<boolean> {
   if (!h.pid) return false;
   const m = await parts.agentRestart();
   return m.stopSession(h.session, h.pid, (deps as typeof m.realDeps | undefined) ?? m.realDeps);
@@ -220,7 +233,7 @@ export function antigravityRuntime(): Runtime {
     },
     /** A message waits in the agentnet queue; the runner takes it from /poll (protocolHost.ts). Nothing is typed anywhere. */
     async send(h, msg) {
-      if (!msg.queued && !(await gstart.geminiParts.enqueue(h.agent, msg.text))) return { ok: false, code: "not-found", detail: `no agent ${h.agent}.` };
+      if (!msg.queued && !(await agyParts.enqueue(h.agent, msg.text))) return { ok: false, code: "not-found", detail: `no agent ${h.agent}.` };
       return { ok: true, session: h.session };
     },
     /** A permission asks the owner through the PreToolUse hook, never through the terminal. */

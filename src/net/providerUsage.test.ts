@@ -1,4 +1,4 @@
-// B4 + C6/C7: the transcript tailer on the Codex and Gemini fixtures, the per-provider usage answer, and the guard that stops
+// B4 + C6/C7: the transcript tailer on the Codex fixture, the per-provider usage answer, and the guard that stops
 // one provider's spawns by its own window without touching another's.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -6,13 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Every variable this file sets is put back after it: a later file in the same process must not see these folders.
-const LEAK = ["USAGE_DATA_DIR", "AGENTNET_CODEX_HOME", "AGENTNET_GEMINI_HOME", "USAGE_GUARD_FILE", "AGENTNET_USAGE_LIMIT_FILE"] as const;
+const LEAK = ["USAGE_DATA_DIR", "AGENTNET_CODEX_HOME", "USAGE_GUARD_FILE", "AGENTNET_USAGE_LIMIT_FILE"] as const;
 const was = Object.fromEntries(LEAK.map((k) => [k, process.env[k]]));
 afterAll(() => { for (const k of LEAK) { if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; } });
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "sd-pu-"));
 const usageDir = mkdtempSync(join(tmpdir(), "sd-pu-usage-")); process.env.USAGE_DATA_DIR = usageDir;
-const codexHome = mkdtempSync(join(tmpdir(), "sd-pu-codex-")), geminiHome = mkdtempSync(join(tmpdir(), "sd-pu-gem-"));
-process.env.AGENTNET_CODEX_HOME = codexHome; process.env.AGENTNET_GEMINI_HOME = geminiHome;
+const codexHome = mkdtempSync(join(tmpdir(), "sd-pu-codex-"));
+process.env.AGENTNET_CODEX_HOME = codexHome;
 process.env.USAGE_GUARD_FILE = join(usageDir, "none.json"); process.env.AGENTNET_USAGE_LIMIT_FILE = join(usageDir, "no-limit.json");
 const { Database } = await import("bun:sqlite");
 const { db, useDatabase } = await import("../core/db");
@@ -22,15 +22,13 @@ const { providerUsage, providerGuard, windowLabel } = await import("./providerUs
 const { registerRuntime, unregisterRuntime } = await import("../runtime");
 
 const FIX = join(import.meta.dir, "..", "..", "test", "fixtures");
-const CODEX_ID = "00000000-0000-4000-8000-000000000001", GEMINI_ID = "00000000-0000-4000-8000-000000000003";
+const CODEX_ID = "00000000-0000-4000-8000-000000000001";
 const NOW = Date.parse("2026-12-14T23:30:00Z"), H = 3600_000;
-let codexFile = "", geminiFile = "";
+let codexFile = "";
 
 function seed() {
   const d = join(codexHome, "sessions", "2026", "12", "14"); mkdirSync(d, { recursive: true });
   codexFile = join(d, `rollout-2026-12-14T21-46-42-${CODEX_ID}.jsonl`); copyFileSync(join(FIX, "codex", "rollout-1.jsonl"), codexFile);
-  const g = join(geminiHome, ".gemini", "tmp", "demo", "chats"); mkdirSync(g, { recursive: true });
-  geminiFile = join(g, "session-2026-12-14T22-29-00000000.jsonl"); copyFileSync(join(FIX, "gemini", "session-1.jsonl"), geminiFile);
 }
 function agent(name: string, provider: string | null, session: string | null) {
   const id = `${name}#1`;
@@ -65,14 +63,6 @@ test("tailer: the Codex rollout becomes token rows once, a second read adds noth
   expect(tailAgent(id, codexFile, NOW)).toBe(0);
 });
 
-test("tailer: the Gemini chat file counts each record once, with one request each", () => {
-  const id = agent("gm", "gemini", GEMINI_ID);
-  const n = tailAgent(id, geminiFile, NOW);
-  expect(n).toBeGreaterThan(0);
-  expect(rows(id).every((r) => r.requests === 1 && r.model)).toBe(true);
-  expect(tailAgent(id, geminiFile, NOW)).toBe(0);
-});
-
 test("tailer: a runtime with no parser (the plugin path) is not tailed", () => {
   const id = agent("cl", null, "s1");
   expect(tailAgent(id, codexFile, NOW)).toBe(0);
@@ -80,11 +70,11 @@ test("tailer: a runtime with no parser (the plugin path) is not tailed", () => {
 });
 
 test("providers answer: tokens, cost, windows and request counter per kind, in the contract shape", () => {
-  agent("cx", "codex", CODEX_ID); agent("gm", "gemini", GEMINI_ID); agent("cl", null, "s1");
+  agent("cx", "codex", CODEX_ID); agent("cl", null, "s1");
   st.emit({ agent: "cl#1", type: "TurnEnded", data: { usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 4, model: "claude-sonnet-5-5" } }, source: "mod", ts: NOW - H });
   st.flush();
   const r = providerUsage(NOW), by = Object.fromEntries(r.providers.map((p) => [p.kind, p]));
-  expect(Object.keys(by).sort()).toEqual(["claude-code", "codex", "gemini"]);
+  expect(Object.keys(by).sort()).toEqual(["claude-code", "codex"]);
   for (const p of r.providers) expect(Object.keys(p).sort()).toEqual(["agents", "caps", "connected", "costUsd", "kind", "label", "mark", "period", "requests", "tokens", "windows"]);
   expect(by["claude-code"]!.tokens).toEqual({ input: 14, cachedInput: 30, output: 20 });
   expect(by["claude-code"]!.costUsd).toBeGreaterThan(0);
@@ -94,11 +84,6 @@ test("providers answer: tokens, cost, windows and request counter per kind, in t
   expect(by["codex"]!.tokens.output).toBeGreaterThan(0);
   expect(by["codex"]!.windows.length).toBeGreaterThan(0);
   expect(Object.keys(by["codex"]!.windows[0]!).sort()).toEqual(["key", "label", "pct", "resetsAt"]);
-  expect(by["gemini"]!.caps).toEqual({ accountWindows: false, requestCounter: true });
-  expect(by["gemini"]!.windows).toEqual([]);
-  expect(by["gemini"]!.requests!.cap).toBe(200);
-  expect(by["gemini"]!.requests!.today).toBeGreaterThan(0);
-  expect(by["gemini"]!.tokens.output).toBeGreaterThan(0);
   expect(by["codex"]!.agents).toBe(1);
   expect(by["codex"]!.label).toBe("Codex");
 });

@@ -4,7 +4,7 @@
 // session.measure figure arrives only at the end of a turn: the store keeps it as `ccCost`, a check, never the shown number.
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { costUsd, priceFor, type ModelPrice, type Tok } from "../core/prices";
-import { allModels, providerOf, resolveRuntime, transcriptFileOf, type Runtime } from ".";
+import { allModels, providerOf, readRuntime, resolveRuntime, transcriptFileOf, type Runtime } from ".";
 import { EFFORTS } from "../net/routing";
 import { emit, live, type Snapshot } from "../net/store";
 
@@ -41,7 +41,7 @@ export class UsageScan {
     const r = this.rt.parseTranscript!(l);
     if (r?.model) this.model = r.model;
     if (!r?.tok) return false;
-    let id = r.key ? `k${r.key}` : `n${this.calls.size}`; // a record the adapter keys (Gemini rewrites one id up to 3 times) counts once
+    let id = r.key ? `k${r.key}` : `n${this.calls.size}`; // a record the adapter keys (a provider may rewrite one id more than once) counts once
     if (!r.key && l.includes("total_token_usage")) { try { const i = JSON.parse(l)?.payload?.info, t = i?.total_token_usage?.total_tokens; if (t != null) id = `t${t}`; if (typeof i?.model_context_window === "number" && i.model_context_window > 0) this.window = i.model_context_window; } catch { /* keep the counter id */ } }
     this.calls.set(id, { model: this.model, tok: r.tok, side: false }); this.lastMain = id;
     return true;
@@ -88,7 +88,7 @@ export function liveCostSync(now = Date.now(), agents: Snapshot[] = live(), forc
     ids.add(s.id);
     const path = transcriptFileOf(s);
     if (!path) continue;
-    let sc = scans.get(s.id); if (!sc || sc.path !== path) scans.set(s.id, (sc = new UsageScan(path, undefined, resolveRuntime({ provider: providerOf(s.id) }))));
+    let sc = scans.get(s.id); if (!sc || sc.path !== path) scans.set(s.id, (sc = new UsageScan(path, undefined, readRuntime({ provider: providerOf(s.id) }))));
     if (sc.update(left)) unsent.add(s.id);
     left -= sc.took;
     if (sc.behind) { behind = true; continue; } // a part of a transcript gives a cost that is too low: wait for the whole

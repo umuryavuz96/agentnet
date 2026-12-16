@@ -1,3 +1,5 @@
+Gemini was removed on 2026-12-15 (AGENT-1280).
+
 # Spike S0e: plugins of Codex and Gemini, with the agentnet bridge as a plugin
 
 Date: 2026-12-14. Job: G1107 (epic G1027). Versions: codex-cli 0.177.4, gemini 0.73.0.

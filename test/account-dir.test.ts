@@ -1,5 +1,5 @@
 // AGENT-1261 part 1: one accountDir(kind, id) for every provider, a per-provider account list, and one removal rule.
-// Claude keeps accounts/<id> (today's token folders). Every other kind uses accounts/<kind>-<id> (today's codex-main, gemini-main, ...).
+// Claude keeps accounts/<id> (today's token folders). Every other kind uses accounts/<kind>-<id> (today's codex-main, ...).
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +22,6 @@ test("accountDir: Claude keeps accounts/<id>; every other kind is accounts/<kind
   expect(accountDir("claude-code", "main")).toBe(join(ROOT, "accounts", "main"));
   expect(accountDir("codex", "main")).toBe(join(ROOT, "accounts", "codex-main"));
   expect(accountDir("codex", "work")).toBe(join(ROOT, "accounts", "codex-work"));
-  expect(accountDir("gemini", "main")).toBe(join(ROOT, "accounts", "gemini-main"));
   expect(accountDir("codex", "work", "/r")).toBe(join("/r", "accounts", "codex-work"));
 });
 
@@ -39,10 +38,9 @@ test("id rule: own is reserved; a Claude id may not start with a registered kind
 });
 
 test("listAccounts(kind): each provider lists only its own folders", () => {
-  put("claude-code", "main"); put("claude-code", "team"); put("codex", "main"); put("codex", "work"); put("gemini", "main");
+  put("claude-code", "main"); put("claude-code", "team"); put("codex", "main"); put("codex", "work");
   expect(acc.listAccounts("claude-code").map((a) => a.id)).toEqual(["main", "team"]);
   expect(acc.listAccounts("codex").map((a) => a.id)).toEqual(["main", "work"]);
-  expect(acc.listAccounts("gemini").map((a) => a.id)).toEqual(["main"]);
   expect(acc.listAccounts("antigravity")).toEqual([]);
   expect(acc.listAccounts().map((a) => a.id)).toEqual(["main", "team"]); // no kind: the Claude list, as before
   expect(acc.listAccounts("codex")[0]).toMatchObject({ provider: "codex", agents: 0 });

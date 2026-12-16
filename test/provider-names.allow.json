@@ -1,5 +1,5 @@
 {
- "note": "Recorded hits of provider names (claude codex gemini anthropic openai google) in code lines outside src/runtime and plugin/<provider>. test/provider-names.test.ts compares. Counts may only fall: lower them with PN_DUMP=/tmp/c.json bun test test/provider-names.test.ts.",
+ "note": "Recorded hits of provider names (claude codex anthropic openai google) in code lines outside src/runtime and plugin/<provider>. test/provider-names.test.ts compares. Counts may only fall: lower them with PN_DUMP=/tmp/c.json bun test test/provider-names.test.ts.",
  "files": {
   "plugin/shared/artifacts.ts": {
    "count": 2,

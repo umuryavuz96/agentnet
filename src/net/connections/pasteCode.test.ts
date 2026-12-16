@@ -33,7 +33,7 @@ test("parse: agy takes the link after 'sign in with Google:'; claude takes the l
   expect(claudeConnect.paste!.argv(process.env).slice(1)).toEqual(["auth", "login"]);
 });
 
-test("one method: paste-code, with the local browser as a field of it; codex and gemini unchanged", () => {
+test("one method: paste-code, with the local browser as a field of it; codex unchanged", () => {
   for (const c of [antigravityConnect, claudeConnect]) {
     expect(c.method.kind).toBe("paste-code");
     expect(typeof c.paste!.localBrowser!.argv).toBe("function");

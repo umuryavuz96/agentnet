@@ -1,7 +1,7 @@
 // AGENT-1262 B0: every runtime declares what part of a setup it carries, and the setup writers are not built yet: they say so, part by part.
 import { expect, test } from "bun:test";
 import { runtimes } from "./index";
-import { AGY_SETUP, API_SETUP, CLAUDE_SETUP, CODEX_SETUP, GEMINI_SETUP, SETUP_PARTS, unwrittenReport, type SetupBundle } from "./setup";
+import { AGY_SETUP, API_SETUP, CLAUDE_SETUP, CODEX_SETUP, SETUP_PARTS, unwrittenReport, type SetupBundle } from "./setup";
 
 const bundle = (): SetupBundle => ({
   agent: "a-1", project: "/p", work: "/p", skills: { tdd: "/lib/skills/tdd" }, mcpServers: { house: { command: "h" } }, keys: [], lifted: { skills: {}, mcpServers: {}, hooks: {} },
@@ -9,7 +9,7 @@ const bundle = (): SetupBundle => ({
 });
 
 test("every runtime declares a level for all 6 parts", () => {
-  expect(runtimes().length).toBeGreaterThanOrEqual(5);
+  expect(runtimes().length).toBeGreaterThanOrEqual(4);
   for (const rt of runtimes()) {
     expect(Object.keys(rt.setup).filter((k) => k !== "notes" && k !== "visible").sort(), rt.kind).toEqual([...SETUP_PARTS].sort());
     for (const p of SETUP_PARTS) expect(["full", "partial", "none"], `${rt.kind} ${p}`).toContain(rt.setup[p]);
@@ -46,6 +46,6 @@ test("the report carries visible: the default kind and the unwritten kinds list 
   expect(CLAUDE_SETUP.applySetup("a", bundle()).visible.length).toBeGreaterThan(0);
   expect(unwrittenReport(bundle()).visible).toEqual([]);
   expect(unwrittenReport(bundle(), ["x"]).visible).toEqual(["x"]);
-  for (const c of [CODEX_SETUP, GEMINI_SETUP, AGY_SETUP]) expect(c.visible!.length).toBeGreaterThan(0);
+  for (const c of [CODEX_SETUP, AGY_SETUP]) expect(c.visible!.length).toBeGreaterThan(0);
   expect(API_SETUP.visible).toBeUndefined();
 });

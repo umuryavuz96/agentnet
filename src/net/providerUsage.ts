@@ -11,7 +11,7 @@ import { dir } from "../core/config";
 import { db } from "../core/db";
 import type { Env } from "../core/http";
 import { costUsd, priceFor } from "../core/prices";
-import { providerOf, resolveRuntime, runtimes, type AccountWindow, type Runtime, type Tok } from "../runtime";
+import { providerOf, readRuntime, resolveRuntime, runtimes, type AccountWindow, type Runtime, type Tok } from "../runtime";
 import type { Mark } from "../runtime/types";
 import { DEFAULT_REQUEST_CAP, labelOf } from "../runtime/providerMeta";
 import { stopLines } from "./routing";
@@ -61,7 +61,7 @@ function spend(since: number): Map<string, { tok: Tok; cost: number }> {
     for (let i = 0; i < 6; i++) e.tok[i]! += t[i]!;
     const p = model ? priceFor(model, rt.models()) : null; if (p) e.cost += costUsd(t, p);
   };
-  const rtOf = (id: string) => { const kind = providerOf(id); return [kind, rts.get(kind) ?? rts.set(kind, resolveRuntime({ provider: kind })).get(kind)!] as const; };
+  const rtOf = (id: string) => { const kind = providerOf(id); return [kind, rts.get(kind) ?? rts.set(kind, readRuntime({ provider: kind })).get(kind)!] as const; };
   for (const r of db().query("SELECT agent_id, data FROM agent_events WHERE type = 'TurnEnded' AND ts >= ?").all(since) as { agent_id: string; data: string }[]) {
     const [kind, rt] = rtOf(r.agent_id);
     if (rt.parseTranscript) continue; // that runtime is read by the tailer: its events would count a turn twice

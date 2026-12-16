@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// agentnet-mcp: a stdio MCP server that gives Codex and Gemini the agentnet tools. Claude gets them from the plugin; this is the same
+// agentnet-mcp: a stdio MCP server that gives Codex and Antigravity the agentnet tools. Claude gets them from the plugin; this is the same
 // set for the CLIs that have no plugin API. tools/list comes from SCHEMAS (plugin/shared/tools.ts), tools/call runs ROUTES[name]
 // against the service with the agent's token (AGENTNET_TOKEN_FILE, read on every call, never logged).
 // Wire: newline-delimited JSON-RPC 2.0 on stdin/stdout (MCP stdio transport), written by hand: the three methods an agent needs

@@ -1,11 +1,10 @@
-// Install the agentnet bridge (plugin/codex, plugin/gemini) into one agent's CLI home with the CLI's own commands.
-// Design: docs/plans/codex-gemini-adapters.md section 14 (B7, X2, G2); research: docs/research/codex-gemini-plugins.md.
+// Install the agentnet bridge (plugin/codex) into one agent's CLI home with the CLI's own commands.
+// Design: docs/plans/codex-gemini-adapters.md section 14 (B7, X2); research: docs/research/codex-gemini-plugins.md.
 // The package folders in the repo hold __BUN__ and __BRIDGE__ placeholders. Each install renders a copy into
 // <home>/agentnet-bridge/<cli> with the real paths of this checkout, then installs that copy. Both installs can run again.
 //   Codex:  codex plugin marketplace add <copy>; codex plugin add agentnet@agentnet-local; then the plugin's hooks are untrusted until
 //           their hashes are in config.toml. The hashes come from `codex app-server` hooks/list and are written as [hooks.state."<key>"].
 //           The bypass flag (--dangerously-bypass-hook-trust) is never used.
-//   Gemini: gemini extensions install <copy> --consent --skip-settings, with GEMINI_CLI_TRUST_WORKSPACE=true (else it asks on a tty).
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { renderInstructions } from "../core/instructions";
@@ -17,7 +16,6 @@ const STAMP = "agentnet-bridge";
 
 export interface InstallDeps {
   codexBin?: string;
-  geminiBin?: string;
   /** absolute path of bun, written into the MCP and hook commands (default: the bun that runs this) */
   bun?: string;
 }
@@ -133,14 +131,4 @@ export async function installCodexPlugin(codexHome: string, repo: string = REPO,
   const prev = existsSync(agents) ? readFileSync(agents, "utf8") : "", nextAgents = setInstructionBlock(prev, mine);
   if (nextAgents !== prev) writeFileSync(agents, nextAgents);
   await trustPluginHooks(codexHome, bin, CODEX_PLUGIN_ID);
-}
-
-/** Install the agentnet Gemini extension into `geminiHome` (GEMINI_CLI_HOME of one agent) from the repo checkout. */
-export async function installGeminiExtension(geminiHome: string, repo: string = REPO, deps: InstallDeps = {}): Promise<void> {
-  const bin = deps.geminiBin ?? "gemini", env = { GEMINI_CLI_HOME: geminiHome, GEMINI_CLI_TRUST_WORKSPACE: "true" }, dir = join(geminiHome, STAMP, "gemini");
-  renderPackage(pluginPackageDir(repo, "gemini"), dir, { bun: deps.bun ?? process.execPath, bridge: bridgeDir(repo) });
-  writeFileSync(join(dir, INSTRUCTION_FILES.gemini), renderInstructions(INSTRUCTION_STYLES.gemini).text);
-  // The CLI refuses a second install ("already installed, uninstall it first"): an installed copy is replaced, so a changed package takes effect.
-  if (existsSync(join(geminiHome, ".gemini", "extensions", "agentnet"))) await must(bin, ["extensions", "uninstall", "agentnet"], env);
-  await must(bin, ["extensions", "install", dir, "--consent", "--skip-settings"], env);
 }

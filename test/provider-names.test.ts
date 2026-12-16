@@ -1,5 +1,5 @@
 // Provider names stay inside src/runtime and plugin/<provider> (plan docs/plans/codex-gemini-adapters.md §15, A2).
-// Scans code files (not comments, not tests, not docs) for claude/codex/gemini/anthropic/openai/google and compares the
+// Scans code files (not comments, not tests, not docs) for claude/codex/anthropic/openai/google and compares the
 // hits per file with test/provider-names.allow.json. A new file or a higher count fails. A lower count fails too until
 // the allow file is lowered, so the list stays honest. Hermetic: reads the repo only.
 import { test, expect } from "bun:test";
@@ -9,8 +9,8 @@ import { join, relative } from "node:path";
 const ROOT = join(import.meta.dir, "..");
 const ROOTS = ["src", "web/src", "plugin", "scripts"];
 const EXT = /\.(ts|tsx|js|mjs|vue|css|sh|py|html)$/;
-const NAME = /claude|codex|gemini|anthropic|openai|google/gi;
-const PROVIDERS = ["claude", "claude-code", "codex", "gemini", "anthropic", "openai", "google"];
+const NAME = /claude|codex|anthropic|openai|google/gi;
+const PROVIDERS = ["claude", "claude-code", "codex", "anthropic", "openai", "google"];
 
 function skipDir(rel: string): boolean {
   if (rel === "src/runtime" || rel === "plugin/bridge") return true;

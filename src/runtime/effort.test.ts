@@ -29,8 +29,8 @@ describe("the catalog: efforts per model", () => {
     expect(ids.length).toBeGreaterThan(0);
     for (const m of ids) expect(modelEfforts(rt, m.id!)!.length).toBeGreaterThan(0);
   });
-  test("gemini and antigravity: no model has an effort", () => {
-    for (const k of ["gemini", "antigravity"]) { const rt = kind(k); for (const m of rt.models().filter((x) => x.id)) expect(modelEfforts(rt, m.id!)).toEqual([]); }
+  test("antigravity: no model has an effort", () => {
+    for (const k of ["antigravity"]) { const rt = kind(k); for (const m of rt.models().filter((x) => x.id)) expect(modelEfforts(rt, m.id!)).toEqual([]); }
   });
   test("an unknown model or no model is null: the router decides", () => {
     expect(modelEfforts(kind("claude-code"), "")).toBeNull(); expect(modelEfforts(kind("claude-code"), "gpt-9")).toBeNull();

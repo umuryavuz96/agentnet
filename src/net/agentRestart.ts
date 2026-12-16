@@ -222,7 +222,7 @@ export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> 
     clearActivity(name); clearPermits(name);
     emit({ agent: id, type: "AgentRestarted", data: { by }, source: "service", ts: d.now() }); flush();
 
-    // 3. the same command again, through the agent's runtime: its start adds what the provider needs (a Gemini home and key), as a wake does (sleep.ts)
+    // 3. the same command again, through the agent's runtime: its start adds what the provider needs (an own home and key), as a wake does (sleep.ts)
     return runtimeFor(id).start({ id, name, session, tokenFile, conversation, model: t.snap.model, launch, by }, d);
   };
   return { ok: true, session, done: run().catch((e) => stay((e as Error).message)) };

@@ -167,7 +167,7 @@ when the owner has signed in. `usedBy` lists each type whose setup names the con
 
 ### Providers (a provider's own CLI)
 
-The registry of runtimes says what each provider offers (`Runtime.connect`, `src/runtime/connect.ts`): its one method (`method`, AGENT-1244: `key`, `device-code`, `paste-code`, `redirect-to-server` or `endpoint`) and how its sign-in is read. A `paste-code` provider may also declare a local browser (`localBrowser: true`): the page offers it only to a viewer on the machine of the server, and starts it with `method: "oauth-browser"`. Today's kinds: Claude and Antigravity `paste-code`, Codex `device-code`, Gemini `key`, the API provider `endpoint`. See "Connect methods" in docs/architecture/accounts.md. The page draws a card for each. The secret stays in `accounts/<folder>/` (0700, files 0600); no answer, event or log holds a key or a token. Owner only. Code: `src/net/connections/providers.ts`.
+The registry of runtimes says what each provider offers (`Runtime.connect`, `src/runtime/connect.ts`): its one method (`method`, AGENT-1244: `key`, `device-code`, `paste-code`, `redirect-to-server` or `endpoint`) and how its sign-in is read. A `paste-code` provider may also declare a local browser (`localBrowser: true`): the page offers it only to a viewer on the machine of the server, and starts it with `method: "oauth-browser"`. Today's kinds: Claude and Antigravity `paste-code`, Codex `device-code`, the API provider `endpoint`. See "Connect methods" in docs/architecture/accounts.md. The page draws a card for each. The secret stays in `accounts/<folder>/` (0700, files 0600); no answer, event or log holds a key or a token. Owner only. Code: `src/net/connections/providers.ts`.
 
 | Route | Does |
 |---|---|

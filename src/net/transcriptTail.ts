@@ -5,7 +5,7 @@
 // waits for its newline. Nothing here writes to agent_events: a TurnEnded there would end the agent's turn in the fold.
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { db } from "../core/db";
-import { providerOf, resolveRuntime, transcriptFileOf, type Tok } from "../runtime";
+import { providerOf, readRuntime, transcriptFileOf, type Tok } from "../runtime";
 import { all } from "./store";
 
 export const SCHEMA = `CREATE TABLE IF NOT EXISTS provider_usage (agent_id TEXT NOT NULL, k TEXT NOT NULL, ts INTEGER NOT NULL, model TEXT, tok TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (agent_id, k))`;
@@ -19,7 +19,7 @@ const lineTime = (line: string): number | null => { try { const t = Date.parse(S
 
 /** Read what the file gained since the last call for this agent and keep each token record once. Returns the records new in this call. */
 export function tailAgent(id: string, file: string, now = Date.now()): number {
-  const rt = resolveRuntime({ provider: providerOf(id) });
+  const rt = readRuntime({ provider: providerOf(id) });
   if (!rt.parseTranscript) return 0;
   ensureUsageTable();
   const key = `${id}\0${file}`;
@@ -58,7 +58,7 @@ export function tailAll(now = Date.now()): number {
   let n = 0;
   for (const s of all()) {
     try {
-      if (!resolveRuntime({ provider: providerOf(s.id) }).parseTranscript) continue;
+      if (!readRuntime({ provider: providerOf(s.id) }).parseTranscript) continue;
       const f = transcriptFileOf(s);
       if (f) n += tailAgent(s.id, f, now);
     } catch { /* a missing adapter or an unreadable file: the next call tries again */ }

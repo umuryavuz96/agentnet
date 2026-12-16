@@ -18,7 +18,7 @@ function world(open: string | null, others: any[] = []) {
   }) as unknown as typeof globalThis.fetch;
   return { posts, deps: { fetch, url: "http://127.0.0.1:1/api/v1/agentnet", token: "t", ppid: 1, claim: () => true, unclaim: () => {} } };
 }
-const ended = async (provider: "codex" | "gemini" | "antigravity", ev: any, open: string | null, others: any[] = []) => {
+const ended = async (provider: "codex" | "antigravity", ev: any, open: string | null, others: any[] = []) => {
   const w = world(open, others);
   SESSION = String(ev.session_id ?? ev.conversationId ?? "");
   await runHook(provider, ev, w.deps);
@@ -26,9 +26,8 @@ const ended = async (provider: "codex" | "gemini" | "antigravity", ev: any, open
 };
 const noKey = (ev: any, k: string) => { const c = { ...ev }; delete c[k]; return c; };
 
-const cases: { name: string; provider: "codex" | "gemini" | "antigravity"; stop: any }[] = [
+const cases: { name: string; provider: "codex" | "antigravity"; stop: any }[] = [
   { name: "antigravity", provider: "antigravity", stop: { hookEventName: "Stop", conversationId: "c-1", executionNum: 0, continuationActive: false, modelName: "m", cwd: "/w" } },
-  { name: "gemini without timestamp", provider: "gemini", stop: noKey(fx("gemini", "AfterAgent"), "timestamp") },
   { name: "codex without turn_id", provider: "codex", stop: noKey(fx("codex", "Stop"), "turn_id") },
 ];
 
@@ -48,10 +47,9 @@ describe("TurnEnded key per turn", () => {
       expect(a[0]).not.toBe(b[0]);
     });
   }
-  test("a payload turn id still wins (codex turn_id, gemini timestamp)", async () => {
-    const cx = fx("codex", "Stop"), gm = fx("gemini", "AfterAgent");
+  test("a payload turn id still wins (codex turn_id)", async () => {
+    const cx = fx("codex", "Stop");
     expect(await ended("codex", cx, "other")).toEqual([`turn:${cx.session_id}:${cx.turn_id}:end`]);
-    expect(await ended("gemini", gm, "other")).toEqual([`turn:${gm.session_id}:${gm.timestamp}:end`]);
   });
   test("a director's list holds many agents: the row of this session gives the turn, whatever its place", async () => {
     const stranger = { session: "other-session", turn: { id: "stranger-turn" } };

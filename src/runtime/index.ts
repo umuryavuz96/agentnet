@@ -9,7 +9,6 @@ import { claudeRuntime, CLAUDE_KIND } from "./claude";
 import { codexRuntime, CODEX_KIND } from "./codex";
 import type { Connect, ConnectKind } from "./connect";
 import type { SetupCaps } from "./setup";
-import { geminiRuntime, GEMINI_KIND } from "./gemini";
 import { modelCatalog, modelEfforts, modelViewOf, priceNote, priceViewOf, type CatalogRow, type ModelView, type PriceView } from "./modelInfo";
 import type { Caps, Mark, ModelInfo, Runtime } from "./types";
 
@@ -20,7 +19,7 @@ export type { PastePrompts, Connect, ConnectKind, ConnectMethod, ConnectStatus }
 export const DEFAULT_PROVIDER = CLAUDE_KIND;
 registerFlatAccountKind(DEFAULT_PROVIDER); // the default provider keeps accounts/<id>; the others are accounts/<kind>-<id> (accountDir)
 
-const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()], [CODEX_KIND, codexRuntime()], [GEMINI_KIND, geminiRuntime()], [ANTIGRAVITY_KIND, antigravityRuntime()]]);
+const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()], [CODEX_KIND, codexRuntime()], [ANTIGRAVITY_KIND, antigravityRuntime()]]);
 
 export const runtimes = (): Runtime[] => [...adapters.values()];
 /** What the Connections page may connect: the `connect` description of each runtime. */
@@ -37,6 +36,16 @@ export function resolveRuntime(row: { provider?: string | null }): Runtime {
   const kind = row.provider || DEFAULT_PROVIDER, rt = adapters.get(kind);
   if (!rt) throw new Error(`No runtime for provider "${kind}". Known: ${[...adapters.keys()].join(", ")}.`);
   return rt;
+}
+
+/** The adapter of a row for a READ path (usage, cost, feed, lists). A provider that has no adapter any more (an old row of a removed provider) gets
+ *  an empty read-only stand-in that carries the stored word as its kind and label, so the row shows as an unknown provider and nothing throws.
+ *  A start or a spawn still uses resolveRuntime: it names the unknown provider as an error. */
+const standIns = new Map<string, Runtime>();
+export function readRuntime(row: { provider?: string | null }): Runtime {
+  const kind = row.provider || DEFAULT_PROVIDER, rt = adapters.get(kind);
+  if (rt) return rt;
+  return standIns.get(kind) ?? standIns.set(kind, { ...apiRuntime({ config: () => null }), kind, label: kind }).get(kind)!;
 }
 
 const rowProvider = (id: string) => db().query("SELECT provider FROM agents WHERE id = ?").get(id) as { provider: string | null } | null;
@@ -56,7 +65,7 @@ export const runsNoProcess = (id: string): boolean => !runtimeFor(id).caps.proce
  *  provider; null while it has none. `conversation` is the session id to look for (default: the object's own). The tmux session of the
  *  handle stays empty: the file does not depend on it. */
 export function transcriptFileOf(a: { id?: string; name: string; session: string | null; project: string | null; pid: number | null }, conversation: string | null = a.session): string | null {
-  const rt = resolveRuntime({ provider: a.id ? providerOf(a.id) : null });
+  const rt = readRuntime({ provider: a.id ? providerOf(a.id) : null });
   return rt.transcriptPath({ agent: a.name, session: "", pid: a.pid, conversation, project: a.project });
 }
 

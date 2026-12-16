@@ -3,7 +3,7 @@
 // names wants one. connection-sign-in: a connection that its setup names waits for the owner's sign-in (connections/). A row says which account or server and what to do; the words come from the kind alone. Each row clears by itself. Never a secret.
 import { existsSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { DEFAULT_PROVIDER, providerOf, resolveRuntime, type Runtime } from "../runtime";
+import { DEFAULT_PROVIDER, providerOf, readRuntime, type Runtime } from "../runtime";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { API_KIND } from "../runtime/api";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
@@ -86,7 +86,7 @@ function lastError(rt: Runtime, dir: string, since: number): string | null {
 function silentRefusals() {
   for (const a of db().query("SELECT * FROM agents WHERE archived_at IS NULL AND env_def IS NOT NULL").all() as AgentRow[]) {
     const s = get(a.id), dir = (JSON.parse(a.env_def!) as { dir?: string }).dir;
-    if (s && dir && !s.asleepAt && s.life !== "gone" && !polledLately(a.id) && lastError(resolveRuntime({ provider: providerOf(a.id) }), dir, s.spawnedAt) === REFUSED) turnOver(a.id, REFUSED);
+    if (s && dir && !s.asleepAt && s.life !== "gone" && !polledLately(a.id) && lastError(readRuntime({ provider: providerOf(a.id) }), dir, s.spawnedAt) === REFUSED) turnOver(a.id, REFUSED);
   }
 }
 

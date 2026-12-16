@@ -33,10 +33,10 @@ test("claudeConnect: loggedIn true/false/garbage; only the method word, never th
   expect(parse("")).toEqual({ connected: null, account: null });
 });
 
-test("the list has the five kinds, each with a method; Claude has no Disconnect; the key patterns accept a key", () => {
+test("the list has the four kinds, each with a method; Claude has no Disconnect; the key patterns accept a key", () => {
   const kinds = connectProviders().map((c) => c.kind);
-  expect(kinds).toEqual(expect.arrayContaining(["claude-code", "codex", "gemini", "antigravity", "api"]));
-  expect(kinds.length).toBe(5);
+  expect(kinds).toEqual(expect.arrayContaining(["claude-code", "codex", "antigravity", "api"]));
+  expect(kinds.length).toBe(4);
   expect(connectProviders().every((c) => !!c.method.kind)).toBe(true);
   expect(claudeConnect.disconnect).toBe(false);
   expect(claudeConnect.method.kind).toBe("paste-code");

@@ -196,7 +196,7 @@ describe("restart", () => {
       expect(r.ok && await r.done).toEqual({ state: "done" });
       expect(seen).toHaveLength(1);
       expect(seen[0]!.conversation).toBe("sid-1");
-      expect(w.scriptText).toContain("export OWN_HOME='/agents/builder-one/own'"); // live run: a Gemini restart lost its home and key and exited at once
+      expect(w.scriptText).toContain("export OWN_HOME='/agents/builder-one/own'"); // live run: an own-home restart lost its home and key and exited at once
     } finally { db().run("UPDATE agents SET provider = ? WHERE name = 'builder-one'", [was]); rtm.unregisterRuntime("fake-own-start"); }
   });
 

@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
-import { providerOf, resolveRuntime, transcriptFileOf } from "../runtime";
+import { providerOf, readRuntime, transcriptFileOf } from "../runtime";
 import { assertInHome } from "../core/paths";
 import { redact } from "../core/redact";
 import { soulsDir } from "../core/layout";
@@ -321,7 +321,7 @@ export function sessionsOf(agentId: string): string[] {
 }
 /** Every transcript file of this agent generation: one per session it owns, in its project dir (or the dir of its current file). */
 export function transcriptsOf(a: { id: string; name: string }): string[] {
-  const row = db().query("SELECT project FROM agents WHERE id = ?").get(a.id) as { project: string | null } | null, rt = resolveRuntime({ provider: providerOf(a.id) });
+  const row = db().query("SELECT project FROM agents WHERE id = ?").get(a.id) as { project: string | null } | null, rt = readRuntime({ provider: providerOf(a.id) });
   const cur = transcriptOf(a), dirs = new Set<string>();
   const cwd = workDirOf(a.name) ?? row?.project; if (cwd) dirs.add(rt.transcriptDir(cwd, a.name));
   if (cur) dirs.add(dirname(cur));

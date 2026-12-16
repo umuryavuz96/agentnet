@@ -37,7 +37,6 @@ describe("runtimeViews", () => {
   test("labels read like names", () => {
     const labels = views.flatMap((v) => v.models.map((m) => m.label));
     expect(labels).toContain("GPT-6-Luna");
-    expect(labels.some((l) => /Flash-Lite/.test(l))).toBe(true);
   });
   test("one name per provider: the registry, the snapshot row and labelOf agree", () => {
     for (const rt of runtimes()) {
@@ -57,13 +56,13 @@ describe("runtimeViews", () => {
       const d = rt.defaultModel?.();
       if (d) expect(v.models.map((m) => m.id)).toContain(d);
     }
-    for (const k of ["codex", "gemini"]) expect(resolveRuntime({ provider: k }).defaultModel?.()).toBeTruthy();
+    for (const k of ["codex"]) expect(resolveRuntime({ provider: k }).defaultModel?.()).toBeTruthy();
   });
   test("the codex list holds only ids the CLI cache shows", () => {
     expect(views.find((v) => v.kind === "codex")!.models.map((m) => m.id)).toEqual(["gpt-6-luna", "gpt-5.6-luna"]);
   });
   test("a row with no published price has no cost, never a made-up one", () => {
-    for (const k of ["codex", "gemini"]) {
+    for (const k of ["codex"]) {
       const rows = resolveRuntime({ provider: k }).models(), none = rows.find((r) => r.in === undefined)!;
       expect(priceFor(none.match, rows)).toBeNull();
       expect(priceFor(rows.find((r) => r.in !== undefined)!.match, rows)).not.toBeNull();
@@ -82,10 +81,8 @@ describe("runtimeViews", () => {
   });
   // AGENT-1226 P-3: price, source and read date per model
   test("a priced model gives in/out with the source url and the read date; an unpriced one gives null", () => {
-    const codex = views.find((v) => v.kind === "codex")!, gem = views.find((v) => v.kind === "gemini")!;
+    const codex = views.find((v) => v.kind === "codex")!;
     expect(codex.models[0]!.price).toMatchObject({ in: 0.1, out: 0.5, source: "https://developers.openai.com/api/docs/pricing", readAt: "2026-12-15" });
-    expect(gem.priceNote.readAt).toBe("2026-12-15");
-    expect(gem.models.find((m) => m.price)!.price!.source).toContain("aistudio.google.com");
     const claude = views.find((v) => v.kind === runtimes()[0]!.kind)!;
     expect(claude.models[0]!.price).toMatchObject({ readAt: "2026-10-06" });
     expect(views.flatMap((v) => v.models).every((m) => m.price === null || (typeof m.price.in === "number" && typeof m.price.out === "number"))).toBe(true);

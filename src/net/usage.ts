@@ -11,7 +11,7 @@ import { currentUsage } from "./routing";
 import { planWindows } from "../runtime/claudeUsage";
 import { agentnetScoreRoutes } from "./scores";
 import { costUsd, priceFor, type Tok } from "../core/prices";
-import { allCatalog, allModels, providerOf, resolveRuntime, type Runtime, type Usage } from "../runtime";
+import { allCatalog, allModels, providerOf, readRuntime, type Runtime, type Usage } from "../runtime";
 
 const FIVE_H = 5 * 3600_000, WEEK = 7 * 86400_000;
 export type Tokens = Usage;
@@ -52,7 +52,7 @@ export function usageByAgent(now = Date.now()) {
   const into = (m: Map<string, Tok>, model: string, t: Tok) => addTok(m.get(model) ?? m.set(model, [0, 0, 0, 0, 0, 0]).get(model)!, t);
   const runtimes = new Map<string, Runtime>(); // one adapter per agent id: the adapter maps its provider's usage keys
   for (const r of rows) {
-    const rt = runtimes.get(r.agent_id) ?? runtimes.set(r.agent_id, resolveRuntime({ provider: providerOf(r.agent_id) })).get(r.agent_id)!;
+    const rt = runtimes.get(r.agent_id) ?? runtimes.set(r.agent_id, readRuntime({ provider: providerOf(r.agent_id) })).get(r.agent_id)!;
     let usage: Record<string, unknown> | null = null; try { usage = (JSON.parse(r.data) as { usage?: Record<string, unknown> | null }).usage ?? null; } catch { /* skip */ }
     if (!usage) continue;
     if (typeof usage.model === "string" && usage.model) {

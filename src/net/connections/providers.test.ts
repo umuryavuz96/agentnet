@@ -12,20 +12,17 @@ const { connectProviders } = await import("../../runtime");
 const p = await import("./providers");
 
 const FAKE = join(import.meta.dir, "fixtures", "fake-codex.sh");
-const KEY = "AIzaSyFAKE-test-key-0123456789abcdef";
-const keys = mkdtempSync(join(tmpdir(), "an-keys-")), keyFile = join(keys, "env");
 const dirOf = (d: string) => join(accountsDir(), d);
-beforeAll(() => { process.env.AGENTNET_CODEX_BIN = FAKE; process.env.AGENTNET_GEMINI_BIN = FAKE; process.env.AGENTNET_KEYS_FILE = keyFile; writeFileSync(keyFile, `OTHER=1\nGEMINI_API_KEY=${KEY}\n`); });
-afterEach(async () => { p.stopLogins(); await p.disconnectProvider("codex"); await p.disconnectProvider("gemini"); });
-afterAll(() => { delete process.env.AGENTNET_CODEX_BIN; delete process.env.AGENTNET_GEMINI_BIN; delete process.env.AGENTNET_KEYS_FILE; });
+beforeAll(() => { process.env.AGENTNET_CODEX_BIN = FAKE; });
+afterEach(async () => { p.stopLogins(); await p.disconnectProvider("codex"); });
+afterAll(() => { delete process.env.AGENTNET_CODEX_BIN; });
 
 const wait = async (f: () => Promise<boolean>, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return true; await Bun.sleep(50); } return false; };
 
-test("the registry lists Codex and Gemini from their runtimes, each with a method kind", () => {
+test("the registry lists Codex from its runtime, each with a method kind", () => {
   const c = connectProviders();
-  expect(c.map((x) => x.kind)).toEqual(expect.arrayContaining(["codex", "gemini"]));
+  expect(c.map((x) => x.kind)).toEqual(expect.arrayContaining(["codex"]));
   expect(c.find((x) => x.kind === "codex")!.method.kind).toBe("device-code");
-  expect(c.find((x) => x.kind === "gemini")!.method.kind).toBe("key");
 });
 
 test("parsers: ANSI is removed, the account word is fixed, the screen gives link, code and minutes", () => {
@@ -81,34 +78,6 @@ test("device code: a new start cancels the one before; disconnect cancels and si
   expect(gone.status.connected).toBe(false);
 });
 
-test("api key: a pasted key is stored 0600 in a 0700 folder; no answer holds it; status turns connected", async () => {
-  const v = await p.startProvider("gemini", { method: "api-key", key: ` ${KEY} ` });
-  expect(v.status).toEqual({ connected: true, account: "API key" });
-  const f = join(dirOf("gemini-main"), "key");
-  expect(readFileSync(f, "utf8")).toBe(KEY);
-  expect(statSync(f).mode & 0o777).toBe(0o600);
-  expect(statSync(dirOf("gemini-main")).mode & 0o777).toBe(0o700);
-  expect(JSON.stringify(v) + JSON.stringify(await p.listProviders())).not.toContain(KEY);
-});
-
-test("api key from the owner's env file: only the variable name is said; a missing variable and a bad key are refused without the value", async () => {
-  const v = await p.startProvider("gemini", { method: "api-key", from: "env" });
-  expect(v.status.connected).toBe(true);
-  expect(readFileSync(join(dirOf("gemini-main"), "key"), "utf8")).toBe(KEY);
-  await p.disconnectProvider("gemini");
-  const err = await p.startProvider("gemini", { method: "api-key", from: "env", env: "NOPE_KEY" }).catch((e: Error) => e.message);
-  expect(err).toBe("your env file does not set NOPE_KEY");
-  const bad = await p.startProvider("gemini", { method: "api-key", key: "has space in it" }).catch((e: Error) => e.message);
-  expect(bad).not.toContain("has space");
-  expect(existsSync(join(dirOf("gemini-main"), "key"))).toBe(false);
-});
-
-test("a Google login file also reads as connected; disconnect removes the key and the file", async () => {
-  mkdirSync(join(dirOf("gemini-main"), ".gemini"), { recursive: true }); writeFileSync(join(dirOf("gemini-main"), ".gemini", "oauth_creds.json"), "{}");
-  expect((await p.listProviders()).find((x) => x.kind === "gemini")!.status).toEqual({ connected: true, account: "Google login" });
-  expect((await p.disconnectProvider("gemini")).status.connected).toBe(false);
-});
-
 test("an unknown provider is 404 and an unknown method is 422", async () => {
   expect(await p.startProvider("nope", {}).catch((e: { status: number }) => e.status)).toBe(404);
   expect(await p.startProvider("codex", { method: "api-key" }).catch((e: { status: number }) => e.status)).toBe(422);
@@ -142,7 +111,7 @@ test("a Codex account folder named in config/codex.json is the folder that statu
 test("a provider whose program is missing says which one; a found program says nothing", () => {
   const rt = connectProviders().find((x) => x.kind === "codex")!, kind = rt.kind;
   expect(rt).toBeTruthy();
-  expect(p.missingProgram(kind, { ...process.env, AGENTNET_CODEX_BIN: "/nonexistent/cli", AGENTNET_GEMINI_BIN: "/nonexistent/cli" })).toBe("/nonexistent/cli");
-  expect(p.missingProgram(kind, { ...process.env, AGENTNET_CODEX_BIN: FAKE, AGENTNET_GEMINI_BIN: FAKE })).toBeNull();
+  expect(p.missingProgram(kind, { ...process.env, AGENTNET_CODEX_BIN: "/nonexistent/cli" })).toBe("/nonexistent/cli");
+  expect(p.missingProgram(kind, { ...process.env, AGENTNET_CODEX_BIN: FAKE })).toBeNull();
   expect(p.missingProgram("no-such-kind")).toBeNull();
 });

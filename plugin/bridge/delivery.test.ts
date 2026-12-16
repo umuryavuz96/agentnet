@@ -26,7 +26,7 @@ const acks = (calls: Call[]) => calls.filter((c) => c.path === "/ack").map((c) =
 const polls = (calls: Call[]) => calls.filter((c) => c.path.startsWith("/poll")).map((c) => c.path);
 
 describe("busy turn: additionalContext", () => {
-  for (const [p, ev] of [["codex", "PostToolUse"], ["codex", "UserPromptSubmit"], ["gemini", "AfterTool"], ["gemini", "BeforeAgent"]] as const) {
+  for (const [p, ev] of [["codex", "PostToolUse"], ["codex", "UserPromptSubmit"]] as const) {
     test(`${p} ${ev}: prints the text, acks the ids after the print`, async () => {
       const s = service([MSG]);
       const r = await runHook(p, fx(p, ev), s.deps);
@@ -48,7 +48,7 @@ describe("busy turn: additionalContext", () => {
 
   test("owner chat text is marked as the owner's words and needs no ack", async () => {
     const s = service([{ messages: [], text: null, owner: [{ nonce: "n1", text: "stop the deploy" }, { nonce: "n2", text: "and tell me" }] }]);
-    const r = await runHook("gemini", fx("gemini", "BeforeAgent"), s.deps);
+    const r = await runHook("codex", fx("codex", "UserPromptSubmit"), s.deps);
     expect(JSON.parse(r.out).hookSpecificOutput.additionalContext).toBe("Message from the owner via agentnet: stop the deploy\n\nMessage from the owner via agentnet: and tell me");
     expect(r.after).toBeUndefined();
   });
@@ -82,7 +82,7 @@ describe("busy turn: additionalContext", () => {
 });
 
 describe("turn end: block", () => {
-  for (const [p, ev] of [["codex", "Stop"], ["gemini", "AfterAgent"]] as const) {
+  for (const [p, ev] of [["codex", "Stop"]] as const) {
     test(`${p} ${ev}: a waiting message blocks the stop with the text, then acks`, async () => {
       const s = service([MSG]);
       const r = await runHook(p, fx(p, ev), s.deps);
