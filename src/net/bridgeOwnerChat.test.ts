@@ -35,18 +35,17 @@ describe("owner chat reaches a bridge agent", () => {
   test("every bridge provider says hello with the owner-chat capability", () => {
     for (const [p, t] of Object.entries(TABLES)) expect([p, t!.caps.includes("owner-chat")]).toEqual([p, true]);
   });
-  test("a codex hello with the bridge caps lets the poll take the owner's prompt, and an idle agent is nudged once", async () => {
+  test("a codex protocol host's hello lets the poll take the owner's prompt; no `codex queue` runs and no nudge is typed", async () => {
+    const { HOST_CAPS } = await import("../runtime/protocolHost");
     const a = rt.createAgent({ name: "cx-chat", job: "j", boss: "root", by: "t" });
     db().run("UPDATE agents SET provider = 'codex' WHERE id = ?", [a.id]);
     mkdirSync(join(top, "agents", "cx-chat", "codex"), { recursive: true });
     rmSync(LOG, { force: true });
-    expect((await call(a.token, "POST", "/hello", { session: "11111111-2222-4333-8444-555555555555", pid: process.pid, client: "codex", caps: TABLES.codex.caps })).status).toBe(200);
+    expect((await call(a.token, "POST", "/hello", { session: "11111111-2222-4333-8444-555555555555", pid: process.pid, client: "codex", caps: [...HOST_CAPS] })).status).toBe(200);
     const r = await app.request("/api/v1/agentnet/agents/cx-chat/prompt", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "hello from the owner", nonce: "n-1" }) });
     expect(await r.json()).toMatchObject({ sent: true });
-    const log = () => (existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((x) => x.args[0] === "queue") : []);
-    await wait(() => log().length > 0);
-    expect(log().map((x) => x.args.slice(0, 2))).toEqual([["queue", "--thread"]]); // the fixed nudge text only, never the owner's words
-    expect(JSON.stringify(log())).not.toContain("hello from the owner");
+    await Bun.sleep(150);
+    expect(existsSync(LOG)).toBe(false); // the runner polls the item itself: the server runs no codex
     expect(op.ownerTake("cx-chat")).toMatchObject([{ nonce: "n-1", text: "hello from the owner" }]);
   });
 });
