@@ -127,3 +127,12 @@ export function stepWindow(a: Pick<AgentRow, "jobs">): { job: number; before: nu
 }
 /** How long a done step took, in whole minutes, at least 1; null when the times are not known. */
 export const stepMinutes = (s: Step) => (s.status === "done" && s.activatedAt != null && s.closedAt != null ? Math.max(1, Math.floor((s.closedAt - s.activatedAt) / 60000)) : null);
+
+/** The picker alias is for scripts; the UI presents the selected result. */
+export const auditText = (audit: string | null | undefined) => (audit ?? "").replace(/(^|\s)model=\S+/g, "$1").replace(/ +/g, " ").trim();
+export function routeResult(audit: string | null | undefined): string | null {
+  const line = audit?.split("\n").find((s) => /(?:^|\s)final=/.test(s));
+  if (!line) return null;
+  const field = (key: string) => new RegExp(`(?:^|\\s)${key}=(\\S+)`).exec(line)?.[1];
+  return `tier=${field("tier") ?? "unknown"} final=${field("final") ?? "unknown"} from=${field("from") ?? "unknown"}`;
+}

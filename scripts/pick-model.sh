@@ -305,7 +305,7 @@ for w in warns: print(w, file=sys.stderr)
 if not a.no_log:
     log = H(os.environ.get("MODEL_ROUTING_LOG") or os.path.join(AGH, "logs", "model-routing.jsonl")); os.makedirs(os.path.dirname(log), exist_ok=True)
     with open(log, "a") as fh:
-        fh.write(json.dumps({"ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        fh.write(json.dumps({"id": os.environ.get("AGENTNET_PICK_ID"), "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             "agent": a.role, "job": a.job, "mode": mode, "usage": usage, "pace": pace, "usage_src": usrc,
             "inputs": {"role": rname, "risk": a.risk, "explicit": named, "ask": a.ask, "facts": a.facts, "brief": a.brief or None, "priority": prio},
             "hours": hours, "pct": pct, "time_band": est.get("time_band"), "like": est.get("like"),

@@ -1,3 +1,4 @@
+import { recordFinal } from "./routing";
 // agentnet HTTP API (/api/v1/agentnet/*): identity by per-agent token, the message outbox with a server-owned cursor,
 // the one hierarchy check, status posts, and root-only spawn/despawn. Mounted only with AGENTNET=1.
 import "./toolsets/builtin";
@@ -1337,7 +1338,7 @@ export function agentnetRoutes(api: Hono<Env>) {
         if (ch.provider !== provider) { provider = ch.provider; prt = resolveRuntime({ provider }); } // AGENT-1262: the setup of the type stays for another provider: its adapter takes it as a SetupBundle (Runtime.applySetup)
         if (ch.model && ch.model !== plan.model) plan = { ...plan, model: ch.model, reasons: [...plan.reasons, `provider ${ch.provider}: ${ch.providerFrom}`, `model ${ch.model}: ${ch.modelFrom}`] };
       }
-      if (kind === "agent" && plan) { const t = plan.tier ?? "-", from = chosenFrom; plan = { ...plan, audit: [plan.audit, `final=${provider}/${plan.model ?? "default"} account=${acct} tier=${t} from=${from}`].filter(Boolean).join("\n") }; } // the real provider and model, once choose() and the router have spoken
+      if (kind === "agent" && plan) { const t = plan.tier ?? "-", from = chosenFrom; plan = { ...plan, audit: [plan.audit?.replace(/(^|\s)model=\S+/g, "$1").replace(/ +/g, " ").trim(), `final=${provider}/${plan.model ?? "default"} account=${acct} tier=${t} from=${from}`].filter(Boolean).join("\n") }; } // the real provider and model, once choose() and the router have spoken
       if (kind === "agent") { // AGENT-1260: the owner's effort must fit the model; the router's own pick is clamped to the model's levels
         const m = plan?.model ?? str(b.model), asked = str(b.effort);
         const bad422 = asked ? effortError(prt, m, asked) : null;
@@ -1358,6 +1359,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       const wt = !env && !sf && cp && kind === "agent" ? copyWorktree(name, cp.orig, home, edits ?? editsCode(cp.orig), goalNum(b.goal_id) || null) : null; // a job agent: only when another of its family edits code in that repo
       const rw = !env && !sf && !wt && kind === "agent" && (edits ?? true) ? repoWorktree(name, home, false, goalNum(b.goal_id) || null) : null; // a job agent in a connected repo (repos.ts): its own worktree
       const made = createAgent({ name, job: str(b.job), goal: str(b.goal)?.trim().slice(0, 500), boss: b.orphan === true && isDirector(a) ? undefined : plan?.boss ?? str(b.boss) ?? a.name, model: plan?.model ?? str(b.model), effort: plan?.effort ?? str(b.effort), soul: plan ? (plan.brain?.id ?? plan.soul ?? cp?.orig.soul ?? undefined) : str(b.soul), audit: plan?.audit ?? undefined, compactWindow: plan?.compactWindow, project: sf?.path ?? wt?.path ?? rw?.path ?? home, by: a.name, kind, standing: b.standing === true, account: acct, permissionMode: mode, origin, envDef, copy_of: cp?.orig.id, edits_code: edits, ...(b.lead === true ? { lead: true, product: str(b.product) ?? plan?.project ?? undefined, lead_type: str(b.lead_type) } : {}), ...(rr ? { spawn_reason: rr.say } : {}), ...(members ? { member_types: members } : {}) });
+      if (plan?.pickId) recordFinal(plan.pickId, { provider, model: plan.model ?? "default", account: acct, from: chosenFrom, tier: plan.tier ?? null, effort: plan.effort ?? null });
       if (provider !== DEFAULT_PROVIDER) {
         db().run("UPDATE agents SET provider = ? WHERE id = ?", [provider, made.id]);
         const cwd = sf?.path ?? wt?.path ?? rw?.path ?? plan?.project ?? home ?? ownWork(name), model = plan?.model ?? str(b.model) ?? null, failed = (r: { state: string; detail?: string }) => { if (r.state !== "failed") return; logEvent("error", "agentnet: start failed", { agent: name, provider, detail: r.detail }); if (get(made.id)?.life === "starting") { emit({ agent: made.id, type: "AgentFailed", data: { reason: r.detail ?? "the start failed" }, source: "service" }); flush(); } }; // the row says why at once, not "no hello within 180 s" later

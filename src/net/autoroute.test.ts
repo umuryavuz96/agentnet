@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -35,6 +35,8 @@ test("a spawn gets a model, an effort and an audit line with the hours", async (
   usage(10); reader(10);
   const r = await routeSpawn({ name: "backend-1", job: "check a typo", goal: "the typo is gone" });
   expect(r.model).toBe("haiku"); expect(r.effort).toBe("low");
+  const row = JSON.parse(readFileSync(join(d, "logs", "model-routing.jsonl"), "utf8").trim());
+  expect(row.id).toBe(r.pickId); expect(r.pickId).toBeTruthy();
   expect(r.audit).toMatch(/^mode=normal tier=small model=haiku effort=low hours=0\.\d+ pct=\d+ usage=10 pace=five_hour:1\.79 reason=0\.\d+h in 1 piece, priority balance; risk1 backend$/);
 });
 

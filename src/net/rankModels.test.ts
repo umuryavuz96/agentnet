@@ -134,3 +134,9 @@ test("an old user file with the eco cap 'opus' migrates to big: eco caps a top j
     expect(s[0]!.model).toBe(`${MAIN}-big`); expect(s[0]!.reason).toContain("caps top to big");
   } finally { writeFileSync(join(d, "model-routing.json"), "{}"); }
 });
+
+test("tier mappings list each connected provider using the router's nearest model", async () => {
+  const { tierModels } = await import("./rankModels");
+  const sn = snap(prov(MAIN), prov(OTHER, { connected: false }));
+  expect(tierModels(sn).medium).toEqual([{ provider: MAIN, model: `${MAIN}-medium` }]);
+});

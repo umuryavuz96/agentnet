@@ -46,6 +46,14 @@ function modelFor(models: SnapshotModel[], tier: Size): SnapshotModel | null {
   return [...models].sort((a, b) => distance(a.size, tier) - distance(b.size, tier) || price(a) - price(b))[0] ?? null;
 }
 
+/** The same tier-to-model selection for each connected provider shown by the Routing page. */
+export function tierModels(snapshot: Snapshot): Record<Size, { provider: string; model: string }[]> {
+  return Object.fromEntries(SIZES.map((tier) => [tier, snapshot.providers.filter((p) => p.connected).flatMap((p) => {
+    const model = modelFor(p.models, tier);
+    return model ? [{ provider: p.kind, model: model.id }] : [];
+  })])) as Record<Size, { provider: string; model: string }[]>;
+}
+
 /** The effort a launch passes: the pick when the model takes it, else the nearest level at or below it (the lowest when all are above); null for a model with none.
  *  The rule of effortFor (src/runtime/modelInfo.ts), on the snapshot's effort list. */
 function clampEffort(effort: string | null, own: string[]): string | null {

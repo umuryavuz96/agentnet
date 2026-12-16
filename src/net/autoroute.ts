@@ -12,15 +12,15 @@ import { db } from "../core/db";
 import { ensureSchema } from "./store";
 
 export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; /** what done looks like: read with the job when there is no brief */ goal?: string; ask?: string; need?: string; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string; /** a lead of a type (or a standing agent with one) takes its type's model, not the size of its boot brief */ standing?: boolean; lead?: boolean; leadType?: string; /** an agent name: route a model other than that agent's, and no weaker pick where one step reaches higher (a verifier of its work) */ unlike?: string }
-export interface Routed { model?: string; /** the tier the picker chose (its `tier=` field) */ tier?: Size; effort?: string; soul?: string; audit: string | null; warnings: string[] }
+export interface Routed { pickId?: string; model?: string; /** the tier the picker chose (its `tier=` field) */ tier?: Size; effort?: string; soul?: string; audit: string | null; warnings: string[] }
 /** Reserve mode: the spawn is refused. `message` is the picker's own explanation; `reasons`: one per provider when rankModels found no candidate. */
 export class RouteBlocked extends Error { constructor(message: string, readonly reasons: string[] = []) { super(message); } }
 
 const field = (line: string, k: string) => new RegExp(`(?:^|\\s)${k}=(\\S+)`).exec(line)?.[1];
 const clamp = (n: unknown, lo: number, hi: number, dflt: number) => (typeof n === "number" && Number.isInteger(n) && n >= lo && n <= hi ? n : dflt);
 
-async function run(script: string, args: string[]): Promise<{ code: number; out: string; err: string }> {
-  const p = Bun.spawn(["bash", join(SCRIPTS(), script), ...args], { stdout: "pipe", stderr: "pipe", env: process.env });
+async function run(script: string, args: string[], pickId?: string): Promise<{ code: number; out: string; err: string }> {
+  const p = Bun.spawn(["bash", join(SCRIPTS(), script), ...args], { stdout: "pipe", stderr: "pipe", env: { ...process.env, AGENTNET_PICK_ID: pickId } });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { code, out: out.trim().split("\n").pop() ?? "", err: err.trim() };
 }
@@ -54,7 +54,7 @@ export function roleCandidates(name: string, brain?: string, job?: string): stri
 
 /** Risk and ask default to the brief's facts (risk 1 without a brief); the picker reads the size of the job from the brief, or from the job and goal text. An explicit model/effort always wins (a soul is passed through untouched); the picker still runs so reserve mode can refuse. A name that is no role falls back along roleCandidates; a missing picker leaves the spawn unrouted (never an error). */
 export async function routeSpawn(i: RouteInput): Promise<Routed> {
-  const res: Routed = { model: i.model, effort: i.effort, soul: i.soul, audit: null, warnings: [] };
+  const res: Routed = { pickId: i.noLog ? undefined : crypto.randomUUID(), model: i.model, effort: i.effort, soul: i.soul, audit: null, warnings: [] };
   const other = i.unlike ? modelOf(i.unlike) : null; // before the picker, so a bad name logs no pick
   // No risk/ask given: read them from the brief (an explicit value still wins, field by field).
   const md = i.risk == null || !i.ask ? readBrief(i.brief) : "";
@@ -74,7 +74,7 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
     if (!(m.code === 1 && m.err.includes("unknown role"))) break;
   }
   async function pick(role: string, wins: string | null = u, noLog = !!i.noLog) { return run("pick-model.sh", ["--role", role, "--risk", String(clamp(risk, 0, 3, 1)),
-    "--ask", ask ?? "", "--job", i.job ?? "", "--goal", i.goal ?? "", ...(bf ? ["--facts", bf.facts] : []), ...(readBrief(i.brief) ? ["--brief", i.brief!] : []), ...(wins === null ? [] : ["--windows", wins]), ...(noLog ? ["--no-log"] : []), ...(explicit ? ["--explicit", explicit] : []), ...(lead ? ["--lead-type", i.leadType!, "--lead-pick", lead] : [])]); }
+    "--ask", ask ?? "", "--job", i.job ?? "", "--goal", i.goal ?? "", ...(bf ? ["--facts", bf.facts] : []), ...(readBrief(i.brief) ? ["--brief", i.brief!] : []), ...(wins === null ? [] : ["--windows", wins]), ...(noLog ? ["--no-log"] : []), ...(explicit ? ["--explicit", explicit] : []), ...(lead ? ["--lead-type", i.leadType!, "--lead-pick", lead] : [])], noLog ? undefined : res.pickId); }
   if (m.code === 2) throw new RouteBlocked(`usage reserve: ${m.err.split("\n").find((l) => l.startsWith("BLOCKED")) ?? m.out}`);
   if (m.code === 0 && m.out.startsWith("mode=")) {
     lines.push(m.out);

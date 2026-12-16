@@ -1,3 +1,5 @@
+import { providerSnapshot } from "./providerSnapshot";
+import { tierModels } from "./rankModels";
 // Agent model routing: reads model-routing.json and shows the current usage mode. The mode itself is worked out in one place,
 // scripts/pick-model.sh (--mode-json): the pace ratio H per usage window. usageModeLater() below only asks it. Nothing here spawns agents.
 import { EFFORTS } from "../core/efforts";
@@ -19,7 +21,7 @@ export interface StopLines { five_hour: number; seven_day: number; source: "conf
  *  `h` is null when the window has no reset time (nothing to judge). carefulAt/ecoAt: the used % where this window turns careful/eco at this moment. */
 export interface WindowPace { key: WindowKey; pct: number; hoursLeft: number | null; stop: number; h: number | null; mode: Mode; carefulAt: number | null; ecoAt: number | null }
 /** One hour band: jobs up to max_hours run on this tier and effort; the last band has no limit. */
-export interface HourBand { max_hours: number | null; tier: Size; effort: string; /** deprecated: the tier's old alias, for the Routing page until it reads `tier` (AGENT-1289 job 4) */ model: string }
+export interface HourBand { max_hours: number | null; tier: Size; effort: string }
 export interface ModeInfo { mode: Mode; /** the priority whose limits apply now (careful mode has its own) and its hour bands; `limits`: the bands of every priority */ priority: string; bands: HourBand[]; limits: Record<string, HourBand[]>; basePct: number; usagePct: number; windows: WindowUse[]; paces: WindowPace[]; cuts: { careful: number; eco: number }; source: string; override: boolean; stop: StopLines; stoppedBy: WindowKey | null;
   /** The used % where each mode starts now for the week (its own pace and stop line); they move up as the week runs out. */
   thresholds: { careful: number; eco: number; reserve: number } }
@@ -144,13 +146,12 @@ function modeQuestion(cfg: Cfg | null, now: number): { key: string; cmd: string[
   let r: { mode: Mode; windows: WindowPace[]; cuts: ModeInfo["cuts"]; stoppedBy: WindowKey | null; usage: number; priority: string; bands: HourBand[]; limits: Record<string, HourBand[]> } | null = null;
   try { if (out !== null) r = JSON.parse(out); } catch { /* the picker is missing or broken: the mode stays normal, never an error on the page */ }
   const paces = r?.windows ?? [];
-  const withAlias = (bs: HourBand[] = []) => bs.map((b) => ({ ...b, model: aliasOf(b.tier) }));
   // Where the week turns careful/eco now: H = cut at used = stop x (1 - cut x hours_left / 168). No reset time: no pace line, so only the stop line is left.
   const wk = paces.find((w) => w.key === "seven_day"), share = wk ? (wk.hoursLeft == null ? 0 : wk.hoursLeft / 168) : 1;
   const at = (m: "careful" | "eco") => Math.round(Math.max(0, stop.seven_day * (1 - (r?.cuts ?? cuts)[m] * share)) * 10) / 10;
   let override = false;
   try { override = existsSync(OVERRIDE()) && now - (statSync(OVERRIDE()).mtimeMs / 1000) < 7200; } catch { /* none */ }
-  return { mode: r?.mode ?? "normal", priority: r?.priority ?? "", bands: withAlias(r?.bands), limits: Object.fromEntries(Object.entries(r?.limits ?? {}).map(([p, bs]) => [p, withAlias(bs)])), basePct: r?.usage ?? 0, usagePct: r?.usage ?? 0, windows: ws, paces, cuts: r?.cuts ?? cuts, source, override, stop, stoppedBy: r?.stoppedBy ?? null,
+  return { mode: r?.mode ?? "normal", priority: r?.priority ?? "", bands: r?.bands ?? [], limits: r?.limits ?? {}, basePct: r?.usage ?? 0, usagePct: r?.usage ?? 0, windows: ws, paces, cuts: r?.cuts ?? cuts, source, override, stop, stoppedBy: r?.stoppedBy ?? null,
     thresholds: { careful: at("careful"), eco: at("eco"), reserve: Math.min(stop.five_hour, stop.seven_day) } };
   };
   // Not the hours left: they change every second, and the cache time covers them.
@@ -183,7 +184,7 @@ export const builderModel = (cfg: Cfg | null = readConfig()) => aliasOf(ecoTier(
 export const providerOrder = (cfg: Cfg | null = readConfig()): string[] => { const v = V(cfg?.provider_order); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; };
 export interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
 const GROUPS: Record<string, string> = { complexity: "Job size", roles: "Roles", floors: "Risk floors", usage: "Usage modes", provider_order: "Providers" };
-const LOG = () => process.env.AGENTNET_ROUTING_LOG ?? process.env.MODEL_ROUTING_LOG ?? join(dir("logs"), "model-routing.jsonl");
+export const LOG = () => process.env.AGENTNET_ROUTING_LOG ?? process.env.MODEL_ROUTING_LOG ?? join(dir("logs"), "model-routing.jsonl");
 
 export function fieldsOf(cfg: Cfg): Field[] {
   const out: Field[] = [];
@@ -269,16 +270,27 @@ function logChange(changes: Record<string, { from: unknown; to: unknown }>, by: 
 }
 
 /** `routed`: the model routing chose before an explicit one; `override`: "<routed> -> <explicit>" when the explicit model replaced it. */
-export interface Decision { ts: string; agent: string; job: string; mode: string; usage: number | null; model: string; /** the provider and account the spawn ran on, when the log row has them */ provider: string | null; account: string | null; routed: string | null; override: string | null; effort: string; /** the job's estimated hours and its percentile among public tasks; null when the reader failed (and on a pick from before the hours decided) */ hours: number | null; pct: number | null; priority: string | null;
+export interface Decision { ts: string; agent: string; job: string; mode: string; usage: number | null; model: string; tier: string | null; from: string | null; /** the provider and account the spawn ran on, when the log row has them */ provider: string | null; account: string | null; routed: string | null; override: string | null; effort: string; /** the job's estimated hours and its percentile among public tasks; null when the reader failed (and on a pick from before the hours decided) */ hours: number | null; pct: number | null; priority: string | null;
   /** the steps the reader estimated: minutes add up to the hours */ pieces: { n: number; text: string; minutes: number; time_band?: string; pct?: number; like?: string[] }[]; like: string[]; time_band: string | null; reason: string; status: string; warnings: string[] }
+/** Record the launched result without rewriting concurrent picker rows. */
+export function recordFinal(pickId: string, final: { provider: string; model: string; account: string; from: string; tier: string | null; effort: string | null }) {
+  try { mkdirSync(dirname(LOG()), { recursive: true }); appendFileSync(LOG() + ".final", JSON.stringify({ pick_id: pickId, final }) + "\n"); } catch { /* a missing log never blocks a launch */ }
+}
 const OVERRIDE_RE = /^explicit model overrode routing: (.+)$/;
 export function decisions(limit = 30): Decision[] {
   try {
-    return readFileSync(LOG(), "utf8").split("\n").filter(Boolean).slice(-limit).reverse().map((l) => { try { const j = JSON.parse(l); return { ts: j.ts, agent: j.agent ?? "", job: j.job ?? "", mode: j.mode ?? "", usage: j.usage ?? null, model: j.model ?? "", provider: j.provider ?? null, account: j.account ?? null, routed: j.routed ?? null, override: (j.warnings ?? []).map((w: string) => OVERRIDE_RE.exec(w)?.[1]).find(Boolean) ?? null, effort: j.effort ?? "", hours: j.hours ?? null, pct: j.pct ?? null, priority: j.inputs?.priority ?? null, pieces: Array.isArray(j.pieces) ? j.pieces : [], like: Array.isArray(j.like) ? j.like : [], time_band: j.time_band ?? null, reason: j.reason ?? "", status: j.status ?? "", warnings: j.warnings ?? [] }; } catch { return null; } }).filter((x): x is Decision => !!x);
+    const rows = readFileSync(LOG(), "utf8").split("\n").flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+    let updates: any[] = [];
+    try { updates = readFileSync(LOG() + ".final", "utf8").split("\n").flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }); } catch { /* older logs have no final records */ }
+    const finals = new Map(updates.filter((x) => x.pick_id && x.final).map((x) => [x.pick_id, x.final]));
+    return rows.slice(-limit).reverse().map((j) => {
+      const final = finals.get(j.id) as any;
+      return { ts: j.ts, agent: j.agent ?? "", job: j.job ?? "", mode: j.mode ?? "", usage: j.usage ?? null, model: final?.model ?? "", provider: final?.provider ?? null, account: final?.account ?? null, tier: final?.tier ?? j.tier ?? null, from: final?.from ?? null, routed: j.routed ?? null, override: (j.warnings ?? []).map((w: string) => OVERRIDE_RE.exec(w)?.[1]).find(Boolean) ?? null, effort: final?.effort ?? j.effort ?? "", hours: j.hours ?? null, pct: j.pct ?? null, priority: j.inputs?.priority ?? null, pieces: Array.isArray(j.pieces) ? j.pieces : [], like: Array.isArray(j.like) ? j.like : [], time_band: j.time_band ?? null, reason: j.reason ?? "", status: j.status ?? "", warnings: j.warnings ?? [] };
+    });
   } catch { return []; }
 }
 
-const payload = async () => { const cfg = readConfig(); return { models: MODELS, tiers: TIERS, efforts: EFFORTS, fields: cfg ? fieldsOf(cfg) : [], mode: await usageModeLater(cfg), decisions: decisions(), backups: backupsOf(), error: cfg ? null : "model-routing.json is missing or broken" }; };
+const payload = async () => { const cfg = readConfig(); return { models: MODELS, tiers: TIERS, tierModels: tierModels(providerSnapshot()), efforts: EFFORTS, fields: cfg ? fieldsOf(cfg) : [], mode: await usageModeLater(cfg), decisions: decisions(), backups: backupsOf(), error: cfg ? null : "model-routing.json is missing or broken" }; };
 export function routingRoutes(api: Hono<Env>) {
   api.get("/agent-routing", async (c) => c.json(await payload()));
   api.put("/agent-routing", rootOnly, async (c) => {

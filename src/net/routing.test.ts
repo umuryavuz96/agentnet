@@ -250,9 +250,21 @@ test("the usage mode: callers share one picker run, no route runs it synchronous
   } finally { sync.mockRestore(); later.mockRestore(); delete process.env.AGENTNET_PANEL_LOGIN; }
 });
 
-test("tiers (AGENT-1289): the mode's hour bands carry the tier and, for the Routing page, its old alias", async () => {
+test("hour bands carry tiers without deprecated model aliases", async () => {
   const { usageModeLater, readConfig } = await import("./routing");
   const m = await usageModeLater(readConfig(), 1e9);
-  expect(m.bands.map((b) => `${b.tier}=${b.model}`)).toEqual(["small=haiku", "medium=sonnet", "medium=sonnet", "big=opus", "big=opus"]);
-  for (const bs of Object.values(m.limits)) for (const b of bs) expect(b.model).toBeTruthy();
+  expect(m.bands.map((b) => b.tier)).toEqual(["small", "medium", "medium", "big", "big"]);
+  for (const bs of Object.values(m.limits)) for (const b of bs) expect(b).not.toHaveProperty("model");
+});
+
+test("decision log joins the final provider and model to the matching pick", async () => {
+  writeFileSync(process.env.AGENTNET_ROUTING_LOG!, [
+    { id: "one", ts: "t1", tier: "medium", model: "sonnet", agent: "one" },
+    { id: "two", ts: "t2", tier: "big", model: "opus", agent: "two" },
+  ].map((x) => JSON.stringify(x)).join("\n") + "\n");
+  writeFileSync(process.env.AGENTNET_ROUTING_LOG! + ".final", JSON.stringify({ pick_id: "one", final: { provider: "other", model: "real-model", account: "main", from: "router", tier: "big" } }) + "\n");
+  const { decisions } = await import("./routing");
+  expect(decisions()).toHaveLength(2);
+  expect(decisions()[1]).toMatchObject({ tier: "big", provider: "other", model: "real-model", from: "router" });
+  expect(decisions()[0]).toMatchObject({ tier: "big", provider: null, model: "" });
 });
