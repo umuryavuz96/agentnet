@@ -23,6 +23,10 @@
 - A stop line counts for the account an agent runs on. One full account does not stop the others.
 - On a Mac, stored Claude tokens move to the keychain.
 
+**Connections**
+
+- Sign in to services that check who the app is, such as ElevenLabs, with one tap. You need no client ID.
+
 **Choosing a model**
 
 - The router picks provider, account and model for each job, by the size of the job and the room that is left.

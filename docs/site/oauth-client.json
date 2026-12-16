@@ -1,0 +1,17 @@
+{
+  "client_id": "https://umuryavuz96.github.io/agentnet/oauth-client.json",
+  "client_name": "agentnet",
+  "client_uri": "https://umuryavuz96.github.io/agentnet/",
+  "application_type": "native",
+  "redirect_uris": [
+    "http://127.0.0.1:3096/connections/callback"
+  ],
+  "grant_types": [
+    "authorization_code",
+    "refresh_token"
+  ],
+  "response_types": [
+    "code"
+  ],
+  "token_endpoint_auth_method": "none"
+}
