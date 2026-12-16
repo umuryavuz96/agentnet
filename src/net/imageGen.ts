@@ -11,7 +11,7 @@ import { emit } from "./store";
 export const IMAGE_LIMIT: number | null = null;
 /** How long one picture may take before the run is stopped. */
 export const IMAGE_TIMEOUT_MS = 5 * 60_000;
-/** How long the tool call waits for the picture. Claude Code ends a plugin's tool call after 30 s (measured 16 Dec 2026: the agent got an
+/** How long the tool call waits for the picture. The CLI ends a plugin's tool call after 30 s (measured 16 Dec 2026: the agent got an
  *  error at 30 s, the picture was saved at 190 s), so a longer one answers before that and the agent gets a message at the end. */
 export const ANSWER_MS = 20_000;
 const OK_EXT = [".png", ".jpg", ".jpeg", ".webp"];

@@ -1,4 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
+// the service loads routes.ts first; its modules import each other, so a test that enters at another file loads it first too
+import "./routes";
 import { CUT_TTL, GO_TURN_WAIT, cutLately, cutTurn, ownerCancel, ownerCapable, ownerHas, ownerHeld, ownerRelease, ownerPush, ownerReady, ownerReset, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerBusy, setOwnerCapable, setOwnerSteers, setOwnerTurns, setOwnerWaker } from "./ownerPlugin";
 import { pollOpened } from "./liveness";
 
