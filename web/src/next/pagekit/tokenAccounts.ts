@@ -31,10 +31,11 @@ export function useTokenAccounts(call: Call) {
   type Login = { state: "starting" | "waiting" | "done" | "failed" | "cancelled"; url: string | null; needsCode: boolean; reason: string | null };
   const login = ref<Login | null>(null), signing = ref("");
   const path = (id: string) => `${ACCOUNTS}/${encodeURIComponent(id)}/signin`;
-  async function start(id: string) {
+  /** `type` "normal": the provider's own sign-in into the account's folder (also Sign in again); "token": a token agentnet keeps. */
+  async function start(id: string, type: "normal" | "token" = "normal") {
     if (!id.trim()) { err.value = "Name the account first."; return false; }
     err.value = ""; signing.value = id.trim(); login.value = { state: "starting", url: null, needsCode: false, reason: null };
-    try { login.value = await call<Login>(path(signing.value), { method: "POST" }); return true; }
+    try { login.value = await call<Login>(path(signing.value), { method: "POST", body: { type } }); return true; }
     catch (e) { err.value = (e as Error).message; signing.value = ""; login.value = null; return false; }
   }
   async function refresh() {

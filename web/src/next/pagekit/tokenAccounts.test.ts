@@ -92,3 +92,12 @@ describe("TokenAccounts", () => {
     expect(src).not.toMatch(/\b(claude|codex|gemini|antigravity|openai|anthropic)\b/i);
   });
 });
+
+test("loginLine: a normal sign-in shows its end date or that it is signed out; a token shows one year from when it was added", async () => {
+  const { loginLine } = await import("./tokenAccountView");
+  const now = Date.parse("2026-12-16T10:00:00Z");
+  expect(loginLine({ login: "normal", signedIn: true, until: Date.parse("2026-12-23T10:00:00Z"), added: 0 }, now)).toMatchObject({ out: false, text: expect.stringContaining("valid until") });
+  expect(loginLine({ login: "normal", signedIn: false, until: null, added: 0 }, now)).toEqual({ text: "Normal sign-in · signed out", out: true });
+  expect(loginLine({ login: "normal", signedIn: true, until: now - 1, added: 0 }, now).out).toBe(true);
+  expect(loginLine({ login: "token", added: Date.parse("2026-01-01T00:00:00Z") }, now)).toMatchObject({ out: false, text: expect.stringContaining("Setup token · valid until") });
+});

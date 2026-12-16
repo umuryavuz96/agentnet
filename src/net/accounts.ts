@@ -18,6 +18,7 @@ import { DEFAULT_PROVIDER, runtimes, type Runtime } from "../runtime";
 import { accountStore, moveTokenFiles, type AccountStore, type MoveResult } from "../runtime/accountStore";
 import { live } from "./store";
 import { startAccountSignin, accountSignin, accountSigninCode, cancelAccountSignin } from "./accountSignin";
+import { isLoginAccount, LOGIN_MARKER, loginStatus, logout } from "../runtime/claudeLogin";
 
 export const ACCOUNT_ID = /^[a-z0-9-]{1,32}$/;
 export { DEFAULT_ACCOUNT };
@@ -72,19 +73,25 @@ export function agentsOn(kind: string, id: string): string[] {
     .filter((r) => (r.provider || DEFAULT_PROVIDER) === kind && (r.account || DEFAULT_ACCOUNT) === id && names.has(r.name)).map((r) => r.name);
 }
 
-export interface AccountInfo { id: string; provider: string; kind: AccountKind; added: number; agents: number }
+/** How an account signs in: "normal" = `claude auth login` into its own folder (Claude Code keeps and renews it); "token" = a setup-token agentnet stores. */
+export type LoginType = "normal" | "token";
+export interface AccountInfo { id: string; provider: string; kind: AccountKind; added: number; agents: number; login: LoginType }
+/** Is there an account of this id, of either login type? */
+export const accountExists = (id: string | null | undefined): boolean => !!accountToken(id) || isLoginAccount(id || DEFAULT_ACCOUNT);
 const hasFiles = (d: string): boolean => { try { return readdirSync(d).length > 0; } catch { return false; } };
 /** The accounts of one provider (default: the default provider). The flat kind lists the folders that hold a token; another kind lists
  *  accounts/<kind>-<id> folders that hold a login file. */
 export function listAccounts(kind: string = DEFAULT_PROVIDER): AccountInfo[] {
   let names: string[] = []; try { names = readdirSync(accountsDir()).sort(); } catch { return []; }
-  return names.flatMap((n) => {
+  return names.flatMap((n): AccountInfo[] => {
     if (kind === DEFAULT_PROVIDER) {
-      const f = ACCOUNT_ID.test(n) ? accountToken(n) : null;
-      return f ? [{ id: n, provider: kind, kind: f.kind, added: accountStore().savedAt(n) ?? 0, agents: agentsOn(kind, n).length }] : [];
+      if (!ACCOUNT_ID.test(n)) return [];
+      if (isLoginAccount(n)) { let added = 0; try { added = Math.round(statSync(join(accountDir(kind, n), LOGIN_MARKER)).mtimeMs); } catch { /* none */ } return [{ id: n, provider: kind, kind: "oauth" as const, added, agents: agentsOn(kind, n).length, login: "normal" as const }]; }
+      const f = accountToken(n);
+      return f ? [{ id: n, provider: kind, kind: f.kind, added: accountStore().savedAt(n) ?? 0, agents: agentsOn(kind, n).length, login: "token" as const }] : [];
     }
     const id = n.startsWith(`${kind}-`) ? n.slice(kind.length + 1) : "", d = id ? accountDir(kind, id) : "";
-    return id && ACCOUNT_ID.test(id) && id !== RESERVED_ACCOUNT && hasFiles(d) ? [{ id, provider: kind, kind: "oauth" as const, added: Math.round(statSync(d).mtimeMs), agents: agentsOn(kind, id).length }] : [];
+    return id && ACCOUNT_ID.test(id) && id !== RESERVED_ACCOUNT && hasFiles(d) ? [{ id, provider: kind, kind: "oauth" as const, added: Math.round(statSync(d).mtimeMs), agents: agentsOn(kind, id).length, login: "normal" as const }] : [];
   });
 }
 
@@ -92,7 +99,7 @@ export function listAccounts(kind: string = DEFAULT_PROVIDER): AccountInfo[] {
 /** The plan the owner named for an account whose login does not report one (a setup-token login): accounts/<id>/plan, plain text, not a secret. */
 export function setAccountPlan(id: unknown, plan: unknown): { id: string; plan: string | null } {
   checkAccountId(DEFAULT_PROVIDER, id);
-  if (!accountToken(id as string)) throw new AccountError("no such account", 404);
+  if (!accountExists(id as string)) throw new AccountError("no such account", 404);
   const p = typeof plan === "string" ? plan.trim().toLowerCase().replace(/\s+/g, " ") : "";
   if (p.length > 40 || /[^a-z0-9 x+-]/.test(p)) throw new AccountError("plan must be a short name like \"max\" or \"team premium\"", 422);
   const file = join(accountDir(DEFAULT_PROVIDER, id as string), "plan");
@@ -101,6 +108,7 @@ export function setAccountPlan(id: unknown, plan: unknown): { id: string; plan: 
 }
 export function addAccount(id: unknown, v: { token?: unknown; apiKey?: unknown }): AccountInfo {
   checkAccountId(DEFAULT_PROVIDER, id);
+  if (isLoginAccount(id as string)) throw new AccountError("this account signs in normally; remove it first to use a token", 409);
   if (v.apiKey !== undefined && v.apiKey !== null) throw new AccountError("API keys are not supported: agentnet runs on the Claude Code subscription; give the token from `claude setup-token`", 422);
   const kind: AccountKind = "oauth", val = typeof v.token === "string" ? v.token.trim() : "";
   if (!val) throw new AccountError("token is empty", 422);
@@ -112,13 +120,15 @@ export function addAccount(id: unknown, v: { token?: unknown; apiKey?: unknown }
   mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700);
   accountStore().write(id as string, val);
   logEvent("info", "account added", { id, kind });
-  return { id: id as string, provider: DEFAULT_PROVIDER, kind, added: accountStore().savedAt(id as string) ?? Date.now(), agents: agentsOn(DEFAULT_PROVIDER, id as string).length };
+  return { id: id as string, provider: DEFAULT_PROVIDER, kind, added: accountStore().savedAt(id as string) ?? Date.now(), agents: agentsOn(DEFAULT_PROVIDER, id as string).length, login: "token" };
 }
-/** Remove one account of one provider: only its folder. Refused while a live agent of that provider uses it. */
-export function removeAccount(kind: string, id: string): void {
+/** Remove one account of one provider: only its folder. Refused while a live agent of that provider uses it.
+ *  A normal sign-in is signed out first (`claude auth logout` removes Claude Code's own keychain item). */
+export async function removeAccount(kind: string, id: string): Promise<void> {
   if (!ACCOUNT_ID.test(id) || !existsSync(accountDir(kind, id))) throw new AccountError(`no account ${id}`, 404);
   const on = agentsOn(kind, id);
   if (on.length) throw new AccountError(`account ${id} is in use by ${on.join(", ")}; despawn them first`, 409);
+  if (kind === DEFAULT_PROVIDER && isLoginAccount(id)) await logout(id);
   if (kind === DEFAULT_PROVIDER) accountStore().remove(id); // the keychain item; the folder below holds the file or the marker
   rmSync(accountDir(kind, id), { recursive: true, force: true });
   logEvent("info", "account removed", { id, provider: kind });
@@ -135,7 +145,8 @@ export async function accountsWithUsage(now = Date.now(), rts: Runtime[] = runti
     const { providerSnapshot } = await import("./providerSnapshot"), rt = rts.filter((r) => r.kind === DEFAULT_PROVIDER);
     by = new Map(providerSnapshot(now, rt).providers.flatMap((p) => p.accounts).map(({ id, ...u }) => [id, u]));
   } catch { /* no snapshot: no usage */ }
-  return list.map((a) => ({ ...a, usage: by.get(a.id) ?? null }));
+  const st = new Map(await Promise.all(list.filter((a) => a.login === "normal" && a.provider === DEFAULT_PROVIDER).map(async (a) => [a.id, await loginStatus(a.id).catch(() => null)] as const)));
+  return list.map((a) => ({ ...a, ...(st.has(a.id) ? { signedIn: st.get(a.id)?.signedIn ?? null, until: st.get(a.id)?.until ?? null } : {}), usage: by.get(a.id) ?? null }));
 }
 
 export function accountRoutes(api: Hono<Env>) {
@@ -144,7 +155,7 @@ export function accountRoutes(api: Hono<Env>) {
     logEvent("warn", "account write failed", { error: (e as Error).name }); // the message may carry a path, never the secret; keep it out anyway
     return problem(c, 500, "Internal Server Error", "could not store the account");
   };
-  api.post("/accounts/:id/signin", rootOnly, async (c) => { try { return c.json(await startAccountSignin(c.req.param("id"))); } catch (e) { return fail(c, e); } });
+  api.post("/accounts/:id/signin", rootOnly, async (c) => { try { const b = await c.req.json().catch(() => ({})) as { type?: unknown }; return c.json(await startAccountSignin(c.req.param("id"), b?.type === "token" ? "token" : "normal")); } catch (e) { return fail(c, e); } });
   api.get("/accounts/:id/signin", rootOnly, (c) => { try { return c.json(accountSignin(c.req.param("id"))); } catch (e) { return fail(c, e); } });
   api.post("/accounts/:id/signin/code", rootOnly, async (c) => { try { const b = await c.req.json().catch(() => ({})); return c.json(accountSigninCode(c.req.param("id"), b.code)); } catch (e) { return fail(c, e); } });
   api.delete("/accounts/:id/signin", rootOnly, (c) => { try { return c.json(cancelAccountSignin(c.req.param("id"))); } catch (e) { return fail(c, e); } });
@@ -154,5 +165,5 @@ export function accountRoutes(api: Hono<Env>) {
     let b: Record<string, unknown> = {}; try { const j = await c.req.json(); if (j && typeof j === "object") b = j as Record<string, unknown>; } catch { /* empty */ }
     try { return c.json(addAccount(b.id, { token: b.token, apiKey: b.apiKey }), 201); } catch (e) { return fail(c, e); }
   });
-  api.delete("/accounts/:id", rootOnly, (c) => { try { removeAccount(DEFAULT_PROVIDER, c.req.param("id")); return c.json({ removed: c.req.param("id") }); } catch (e) { return fail(c, e); } });
+  api.delete("/accounts/:id", rootOnly, async (c) => { try { await removeAccount(DEFAULT_PROVIDER, c.req.param("id")); return c.json({ removed: c.req.param("id") }); } catch (e) { return fail(c, e); } });
 }

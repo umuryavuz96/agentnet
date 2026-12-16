@@ -1,11 +1,14 @@
 // A token-account sign-in runs in a private, disposable home. Terminal output is never logged or returned.
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Terminal } from "@xterm/headless";
 import { DEFAULT_PROVIDER, resolveRuntime } from "../runtime";
 import { catchOpen } from "../runtime";
 import { AccountError, addAccount, accountToken, checkAccountId } from "./accounts";
+import { bin as claudeBin } from "../runtime/claudeStart";
+import { isLoginAccount, loginDir, loginEnv, loginStatus, markLogin } from "../runtime/claudeLogin";
+import { accountDir } from "../core/layout";
 
 type State = "starting" | "waiting" | "done" | "failed" | "cancelled";
 interface View { state: State; url: string | null; needsCode: boolean; reason: string | null }
@@ -26,12 +29,17 @@ function snapshot(t: Terminal): string {
   for (let i = 0; i < b.length; i++) { const line = b.getLine(i); if (!line) continue; const text = line.translateToString(true); if (line.isWrapped && lines.length) lines[lines.length - 1] += text; else lines.push(text); }
   return lines.join("\n");
 }
-export async function startAccountSignin(id: string): Promise<View> {
+/** `type` "normal": `claude auth login --claudeai` into the account's own folder (a new account, or the same one signed in again); Claude Code
+ *  keeps the login. "token": `claude setup-token` in a throwaway home; agentnet stores the token it prints. */
+export async function startAccountSignin(id: string, type: "normal" | "token" = "normal"): Promise<View> {
   checkAccountId(DEFAULT_PROVIDER, id);
   if (accountToken(id)) throw new AccountError("account already exists", 409);
+  if (type === "token" && isLoginAccount(id)) throw new AccountError("this account signs in normally; use Sign in again", 409);
   const existing = running.get(id); if (existing && live(existing.view)) return view(existing);
   const adapter = config(); if (!adapter) throw new AccountError("sign-in is unavailable", 422);
-  const dir = mkdtempSync(join(tmpdir(), "agentnet-account-signin-")), grab = catchOpen();
+  const normal = type === "normal", fresh = normal && !existsSync(loginDir(id));
+  if (normal) for (const d of [join(accountDir(DEFAULT_PROVIDER, id), ".."), accountDir(DEFAULT_PROVIDER, id), loginDir(id)]) { mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700); }
+  const dir = normal ? loginDir(id) : mkdtempSync(join(tmpdir(), "agentnet-account-signin-")), grab = catchOpen();
   const screen = new Terminal({ cols: 512, rows: 40, scrollback: 100, allowProposedApi: true });
   let l!: Login;
   const tty = new Bun.Terminal({ cols: 512, rows: 40, data: (_t, data) => {
@@ -45,6 +53,7 @@ export async function startAccountSignin(id: string): Promise<View> {
         if (!l.codeSent && adapter.needsCode(output) && l.view.state === "waiting") l.view.needsCode = true;
         // after the code: a line the CLI shows as an error ends the sign-in with that line, so the owner sees why (never a token: none was printed)
         if (l.codeSent && !adapter.token(output)) { const bad = output.split("\n").map((x) => x.trim()).find((x) => /\b(error|invalid|failed|expired)\b/i.test(x)); if (bad) { end(l, "failed", bad.slice(0, 200)); return; } }
+        if (normal) return; // the end of the process says how it went (below)
         const token = adapter.token(output);
         if (token) { try { if (accountToken(id)) throw new Error(); addAccount(id, { token }); end(l, "done"); } catch { end(l, "failed", "could not store the account"); } }
       }, 300);
@@ -54,10 +63,21 @@ export async function startAccountSignin(id: string): Promise<View> {
   running.set(id, l);
   try {
     const env = Object.fromEntries(["PATH", "LANG", "TERM", "FAKE_SIGNIN_INFO"].flatMap((key) => process.env[key] === undefined ? [] : [[key, process.env[key]!]])) as Record<string, string>;
-    Object.assign(env, adapter.env(dir), { PATH: grab.path(process.env.PATH), NO_COLOR: "1" });
-    const p = Bun.spawn(adapter.argv(process.env), { env, cwd: dir, terminal: tty, detached: true }); l.pid = p.pid;
-    void p.exited.then(async () => { await Bun.sleep(350); if (live(l.view)) end(l, "failed", "the sign-in ended without a token"); l.pid = null; try { tty.close(); } catch {} screen.dispose(); rmSync(dir, { recursive: true, force: true }); });
-  } catch { end(l, "failed", "could not start sign-in"); try { tty.close(); } catch {} screen.dispose(); rmSync(dir, { recursive: true, force: true }); }
+    // normal: the real HOME (the login keychain is found through it) and the account's folder; no token of agentnet's own goes along
+    Object.assign(env, normal ? { ...loginEnv(dir), BROWSER: "/usr/bin/false" } : adapter.env(dir), { PATH: grab.path(process.env.PATH), NO_COLOR: "1" });
+    const argv = normal ? [claudeBin(process.env), "auth", "login", "--claudeai"] : adapter.argv(process.env);
+    const p = Bun.spawn(argv, { env, cwd: dir, terminal: tty, detached: true }); l.pid = p.pid;
+    const cleanup = () => { try { tty.close(); } catch {} screen.dispose(); if (!normal) rmSync(dir, { recursive: true, force: true }); else if (fresh && !isLoginAccount(id)) rmSync(accountDir(DEFAULT_PROVIDER, id), { recursive: true, force: true }); };
+    void p.exited.then(async (code) => {
+      await Bun.sleep(350);
+      if (normal && live(l.view)) {
+        const st = code === 0 ? await loginStatus(id, { force: true }).catch(() => null) : null;
+        if (st?.signedIn) { markLogin(id); end(l, "done"); } else end(l, "failed", code === 0 ? "Claude Code did not report a sign-in for this account" : "the sign-in did not finish");
+      }
+      if (live(l.view)) end(l, "failed", "the sign-in ended without a token");
+      l.pid = null; cleanup();
+    });
+  } catch { end(l, "failed", "could not start sign-in"); try { tty.close(); } catch {} screen.dispose(); if (!normal) rmSync(dir, { recursive: true, force: true }); else if (fresh) rmSync(accountDir(DEFAULT_PROVIDER, id), { recursive: true, force: true }); }
   for (let n = 0; n < 120 && l.view.state === "starting"; n++) await Bun.sleep(100);
   return view(l);
 }

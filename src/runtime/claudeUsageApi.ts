@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_ACCOUNT } from "../core/layout";
 import { accountStore } from "./accountStore";
+import { isLoginAccount, loginAccessToken } from "./claudeLogin";
 import type { UsageWindow } from "./claudeUsage";
 
 export const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
@@ -36,6 +37,8 @@ export function parseOAuthUsage(j: Json | null | undefined): UsageWindow[] {
 /** The access token: main = the Mac's Claude Code login (<config dir>/.credentials.json, else the macOS keychain item), else agentnet's stored token; another account = its stored token only. */
 export async function loginToken(account: string = DEFAULT_ACCOUNT): Promise<string | null> {
   if (process.env.NODE_ENV === "test") return null; // a test never reads a real login
+  // a normal sign-in (claudeLogin.ts): its own folder's login, the one its agents run on; never the Mac's own Claude Code login
+  if (isLoginAccount(account)) return loginAccessToken(account);
   // another account: only its own stored token (a setup-token login: it runs agents; the usage endpoint may refuse it)
   const stored = (): string | null => accountStore().read(account);
   if (account !== DEFAULT_ACCOUNT) return stored();

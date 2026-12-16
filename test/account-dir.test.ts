@@ -46,17 +46,17 @@ test("listAccounts(kind): each provider lists only its own folders", () => {
   expect(acc.listAccounts("codex")[0]).toMatchObject({ provider: "codex", agents: 0 });
 });
 
-test("removeAccount(kind, id): 409 while a live agent of that kind uses it; the other kind is not touched", () => {
+test("removeAccount(kind, id): 409 while a live agent of that kind uses it; the other kind is not touched", async () => {
   rt.createAgent({ name: "codex-user-1", boss: "root", job: "t", goal: "g", by: "test", account: "work" });
   db().run("UPDATE agents SET provider = 'codex' WHERE name = 'codex-user-1'");
   expect(acc.agentsOn("codex", "work")).toEqual(["codex-user-1"]);
   expect(acc.agentsOn("claude-code", "work")).toEqual([]);
   expect(acc.listAccounts("codex").find((a) => a.id === "work")?.agents).toBe(1);
-  expect(() => acc.removeAccount("codex", "work")).toThrow(/codex-user-1/);
-  try { acc.removeAccount("codex", "work"); } catch (e) { expect((e as InstanceType<typeof acc.AccountError>).status).toBe(409); }
+  await expect(acc.removeAccount("codex", "work")).rejects.toThrow(/codex-user-1/);
+  try { await acc.removeAccount("codex", "work"); } catch (e) { expect((e as InstanceType<typeof acc.AccountError>).status).toBe(409); }
   rt.retireAgent(rt.byName("codex-user-1")!, "despawn", Date.now(), () => {});
-  acc.removeAccount("codex", "work");
+  await acc.removeAccount("codex", "work");
   expect(acc.listAccounts("codex").map((a) => a.id)).toEqual(["main"]);
   expect(acc.listAccounts("claude-code").map((a) => a.id)).toEqual(["main", "team"]); // the Claude "work" id never existed: nothing else went
-  try { acc.removeAccount("codex", "work"); } catch (e) { expect((e as InstanceType<typeof acc.AccountError>).status).toBe(404); }
+  try { await acc.removeAccount("codex", "work"); } catch (e) { expect((e as InstanceType<typeof acc.AccountError>).status).toBe(404); }
 });
