@@ -9,7 +9,7 @@ import { isHeld } from "./restartHold";
 import { emit, flush, live, goneKey, waitingOn, BG_KEEP_MS, type Snapshot } from "./store";
 import { bgCards } from "./bgjobs";
 import { bgjobUpdates } from "./bgchildren";
-import { liveCostSync, _reset as _resetCost } from "./liveCost";
+import { liveCostSync, _reset as _resetCost } from "../runtime/liveCost";
 import { isDirector } from "./roles";
 import { homeSession } from "./paneOf";
 import { attachedSessions, LIST_CLIENTS, realTmux, type Tmux } from "./windows";

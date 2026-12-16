@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-loaded-"));
 const { ROOT } = await import("../src/core/config");
+(await import("../src/core/db")).useDatabase(new (await import("bun:sqlite")).Database(":memory:")); (await import("../src/net/store")).ensureSchema(); // buildEnv reads the agents table
 const cfg = await import("../src/net/agent-config");
 const { loadedOf, readReport } = await import("../src/net/loaded");
 const { createAgent } = await import("../src/net/routes");

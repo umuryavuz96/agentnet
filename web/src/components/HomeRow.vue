@@ -1,13 +1,13 @@
 <script setup lang="ts">
 // One agent row of the Home tree (pages/Home.vue, components/HomeTree.vue). Compact: one line, the same columns on every
-// row (state, globe, name, the line it works on, a need, model, time, details). Detailed: the same first line at the
+// row (state, logo, name, the line it works on, a need, model, time, details). Detailed: the same first line at the
 // same place, and under it what the card of the map shows: goal, chips, what it does now, plan progress, sign-ins,
 // cost, time, tools, context, Open and Close. Every slot has a fixed height, so a status patch changes no row's size.
 import { computed } from "vue";
 import Icon from "../ui/Icon.vue";
-import Globe from "../next/pagekit/Globe.vue";
-import type { GlobeState } from "../next/pagekit/globe";
-import ModelLabel from "./ModelLabel.vue";
+import AgentMark from "../next/pagekit/AgentMark.vue";
+import type { MarkState } from "../next/pagekit/agentMark";
+import ProviderModel from "./ProviderModel.vue";
 import TrailLine from "./TrailLine.vue";
 import NeedSignIn from "./NeedSignIn.vue";
 import RollText from "./RollText.vue";
@@ -19,10 +19,11 @@ import { isBypass, modeText } from "../permissionMode";
 import { brk, crewState } from "../crewTree";
 import { restWord } from "../cardline";
 import { costText, marksOf, runText } from "../cardParts";
-import { needKey } from "../needs";
+import { failedFor } from "../startFailed";
+import { needChip as needChipOf, needIcon, needKey } from "../needs";
 import { idleEpicMark, needsOwner, stateWordShown } from "../homeTree";
 import { vFit } from "../next/pagekit/fitText";
-import { can, runsNow } from "../next/agents/agent";
+import { can, finishLeft, freshView, runsNow } from "../next/agents/agent";
 import { useDirectorLaunch } from "../ui/directorLaunch";
 import { directorRowState, launchErrorLine } from "../ui/launchText";
 
@@ -45,6 +46,7 @@ const st = computed<St>(() => directorRowState(st0.value, !!props.dir, boot.valu
 const st0 = computed<St>(() => {
   const r = props.row;
   if (!r) return props.hadRoot ? "notrunning" : "setup";
+  const f = freshView(r); if (f) return f.st; // a fresh restart shows its phase, whatever the life of the row says
   if (props.dir && gone.value) return "notrunning";
   if (r.life === "starting") return "starting";
   if (r.life === "stopping") return "stopping";
@@ -54,8 +56,9 @@ const st0 = computed<St>(() => {
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
-const word = computed(() => (st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value]));
-const globe = computed<GlobeState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
+const word = computed(() => (!props.dir && props.row?.startFailed ? "Start failed" : null) ?? freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
+const finish = computed(() => finishLeft(props.row, net.now));
+const globe = computed<MarkState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
 const launch = useDirectorLaunch(); // one start state for every card: Resume and Start fresh turn off while the director boots
 const boot = computed(() => !!props.dir && launch.busy.value && props.row?.life !== "live");
 const offer = computed(() => !!props.dir && !!props.hadRoot && (!!props.stopped || gone.value || !props.row || boot.value));
@@ -95,10 +98,11 @@ const ctxv = computed(() => ctxView(props.row));
 const tok = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : Math.round(n / 1e3) + "k");
 const marks = computed(() => marksOf(props.row?.recentTools));
 const cost = computed(() => costText(props.row?.cost));
-const since = computed(() => { const r = props.row, t0 = r?.spawnedAt; return t0 ? (gone.value ? r.lifeSince : net.now) - t0 : null; });
+const sinceFail = computed(() => (props.row ? failedFor(props.row, net.now) : null)); // AGENT-1273 r3: a failed start counts from its failure
+const since = computed(() => { const r = props.row, t0 = r?.spawnedAt; if (sinceFail.value != null) return sinceFail.value; return t0 ? (gone.value ? r.lifeSince : net.now) - t0 : null; });
 const needs = computed(() => (props.row && props.row.life !== "gone" ? props.row.needs ?? [] : []));
 const check = computed(() => (props.row ? pendingChecks.value.find((c) => c.agent === props.row!.name) ?? null : null));
-const needChip = computed(() => (needs.value.length ? (needs.value.length > 1 ? `${needs.value.length} sign-ins` : "Sign in") : check.value ? "Question" : st.value === "waiting" ? "Needs you" : ""));
+const needChip = computed(() => (needs.value.length ? needChipOf(needs.value) : check.value ? "Question" : st.value === "waiting" ? "Needs you" : ""));
 
 const idleMark = computed(() => { const i = props.row && !gone.value ? props.row.idle_epic : null; return i ? idleEpicMark(i, short(net.now - i.since)) : null; });
 const folder = computed(() => props.last?.dir?.replace(/^\/Users\/[^/]+/, "~") ?? null);
@@ -108,13 +112,13 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
 </script>
 
 <template>
-  <div :class="['hr', 's-' + st, { det: detailed, sel, att: attention, dim: st === 'closed' || st === 'failed' || st === 'stopping' }]" :data-s="st">
+  <div :class="['hr', 's-' + st, { det: detailed, sel, att: attention, dim: (st === 'closed' || st === 'failed' || st === 'stopping') && !row?.startFailed }]" :data-s="st">
     <span class="hr-1">
       <span class="hr-st" :title="word" role="img" :aria-label="word">
         <Icon v-if="st === 'idle'" :name="asleep ? 'moon' : 'pause'" :size="12" :class="['hr-gl', { on: asleep }]" />
         <i v-else :class="['hr-spin', { turn: st === 'working' || st === 'waiting' || st === 'starting' }]" />
       </span>
-      <span class="hr-av" aria-hidden="true"><Globe :name="name" :size="18" :state="globe" /></span>
+      <span class="hr-av" aria-hidden="true"><AgentMark :name="name" :size="18" :state="globe" /></span>
       <b class="hr-nm" :title="name">{{ row ? brk(name) : hadRoot ? "Director" : "Set up your director" }}</b>
       <span class="hr-rl"><span v-if="dir" class="hr-chip role">Director</span></span>
       <span class="hr-goal" :title="goalTip || undefined"><template v-if="goalShown.length"><span class="num">G{{ goalShown[0]!.goal }}</span><span v-fit="{ text: goalShown[0]!.title, on: true, room: 'max' }" class="hr-gt" /><span v-if="goalShown.length > 1" class="num">+{{ goalShown.length - 1 }}</span></template></span>
@@ -122,9 +126,9 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
       <span class="hr-need"><span v-if="idleMark" v-fit="{ text: idleMark.text, on: true, room: 'max' }" class="hr-chip warn hr-idle" :title="idleMark.tip" /><span v-if="offer && !detailed" class="hr-offer" @click.stop @keydown.stop>
           <button v-if="can(row, 'resume')" type="button" class="hr-btn first sm" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')">{{ boot ? launch.word.value : "Resume director" }}</button>
           <button type="button" class="hr-btn sm" :disabled="boot" @click="emit('fresh')">Start fresh</button>
-        </span><span v-else-if="needChip" class="hr-chip warn" :title="needs.map((n) => n.what).join(', ') || check?.question || word"><Icon name="key-round" v-if="needs.length" :size="11" />{{ needChip }}</span><span v-else-if="under" class="hr-chip warn" title="Fold open to see who">{{ under }} below need{{ under === 1 ? "s" : "" }} you</span></span>
-      <span class="hr-md"><ModelLabel v-if="row?.model" :model="row.model" :info="row.modelInfo" /></span>
-      <span class="hr-t num" :title="since != null ? `Running for ${runText(since)}` : undefined">{{ since != null ? short(since) : "" }}</span>
+        </span><span v-else-if="needChip" class="hr-chip warn" :title="needs.map((n) => n.what).join(', ') || check?.question || word"><Icon :name="needIcon(needs)" v-if="needs.length" :size="11" />{{ needChip }}</span><span v-else-if="under" class="hr-chip warn" title="Fold open to see who">{{ under }} below need{{ under === 1 ? "s" : "" }} you</span></span>
+      <span class="hr-md"><ProviderModel :row="row" /></span>
+      <span class="hr-t num" :title="since != null ? `${sinceFail != null ? 'Failed' : 'Running for'} ${runText(since)}${sinceFail != null ? ' ago' : ''}` : undefined">{{ since != null ? short(since) : "" }}</span>
       <button v-if="row" type="button" class="hr-det" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop><Icon name="panel-right" :size="14" /></button>
       <span v-else class="hr-det" aria-hidden="true" />
     </span>
@@ -150,6 +154,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
             <span class="hr-bar"><i :style="{ transform: `scaleX(${Math.max(0.02, Math.min(1, ctxv.pct / 100))})` }" /></span>
             <span class="num">{{ Math.round(ctxv.pct) }}% of {{ tok(ctxv.window) }}</span>
           </span>
+          <span v-if="finish" class="hr-fin num" title="The server finishes this agent when the time ends, or at once when its boss grades the job">{{ finish }}</span>
         </span>
       </template>
       <span v-else-if="hadRoot && folder" class="hr-r do" :title="last?.dir ?? undefined"><span class="num">{{ folder }}</span></span>
@@ -172,7 +177,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
 /* one line: 34 px; the columns keep their width on every row, so the eye reads down a column */
 .hr{--sc:var(--off);position:relative;display:grid;min-width:0;color:var(--ink);font-size:13px}
 .hr[data-s="working"]{--sc:var(--on)}.hr[data-s="waiting"]{--sc:var(--warn)}.hr[data-s="blocked"]{--sc:var(--bad)}.hr[data-s="setup"]{--sc:var(--on)}
-.hr-1{display:grid;grid-template-columns:14px 18px minmax(9ch,max-content) auto minmax(0,max-content) minmax(0,1fr) auto 84px 40px 26px;align-items:center;column-gap:8px;height:34px;min-width:0}
+.hr-1{display:grid;grid-template-columns:14px 18px minmax(9ch,max-content) auto minmax(0,max-content) minmax(34px,1fr) auto 176px 40px 26px;align-items:center;column-gap:8px;height:34px;min-width:0}
 .hr-st{display:grid;place-items:center;width:14px;height:14px}
 .hr-spin{display:block;width:11px;height:11px;box-sizing:border-box;border-radius:50%;border:1.6px solid color-mix(in srgb,var(--sc) 30%,transparent);border-top-color:var(--sc)}
 .hr-spin.turn{animation:hr-spin .9s linear infinite}
@@ -220,6 +225,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
 .hr-more{display:grid;gap:6px;padding:0 34px 10px 48px;min-width:0}
 .hr-r{display:flex;align-items:center;gap:6px;min-width:0;min-height:18px;font-size:12px;line-height:18px}
 .hr-r.chips{flex-wrap:nowrap;align-items:flex-start;overflow:hidden}
+.hr-fin{flex:none;min-width:17ch;margin-left:auto;text-align:right;color:var(--pend);font-weight:550;font-variant-numeric:tabular-nums;white-space:nowrap}
 .hr-word{flex:none;margin-left:auto;color:var(--sc);font-weight:600;white-space:nowrap}
 .hr[data-s="idle"] .hr-word{color:var(--muted)}
 .hr-r.do{display:block;height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}

@@ -3,7 +3,7 @@
 // by name in agentnet sessions; a kill of a pid the agent holds goes through.
 import { expect, test } from "bun:test";
 
-const { killGate } = (await import(`../plugin/hooks/register.ts${"?kill"}`)) as { killGate: (tool: string, ev: Record<string, unknown>) => string | null };
+const { killGate } = (await import(`../plugin/claude/hooks/register.ts${"?kill"}`)) as { killGate: (tool: string, ev: Record<string, unknown>) => string | null };
 const bash = (command: string) => killGate("Bash", { command });
 
 test("kills that pick processes by name are refused", () => {

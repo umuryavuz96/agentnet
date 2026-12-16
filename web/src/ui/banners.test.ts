@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { bannerList, type BannerInputs } from "./banners";
+import { bannerList, restartOn, type BannerInputs } from "./banners";
 
 const none: BannerInputs = { down: false, back: false, lastFrameAt: 0, restarting: false, stale: { count: 0, reachable: 0, lines: [], busy: false }, appUpdate: null, dismissed: new Set() };
 const kinds = (i: Partial<BannerInputs>) => bannerList({ ...none, ...i }).map((b) => b.kind);
@@ -15,6 +15,16 @@ describe("window banner stack", () => {
   test("connection back: a short ok line, never together with the lost one", () => {
     expect(bannerList({ ...none, back: true }).map((b) => [b.kind, b.tone, b.title])).toEqual([["connection", "ok", "Connection is back"]]);
     expect(kinds({ down: true, back: true })).toEqual(["connection"]);
+  });
+  test("director restarting: a Starting banner with the elapsed seconds and no 90 s text", () => {
+    const b = bannerList({ ...none, restarting: true, restartingFor: 7 })[0]!;
+    expect(b.title).toBe("Starting the director"); expect(b.text).toContain("7 s"); expect(`${b.title} ${b.text}`).not.toMatch(/\b90\b/);
+  });
+  test("the banner follows the row: none while the handoff is written, shown from stopping, gone when the run ends", () => {
+    expect(restartOn({ life: "live", fresh: { state: "asking" } })).toBe(false);
+    for (const state of ["stopping", "rotating", "starting"]) expect(restartOn({ life: "live", fresh: { state } })).toBe(true);
+    expect(restartOn({ life: "live", fresh: null })).toBe(false); expect(restartOn({ life: "live" })).toBe(false);
+    expect(restartOn({ life: "stopping" })).toBe(true); expect(restartOn(undefined)).toBe(false);
   });
   test("director restarting", () => expect(bannerList({ ...none, restarting: true })[0]).toMatchObject({ kind: "restart", tone: "info", dismissible: false }));
   test("plugin stale: headline counts, Reload all only when something is reachable, rows behind a click", () => {
@@ -72,4 +82,9 @@ test("setup banner: the summary lists what changed, the director line has a butt
   const b = bannerList({ ...base, postUpdate: { changes: ["a"], director: { dir: "/x", text: "The director still runs in /x. Stop and start it to move it to its own folder.", button: "Stop and start director" } } })[0]!;
   expect([b.kind, b.details, b.action?.id, b.dismissUrl]).toEqual(["setup", ["a"], "move-director", "v1/panel/post-update/dismiss"]);
   expect(bannerList({ ...base, postUpdate: { changes: [], director: null } })[0]!.title).toBe("The director runs outside its own folder");
+});
+
+test("the setup copy offer opens a preview and can be deferred", () => {
+  const b = bannerList({ ...none, setupMove: { title: "Your new agents start without your Claude setup", text: "Choose which skills, tools and rules they get. Your files in ~/.claude stay as they are." } })[0]!;
+  expect(b).toMatchObject({ title: "Your new agents start without your Claude setup", icon: "info", kind: "setup-move", action: { id: "preview-setup-move" }, dismissLabel: "Not now", dismissUrl: "v1/panel/setup-move/dismiss" });
 });

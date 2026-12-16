@@ -5,13 +5,14 @@
 # The job's size in hours picks the model: scripts/router-complexity.py reads the brief (or, with no brief, the job and goal text) and
 # returns the hours; the hour limits come from config `complexity`. A named model wins; the risk floor and the usage modes stay.
 # Usage: pick-model.sh --role <web-dev-1|backend|qa|...> [--risk 0-3] [--brief <file>] [--job "<text>"] [--goal "<text>"]
-#          [--ask "<the owner's words>"] [--explicit haiku|sonnet|opus|fable]
+#          [--ask "<the owner's words>"] [--explicit small|medium|big|top (or an old alias haiku|sonnet|opus|fable)]
 #          [--usage <pct>] [--windows five_hour=<pct>[/<hours left>],seven_day=<pct>[/<hours left>]] [--no-log]
 #        pick-model.sh --write-default-config     (writes the defaults file if it does not exist)
 #        pick-model.sh --mode-json [--windows ...] (prints the usage mode, each window's pace ratio H and the hour limits as JSON; the service reads it)
 # Usage mode: per window H = (stop - used%) / (stop x hours_left / window_hours); H = 1 is exactly on pace to reach the stop line at the reset.
 #   used >= stop -> reserve; H < usage.modes.eco.below_h (0.8) -> eco; H < usage.modes.careful.below_h (1.0) -> careful; else normal. The strictest window wins.
-# Prints: mode=<m> model=<alias> effort=<level> hours=<h|n/a> pct=<percentile among public tasks|n/a> usage=<pct> pace=<window>:<H>,... reason=<short>   (warnings on stderr)
+# The picker picks a tier (small, medium, big, top), never a provider's model: src/net/rankModels.ts turns the tier into a model of a connected provider.
+# Prints: mode=<m> tier=<size> model=<alias, deprecated: removed when every reader takes tier=> effort=<level> hours=<h|n/a> pct=<percentile among public tasks|n/a> usage=<pct> pace=<window>:<H>,... reason=<short>   (warnings on stderr)
 # Exit: 0 ok, 1 bad input, 2 blocked (reserve mode, no override file).
 PICK_MODEL_DIR=$(cd "$(dirname "$0")" && pwd) && export PICK_MODEL_DIR
 # -B: Python caches an imported file in a __pycache__ next to it; inside the signed desktop app that added file breaks the seal (AGENT-990)
@@ -26,7 +27,11 @@ OVERRIDE = H(os.environ.get("AGENTNET_USAGE_OVERRIDE") or "")  # off unless set;
 LIMIT_FILE = H(os.environ.get("AGENTNET_USAGE_LIMIT_FILE") or "~/.claude/hooks/state/usage-limit.json")
 WINDOWS = ("five_hour", "seven_day")
 LINE_MIN, LINE_MAX, LINE_DEFAULT = 50, 99, 95
-MODELS = ["haiku", "sonnet", "opus", "fable"]
+TIERS = ["small", "medium", "big", "top"]  # the one list: SIZES in src/runtime/types.ts (test/router-complexity.test.ts checks they match)
+# The aliases of the old config keys and of the owner's words, and the deprecated model= field. Removed with model= (AGENT-1289 job 4).
+OLD_TIER = {"haiku": "small", "sonnet": "medium", "opus": "big", "fable": "top"}
+ALIAS = {t: m for m, t in OLD_TIER.items()}
+def tier_of(x): return OLD_TIER.get(x, x)
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 # The defaults are config/model-routing.json next to this script's folder: the one shipped file the service also reads.
@@ -50,7 +55,8 @@ def complexity(c, priority=None):
 
 def validate(c):
     mo = c["usage"]["modes"]; cx = complexity(c)
-    assert cx["default"]["model"] in MODELS and cx["default"]["effort"] in EFFORTS and all(m in MODELS for m in cx["fail_rate"])
+    assert cx["default"]["tier"] in TIERS and cx["default"]["effort"] in EFFORTS and all(t in TIERS for t in cx["fail_rate"])
+    for k in ("builder_max_model", "light_model"): assert V(mo["eco"][k]) in TIERS
     for p in cx["fail_cost"]: RC.bands_of(complexity(c, p))  # the limits of every priority must exist and go up
     assert cx["priority"] in cx["fail_cost"] and V(mo["careful"]["priority"]) in cx["fail_cost"]
     assert 0 < V(mo["eco"]["below_h"]) < V(mo["careful"]["below_h"])
@@ -62,8 +68,23 @@ def clamp_line(x):
     try: return max(LINE_MIN, min(LINE_MAX, int(round(float(x)))))
     except (TypeError, ValueError): return LINE_DEFAULT
 
+def migrate_tiers(raw):
+    """A file keyed by the old model aliases: the keys of cost and fail_rate, default.model and the eco caps become tiers (src/net/routing.ts migrateTiers does the same)."""
+    cx = raw.get("complexity") if isinstance(raw.get("complexity"), dict) else {}
+    def node(parent, k, fn):
+        if not isinstance(parent, dict) or k not in parent: return
+        x = parent[k]
+        if isinstance(x, dict) and "value" in x: x["value"] = fn(x["value"])
+        else: parent[k] = fn(x)
+    for k in ("cost", "fail_rate"): node(cx, k, lambda d: {tier_of(m): v for m, v in d.items()} if isinstance(d, dict) else d)
+    node(cx, "default", lambda d: ({**{k: v for k, v in d.items() if k != "model"}, "tier": tier_of(d.get("tier", d["model"]))} if isinstance(d, dict) and "model" in d else d))
+    eco = ((raw.get("usage") or {}).get("modes") or {}).get("eco")
+    for k in ("builder_max_model", "light_model"): node(eco, k, tier_of)
+    return raw
+
 def migrate(raw):
     """An old config has one reserve.min_pct: it becomes the line of both windows. The old careful/eco min_pct lines and the pace block are dropped: the H cuts replace them."""
+    migrate_tiers(raw)
     u = raw.get("usage") or {}
     u.pop("pace", None)
     for m in ("careful", "eco"):
@@ -142,11 +163,12 @@ p = argparse.ArgumentParser(prog="pick-model.sh")
 p.add_argument("--write-default-config", action="store_true")
 p.add_argument("--role"); p.add_argument("--risk", type=int, choices=range(0, 4), default=1); p.add_argument("--ask", default="")
 for old in ("--scope", "--novelty", "--expect"): p.add_argument(old, help="not read: the job's hours pick the model (kept so a caller of the old score does not fail)")
-p.add_argument("--explicit", choices=MODELS); p.add_argument("--usage", type=float)
+p.add_argument("--explicit", choices=TIERS + list(OLD_TIER)); p.add_argument("--usage", type=float)
 p.add_argument("--lead-type", default=""); p.add_argument("--lead-pick", default="", help="model/effort of a standing lead's type (hierarchy.json): the text of the spawn is not read for its size")
 p.add_argument("--windows", default="", help="five_hour=<pct>[/<hours left>],seven_day=<pct>[/<hours left>]: per-window usage and time left, each checked against its own stop line and pace")
 p.add_argument("--mode-json", action="store_true", help="print the usage mode and each window's pace ratio H as JSON, then exit")
 p.add_argument("--job", default=""); p.add_argument("--goal", default=""); p.add_argument("--no-log", action="store_true")
+p.add_argument("--priority", choices=("cost", "balance", "quality"), help="priority for this pick")
 p.add_argument("--brief", default="", help="the brief file: the reader estimates its steps (scripts/router-complexity.py). Without it the job and goal text are read as one piece")
 p.add_argument("--facts", default="", help="where risk and ask came from (the service's brief reading), shown in the reason")
 try: a = p.parse_args(sys.argv[1:])
@@ -199,8 +221,9 @@ ask = a.ask.lower()
 # a sentence that ends in "?" is a question or a complaint ("you run it with haiku ?really"), not a request: it names no model
 # a dot before a digit is a version number ("haiku 5.5 ?"), not the end of the sentence
 req_ask = " ".join(x for x in re.findall(r"(?:[^.!?\n]|\.(?=\d))*[.!?\n]|(?:[^.!?\n]|\.(?=\d))+$", ask) if not x.endswith("?"))
-explicit = a.explicit or next((m for m in MODELS if re.search(r"\b(?:use|using|on|with|in)\s+" + m + r"\b|\b" + m + r"(?:\s+[\d.]+)?\s+for\s+this\b", req_ask)
+named = a.explicit or next((m for m in OLD_TIER if re.search(r"\b(?:use|using|on|with|in)\s+" + m + r"\b|\b" + m + r"(?:\s+[\d.]+)?\s+for\s+this\b", req_ask)
                                and not re.search(r"\b(?:than|not|except)\s+(?:the\s+)?" + m + r"\b", req_ask)), None)
+explicit = tier_of(named) if named else None  # the tier; `named` is the word as given, kept in the reason and the log
 
 # usage -> mode: the pace ratio H per window (pace_mode above); a bare --usage number has no window and no time, so only the stop line applies
 lines, lsrc = stop_lines(cfg)
@@ -213,22 +236,23 @@ eco = mode == "eco" or (mode == "reserve" and override)
 
 # The job's size picks the model. The reader gets the brief, or the job and goal text as one piece. A failed reader (2 tries inside
 # complexity.timeout_s), or a spawn with no text at all, takes complexity.default. Careful mode uses the limits of its own priority.
-prio = V(MO["careful"]["priority"]) if mode == "careful" else V(cfg["complexity"]["priority"])
+prio = a.priority or (V(MO["careful"]["priority"]) if mode == "careful" else V(cfg["complexity"]["priority"]))
 CX = complexity(cfg, prio)
 try: md = open(a.brief).read() if a.brief else ""
 except OSError: md = ""
 md = md or "\n\n".join(x for x in (a.job.strip() and "# " + a.job.strip(), a.goal.strip() and "Goal: " + a.goal.strip()) if x)
-fixed = dict(zip(("model", "effort"), a.lead_pick.split("/"))) if a.lead_pick else None
-if fixed and (fixed["model"] not in MODELS or fixed.get("effort") not in EFFORTS):
+fixed = dict(zip(("tier", "effort"), a.lead_pick.split("/"))) if a.lead_pick else None
+if fixed: fixed["tier"] = tier_of(fixed["tier"])
+if fixed and (fixed["tier"] not in TIERS or fixed.get("effort") not in EFFORTS):
     print(f"lead type {a.lead_type}: bad model/effort '{a.lead_pick}' in hierarchy.json", file=sys.stderr); sys.exit(1)
 try: est = {"error": "not read: lead type", "pick": fixed} if fixed else RC.estimate(md, CX) if md.strip() else {"error": "nothing to read", "pick": CX["default"]}
 except Exception as e: est = {"error": "reader failed: " + repr(e)[-120:], "pick": CX["default"]}
 hours, pct = est.get("hours"), est.get("pct")
-model, effort = est["pick"]["model"], est["pick"]["effort"]
+tier, effort = est["pick"]["tier"], est["pick"]["effort"]
 notes = [f"lead type {a.lead_type}: {a.lead_pick}" if fixed else f"{est['error'].split(':')[0]}: default" if hours is None else f"{hours:g}h in {len(est['pieces'])} piece{'s' if len(est['pieces']) != 1 else ''}, priority {prio}", f"risk{a.risk} {rname}"]
 if a.facts: notes.append(a.facts)
 lower = lambda e, n: EFFORTS[max(0, EFFORTS.index(e) - n)]
-idx = MODELS.index
+idx = TIERS.index
 F = cfg["floors"]
 
 if fixed:
@@ -239,24 +263,24 @@ elif mode == "careful":
 elif eco:
     E = MO["eco"]
     cap = V(E["light_model"]) if R["light"] else V(E["builder_max_model"])
-    if R["light"] or idx(model) > idx(cap): model = cap
+    if R["light"] or idx(tier) > idx(cap): tier = cap
     if EFFORTS.index(effort) > EFFORTS.index(V(E["max_effort"])): effort = V(E["max_effort"])
     notes.append(f"eco:cap {cap}/{V(E['max_effort'])}")
-# risk floors: risky work keeps sonnet/high; irreversible work wants opus
+# risk floors (the config keys keep their old names): risky work keeps medium/high; irreversible work wants big
 if a.risk >= V(F["risk_sonnet_high"]):
-    if model == "haiku": model = "sonnet"; notes.append("floor:risk>=sonnet")
-    if model == "sonnet" and not eco and EFFORTS.index(effort) < 2: effort = "high"; notes.append("floor:risk>=high")
-if a.risk >= V(F["risk_opus"]) and idx(model) < idx("opus"):
-    if eco: warns.append("WARNING: risk-3 job in eco mode capped below opus; defer it or get the owner's explicit ok")
-    else: model, effort = "opus", ("medium" if EFFORTS.index(effort) < 1 else effort); notes.append("floor:risk3>=opus")
+    if tier == "small": tier = "medium"; notes.append("floor:risk>=sonnet")
+    if tier == "medium" and not eco and EFFORTS.index(effort) < 2: effort = "high"; notes.append("floor:risk>=high")
+if a.risk >= V(F["risk_opus"]) and idx(tier) < idx("big"):
+    if eco: warns.append("WARNING: risk-3 job in eco mode capped below big; defer it or get the owner's explicit ok")
+    else: tier, effort = "big", ("medium" if EFFORTS.index(effort) < 1 else effort); notes.append("floor:risk3>=opus")
 
-routed = model
+routed = tier
 if explicit:
-    if explicit != model:
-        warns.append(f"explicit model overrode routing: {model} -> {explicit}")
+    if explicit != tier:
+        warns.append(f"explicit model overrode routing: {ALIAS[tier]} -> {ALIAS[explicit]}")
         effort = max(effort, "medium", key=EFFORTS.index)  # the effort the hours gave, never under medium on a model the owner chose
         if eco and EFFORTS.index(effort) > EFFORTS.index(V(MO["eco"]["max_effort"])): effort = V(MO["eco"]["max_effort"])
-    model = explicit; notes.append(f"explicit:{explicit} (the owner wins)")
+    tier = explicit; notes.append(f"explicit:{named} (the owner wins)")
     if eco: warns.append(f"WARNING: eco mode (usage {usage:g}%) but the owner named {explicit}; honoring it, mention the usage in the spawn report")
 
 status, code = "ok", 0
@@ -276,18 +300,19 @@ if eco:
 
 reason = "; ".join(notes)
 na = lambda v: "n/a" if v is None else f"{v:g}"
-print(f"mode={mode} model={model} effort={effort} hours={na(hours)} pct={na(pct)} usage={usage:g} pace={pace} reason={reason}")
+model = ALIAS[tier]
+print(f"mode={mode} tier={tier} model={model} effort={effort} hours={na(hours)} pct={na(pct)} usage={usage:g} pace={pace} reason={reason}")
 for w in warns: print(w, file=sys.stderr)
 if not a.no_log:
     log = H(os.environ.get("MODEL_ROUTING_LOG") or os.path.join(AGH, "logs", "model-routing.jsonl")); os.makedirs(os.path.dirname(log), exist_ok=True)
     with open(log, "a") as fh:
-        fh.write(json.dumps({"ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        fh.write(json.dumps({"id": os.environ.get("AGENTNET_PICK_ID"), "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             "agent": a.role, "job": a.job, "mode": mode, "usage": usage, "pace": pace, "usage_src": usrc,
-            "inputs": {"role": rname, "risk": a.risk, "explicit": explicit, "ask": a.ask, "facts": a.facts, "brief": a.brief or None, "priority": prio},
+            "inputs": {"role": rname, "risk": a.risk, "explicit": named, "ask": a.ask, "facts": a.facts, "brief": a.brief or None, "priority": prio},
             "hours": hours, "pct": pct, "time_band": est.get("time_band"), "like": est.get("like"),
             "pieces": [{k: r.get(k) for k in ("n", "text", "minutes", "time_band", "pct", "like")} for r in est.get("pieces", [])],
             "reader": est.get("error") or ("cache" if est["reader"].get("cached") else f"{est['reader'].get('ms')} ms"),
-            "routed": routed, "model": model, "effort": effort, "status": status,
+            "routed": ALIAS[routed], "tier": tier, "routed_tier": routed, "model": model, "effort": effort, "status": status,
             "reason": reason, "warnings": warns}) + "\n")
 sys.exit(code)
 PY

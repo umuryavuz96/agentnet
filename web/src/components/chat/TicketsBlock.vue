@@ -10,7 +10,7 @@ import Icon from "../../ui/Icon.vue";
 import CardSurface from "./CardSurface.vue";
 import Chip from "./Chip.vue";
 import TicketRow from "./TicketRow.vue";
-import { providerById } from "../../../../plugin/hooks/providers";
+import { providerById } from "../../../../plugin/shared/providers";
 import { createMessage, draftSummary, editMessage, leaveOutMessage, madeCount, retryMessage, ticketCount, type TicketsBlock, type Ticket as TicketT } from "../../chatTickets";
 
 const props = defineProps<{ block: TicketsBlock; /** the owner's next prompt after this reply, if any: locks the buttons */ answer?: string | null; canSend?: boolean; /** the draft panel: rows edit in place */ editable?: boolean;

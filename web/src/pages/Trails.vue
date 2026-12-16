@@ -4,6 +4,7 @@
 // the columns and the list scroll inside.
 // The server answers from its cache at once (and recomputes in the background when the figures are older than 5 min); the page also keeps the last figures in localStorage, with their age and an
 // "Updating" bar; new numbers replace them in place. Data: GET v1/panel/trails/stats, polled every 60 s while open, never overlapping.
+import BasePage from "../next/pagekit/BasePage.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import Seg from "../next/ui/Seg.vue";
@@ -84,14 +85,12 @@ const per = (n: number | undefined) => (n ? Math.round(n / 14) : 0);
 </script>
 
 <template>
-  <section class="page fp sx pgb tr" aria-label="Trails">
-    <div class="sx-top"><h1>Trails</h1>
-      <div class="acts">
-        <span v-if="loading || server" class="upd" role="status"><Icon name="loader" :size="14" class="spin" /><span class="clip">Updating<template v-if="at"> · figures from {{ hm(at) }}</template><template v-if="slow"> · taking longer than usual</template></span><span class="run" aria-hidden="true"><i /></span></span>
+  <BasePage class="pgb tr" title="Trails">
+    <template #actions>
+<span v-if="loading || server" class="upd" role="status"><Icon name="loader" :size="14" class="spin" /><span class="clip">Updating<template v-if="at"> · figures from {{ hm(at) }}</template><template v-if="slow"> · taking longer than usual</template></span><span class="run" aria-hidden="true"><i /></span></span>
         <span v-else-if="at" class="upd">Updated {{ hm(at) }}</span>
         <Seg v-if="d && T && !empty" v-model="tab" :items="TABS" fill label="List" class="seg-w" />
-      </div>
-    </div>
+    </template>
     <div v-if="d && err" class="sx-ban" role="status"><Icon name="triangle-alert" :size="16" /><p>Could not update ({{ err }}). Showing figures from {{ hm(at) }}.</p></div>
     <div v-if="!d" class="sx-card"><p class="empty" role="status">{{ err ? `Trail stats not available (${err}). Retrying every minute.` : "Loading the first figures. This takes about 20 s." }}</p></div>
     <div v-else-if="empty" class="sx-card"><p class="empty">No trail searches or injections logged yet.</p></div>
@@ -180,7 +179,7 @@ const per = (n: number | undefined) => (n ? Math.round(n / 14) : 0);
         </div>
       </div>
     </template>
-  </section>
+  </BasePage>
 </template>
 
 <style src="../next/pagekit/pgb.css"></style>

@@ -10,7 +10,7 @@ import { cardAsk } from "../cardAsk";
 import { net } from "../net";
 import MapTray from "./MapTray.vue";
 import FoldKey from "./FoldKey.vue";
-import Globe from "../next/pagekit/Globe.vue";
+import AgentMark from "../next/pagekit/AgentMark.vue";
 import Icon from "../ui/Icon.vue";
 import { shortenAt, GOAL_MAX } from "../cardParts";
 import { MAP, same, type Person, type Quiet, type Region } from "../mapCtx";
@@ -82,7 +82,7 @@ const quiet = computed<Quiet[]>((prev) => { if (props.kind !== "quiet") return [
     </div>
     <MapTray v-if="row?.bg?.length" :agent="name ?? 'root'" :id="id" :bg="row.bg" />
   </div>
-  <div v-else-if="kind === 'quiet' && quiet.length" class="fquiet" :data-q="id"><div class="fqh"><span>{{ quiet.length }} quiet</span></div><div v-for="q in quiet" :key="q.id" class="fqr"><Globe :name="q.name" :size="14" /><button type="button" @click="m.pick(q.id)">{{ q.name }}</button><span>{{ q.done ? "All done" : "No task list" }}</span></div></div>
+  <div v-else-if="kind === 'quiet' && quiet.length" class="fquiet" :data-q="id"><div class="fqh"><span>{{ quiet.length }} quiet</span></div><div v-for="q in quiet" :key="q.id" class="fqr"><AgentMark :name="q.name" :size="14" /><button type="button" @click="m.pick(q.id)">{{ q.name }}</button><span>{{ q.done ? "All done" : "No task list" }}</span></div></div>
 </template>
 
 <style scoped>

@@ -47,7 +47,7 @@ regexes = ['''^AKIAABCDEFGHIJKLMNOP$''']
 [[allowlists]]
 targetRules = ["private-key"]
 condition = "AND"
-paths = ['''^src/net/jobtail\.test\.ts$''']
+paths = ['''^src/(net|runtime)/jobtail\.test\.ts$''']
 regexes = ['''^-----BEGIN RSA PRIVATE KEY-----\\nMIIEowIBAAKCAQEA\\nshort\+body\\n"\);\n    expect\(f\.read\(\)!\.lines\)\.toEqual\(\["API_TOKEN=•••", "••• private key"\]\);\n    f\.add\("more\\n-----END RSA PRIVATE KEY-----$''']
 
 [[allowlists]]
@@ -74,3 +74,10 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''^src/net/catalog/catalog\.test\.ts$''']
 regexes = ['''^(wrong|revoked)-key-0123456789$''']
+
+# The file is gone from main (Gemini removed, AGENT-1280), but older commits the public sync scans still hold it.
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^src/runtime/geminiStart\.test\.ts$''']
+regexes = ['''^k-secret-0123456789$''']

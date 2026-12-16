@@ -1,3 +1,4 @@
+import { displayStep } from "../../plan";
 // What a card, the map popover and the inspector read from one agent row, with the Mac app's words (agentnet-mac
 // Screens/Agents/AgentTiles.swift:45-70, Screens/Support/Format.swift). Pure, so it is unit tested.
 import type { Caps } from "../../../../src/runtime/types";
@@ -16,8 +17,24 @@ export const startWord = (runs: boolean): "Restart" | "Start" => (runs ? "Restar
 /** The live chip: rows that run. A closed or failed row is on the board but does not count. */
 export const liveCount = (rows: Record<string, Pick<AgentRow, "life">>) => Object.values(rows).filter((a) => !isGone(a)).length;
 
+/** A fresh restart on a row (src/net/agentFresh.ts) as a card shows it: the card state (stopping until the old process is
+ *  stopped, then starting) and the word of the phase. null: no restart runs. */
+export const FRESH_WORD = { asking: "Writing handoff", stopping: "Stopping", rotating: "Starting fresh", starting: "Starting fresh" } as const;
+export function freshView(a: Pick<AgentRow, "fresh"> | null | undefined): { st: "stopping" | "starting"; word: string } | null {
+  const f = a?.fresh; if (!f) return null;
+  return { st: f.state === "rotating" || f.state === "starting" ? "starting" : "stopping", word: FRESH_WORD[f.state] };
+}
+
+/** The wait of a finished agent (src/net/finish.ts) as a card shows it: "finishes in 8:42", ticking from `now`. null: no wait (a standing agent, a graded or a busy one). Minutes are not capped at 59: reachable_min goes to 1440. */
+export function finishLeft(a: Pick<AgentRow, "finishAt"> | null | undefined, now: number): string | null {
+  const t = a?.finishAt; if (!t) return null;
+  const s = Math.max(0, Math.ceil((t - now) / 1000));
+  return `finishes in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
 /** The state word of a card. */
-export function stateWord(a: Pick<AgentRow, "life" | "state" | "waitingOn" | "asleepAt" | "presence">): string {
+export function stateWord(a: Pick<AgentRow, "life" | "state" | "waitingOn" | "asleepAt" | "presence" | "fresh">): string {
+  const f = freshView(a); if (f) return f.word;
   if (a.life === "starting") return "Starting";
   if (a.life === "stopping") return "Stopping";
   if (isGone(a)) return a.life === "failed" ? "Failed" : "Closed"; // an ended session is not stopping
@@ -40,7 +57,7 @@ export function planOf(a: Pick<AgentRow, "jobs">): { done: number; total: number
 /** "1.4" and the text of the plan step the agent is on. */
 export function activeStep(a: Pick<AgentRow, "jobs">): { id: string; text: string; step: Step } | null {
   const j = currentJob(a), s = j?.steps.find((x) => x.status === "active");
-  return j && s ? { id: `${j.id}.${s.n}`, text: s.text, step: s } : null;
+  return j && s ? { id: `${j.id}.${s.n}`, text: displayStep(s), step: s } : null;
 }
 
 /** "1.0M", "300k", "812": two decimals with one trailing zero dropped, thousands rounded. */
@@ -60,7 +77,8 @@ export function contextShare(a: Pick<AgentRow, "context"> & { compactWindow?: nu
 }
 
 /** A model as the snapshot row carries it (src/runtime/modelInfo.ts): the id, a short label, the family and the maker. */
-export interface ModelInfo { id: string; label: string; family: string; vendor?: string }
+export type { Mark } from "../../../../src/runtime/types";
+export interface ModelInfo { id: string; label: string; family: string; vendor?: string; /** The maker's mark of the runtime that made the model, when the catalog or the registry sends it. */ mark?: import("../../../../src/runtime/types").Mark }
 export { setCatalog, catalogFamilies, familySlot, type CatalogRow } from "./catalog";
 /** The one reader of a model's text. The row's `modelInfo` (made by the adapter of its provider) wins. A row with none (an old
  *  snapshot, or a place that has only an id) gets a neutral read of the id: a vendor word before the family is dropped, a date and a
@@ -71,18 +89,22 @@ export function modelInfoOf(model: string | null | undefined, info?: ModelInfo |
   if (info && info.id === model) return info;
   const bare = model.replace(/\[.*\]$/, "").trim(), rest = bare.replace(/^[a-z]+-(?=[a-z])/, ""), row = rowOfId(bare);
   const [fam = "", ...parts] = rest.replace(/-\d{8}$/, "").split("-");
-  const own = row ? { family: row.family, ...(row.vendor ? { vendor: row.vendor } : {}) } : { family: fam };
+  const own = row ? { family: row.family, ...(row.vendor ? { vendor: row.vendor } : {}), ...(row.mark ? { mark: row.mark } : {}) } : { family: fam };
   if (rest === bare && parts.length) return { id: model, label: bare, ...own };
   const nums = parts.slice(0, 2).filter((p) => /^\d{1,2}$/.test(p));
   return { id: model, label: nums.length ? `${fam} ${nums.join(".")}` : fam, ...own };
 }
 /** Can this agent's runtime do `flag`? The flag is the adapter's (src/runtime/types.ts Caps), never a provider name. A row with no caps
  *  (an old snapshot) or no row at all keeps every control it had. */
-export const can = (row: { caps?: Partial<Record<keyof Caps, boolean>> } | null | undefined, flag: keyof Caps): boolean => row?.caps?.[flag] ?? true;
+export const can = (row: { caps?: Partial<Caps> } | null | undefined, flag: keyof Caps): boolean => !!(row?.caps?.[flag] ?? true);
 /** The family of an id (one lowercase word). */
 export const family = (model: string, info?: ModelInfo | null) => modelInfoOf(model, info)?.family ?? "";
 /** The short label of an id (family and up to two numbers); unknown shapes keep their family. */
 export const modelText = (model: string | null | undefined, info?: ModelInfo | null): string => modelInfoOf(model, info)?.label ?? "";
+/** The provider chip as plain text, for a tooltip or a place with no room for the chip component (ProviderModel.vue): "<provider label> · <model label>".
+ *  Both parts come from the row (`providerLabel` made by the adapter, `modelInfo`); `part: "family"` gives the family in place of the label. */
+export const providerModelText = (row: { model?: string | null; modelInfo?: ModelInfo | null; providerLabel?: string } | null | undefined, part: "label" | "family" = "label"): string =>
+  [row?.providerLabel, part === "family" ? family(row?.model ?? "", row?.modelInfo) : modelText(row?.model, row?.modelInfo)].filter(Boolean).join(" · ");
 export const usd = (v: number) => (v < 1000 ? `$${v.toFixed(2)}` : `$${Math.round(v).toLocaleString("en-US")}`);
 
 /** "45s", "3m 11s", "3h 29m". */
@@ -106,3 +128,12 @@ export function stepWindow(a: Pick<AgentRow, "jobs">): { job: number; before: nu
 }
 /** How long a done step took, in whole minutes, at least 1; null when the times are not known. */
 export const stepMinutes = (s: Step) => (s.status === "done" && s.activatedAt != null && s.closedAt != null ? Math.max(1, Math.floor((s.closedAt - s.activatedAt) / 60000)) : null);
+
+/** The picker alias is for scripts; the UI presents the selected result. */
+export const auditText = (audit: string | null | undefined) => (audit ?? "").replace(/(^|\s)model=\S+/g, "$1").replace(/ +/g, " ").trim();
+export function routeResult(audit: string | null | undefined): string | null {
+  const line = audit?.split("\n").find((s) => /(?:^|\s)final=/.test(s));
+  if (!line) return null;
+  const field = (key: string) => new RegExp(`(?:^|\\s)${key}=(\\S+)`).exec(line)?.[1];
+  return `tier=${field("tier") ?? "unknown"} final=${field("final") ?? "unknown"} from=${field("from") ?? "unknown"}`;
+}

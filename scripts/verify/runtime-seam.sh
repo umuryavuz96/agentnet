@@ -21,7 +21,7 @@ cd "$(dirname "$0")/../.." || exit 2
 COUNT_FILE=scripts/verify/runtime-seam.count
 # one regex per moved symbol, matched as a whole word in a non-test source file outside src/runtime/. A call on the adapter (`.cmd.argvHead(`, `rt.cmd.x`)
 # is the way in, so a word that follows a dot is no use of the moved function. Moved in move 5 (start, stop, resume): the claude command line and the tmux new-session.
-MOVED=("loadPrices" "tokOf" "transcriptFor" "inputReady" "resumeArgv" "freshArgv" "keptArgs" "argvHead" "launcherArgs" "startScript" "hasConversation" "ensureConversation" "ensureTranscript" "transcriptSlug" "directorFlags" "setFlag")
+MOVED=("loadPrices" "tokOf" "transcriptFor" "inputReady" "resumeArgv" "freshArgv" "keptArgs" "argvHead" "launcherArgs" "startScript" "hasConversation" "ensureConversation" "ensureTranscript" "transcriptSlug" "directorFlags" "setFlag" "launchSettings" "withStatusLine")
 
 PATH_ALLOWED=()
 
@@ -88,10 +88,10 @@ else echo "PASS no --resume flag built outside src/runtime"; fi
 wm=$(grep -rlE 'replace\(/\^claude-' web/src --include='*.ts' --include='*.vue' | grep -vE '\.test\.ts$' || true)
 if [ -n "$wm" ]; then echo "FAIL a web file strips claude- from a model id (use modelInfoOf):"; echo "$wm" | sed 's/^/  /'; status=1
 else echo "PASS no replace(/^claude- model parser in web/src"; fi
-# Ninth (move 6 rework): no web file names a model family. The adapter's catalog (usage feed `catalog`: maker, family, hue slot) and
+# Ninth (move 6 rework): no web file names a model family (any case; a family word inside a longer word such as stopUsage is no hit). The adapter's catalog (usage feed `catalog`: maker, family, hue slot) and
 # the row's modelInfo say which family an id is. The routing page is the one exception: its config keys and its price-tier rows are the
 # router's own words (src/net routing config), not the adapter's models.
-wf=$(grep -rlE '(opus|sonnet|haiku|fable)' web/src --include='*.ts' --include='*.vue' --include='*.css' | grep -vE '\.test\.ts$|/(pagekit/routing\.ts|pages/Routing\.vue)$' || true)
+wf=$(grep -rliE '(^|[^A-Za-z])(opus|sonnet|haiku|fable)' web/src --include='*.ts' --include='*.vue' --include='*.css' | grep -vE '\.test\.ts$|/(pagekit/routing\.ts|pages/Routing\.vue)$' || true)
 if [ -n "$wf" ]; then echo "FAIL a web file names a model family (read modelInfoOf / the catalog):"; echo "$wf" | sed 's/^/  /'; status=1
 else echo "PASS no model family name in web/src (routing page excepted)"; fi
 # Tenth (move 7): the path-join count may only fall.

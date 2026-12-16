@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { partsOf, readParts } from "../plugin/hooks/ctxparts";
+import { partsOf, readParts } from "../plugin/shared/ctxparts";
 
 const cat = (id: string, name: string, tokens: number, kind = "used") => ({ id, name, tokens, kind });
 const bd = {

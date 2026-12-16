@@ -9,11 +9,12 @@ import "../ui/system.css";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AgentTrail from "./AgentTrail.vue";
 import { startReason, startRows } from "../agentStartRows";
-import Globe from "../next/pagekit/Globe.vue";
+import AgentMark from "../next/pagekit/AgentMark.vue";
 import { brk } from "../crewTree";
-import { can, modelInfoOf, modelText } from "../next/agents/agent";
+import { auditText, routeResult, can, modelInfoOf, modelText, providerModelText } from "../next/agents/agent";
 import TrailLine from "./TrailLine.vue";
 import Icon from "../ui/Icon.vue";
+import VendorMark from "./VendorMark.vue";
 import AgentnetJobs from "./AgentnetJobs.vue";
 import SchedulesTab from "./schedules/SchedulesTab.vue";
 import SchedulesBar from "./schedules/SchedulesBar.vue";
@@ -88,7 +89,7 @@ const dot = computed(() => {
 });
 const DOT_LABEL: Record<string, string> = { root: "director", starting: "starting", stopping: "stopping", closed: "closed", failed: "failed", working: "working", idle: "idle", notrunning: "not running", waiting: "waiting for input", blocked: "blocked" };
 const model = computed(() => modelInfoOf(r.value?.model, r.value?.modelInfo)?.family ?? null);
-const modelChip = computed(() => (model.value ? model.value + (r.value?.effort ? " · " + r.value.effort : "") : null));
+const modelChip = computed(() => (model.value ? providerModelText(r.value, "family") + (r.value?.effort ? " · " + r.value.effort : "") : null));
 const stateText = computed(() => (r.value?.director && gone.value ? "Not running" : r.value ? (r.value.life === "live" ? (r.value.asleepAt ? restWord(r.value).toLowerCase() : r.value.waitingOn ?? r.value.state) : r.value.life === "gone" ? "closed" : r.value.life) : ""));
 const stateFor = computed(() => (r.value ? since(r.value.life === "live" ? r.value.stateSince : r.value.lifeSince) : null));
 const ctx = computed(() => ctxView(r.value));
@@ -112,7 +113,7 @@ const goalReview = computed(() => !!r.value?.goal && r.value.life === "live" && 
 const idRows = computed(() => {
   const x = r.value; if (!x) return [];
   const rows: [string, string | null, string?][] = [
-    ["Reports to", x.boss], ["Model", x.model ? x.model + (x.effort ? " · " + x.effort : "") : null], ["Identity", x.soul ?? null], ["Permissions", modeText(x.permissionMode)], ["Why these", x.audit ?? null],
+    ["Reports to", x.boss], ["Model", x.model ? x.model + (x.effort ? " · " + x.effort : "") : null], ["Router", routeResult(x.audit)], ["Identity", x.soul ?? null], ["Permissions", modeText(x.permissionMode)], ["Why these", auditText(x.audit) || null],
     ...startRows(x),
     ["Project", x.project?.split("/").filter(Boolean).pop() ?? null, x.project ?? undefined], ["Up since", x.spawnedAt ? `${new Date(x.spawnedAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} (${since(x.spawnedAt)})` : null],
     ["Session", x.session ? x.session.slice(0, 8) : null, x.session ?? undefined], ["PID", x.pid ? String(x.pid) : null],
@@ -224,9 +225,9 @@ defineExpose({ el });
     <header class="hd" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp">
       <span v-if="sheet" class="grab" aria-hidden="true" />
       <div class="t1">
-        <div class="tt"><span :class="['hmark', 'h-' + dot]" role="img" :aria-label="dot"><Globe :name="name" :size="26" /></span>
+        <div class="tt"><span :class="['hmark', 'h-' + dot]" role="img" :aria-label="dot"><AgentMark :name="name" :size="26" /></span>
         <h2 class="ap-nm" :title="name">{{ brk(name) }}</h2>
-        <span v-if="modelChip" class="ap-chip" :title="r?.model ?? ''">{{ modelChip }}</span>
+        <span v-if="modelChip" class="ap-chip ap-chip-mk" :title="r?.model ?? ''"><VendorMark :mark="r?.providerMark" :size="12" />{{ modelChip }}</span>
         <span v-if="teamName" class="ap-chip tm">{{ teamName }}</span></div>
         <button type="button" class="x" data-close aria-label="Close panel" @click="emit('close')"><Icon name="x" :size="20" /></button>
       </div>
@@ -276,7 +277,7 @@ defineExpose({ el });
       </template>
       <section v-else-if="tab === 'trail'" class="sec" aria-label="Trail">
         <div class="th">
-          <div class="th-st"><span :class="['th-w', 's-' + thState]">{{ thGone ? "Closed" : r.waitingOn || ST[thState] }}</span><span class="th-sm">{{ thFor }}<span v-if="r.model" class="th-chip">{{ modelText(r.model, r.modelInfo) }}</span></span></div>
+          <div class="th-st"><span :class="['th-w', 's-' + thState]">{{ thGone ? "Closed" : r.waitingOn || ST[thState] }}</span><span class="th-sm">{{ thFor }}<span v-if="r.model" class="th-chip">{{ providerModelText(r, "label") }}</span></span></div>
           <div class="th-big"><span class="th-row"><b class="ap-num">{{ tv?.count || "–" }}</b><span v-if="plan?.added" :class="['plus', { grew: plan.grew }]" :title="`${plan.added} ${plan.added === 1 ? 'step' : 'steps'} added after the plan was set`">+{{ plan.added }}</span></span><span class="th-lbl">{{ plan ? "brief steps" : "steps" }}</span></div>
           <div :class="['th-ring', { hi: ctxPct >= 80 }]" role="img" :aria-label="`Context used ${ctx ? ctxPct : 0} percent`"><svg viewBox="0 0 44 44"><circle class="rt" cx="22" cy="22" r="18" /><circle v-if="ctx" class="rf" cx="22" cy="22" r="18" :stroke-dasharray="TH_C.toFixed(1)" :stroke-dashoffset="(TH_C * (1 - ctxPct / 100)).toFixed(1)" /></svg><span>{{ ctx ? ctxPct + "%" : "–" }}</span></div>
         </div>
@@ -393,7 +394,7 @@ defineExpose({ el });
 </template>
 
 <style scoped>
-/* the agent's globe; an amber or red edge when it needs you or is blocked */
+/* the agent's logo; an amber or red edge when it needs you or is blocked */
 .hmark{display:grid;flex:none;border-radius:50%}.hmark.h-waiting{box-shadow:0 0 0 1.5px var(--warn)}.hmark.h-blocked{box-shadow:0 0 0 1.5px var(--bad)}
 /* The view decides where the panel sits (the split's pane, or over the page); this file draws it. */
 .hd{position:absolute;top:0;left:0;right:0;z-index:6;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:14px 16px 12px;border-bottom:1px solid var(--line);background:var(--panel);box-shadow:0 6px 14px -10px rgba(0,0,0,.45)}
@@ -572,4 +573,5 @@ defineExpose({ el });
 .sheet .hd{padding-top:8px;touch-action:none;cursor:grab}
 .grab{justify-self:center;width:40px;height:5px;border-radius:3px;background:color-mix(in srgb,var(--ink) 28%,transparent)}
 @media (prefers-reduced-motion:reduce){.need-enter-from{transform:none}.tab-fwd-enter-active,.tab-fwd-leave-active,.tab-back-enter-active,.tab-back-leave-active{transition:opacity .16s}.tab-fwd-enter-from,.tab-back-leave-to,.tab-fwd-leave-to,.tab-back-enter-from{transform:none}.ap-dot.s-working,.ap-spin{animation:none}.rf,.ap-bar i,.cv-i,.fb,.fb > div{transition:none}.ap.sheet,.fold-r{transition:none}}
+.ap-chip-mk{display:inline-flex;align-items:center;gap:5px}
 </style>

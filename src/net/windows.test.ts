@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "sd-agentnet-"));
+delete process.env.AGENTNET_SWEEP; // CI and the release scripts set it to 0 for a whole run; these tests are about the sweep itself
 const { Database } = await import("bun:sqlite");
 const { db, useDatabase } = await import("../core/db");
 const { ROOT } = await import("../core/config");
@@ -10,7 +11,7 @@ const st = await import("./store");
 const lv = await import("./liveness");
 const wn = await import("./windows");
 const po = await import("./paneOf");
-const { socketDir } = await import("./tmuxBin");
+const { socketDir } = await import("../runtime/tmuxBin");
 /** A row as the locator sees it (paneOf.ts Who). */
 const ag = (name: string, o: Partial<import("./paneOf").Who> = {}) => ({ name, pid: null, session: null, project: null, ...o });
 const dir = (pid: number | null = null) => ag("root", { director: true, pid });

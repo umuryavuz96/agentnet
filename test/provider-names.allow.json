@@ -1,0 +1,405 @@
+{
+ "note": "Recorded hits of provider names (claude codex anthropic openai google) in code lines outside src/runtime and plugin/<provider>. test/provider-names.test.ts compares. Counts may only fall: lower them with PN_DUMP=/tmp/c.json bun test test/provider-names.test.ts.",
+ "files": {
+  "plugin/shared/artifacts.ts": {
+   "count": 2,
+   "reason": "shared plugin code: names a provider; T4 tidy-up moves it behind the adapter"
+  },
+  "plugin/shared/providers.ts": {
+   "count": 11,
+   "reason": "shared plugin code: names a provider; T4 tidy-up moves it behind the adapter"
+  },
+  "plugin/shared/tools.ts": {
+   "count": 4,
+   "reason": "T2 split (AGENT-1222): the shared tool table moved out of plugin/claude/hooks/register.ts (exempt there); the work kind tool names, the permission modes and the spawn provider default name the providers"
+  },
+  "scripts/agentnet-join.sh": {
+   "count": 2,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter; +1 (T2): the default --plugin-dir plugin/claude, which must work without bun on PATH (test/plugin-dir.test.ts keeps it equal to pluginSource)"
+  },
+  "scripts/bgjob.sh": {
+   "count": 1,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
+  },
+  "scripts/bump-version.ts": {
+   "count": 1,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
+  },
+  "scripts/evals/batch.ts": {
+   "count": 1,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
+  },
+  "scripts/evals/grade.ts": {
+   "count": 1,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
+  },
+  "scripts/evals/run.ts": {
+   "count": 2,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
+  },
+  "scripts/pick-model.sh": {
+   "count": 1,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
+  },
+  "scripts/release-version.mjs": {
+   "count": 1,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
+  },
+  "scripts/router-complexity.py": {
+   "count": 9,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter; its one CLI call also names the sign-in folder of the account connected in agentnet"
+  },
+  "scripts/spawn-agent.sh": {
+   "count": 14,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter; +1 (T2): the default --plugin-dir plugin/claude, which must work without bun on PATH (test/plugin-dir.test.ts keeps it equal to pluginSource)"
+  },
+  "scripts/verify/director-restart/launcher.sh": {
+   "count": 1,
+   "reason": "verify script: checks or drives the claude adapter by name; stays until the script takes the adapter id"
+  },
+  "scripts/verify/director-restart/run.sh": {
+   "count": 5,
+   "reason": "verify script: checks or drives the claude adapter by name; stays until the script takes the adapter id"
+  },
+  "scripts/verify/folder-move.ts": {
+   "count": 8,
+   "reason": "verify script: checks or drives the claude adapter by name; stays until the script takes the adapter id"
+  },
+  "scripts/verify/runtime-seam-live.ts": {
+   "count": 4,
+   "reason": "verify script: checks or drives the claude adapter by name; stays until the script takes the adapter id"
+  },
+  "scripts/verify/runtime-seam.sh": {
+   "count": 12,
+   "reason": "verify script: checks or drives the claude adapter by name; stays until the script takes the adapter id"
+  },
+  "scripts/verify/start-identity.ts": {
+   "count": 9,
+   "reason": "verify script: checks or drives the claude adapter by name; stays until the script takes the adapter id"
+  },
+  "scripts/verify/start-live.ts": {
+   "count": 4,
+   "reason": "verify script: checks or drives the claude adapter by name; stays until the script takes the adapter id"
+  },
+  "scripts/verify/usage-identity.ts": {
+   "count": 10,
+   "reason": "verify script: checks or drives the claude adapter by name; stays until the script takes the adapter id"
+  },
+  "src/cli.ts": {
+   "count": 8,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/core/chatKinds.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/core/layout.ts": {
+   "count": 4,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/core/paths.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/accounts.ts": {
+   "count": 2,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/activity.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/adopt-apply.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/adopt-explain.ts": {
+   "count": 4,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/adopt-plan.ts": {
+   "count": 5,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/adopt-report.ts": {
+   "count": 6,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/adopt-safe.ts": {
+   "count": 3,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/adopt-scan.ts": {
+   "count": 24,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/adopt.ts": {
+   "count": 3,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/agent-config.ts": {
+   "count": 14,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/agent-import.ts": {
+   "count": 13,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/agentEnv.ts": {
+   "count": 5,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/agentHome.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/agentStart.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/bgsum.ts": {
+   "count": 3,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/browser/chrome.ts": {
+   "count": 2,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/channelWatch.ts": {
+   "count": 2,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/channels.ts": {
+   "count": 4,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/chatFiles.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/director.ts": {
+   "count": 14,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/feed.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/hooks.ts": {
+   "count": 9,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/launch.ts": {
+   "count": 25,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/launchRecord.ts": {
+   "count": 2,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/lean.ts": {
+   "count": 9,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/library.ts": {
+   "count": 5,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/lightModel.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/loaded.ts": {
+   "count": 15,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/needs.ts": {
+   "count": 11,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/owned.ts": {
+   "count": 3,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/ownerAsks.ts": {
+   "count": 3,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/ownerLearn.ts": {
+   "count": 2,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/postUpdate.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/routes.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/routing.ts": {
+   "count": 4,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/setup.ts": {
+   "count": 15,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/sleep.ts": {
+   "count": 2,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/standingAdopt.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/standingHas.ts": {
+   "count": 4,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/store.ts": {
+   "count": 2,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/toolImages.ts": {
+   "count": 4,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/toolName.ts": {
+   "count": 3,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/usage.ts": {
+   "count": 2,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/workspace.ts": {
+   "count": 3,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/net/workspaceBrains.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/packs/load.ts": {
+   "count": 1,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "src/update/doctor.ts": {
+   "count": 7,
+   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
+  },
+  "web/src/adopt.ts": {
+   "count": 10,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/cardline.ts": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/components/AgentnetAdoptFindings.vue": {
+   "count": 2,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/components/AgentnetAdoptPreview.vue": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/components/AgentnetDirectorSetup.vue": {
+   "count": 30,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/components/AgentnetImportAccount.vue": {
+   "count": 7,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/components/AgentnetImportRun.vue": {
+   "count": 2,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/components/LoadedTab.vue": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/components/MapState.vue": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/components/TriageTip.vue": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/importView.ts": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/loaded.ts": {
+   "count": 2,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/needs.ts": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/net.ts": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/next/agentsetup/PermissionsTab.vue": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/next/chat/ContextRing.vue": {
+   "count": 2,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/next/chat/toolText.ts": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/next/pagekit/hooks.ts": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/next/pagekit/terminalPlugin.ts": {
+   "count": 5,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/next/setup/SetupModal.vue": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/next/setup/StartStep.vue": {
+   "count": 4,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/next/setup/setup.ts": {
+   "count": 9,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/pages/HookAddSheet.vue": {
+   "count": 3,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/pages/Hooks.vue": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/pages/Library.vue": {
+   "count": 3,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/pages/Settings.vue": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/permissionMode.ts": {
+   "count": 2,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  },
+  "web/src/trail.ts": {
+   "count": 1,
+   "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
+  }
+ }
+}

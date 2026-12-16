@@ -270,6 +270,14 @@ describe("a terminal prompt read from the pane is answered in the chat", () => {
     await raise();
     lookAtPane("pm-1", { tmux: { run: () => ({ code: 1, out: "" }) } }, Date.now());
     expect(p.permitsOf("pm-1")[0]!.options).toEqual([{ id: "no", label: "No" }]);
+    expect(p.permitsOf("pm-1")[0]).toMatchObject({ nopane: true }); // AGENT-1268: the card says there is no terminal to read
+  });
+  test("AGENT-1268: the organization's dialog with a lowercase footer shows Yes and No, and a tap presses No", async () => {
+    const id = await raise();
+    pane = fakePane(dialog("org-approval-lowercase-footer"));
+    expect(card()).toMatchObject({ id, pane: true, title: "Tool use", ask: "Do you want to proceed?" });
+    expect(card()!.options.map((o) => o.label)).toEqual(["Yes", "No"]);
+    expect(card()!.nopane).toBeUndefined();
   });
   test("an ordinary card is never changed by the pane", async () => {
     await post();
@@ -290,5 +298,17 @@ describe("a terminal prompt read from the pane is answered in the chat", () => {
     buf = "";
     expect(await until(/event: permits\ndata: \[\]/)).toBe(true);
     await reader.cancel();
+  });
+});
+
+describe("a stop of the turn", () => {
+  test("denies every ask of that agent that still waits, so the hook's wait returns; other agents' asks stay (live run 2026-12-15)", async () => {
+    const a = p.addPermit("stopme", ask), b = p.addPermit("other", ask);
+    const waiting = p.pollPermit("stopme", a.id, 5_000);
+    expect(p.denyPermits("stopme")).toBe(1);
+    const got = await waiting;
+    expect(got).toEqual({ state: "answered", decision: { behavior: "deny", message: p.STOP_WORDS } });
+    expect(p.permitsOf("other").map((x) => x.id)).toEqual([b.id]);
+    expect(p.denyPermits("stopme")).toBe(0);
   });
 });

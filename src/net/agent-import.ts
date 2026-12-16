@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { HOST, PORT, ROOT } from "../core/config";
+import { rootTokenFile } from "../core/layout";
 import { db } from "../core/db";
 import { problem, type Env } from "../core/http";
 import { logEvent } from "../core/logger";
@@ -17,12 +18,12 @@ import { capFor, denyReason, redactText, sha256File, sha256Text, writeAtomic } f
 import { findRepos, frontMatter } from "./adopt-scan";
 import { unifiedDiff } from "./adopt-plan";
 import type { AdoptReport } from "./adopt-report";
-import { accountFile, DEFAULT_ACCOUNT } from "./accounts";
+import { accountExists, DEFAULT_ACCOUNT } from "./accounts";
 import { MODELS } from "./routing";
 import { emit, flush, get, live } from "./store";
 import { startsHere } from "./homeMark";
 import { byName, killAgent, resolveTo, retireAgent, type AgentRow } from "./routes";
-import { realTmux, runOn } from "./tmuxBin";
+import { realTmux, runOn } from "../runtime/tmuxBin";
 import { archiveTeam, createTeam, getTeam, teamsOf } from "./teams";
 import { registerSouls, removeSouls, wsDir } from "./workspace";
 
@@ -199,7 +200,7 @@ export const spawnArgs = (d: AgentDef): string[] => ["spawn", d.name, "--standin
 export const importSeams = {
   spawn: async (d: AgentDef): Promise<{ ok: boolean; error?: string }> => {
     const host = HOST === "0.0.0.0" ? "127.0.0.1" : HOST, repo = join(import.meta.dir, "..", "..");
-    const p = Bun.spawn([process.execPath, "run", join(repo, "src", "cli.ts"), ...spawnArgs(d)], { env: { ...process.env, AGENTNET_ROOT_TOKEN_FILE: join(ROOT, "run", "root.token"), AGENTNET_URL: `http://${host}:${PORT}/api/v1/agentnet` }, stdout: "pipe", stderr: "pipe" });
+    const p = Bun.spawn([process.execPath, "run", join(repo, "src", "cli.ts"), ...spawnArgs(d)], { env: { ...process.env, AGENTNET_ROOT_TOKEN_FILE: rootTokenFile(), AGENTNET_URL: `http://${host}:${PORT}/api/v1/agentnet` }, stdout: "pipe", stderr: "pipe" });
     const [err, code] = [await new Response(p.stderr).text(), await p.exited];
     return code === 0 ? { ok: true } : { ok: false, error: redactText(err.trim().split("\n").slice(-2).join(" ")).slice(0, 300) || `exit ${code}` };
   },
@@ -368,7 +369,7 @@ export function buildImportPlan(r: Run, root = ROOT): { ok: true; plan: ImportPl
   const leads = new Set(teams.map((t) => edited(r, t).lead).filter((x): x is string => !!x));
   for (const t of teams) { const e = edited(r, t), nm = e.name!; ops.push({ id: id(), item: t.id, op: "create-team", team: { id: nm, name: nm, lead: e.lead ?? null, members: (e.members ?? []).filter((m) => m !== e.lead), goal: `Standing team ${nm}, imported by run ${r.runId}` } }); }
   const rank = (i: Item) => { const e = edited(r, i); return e.director ? 0 : leads.has(e.name ?? "") ? 1 : 2; };
-  const acct = accountFile(DEFAULT_ACCOUNT) ? DEFAULT_ACCOUNT : null;
+  const acct = accountExists(DEFAULT_ACCOUNT) ? DEFAULT_ACCOUNT : null;
   for (const a of [...agents].sort((x, y) => rank(x) - rank(y))) {
     const e = edited(r, a), name = e.name!;
     const soul = a.at?.file && r.project ? `ws/${name}` : null;

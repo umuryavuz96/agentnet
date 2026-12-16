@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileScript, parse } from "vue/compiler-sfc";
-import { createSSRApp, type Component } from "vue";
+import { createSSRApp, h, type Component } from "vue";
 import { renderToString } from "vue/server-renderer";
 (globalThis as { location?: URL }).location ??= new URL("http://page.test/");
 (globalThis as { matchMedia?: unknown }).matchMedia ??= () => ({ matches: false, addEventListener() {} });
@@ -13,9 +13,12 @@ import { renderToString } from "vue/server-renderer";
 const { works, resetWorks } = await import("./store");
 const { goals } = await import("./goals");
 
+// BasePage is the frame: a stand-in that draws its slots, so the header count shows.
+(globalThis as { __BasePage?: unknown }).__BasePage = (_p: unknown, { slots }: { slots: Record<string, (() => unknown) | undefined> }) => h("div", [slots.head?.(), slots.actions?.(), slots.default?.()] as never);
 // The page alone: its child components draw nothing, and no global loader changes what other test files import.
 const page = join(import.meta.dir, "../pages");
 const compiled = compileScript(parse(readFileSync(join(page, "Works.vue"), "utf8")).descriptor, { id: "t", inlineTemplate: true, templateOptions: { ssr: true, ssrCssVars: [] } }).content
+  .replace(/^import BasePage from ["'][^"']+\.vue["'];?$/gm, "const BasePage = globalThis.__BasePage;")
   .replace(/^import (\w+) from ["'][^"']+\.vue["'];?$/gm, "const $1 = () => null;")
   .replace(/from (["'])([^"']+)\1/g, (_, _q, spec: string) => `from ${JSON.stringify(Bun.resolveSync(spec, page))}`);
 const file = join(mkdtempSync(join(tmpdir(), "an-workshead-")), "Works.ts");

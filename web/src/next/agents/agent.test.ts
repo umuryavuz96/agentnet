@@ -109,10 +109,15 @@ test("catalog: the adapter's rows give vendor, family and hue slot to an id with
   expect(catalogFamilies()).toEqual([]);
   setCatalog(modelCatalog(claudeRuntime()));
   try {
-    expect(modelInfoOf("claude-opus-5-5")).toEqual({ id: "claude-opus-5-5", label: "opus 5.5", family: "opus", vendor: "anthropic" });
-    expect(modelInfoOf("fable")).toEqual({ id: "fable", label: "fable", family: "fable", vendor: "anthropic" });
+    expect(modelInfoOf("claude-opus-5-5")).toEqual({ id: "claude-opus-5-5", label: "opus 5.5", family: "opus", vendor: "anthropic", mark: claudeRuntime().mark });
+    expect(modelInfoOf("fable")).toEqual({ id: "fable", label: "fable", family: "fable", vendor: "anthropic", mark: claudeRuntime().mark });
     expect(modelInfoOf("gpt-5")?.vendor).toBeUndefined();
     expect(catalogFamilies()).toEqual(["opus", "fable", "sonnet", "haiku"]);
     expect([familySlot("opus"), familySlot("fable"), familySlot("sonnet"), familySlot("haiku"), familySlot("mythos"), familySlot("gpt")]).toEqual([0, 1, 2, 3, null, null]);
   } finally { setCatalog([]); }
+});
+
+test("routed audit drops the picker alias while retaining tier and final result", async () => {
+  const { auditText } = await import("./agent");
+  expect(auditText("mode=eco tier=medium model=sonnet effort=medium\nfinal=other/actual tier=medium from=router")).toBe("mode=eco tier=medium effort=medium\nfinal=other/actual tier=medium from=router");
 });

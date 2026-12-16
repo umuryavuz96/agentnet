@@ -1,6 +1,7 @@
 // One door for light model calls (docs/plans/sidekick-plan.md 1.5, 1.6): `claude -p` on the subscription with the routing
 // config's light model, no tools unless a picture must be read, a scratch cwd. Every call, ok or not, writes one row of the
 // token ledger `light_usage`. No cap in v1 (owner answer Q5): the footer only shows today's tokens.
+import { serviceEnv } from "../runtime/accountLogin";
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 import { db, schema } from "../core/db";
@@ -41,7 +42,7 @@ const spawnCall: LightCall = async (a) => {
   let exit: number | null = null;
   try {
     const p = Bun.spawn([bin, "-p", "--no-session-persistence", "--model", a.model, ...tools, "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--system-prompt", a.system, "--output-format", "stream-json", "--verbose", "--include-partial-messages"],
-      { stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "ignore", cwd: tmpdir(), env: { ...process.env, AGENTNET_AGENT: "", AGENTNET_URL: "", AGENTNET_TOKEN_FILE: "" } });
+      { stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "ignore", cwd: tmpdir(), env: serviceEnv() });
     const reader = p.stdout.getReader(), text = new TextDecoder();
     let out = "", killed = "";
     // cancel too: a child of the killed process can hold the pipe open

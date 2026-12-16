@@ -12,7 +12,7 @@ type H = (...a: unknown[]) => unknown;
 interface Opts { connected?: string[]; off?: string[]; seen?: string[]; call?: (server: string, tool: string, args: Record<string, unknown>) => Promise<unknown>; poll?: unknown[]; noPlan?: boolean }
 let n = 0;
 async function host(o: Opts = {}) {
-  const { register } = await import(`../plugin/hooks/register.ts?links=${++n}`);
+  const { register } = await import(`../plugin/claude/hooks/register.ts?links=${++n}`);
   const handlers: Record<string, H[]> = {}, posts: Record<string, any>[] = [], mcp: [string, string, unknown][] = [], paths: string[] = [], pictures: unknown[] = [], appended: unknown[] = [], timers: { ms: number; f: () => void }[] = [];
   const connected = o.connected ?? ["claude.ai Gmail"], state: Record<string, unknown> = { mcpOff: o.off ?? [], mcpSeen: o.seen ?? [] }, polls = [...(o.poll ?? [])];
   register((name: string, ...rest: unknown[]) => { (handlers[name] ??= []).push(rest.at(-1) as H); });

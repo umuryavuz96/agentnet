@@ -6,7 +6,7 @@
 // The default slot replaces the letter: a host that has one neutral mark for a thing with no logo (RowLogo.vue).
 import { computed, ref, watch } from "vue";
 import { connectorName, logoKey } from "../toolText";
-import { brandOf } from "../../../../../plugin/hooks/providers";
+import { brandOf } from "../../../../../plugin/shared/providers";
 
 const FILES = import.meta.glob<string>("./*.svg", { query: "?url", import: "default", eager: true });
 /** `src` and `color`: a logo that is not bundled, such as one of the public catalog (served by agentnet as a plain picture). */

@@ -36,11 +36,11 @@ const spec = { id: "api-dev#1", name: "api-dev", session: "", tokenFile, convers
 test("caps: no screen, no transcript, resume and sleep", () => {
   const rt = apiRuntime({ config: () => cfg });
   expect(rt.kind).toBe(API_KIND);
-  expect(rt.caps).toEqual({ resume: true, sleep: true, transcript: false, screen: false, permissions: false, interrupt: false, mcp: false, plugin: false, channels: false, ownDir: false, accountWindows: false });
+  expect(rt.caps).toEqual({ resume: true, sleep: true, transcript: false, screen: false, permissions: false, interrupt: false, mcp: false, plugin: false, channels: false, ownDir: false, accountWindows: false, process: false });
 });
 
 test("models come from the config entry", () => {
-  expect(apiRuntime({ config: () => cfg }).models()).toEqual([{ match: "stub-model", label: "Stub", family: "stub", in: 1, out: 2 }]);
+  expect(apiRuntime({ config: () => cfg }).models()).toEqual([{ match: "stub-model", label: "Stub", family: "stub", in: 1, out: 2, contextWindow: 1000 }]);
 });
 
 test("the registry knows the api kind", () => {
@@ -67,7 +67,7 @@ test("a message runs a turn: the send tool call reaches agentnet with the agent'
   expect(types).toEqual(["TurnStarted", "ToolStarted", "ToolFinished", "TurnEnded", "CostMeasured"]);
   const end = calls.flatMap((c) => (c.body as { events?: { type: string; data: Record<string, unknown> }[] } | null)?.events ?? []).find((e) => e.type === "TurnEnded")!;
   expect(end.data).toMatchObject({ reason: "answer", text: "sent", usage: { model: "stub-model", prompt_tokens: 200, completion_tokens: 40 } });
-  // the tool list is the plugin's own: read from plugin/hooks/register.ts, not typed here
+  // the tool list is the plugin's own: read from plugin/claude/hooks/register.ts, not typed here
   expect(seen[0]!.tools).toEqual(["send", "inbox", "report", "set_status", "plan_set", "step_done", "step_add"]);
   expect(rt.loops.size).toBe(0);
 });

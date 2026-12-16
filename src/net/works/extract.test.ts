@@ -6,6 +6,9 @@ import { join } from "node:path";
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-works-extract-"));
 const { Database } = await import("bun:sqlite");
 const { useDatabase, db } = await import("../../core/db");
+// the service loads routes.ts first; its modules import each other, so a test that enters at another file loads it first too
+await import("../routes");
+await import("./drafts"); // registers the work_drafts table, as the service does; status.ts reads it
 const { setLightCall, usageToday } = await import("../lightModel");
 const { extractChat, buildSystem, BATCH_ITEMS } = await import("./extract");
 const { createWork, currentItems } = await import("./store");

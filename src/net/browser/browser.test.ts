@@ -1,6 +1,6 @@
 // AGENT-1113 job 1: the browsers' folders and the owner's routes. Folder 0700, browser.json 0600; an agent's token gets 403.
 // The start of a real Chrome is in chrome.test.ts; here a launcher stand-in starts nothing.
-import { beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,7 @@ const { buildApp, makeFetch } = await import("../../server");
 const { createAgent } = await import("../routes");
 const s = await import("./store");
 const h = await import("./holder");
+const { configureRoom } = await import("./room");
 
 const f = makeFetch(buildApp());
 let root = "";
@@ -37,7 +38,8 @@ const standIn: Launcher = {
 };
 
 beforeAll(async () => { root = await rootToken(); });
-beforeEach(async () => { await h.endBrowsers(); h.configureBrowsers({ launcher: standIn, sleepAfterMs: 600_000 }); starts.length = 0; rmSync(s.browsersDir(), { recursive: true, force: true }); });
+afterAll(() => configureRoom()); // the next test file reads the real memory again
+beforeEach(async () => { configureRoom({ memory: () => null }); /* the start must not wait for the free memory of the machine (a small container made every wake wait) */ await h.endBrowsers(); h.configureBrowsers({ launcher: standIn, sleepAfterMs: 600_000 }); starts.length = 0; rmSync(s.browsersDir(), { recursive: true, force: true }); });
 
 test("add, list and remove; folders 0700, browser.json 0600", async () => {
   expect((await call("GET", P)).json).toMatchObject({ browsers: [] });

@@ -4,6 +4,8 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT } from "../core/config";
+// the service loads routes.ts first; its modules import each other, so a test that enters at another file loads it first too
+import "./routes";
 import { getTeam } from "./teams";
 import { checkRepo, connectRepo, connectedRepoOf, disconnectRepo, listRepos, repoWorktree } from "./repos";
 

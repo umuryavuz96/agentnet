@@ -4,6 +4,7 @@
 // (components/works/SidekickPane.vue). #/works?work=<id> keeps it.
 // By project (works-projects mock, AGENT-1161): one card per project with its epics and their tickets, then a last "No project"
 // group. Flat: one card per state (done folds after 3 rows). The choice is kept per browser (works/projects.ts).
+import BasePage from "../next/pagekit/BasePage.vue";
 import { computed, onMounted, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import Seg from "../next/ui/Seg.vue";
@@ -100,8 +101,10 @@ onMounted(() => { void loadWorks(); void loadUsage(); void loadGoals(); void loa
 </script>
 
 <template>
-  <div class="sx wk">
-    <div class="sx-top"><h1>Works</h1><span class="grow" /><span class="wk-sum">{{ headLine }}</span></div>
+  <BasePage class="wk" title="Works">
+    <template #head>
+<span class="grow" /><span class="wk-sum">{{ headLine }}</span>
+    </template>
     <div class="wk-grid">
       <section class="wk-col" aria-label="Works">
         <div class="wk-top">
@@ -175,7 +178,7 @@ onMounted(() => { void loadWorks(); void loadUsage(); void loadGoals(); void loa
       </section>
     </div>
     <NewProject :open="adding" @close="adding = false" @made="(id: number) => openWork(goalKey(id))" />
-  </div>
+  </BasePage>
 </template>
 
 <style scoped>

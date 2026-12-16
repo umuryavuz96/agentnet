@@ -4,7 +4,7 @@
 // when late); Next and Decisions share a row; Done is a folded strip. Every line cites where it came from; a click scrolls that
 // chat to the message and lights it. The first read shows bars in the same tiles, replaced in place, so the panel never jumps.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import Globe from "../../../next/pagekit/Globe.vue";
+import AgentMark from "../../../next/pagekit/AgentMark.vue";
 import { chats, openOn } from "../../../next/chat/questions";
 import Tile from "../Tile.vue";
 import Icon from "../../../ui/Icon.vue";
@@ -110,7 +110,7 @@ defineExpose({ reload: load });
         <div v-else class="sk-ls">
           <div v-for="l in nowLines" :key="'n' + l.agent + l.job" class="sk-nr">
             <b>{{ l.text }}</b>
-            <span class="sk-nm"><span class="lv-ag"><Globe :name="l.agent" :size="16" still />{{ l.agent }}</span><span v-if="ageOf(l.since)" :class="{ late: ageOf(l.since)!.late }">{{ ageOf(l.since)!.text }}</span></span>
+            <span class="sk-nm"><span class="lv-ag"><AgentMark :name="l.agent" :size="16" still />{{ l.agent }}</span><span v-if="ageOf(l.since)" :class="{ late: ageOf(l.since)!.late }">{{ ageOf(l.since)!.text }}</span></span>
           </div>
         </div>
       </Tile>
@@ -144,7 +144,7 @@ defineExpose({ reload: load });
 </template>
 
 <style scoped>
-/* the agent chip of a Now row: its globe and name */
+/* the agent chip of a Now row: its logo and name */
 .lv-ag{display:inline-flex;align-items:center;gap:6px;color:var(--ink);font-weight:500}
 .lv-need{display:flex;flex-direction:column;gap:12px}
 .lv-row{position:relative;display:flex;align-items:flex-start;gap:4px}

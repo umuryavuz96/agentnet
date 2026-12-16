@@ -14,7 +14,8 @@ const REPO = join(import.meta.dir, "..");
 const tmp = mkdtempSync(join(tmpdir(), "one-source-"));
 const prevHome = process.env.AGENTNET_HOME; // later files in the run read it with ??=: give them back a folder that still exists
 process.env.AGENTNET_HOME = join(tmp, "home");
-afterAll(() => { rmSync(tmp, { recursive: true, force: true }); if (prevHome) process.env.AGENTNET_HOME = prevHome; else delete process.env.AGENTNET_HOME; });
+// The routes above opened the records database under `tmp`: the folder goes, so the handle moves to memory, else a later file in the run hits SQLITE_IOERR_VNODE.
+afterAll(async () => { const { useDatabase } = await import("../src/core/db"), { Database } = await import("bun:sqlite"); useDatabase(new Database(":memory:")); (await import("../src/net/store"))._reset(); rmSync(tmp, { recursive: true, force: true }); if (prevHome) process.env.AGENTNET_HOME = prevHome; else delete process.env.AGENTNET_HOME; });
 
 // ---------- the tree grep ----------
 const SKIP = new Set(["node_modules", "dist", "build", ".git"]);
@@ -31,13 +32,14 @@ const FILES = ["src", "plugin", "web/src", "desktop/src"].flatMap((d) => walk(jo
 const hits = (re: RegExp) => [...new Set(FILES.filter((f) => f.text.split("\n").some((l) => re.test(l))).map((f) => f.rel))].sort();
 
 // A generated copy is allowed where a bundle cannot read the owner at runtime (the plugin loads alone). A test below keeps it equal.
-test("the model list is typed once", () => { expect(hits(/\["haiku", ?"sonnet"/)).toEqual(["src/net/routing.ts"]); });
-test("the effort list is typed once", () => { expect(hits(/\["low", ?"medium", ?"high", ?"xhigh"/)).toEqual(["src/net/routing.ts"]); });
+test("the model list is typed once", () => { expect(hits(/\["haiku", ?"sonnet"/)).toEqual([]); expect(hits(/haiku: "small"/)).toEqual(["src/net/routing.ts"]); });
+test("the tier list is typed once", () => { expect(hits(/\["small", ?"medium", ?"big"/)).toEqual(["src/runtime/types.ts"]); });
+test("the effort list is typed once", () => { expect(hits(/\["low", ?"medium", ?"high", ?"xhigh"/)).toEqual(["src/core/efforts.ts"]); });
 test("the hook event list is typed once", () => { expect(hits(/"(SessionStart|UserPromptSubmit)", ?"/)).toEqual(["src/net/hook-templates.ts"]); });
 test("the matcher event list is typed once", () => { expect(hits(/"PreToolUse", ?"PostToolUse"/)).toEqual(["src/net/hook-templates.ts"]); });
-test("the default port is typed once", () => { expect(hits(/\b3096\b/)).toEqual(["plugin/hooks/register.ts", "src/core/defaults.json"]); });
+test("the default port is typed once", () => { expect(hits(/\b3096\b/)).toEqual(["plugin/claude/hooks/register.ts", "src/core/defaults.json"]); });
 test("a version string is typed only where a file cannot read package.json", () => {
-  expect(hits(/"0\.[0-9]+\.[0-9]+"/)).toEqual(["plugin/.claude-plugin/plugin.json", "plugin/hooks/register.ts", "src/net/toolsets/browser-tools.json"]);
+  expect(hits(/"0\.[0-9]+\.[0-9]+"/)).toEqual(["plugin/claude/.claude-plugin/plugin.json", "plugin/claude/hooks/register.ts", "plugin/codex/agentnet/.codex-plugin/plugin.json", "src/net/toolsets/browser-tools.json"]);
 });
 test("no page or helper keeps its own copy of hook names or the sonnet cost baseline", () => {
   expect(hits(/key\.includes\("sonnet"\)/)).toEqual([]);
@@ -50,16 +52,16 @@ const pkg = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")) as { ve
 const registerVersion = (text: string) => /const PLUGIN_VERSION = "([^"]+)"/.exec(text)?.[1];
 test("package.json, desktop, its lock file, plugin.json and register.ts carry one version", () => {
   const desktop = JSON.parse(readFileSync(join(REPO, "desktop/package.json"), "utf8")), lock = JSON.parse(readFileSync(join(REPO, "desktop/package-lock.json"), "utf8"));
-  const plugin = JSON.parse(readFileSync(join(REPO, "plugin/.claude-plugin/plugin.json"), "utf8"));
-  expect([desktop.version, lock.version, lock.packages[""].version, plugin.version, registerVersion(readFileSync(join(REPO, "plugin/hooks/register.ts"), "utf8"))]).toEqual(Array(5).fill(pkg.version));
+  const plugin = JSON.parse(readFileSync(join(REPO, "plugin/claude/.claude-plugin/plugin.json"), "utf8"));
+  expect([desktop.version, lock.version, lock.packages[""].version, plugin.version, registerVersion(readFileSync(join(REPO, "plugin/claude/hooks/register.ts"), "utf8"))]).toEqual(Array(5).fill(pkg.version));
 });
 test("bump-version writes every derived file from one version", async () => {
   const root = join(tmp, "bump");
-  for (const f of ["package.json", "desktop/package.json", "desktop/package-lock.json", "plugin/.claude-plugin/plugin.json", "plugin/hooks/register.ts"]) { mkdirSync(join(root, f, ".."), { recursive: true }); cpSync(join(REPO, f), join(root, f)); }
+  for (const f of ["package.json", "desktop/package.json", "desktop/package-lock.json", "plugin/claude/.claude-plugin/plugin.json", "plugin/claude/hooks/register.ts"]) { mkdirSync(join(root, f, ".."), { recursive: true }); cpSync(join(REPO, f), join(root, f)); }
   const { syncVersion } = await import("../scripts/bump-version");
   syncVersion(root, "9.8.7");
   const read = (f: string) => JSON.parse(readFileSync(join(root, f), "utf8"));
-  expect([read("package.json").version, read("desktop/package.json").version, read("desktop/package-lock.json").version, read("desktop/package-lock.json").packages[""].version, read("plugin/.claude-plugin/plugin.json").version, registerVersion(readFileSync(join(root, "plugin/hooks/register.ts"), "utf8"))]).toEqual(Array(6).fill("9.8.7"));
+  expect([read("package.json").version, read("desktop/package.json").version, read("desktop/package-lock.json").version, read("desktop/package-lock.json").packages[""].version, read("plugin/claude/.claude-plugin/plugin.json").version, registerVersion(readFileSync(join(root, "plugin/claude/hooks/register.ts"), "utf8"))]).toEqual(Array(6).fill("9.8.7"));
 });
 
 // ---------- the port ----------
@@ -72,7 +74,7 @@ test("the default port and host come from defaults.json for the server, the upda
   expect(unitInfo("launchd", unit)?.port).toBe(d.port);
   const { originOf } = createRequire(import.meta.url)("../desktop/src/server.js") as { originOf: (env: Record<string, string>) => string };
   expect(originOf({ AGENTNET_HOME: join(tmp, "none") })).toBe(`http://${d.host}:${d.port}`);
-  const plugin = readFileSync(join(REPO, "plugin/hooks/register.ts"), "utf8");
+  const plugin = readFileSync(join(REPO, "plugin/claude/hooks/register.ts"), "utf8");
   expect(plugin).toContain(`const DEFAULT_URL = "http://${d.host}:${d.port}/api/v1/agentnet"`);
 });
 test("the director command always carries AGENTNET_URL, on the default port too", async () => {
@@ -106,7 +108,7 @@ test("one hookName: catalogue and file names, a custom one, a plugin's without i
   expect(hookName("python3 /x/foo.py --flag")).toBe("foo.py");
   expect(hookName("echo hi | cat")).toBe("Custom hook");
   expect(hookName("echo hi | cat", "acme")).toBe("acme");
-  const { nameOf } = await import("../src/net/hookRuns");
+  const { nameOf } = await import("../src/runtime/hookRuns");
   expect(nameOf("python3 /x/foo.py --flag")).toBe(hookName("python3 /x/foo.py --flag"));
 });
 
@@ -123,7 +125,7 @@ test("background helpers and the scores baseline read the routing config", async
 test("the shipped routing config holds no score: no points, no score bands, no model floor on a role", async () => {
   const { shippedRouting } = await import("../src/net/routing");
   const c = shippedRouting();
-  expect(Object.keys(c).sort()).toEqual(["complexity", "description", "floors", "roles", "usage", "version"]);
+  expect(Object.keys(c).sort()).toEqual(["complexity", "description", "floors", "plans", "provider_order", "roles", "size_min_room", "usage", "version"]);
   for (const r of Object.values(c.roles as Record<string, object>)) expect(Object.keys(r).sort()).toEqual(["description", "light"]);
   expect(Object.keys(c.floors)).toEqual(["risk_sonnet_high", "risk_opus"]);
 });

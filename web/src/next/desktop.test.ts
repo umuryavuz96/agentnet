@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 // the module's imports read the address bar and the document as they load: give them stand-ins for that moment only
 const g = globalThis as unknown as Record<string, unknown>;
-const added = Object.entries({ location: { href: "http://agentnet.test/", hash: "", pathname: "/" }, document: { hidden: false, addEventListener() {} } })
+const added = Object.entries({ location: { href: "http://agentnet.test/", hash: "", pathname: "/" }, document: { hidden: false, hasFocus: () => false, addEventListener() {}, createElement: () => ({}), documentElement: { dataset: {} } } })
   .filter(([key]) => !(key in g));
 for (const [key, value] of added) g[key] = value;
 const { inspectorTarget, isDesktop, menuKey, onMenuEvent, stoppable } = await import("./desktop");

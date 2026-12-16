@@ -1,3 +1,4 @@
+import { varsWithShared } from "./sharedKeys";
 // Standing agents made from an identity (docs/api.md "Standing agents and identities"). An identity is a type with a text (its brain) and
 // what every agent of it gets (types/<id>/setup.json). A standing agent is a file agents/<name>/setup.json with its identity and what it
 // gets on top; readDef (agentEnv.ts) merges the two, so a start, wake, restart and reboot build its folder as for any setup.
@@ -7,12 +8,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { db } from "../core/db";
-import { AGENT_FIELDS, agentsDir, BASE_FIELDS, FIELD_WHY, baseFile, baseSkills, identityExists, isAgentFile, readDef, resolveDef, standingDir, typeDir, type Def, type Hooks } from "./agentEnv";
+import { AGENT_FIELDS, agentsDir, BASE_FIELDS, FIELD_WHY, baseFile, baseSetup, baseSkills, identityExists, isAgentFile, readDef, resolveDef, standingDir, startFields, typeDir, type Def, type Hooks } from "./agentEnv";
 import { DefError } from "./agentHome";
 import { brainNames, brainsDir, commitBrainFile, loadBrain, nextBrainHead, userBrainFile } from "./brains";
 import { builtAt } from "./agent-config";
 import { listBrowsers } from "./browser/store";
-import { withField, withoutField } from "./browser/who";
+import { announceSetup, withField, withoutField } from "./browser/who";
 import { parseChannel, readEnvFile } from "./channels";
 import { browserService, getConnection, listConnections, serviceFor, services } from "./connections/store";
 import { skillFrontmatter } from "./library";
@@ -80,7 +81,7 @@ export interface Effective {
 /** What `merged` gets with the source of each thing. `own`: the agent's file (absent for an identity). `vars`: the variables its env file
  *  gives; only whether a key is there goes out, never its value. */
 function effectiveOf(merged: Def, identity: Def | null, own: Json | null, vars: Record<string, string>): Effective {
-  const base = readJson(baseFile()), I = identity ?? merged, mine = (k: string, n: string) => !!own && strings(own[k]).includes(n) && !strings((I as unknown as Json)[k]).includes(n);
+  const base = baseSetup(), I = identity ?? merged, mine = (k: string, n: string) => !!own && strings(own[k]).includes(n) && !strings((I as unknown as Json)[k]).includes(n);
   const cat = catalog(), src = (k: string) => (n: string): From => (mine(k, n) ? "agent" : "identity");
   const servers = merged.servers.map((name) => ({ name, ...serverLine(name, obj(cat[name])), from: src("servers")(name) }));
   const keyFrom = new Map<string, From>(); for (const k of merged.keys) keyFrom.set(k, src("keys")(k));
@@ -102,7 +103,7 @@ function effectiveOf(merged: Def, identity: Def | null, own: Json | null, vars: 
 const emptyDef = (id: string): Def => ({ file: identitySetup(id), name: id, skills: [], servers: [], plugins: [], keys: [], hooks: {}, permissions: {}, settings: {}, chrome: false, common: true, account: "main", connections: {}, browser: [] });
 const identityDef = (id: string) => (existsSync(identitySetup(id)) ? readDef(identitySetup(id)) : emptyDef(id));
 const envFileOf = (own: Json) => (typeof own.env_file === "string" ? own.env_file : typeof obj(own.channel).env_file === "string" ? obj(own.channel).env_file as string : null);
-const varsOf = (own: Json): Record<string, string> => { const f = envFileOf(own); try { return f && existsSync(f) ? readEnvFile(f) : {}; } catch { return {}; } };
+const varsOf = (own: Json): Record<string, string> => { try { return varsWithShared(envFileOf(own)); } catch { return {}; } };
 
 // ---- the checked start ----------------------------------------------------------------------------------------------------------
 
@@ -175,10 +176,11 @@ export function listStanding() {
       const raw = read(agentFileOf(name)) ?? "{}", own = (() => { try { return JSON.parse(raw) as Json; } catch { return {} as Json; } })(), id = typeof own.identity === "string" ? own.identity : "";
       const live = liveOf(name), problems = startProblems(agentFileOf(name), raw), at = builtAt(name);
       const counts = countsOf(agentFileOf(name), raw);
+      const sf = startFields(agentFileOf(name)); // its own provider and model, else its identity's
       return {
         name, identity: id, ...(typeof own.label === "string" ? { label: own.label } : {}), description: typeof own.description === "string" ? own.description : "",
         ...stateOf(live),
-        model: typeof own.model === "string" ? own.model : live?.model ?? null, effort: typeof own.effort === "string" ? own.effort : live?.effort ?? null,
+        ...(sf?.provider ? { provider: sf.provider } : {}), model: sf?.model ?? live?.model ?? null, effort: typeof own.effort === "string" ? own.effort : live?.effort ?? null,
         boss: typeof own.boss === "string" ? own.boss : live?.boss ?? null, copies: isObj(own.copies) ? own.copies : { allowed: false },
         counts, ...(problems.length ? { error: problemText(name, problems) } : {}), changed: at != null && filesAt(name, id) > at,
         setup: "file", editable: true,
@@ -222,6 +224,7 @@ function writeAll(changes: { file: string; text: string | null }[], stillSame: (
   const tmp = todo.map((c) => { if (c.text === null) return null; mkdirSync(dirname(c.file), { recursive: true }); const t = `${c.file}.${process.pid}.tmp`; writeFileSync(t, c.text, { mode: existsSync(c.file) ? statSync(c.file).mode & 0o777 : 0o600 }); return t; });
   if (!stillSame()) { for (const t of tmp) if (t) rmSync(t, { force: true }); throw new StandingError(`${what} changed meanwhile: read it again`, 409); }
   todo.forEach((c, i) => (c.text === null ? rmSync(c.file, { force: true }) : renameSync(tmp[i]!, c.file)));
+  for (const c of todo) announceSetup(c.file);
 }
 const textOrNull = (x: unknown) => (typeof x === "string" && x.trim() ? x : null); // as the owner wrote it
 
@@ -278,7 +281,7 @@ export function changeIdentity(id: string, c: Change) {
   const committed = saved ? { committed: commitBrainFile(saved.file, `brain(${id}): v${saved.version} edited on the Agents page`) } : {};
   return { ...identityView(id), ...committed, counts_at: "next start" as const };
 }
-const TYPE_FIELDS = ["description", "skills", "plugins", "tools", "keys", "servers", "hooks", "permissions", "settings", "chrome", "common", "account", "connections", "browser", "proof", "events"]; // proof and events: the default of its agents
+const TYPE_FIELDS = ["provider", "model", "description", "skills", "plugins", "tools", "keys", "servers", "hooks", "permissions", "settings", "chrome", "common", "account", "connections", "browser", "proof", "events"]; // proof and events: the default of its agents
 /** What a setup names that is not there; keys are the agents' own (their env files), so an identity is not checked for them. */
 const resolveProblems = (d: Def, base?: Json) => resolveDef(d, { project: homedir(), vars: new Proxy({}, { get: () => "" }) as Record<string, string>, ...(base ? { base } : {}) }).missing;
 
@@ -346,7 +349,7 @@ export function removeAgent(name: string, now = Date.now()) {
 
 /** What a setup can add, each with one plain line. */
 export function setupLibrary() {
-  const lib = join(agentsDir(), "library"), cat = catalog(), base = obj(readJson(baseFile()).permissions);
+  const lib = join(agentsDir(), "library"), cat = catalog(), base = obj(baseSetup().permissions);
   let skills: string[] = []; try { skills = readdirSync(join(lib, "skills")).filter((n) => existsSync(join(lib, "skills", n, "SKILL.md"))).sort(); } catch { /* none */ }
   const services = Object.keys(cat).filter((id) => browserService(id)?.browser).sort();
   return {

@@ -2,8 +2,8 @@
 // connector can reach). A link to one frame tracks that frame; a link to a page with several frames suggests them ("n frames on
 // this page"). Boxes come from the node tree, exactly. This is the only file that knows the connector's tool names and answers.
 import { readFileSync } from "node:fs";
-import { itemOf, linksIn } from "../../../plugin/hooks/links";
-import { pictureLink } from "../../../plugin/hooks/pictures";
+import { itemOf, linksIn } from "../../../plugin/shared/links";
+import { pictureLink } from "../../../plugin/shared/pictures";
 import { parseMetadata, treeToBoxes, type DesignNode } from "../works/boxes";
 import type { PictureInfo, Ref } from "../works/model";
 import { FRAME_KIND, noteRead, pictureNote, PICTURE_REF_KINDS, putVersion, setMembership } from "../works/pictures";

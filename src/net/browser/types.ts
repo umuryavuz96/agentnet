@@ -27,17 +27,13 @@ export interface BrowserRecord {
   blocked?: Record<string, string[]>;
   /** one open question per service: an agent's page loaded from these hosts, which are on no list (join.ts) */
   missing?: Record<string, MissingHosts>;
-  /** "box": Chrome in a closed container box, its profile a volume of its own (box.ts); absent: Chrome on this computer. Never changes. */
-  kind?: "box";
-  /** the box's container volume, by its exact name */
-  volume?: string;
 }
 /** Hosts that a service's pages need and that are on no list: the owner answers Allow or No for all of them at once. */
 export interface MissingHosts { hosts: string[]; /** the agent whose page asked first */ agent: string; /** epoch ms */ at: number }
 
 /** How a sign-in in the window ended (signin.ts). `open` and `checking` come before the end. `cannot-tell`: a typed site looks the same
  *  signed in and not, and the owner did not press Done. docs/api.md "Sign-in window". */
-export type SignInState = "open" | "checking" | "signed-in" | "refused" | "closed" | "cancelled" | "timeout" | "no-screen" | "failed" | "cannot-tell";
+export type SignInState = "open" | "checking" | "signed-in" | "refused" | "closed" | "cancelled" | "timeout" | "failed" | "cannot-tell";
 /** The last known truth of a service in a browser, from the last check: a try that is cancelled, refused or fails changes nothing here. */
 export interface ServiceSignIn {
   state: "signed-in" | "needs-sign-in";
@@ -64,13 +60,13 @@ export interface SignInView {
   ended: number | null;
   /** the computer that shows the window */
   computer: string;
-  /** true for a browser in a box: the sign-in shows as a picture inside agentnet (box.ts), not as a window on `computer` */
-  picture: boolean;
 }
 
 /** A browser as the owner's routes answer it (routes.ts, the pages of job 4). */
 export interface BrowserView extends BrowserRecord {
   state: BrowserState;
+  /** true only for a record that an earlier version made for a sealed box: it needs "Sign in again on this computer" (signin.ts resignIn) */
+  signInAgain?: true;
   /** the agents that use it now (job 2 adds and removes them with `use`) */
   agents: string[];
   /** epoch ms when it goes to sleep with no agent; null while an agent uses it or while it sleeps */
@@ -90,7 +86,7 @@ export class CdpError extends Error { constructor(method: string, readonly cdp: 
 
 /** What a launcher gets. `profile` is always a folder in `$AGENTNET_HOME/browsers/`. `control`: with the pipe (the agents' browser), or
  *  without any control line (job 3's sign-in window). `args`: more switches (job 2's way out adds its proxy here). */
-export interface LaunchOptions { profile: string; control: boolean; args: string[]; /** a sign-in or agentnet's own check: a box may reach every public host for this run */ open?: boolean }
+export interface LaunchOptions { profile: string; control: boolean; args: string[]; /** a sign-in or agentnet's own check: a box may reach every public host for this run */ open?: boolean; /** a folder that is thrown away (a check page, a test): Chrome gets the mock keychain and never asks the real one */ throwaway?: boolean; /** a sign-in: Chrome opens its startup window, because without one a used profile refuses a hidden page (chrome.ts NO_WINDOW) */ window?: boolean; /** the sign-in window: the control line is a local port, not the pipe. Chrome with the pipe sets navigator.webdriver, and a sign-in page then refuses the owner's Next (G1152) */ port?: boolean }
 /** One started Chrome. `cdp` is null without control. `quit` ends this one process by its id, never by a name, and lets it write its
  *  files first: a SIGTERM right after a sign-in loses it. */
 export interface Launched {
@@ -99,15 +95,15 @@ export interface Launched {
   /** resolves when the process has ended, for any reason */
   exited: Promise<void>;
   quit(): Promise<void>;
-  /** a box: its screen for the owner, while it runs with no control line */
+  /** the sign-in page's picture and input for the owner (nativeSignin.ts) */
   screen?: Screen;
-  /** a box: the visits of its history file since `since` (epoch ms), with Chrome's transition marks (the window reads the file itself) */
+  /** the page's visits since `since` (epoch ms), with Chrome's transition marks (nativeSignin.ts) */
   visits?(since: number): Promise<{ url: string; t: number }[]>;
 }
 /** A screen that the owner sees and uses: a picture route reads `watch`, an input route calls `input` (watch.ts pictureResponse). */
 export interface Screen { watch(frame: (jpeg: Uint8Array) => void, end: () => void): () => void; input(events: OwnerEvent[]): Promise<void> }
-/** How a browser starts. chrome.ts starts Chrome on this computer; job 7's closed box (box.ts) gives another launcher with the same edge. */
-export interface Launcher { start(o: LaunchOptions): Promise<Launched>; /** the system its Chrome runs on, when not this computer's (a box: "linux") */ platform?: NodeJS.Platform }
+/** How a browser starts. chrome.ts starts Chrome on this computer; a test gives another launcher with the same edge. */
+export interface Launcher { start(o: LaunchOptions): Promise<Launched> }
 
 /** An agent's use of a browser: it keeps the browser awake. Job 2 takes one per agent connection and releases it when that closes.
  *  `ended` resolves when this run of the browser ends (sleep, crash, removal): job 2 then closes the agent's connection. */

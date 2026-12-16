@@ -38,7 +38,7 @@ test("a frame and a hello read the list again while the page is open; the last a
   expect([conn.err, conn.list.length]).toEqual(["down", 1]); // a failed read keeps the list
   frames.get("browser")!({ name: "main", removed: false });
   expect(answers.length).toBe(5);
-  const run = { browser: "main", service: "shop", connection: null, onePress: false, state: "open", reason: null, started: 1, ended: null, computer: "box" };
+  const run = { browser: "main", service: "shop", connection: null, onePress: false, state: "open", reason: null, started: 1, ended: null, computer: "this-mac" };
   frames.get("sign-in")!({ signIn: run });
   expect(conn.signIns.main?.state).toBe("open");
   stop(); helloed(); frames.get("browser")!({ name: "main", removed: false });

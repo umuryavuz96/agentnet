@@ -72,6 +72,20 @@ working, and use the same path and rollback. A release that was rolled back is s
 | `AGENTNET_SERVICE_LABEL` / `AGENTNET_SERVICE_UNIT` | Name of the launchd label or systemd unit that `install-service` writes and the updater restarts. Default `dev.agentnet.server` / `agentnet`. Use it to run a second install beside the first. |
 | `AGENTNET_UPDATE_REPO` | `owner/repo` that `origin` must match, if you run a fork. Default from `package.json`. |
 
+### After a plugin path change
+
+A live session reads its hooks and its MCP server from the plugin folder it started with. When a release moves that
+folder (for example `plugin/` to `plugin/claude`), such a session loses its agentnet tools until it restarts.
+
+1. Restart the service. About 10 seconds after the start, the service finds each live agent whose launch record
+   (`AGENTNET_MOD` or `--plugin-dir`) names the old `<repo>/plugin` folder (`src/runtime/pluginDir.ts` `pluginStale`).
+2. The service restarts each idle one in the same conversation, with `plugin/claude`. A working one restarts at the end
+   of its turn. The service also retries every 60 seconds, for a turn that ends without a hook event.
+3. The service never restarts the director. The director gets one inbox message and restarts itself.
+4. Then root removes any temporary symlinks in the old folder.
+
+The log has `agentnet: plugin-stale pass` with the agents it restarted, the agents that wait and the refused ones.
+
 ## The parts
 
 - **Service**: a small local server (Bun, Hono, SQLite) on `127.0.0.1:3096`.

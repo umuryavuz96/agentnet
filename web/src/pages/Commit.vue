@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // One commit, read only: "#/commit?repo=<abs path>&sha=<sha>". Data: GET v1/panel/commits/:sha (src/net/commits.ts), which
 // answers only for a repository that the commit index names. The diff lines are typed and coloured as the other previews do.
+import BasePage from "../next/pagekit/BasePage.vue";
 import { computed, ref, watch } from "vue";
 import { parseDiff } from "../adopt";
 import { route } from "../router";
@@ -15,6 +16,7 @@ watch(key, async (k) => {
   if (k === null) return; // leaving the page: keep what is on screen while it fades
   asked = k; commit.value = null; err.value = "";
   const [sha, search] = k.split("?");
+  if (!sha) { err.value = "Open a commit from its link: this page needs a commit id."; return; } // no id: ask the server nothing
   try {
     const got = await api<Commit>(`v1/panel/commits/${encodeURIComponent(sha!)}?${search}`);
     if (asked === k) commit.value = got;
@@ -28,8 +30,7 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyl
 </script>
 
 <template>
-  <div class="sx cm">
-    <div class="sx-top"><h1>Commit</h1></div>
+  <BasePage class="cm" title="Commit">
     <p v-if="err" class="cm-msg" role="alert">{{ err }}</p>
     <p v-else-if="!commit" class="cm-msg" role="status">Reading the commit…</p>
     <div v-else class="cm-cols">
@@ -65,7 +66,7 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyl
 </span></pre>
       </div>
     </div>
-  </div>
+  </BasePage>
 </template>
 
 <style scoped>

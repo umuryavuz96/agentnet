@@ -26,7 +26,8 @@ EMPTY_AFTER, STALE_SEC, GAP_SEC = 5, 900, 600
 
 def service_tasks(agent):
     url = os.environ.get("AGENTNET_URL") or f"http://127.0.0.1:{os.environ.get('AGENTNET_PORT') or 3096}/api/v1/agentnet"
-    with open(os.environ["AGENTNET_TOKEN_FILE"]) as f:
+    tf = os.environ.get("AGENTNET_TOKEN_FILE") or (os.path.join(os.environ["AGENTNET_HOME"], "agents", os.environ["AGENTNET_AGENT"], "token") if os.environ.get("AGENTNET_AGENT") and os.environ.get("AGENTNET_HOME") else "")  # the env scrub may strip AGENTNET_TOKEN_FILE
+    with open(tf) as f:
         tok = f.read().strip()
     req = urllib.request.Request(url + "/agents/" + agent, headers={"Authorization": "Bearer " + tok})
     with urllib.request.urlopen(req, timeout=1) as r:

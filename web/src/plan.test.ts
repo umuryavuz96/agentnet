@@ -81,3 +81,9 @@ test("the card line: the step in work, how the job ended, or nothing", () => {
   expect(endedText({ ended: done, at: null }, "6m")).toBe("Job 2 done · reported 6m ago");
   expect(endedText({ ended: cut, at: "2.2" }, "6m")).toBe("Job 2 dropped at step 2.2");
 });
+
+test("card line uses the short title for a long step and supports old data", () => {
+  const long = "Long outcome: " + "detail ".repeat(60);
+  expect(planLine({ jobs: [job([S(1, "active", { text: long, title: "Long outcome" })])] })).toEqual({ no: "2.1", text: "Long outcome" });
+  expect(planLine({ jobs: [job([S(1, "active", { text: long })])] })).toEqual({ no: "2.1", text: "Long outcome" });
+});

@@ -117,7 +117,7 @@ jobs:
       - name: Desktop tests
         if: steps.version.outputs.skip == 'false'
         working-directory: desktop
-        run: bun test ./test/
+        run: bun test --isolate ./test/
 
       - name: Import the signing certificate into a temporary keychain
         if: steps.version.outputs.skip == 'false'

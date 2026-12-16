@@ -1,0 +1,6 @@
+{
+  "name": "agentnet-local",
+  "plugins": [
+    { "name": "agentnet", "source": { "source": "local", "path": "./agentnet" } }
+  ]
+}

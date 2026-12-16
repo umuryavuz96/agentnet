@@ -3,6 +3,7 @@
 // Versions and updates, the director (with its Claude account and "Reset director": stop it, forget its folder and
 // session, show the first-run setup again; confirmed inline, never a browser confirm()), the servers or paired
 // devices, and this device. The desktop app adds its own updater, its saved servers and the service controls.
+import { openMove } from "../ui/setupMove";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { themePref, setThemePref, type ThemePref } from "../theme";
 import UpdateSheet from "../components/UpdateSheet.vue";
@@ -22,6 +23,7 @@ import { api, toast, writeRefused } from "../ui/api";
 import { decidePair, pairRequests } from "../pairs";
 import { useUpdate } from "../ui/useUpdate";
 import { useAppUpdate } from "../ui/useAppUpdate";
+import BasePage from "../next/pagekit/BasePage.vue";
 import { vMore } from "../next/pagekit/more";
 import { hint as pluginHint, load as loadPlugin, mainButton, pill as pluginPill, run as runPlugin, tp } from "../next/pagekit/terminalPlugin";
 const pluginTone = computed(() => ({ ok: "", warn: "warn", neutral: "off" } as const)[pluginPill(tp.status).tone]);
@@ -156,10 +158,7 @@ async function copyDiagnostics() {
 </script>
 
 <template>
-  <section class="st sx" aria-labelledby="st-h">
-    <div v-more class="hub sx-fill">
-      <div class="sx-page">
-        <div class="sx-top"><h1 id="st-h">Settings</h1></div>
+  <BasePage class="st" title="Settings">
         <div class="sx-hero">
           <div class="sx-tile" style="--th:150">
             <span class="t"><Icon name="circle-arrow-down" :size="14" />Version</span>
@@ -187,6 +186,10 @@ async function copyDiagnostics() {
         </div>
         <div v-for="d in health?.deprecations ?? []" :key="d" class="sx-ban" role="status"><Icon name="triangle-alert" :size="14" /><span class="grow">{{ d }}</span></div>
 
+        <section class="sx-sec" aria-labelledby="st-setup">
+          <h2 id="st-setup" class="sx-h" style="--th:212"><Icon name="bot" :size="14" />Agent setup</h2>
+          <div class="sx-card"><div class="sx-r"><span class="st-k"><span class="k">Bring your setup</span><span class="s">Choose what new agents get, or undo a copy.</span></span><span class="sx-v"><button type="button" class="sx-b" @click="openMove">Review setup</button></span></div></div>
+        </section>
         <section class="sx-sec" aria-labelledby="st-this">
           <h2 id="st-this" class="sx-h" style="--th:212"><Icon name="laptop" :size="14" />{{ device }}</h2>
           <div class="sx-card">
@@ -311,18 +314,13 @@ async function copyDiagnostics() {
           <button v-if="local" type="button" class="sx-b" :disabled="!service" @click="call('openLog')">Open logs</button>
           <button type="button" class="sx-b" @click="copyDiagnostics">Copy diagnostics</button>
         </div>
-      </div>
-    </div>
+  </BasePage>
     <UpdateSheet :open="sheetOpen" :m="u.m.value" :now="clock" :can-check="u.canCheck.value" :checking="u.checking.value"
       @close="sheetOpen = false" @ask="u.dispatch({ type: 'ask' })" @cancel="u.dispatch({ type: 'cancel' })" @start="u.start()" @check="u.check()"
       @dismiss="u.dispatch({ type: 'dismiss' })" @reload="reload" />
-  </section>
 </template>
 
 <style scoped>
-.st{width:100%}
-/* one centred column (the shared .sx-page): it scrolls as a whole inside the page, the page never scrolls */
-.hub{flex:1;min-height:0}
 /* the tiles are 312 px wide: the check time has its own line, the name shows whole; the row of tiles keeps its height */
 .st .sx-tile .f{flex-wrap:wrap}
 .st .sx-tile .chk{flex:1 0 100%;min-width:0}

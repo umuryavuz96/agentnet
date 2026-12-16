@@ -1,5 +1,5 @@
 // The source registry. One entry per source file; adding a source is one file plus one line here. Core logic never reads a source's id.
-import { PROVIDERS } from "../../../plugin/hooks/providers";
+import { PROVIDERS } from "../../../plugin/shared/providers";
 import { db } from "../../core/db";
 import { ensureWorksSchema } from "../works/schema";
 import { chatSource } from "./chat";

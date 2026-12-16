@@ -6,7 +6,7 @@ import type { Context, Hono } from "hono";
 import { VERSION } from "../core/config";
 import { audit } from "../core/logger";
 import { problem, type Env } from "../core/http";
-import { reloadSwitches } from "../core/pluginDir";
+import { reloadSwitches } from "../runtime/pluginDir";
 import { reloadPlugins, restartAgent, type AgentDeps } from "./agentRestart";
 import { isTerminal } from "./paneOf";
 import { live, type Snapshot } from "./store";

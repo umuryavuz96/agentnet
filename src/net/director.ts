@@ -3,6 +3,7 @@
 // in a detached tmux session. The start route is root only (this machine or the root token), see mount.ts isPanelWrite.
 // The request body carries one thing, the project folder: it must be an existing absolute directory and is quoted
 // for the shell. No command text from a request ever reaches a shell.
+import type { Prepared } from "../runtime/types";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -11,32 +12,34 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Hono } from "hono";
 import { MANUAL_FILE, houseRules, renderDirectorTools } from "../core/capabilities";
 import { HOST, PORT, ROOT } from "../core/config";
-import { claudeStateFile, soulsDir } from "../core/layout";
-import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
+import { rootTokenFile, sharedManual, soulsDir } from "../core/layout";
+import { CONFIG_DIR_ENV, SECURE_STORAGE_ENV } from "../runtime/claudeEnv";
 import { problem, type Env } from "../core/http";
 import { db } from "../core/db";
 import { ownsRow } from "./owns";
 import { markSession } from "./sweep";
 import { audit, logEvent } from "../core/logger";
-import { directorFromDef, type Remade } from "./agentStart";
-import { directorLauncher, launcherCommand, scriptCommand, tellLastGood, restartRoot, restarting, restartState } from "./rootRestart";
+import { directorConfig, directorFromDef, type Remade } from "./agentStart";
+import { readDef } from "./agentEnv";
+import { isLoginAccount, loginDir } from "../runtime/accountLogin";
+import { directorLauncher, launcherCommand, scriptCommand, tellLastGood } from "./agentStart";
+import { freshRestart, freshState, type FreshInfo, type FreshState } from "./agentFresh";
 import { all, flush, forgetByName, get, live } from "./store";
 import { retireAgent, type AgentRow } from "./routes";
-import { director, directorRow, directorRuntime, DIRECTOR_NAME, isDirector } from "./roles";
+import { director, directorName, directorRow, directorRuntime, DIRECTOR_NAME, isDirector } from "./roles";
 import { newSessionArgs } from "../runtime/terminal";
 import { SCAN_AGENT, SCAN_JOB, scanSession, clearDeath, createdOf, cwdOf, findRootSession, hasSession as tmuxHas, healRootSession, killSession, realTmux, rootSession, type Tmux } from "./windows";
-import { attachCommand, runOn, socketOfSession, targetOf } from "./tmuxBin";
+import { attachCommand, runOn, socketOfSession, targetOf } from "../runtime/tmuxBin";
 import { directorPid } from "./paneOf";
 import { installSet, listHooks, readHookLog } from "./hooks";
 import { templates } from "./hook-templates";
 import { precheck } from "./adopt-scan";
 import { clearLaunch, launchBusy, launchView, markLaunch, type Launch } from "./launch";
-import { acceptTrust, preAnswerProject } from "./claude-trust";
-import { ACCOUNT_ENV, accountFile, DEFAULT_ACCOUNT } from "./accounts";
-import { agentConfigDir, prepareConfig, shq, usesOwnDir } from "./agent-config";
-import { launchSettings } from "./statusLineSettings";
-import { pluginDir } from "../core/pluginDir";
-import { checkSignIn, EXPIRED, lastSignIn, NOT_SIGNED_IN, pendingSignIn, refreshSignIn, SIGNED_IN_NOW, startSignInWatch, type SignIn } from "./signin";
+import { acceptTrust } from "../runtime/claude-trust";
+import { ACCOUNT_ENV, accountToken, DEFAULT_ACCOUNT } from "./accounts";
+import { agentConfigDir, shq, usesOwnDir } from "./agent-config";
+import { pluginDir } from "../runtime/pluginDir";
+import { checkSignIn, EXPIRED, lastSignIn, NOT_SIGNED_IN, pendingSignIn, refreshSignIn, SIGNED_IN_NOW, startSignInWatch, type SignIn } from "../runtime/signin";
 
 export const REPO = join(import.meta.dir, "..", "..");
 /** The director runs in the root agent's tmux session, so Open window on root finds it. */
@@ -62,12 +65,12 @@ export const SCAN_PROMPT = autoPrompt("scan", "Begin the scan.");
 /** The command that makes a Claude Code session the director: join as "root", then start claude with the plugin.
  *  AGENTNET_URL goes inside the substitution (a prefix before eval would apply too late for it) and always, so a scratch instance never points at the real one and the command never guesses a port. */
 export function directorCommand(dir: string, o: CommandOpts = {}): string {
-  const { repo = REPO, port = PORT, host = HOST, home = join(ROOT, "director"), rootToken = join(ROOT, "run", "root.token"), mode } = o;
-  return directorRuntime().cmd.directorCommand(dir, { ...o, repo, port, host, home, rootToken, mod: pluginDir(repo), settings: launchSettings(), ...(mode === "scan" ? { scan: { agent: SCAN_AGENT, job: SCAN_JOB, prompt: SCAN_PROMPT } } : {}) });
+  const { repo = REPO, port = PORT, host = HOST, home = join(ROOT, "director"), rootToken = rootTokenFile(), mode } = o;
+  return directorRuntime().cmd.directorCommand(dir, { ...o, login: sharedLogin() ?? undefined, repo, port, host, home, rootToken, mod: pluginDir(repo), settings: directorRuntime().cmd.statusSettings(), ...(mode === "scan" ? { scan: { agent: SCAN_AGENT, job: SCAN_JOB, prompt: SCAN_PROMPT } } : {}) });
 }
 
 /** The manual every agent reads first: it ships in the plugin folder, beside the plugin the director loads. */
-export const manualPath = (repo = REPO): string => join(repo, "plugin", MANUAL_FILE);
+export const manualPath = (repo = REPO): string => sharedManual(repo);
 const ASSETS = join(REPO, "assets", "director");
 const asset = (f: string) => readFileSync(join(ASSETS, f), "utf8").trim();
 /** director.md with its `{{capabilities}}` slot filled from the capability registry for this role. */
@@ -126,19 +129,34 @@ export function killScanSession(session: string = scanSession(), t: Tmux = realT
 
 /** Give the whole command the config dir and the account secret. A prefix (`VAR=x cd ...`) applies to `cd` only and claude never saw them:
  *  it ran on ~/.claude, sat at the login screen when that was not signed in, and Resume found no transcript. The secret is read by the shell, never put in the text. */
-export const withConfigEnv = (cmd: string, configDir: string, env: string, file: string): string => `export ${CONFIG_DIR_ENV}=${shq(configDir)} ${env}="$(cat ${shq(file)})" && ${cmd}`;
+/** `read`: the account store's shell command that prints the token (accountToken): the token itself is never in the command. */
+export const withConfigEnv = (cmd: string, configDir: string, env: string, read: string): string => `export ${CONFIG_DIR_ENV}=${shq(configDir)} ${env}="$(${read})" && ${cmd}`;
 /** The director's own config dir name under agents/ (step 3): used only when the default account has a secret and the base is complete. */
 const DIRECTOR_DIR = "director";
 const directorOwnDir = () => usesOwnDir({ account: DEFAULT_ACCOUNT });
 /** `claude auth status` for the config folder the director will use: its own dir with the account secret (read by the shell,
  *  as at start), else the default folder. `own` is replaceable for tests. */
-export function authCommand(own: { dir: string; env: string; file: string } | null = directorAuthDir()): string {
-  const ask = directorRuntime().cmd.authStatus;
-  return own ? withConfigEnv(ask, own.dir, own.env, own.file) : ask;
+export function authCommand(own?: { dir: string; env: string; read: string } | null): string {
+  const ask = directorRuntime().cmd.authStatus, login = own === undefined ? directorLogin() : null;
+  if (login) return `${CONFIG_DIR_ENV}=${shq(login)} ${ask}`;
+  if (own === undefined) own = directorAuthDir();
+  const shared = own ? null : sharedLogin();
+  return own ? withConfigEnv(ask, own.dir, own.env, own.read) : shared ? `${SECURE_STORAGE_ENV}=${shq(shared)} ${ask}` : ask;
 }
-function directorAuthDir(): { dir: string; env: string; file: string } | null {
-  const acc = directorOwnDir() ? accountFile(DEFAULT_ACCOUNT) : null;
-  return acc ? { dir: agentConfigDir(DIRECTOR_DIR), env: ACCOUNT_ENV[acc.kind], file: acc.file } : null;
+/** The login folder of the account that the director's setup names, when that account is a normal sign-in (claudeLogin.ts): the director starts on it. */
+function directorLogin(): string | null {
+  const def = directorConfig().def; if (typeof def !== "string" || !def) return null;
+  try { const { account } = readDef(def.replace(/^~(?=\/)/, homedir())); return !accountToken(account) && isLoginAccount(account) ? loginDir(account) : null; } catch { return null; /* the start says what is wrong with it */ }
+}
+/** A director with no setup of its own keeps its folder (tools, conversations) and takes only the login of the connected default account, as the
+ *  agents do; null: that account has no normal sign-in, or the owner's setup or launcher decides. */
+function sharedLogin(): string | null {
+  const c = directorConfig(); if (c.def || c.launcher || accountToken(DEFAULT_ACCOUNT)) return null;
+  return isLoginAccount(DEFAULT_ACCOUNT) ? loginDir(DEFAULT_ACCOUNT) : null;
+}
+function directorAuthDir(): { dir: string; env: string; read: string } | null {
+  const acc = directorOwnDir() ? accountToken(DEFAULT_ACCOUNT) : null;
+  return acc ? { dir: agentConfigDir(DIRECTOR_DIR), env: ACCOUNT_ENV[acc.kind], read: acc.read } : null;
 }
 const askClaude = (): Promise<SignIn> => checkSignIn(authCommand());
 /** AGENTNET_AUTH_CHECK=0 switches the check off (the test preload sets it: tests never ask the real Claude Code). */
@@ -211,7 +229,7 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
     else resume = opts.resume;
   }
   let cmd: string, cwd = d.dir;
-  const script = join(opts.root ?? ROOT, "director", "handoff", "start.sh"), rest = directorRuntime().cmd.directorFlags(resume, launchSettings());
+  const script = join(opts.root ?? ROOT, "director", "handoff", "start.sh"), rest = directorRuntime().cmd.directorFlags(resume, directorRuntime().cmd.statusSettings());
   if (launcher) cmd = own ? scriptCommand(script, [launcher, ...own.args, ...rest], own.env) : launcherCommand(launcher, rest);
   else {
     const promptFile = writeDirectorPrompt({ mode: "clean", workspace: d.dir, repos: opts.repos, souls: opts.souls }, root);
@@ -224,10 +242,10 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
   const trusted = [...new Set([cwd, d.dir])];
   if (!own && !launcher && directorOwnDir()) { // its own config dir (agents/director/claude), logged in from the default account; the secret is read by the shell, never put in the command
     try {
-      const p = prepareConfig(DIRECTOR_DIR, { project: cwd, account: DEFAULT_ACCOUNT });
-      if (p.env && p.file) cmd = withConfigEnv(cmd, p.dir, p.env, p.file);
+      const p = directorRuntime().prepareConfig(DIRECTOR_DIR, { project: cwd, account: DEFAULT_ACCOUNT }) as Prepared; // the director stays on Claude Code: its config is made at once
+      if (p.env && p.read) cmd = withConfigEnv(cmd, p.dir, p.env, p.read);
       // clean mode runs in the director's home and attaches the picked folder with --add-dir: that folder is trusted too, or the first start stops at Claude Code's trust question
-      if (d.dir !== cwd) { const tr = preAnswerProject(d.dir, { file: claudeStateFile(p.dir), backupDir: join(ROOT, "backups") }); if (tr.error) logEvent("warn", "picked folder not pre-trusted", { error: tr.error }); }
+      if (d.dir !== cwd) { const tr = directorRuntime().beforeStart({ cwd: d.dir, env: { [CONFIG_DIR_ENV]: p.dir }, backupDir: join(ROOT, "backups") }); if (tr.error) logEvent("warn", "picked folder not pre-trusted", { error: tr.error }); }
     } catch (e) { logEvent("warn", "director config dir not prepared", { error: (e as Error).message }); }
   } else if (!own) {
     const tr = acceptTrust(trusted); // the start folder and the picked one; no account or no complete base: ~/.claude as before (removed at step 6)
@@ -333,15 +351,28 @@ export async function resetDirector(d: ResetDeps = realReset, now = Date.now()):
   return { ok: true, stopped, ...(cleaned.length ? { cleaned } : {}) };
 }
 
+/** What the page reads of a restart: the run of the director in agentFresh, in the words of its states. */
+export interface RestartState { state: "idle" | "handoff" | "stopping" | "starting" | "done" | "failed"; at: number; /** when the run began */ since: number; handoff?: string; wrote?: "root" | "agentnet"; detail?: string }
+const VIEW: Record<FreshState, RestartState["state"]> = { idle: "idle", asking: "handoff", stopping: "stopping", rotating: "starting", starting: "starting", done: "done", failed: "failed" };
+export const restartState = (): RestartState => {
+  const f: FreshInfo = freshState(directorName());
+  return { state: VIEW[f.state], at: f.at, since: f.since, ...(f.handoff ? { handoff: f.handoff } : {}), ...(f.wrote ? { wrote: f.wrote === "agent" ? "root" as const : "agentnet" as const } : {}), ...(f.detail ? { detail: f.detail } : {}) };
+};
+export const restarting = (): boolean => ["handoff", "stopping", "starting"].includes(restartState().state);
+/** Restart the running director fresh through the routine of agents. Answers at once: the director itself may be the caller. */
+export async function restartDirectorFresh(by: string, o: { cwd?: string } = {}): Promise<{ ok: true; session: string; handoff: string } | { ok: false; code: string; detail: string }> {
+  const r = await freshRestart(directorName(), by, { force: true, ...o });
+  return r.ok ? { ok: true, session: r.session ?? "", handoff: freshState(directorName()).handoff ?? "" } : { ok: false, code: r.code, detail: r.detail };
+}
 const STARTING = "The director is already starting. Wait for it to connect.";
-const RESTARTING = "The director is restarting. Wait about a minute.";
+const RESTARTING = "The director is restarting. Wait for it to connect.";
 export function directorRoutes(api: Hono<Env>): void {
   // While a restart runs the page sees no director: nothing else may start, move or reset one then.
   for (const p of ["start", "move", "reset"]) api.use(`/agent-director/${p}`, async (c, next) => (restarting() ? problem(c, 409, "restarting", RESTARTING) : next()));
-  // Restart the running director fresh (rootRestart.ts). Answers at once: the director itself may be the caller.
-  api.post("/agent-director/restart", (c) => {
-    const r = restartRoot(c.get("actor") ?? "unknown");
-    if (!r.ok) return problem(c, r.code === "busy" ? 409 : 422, r.code, r.detail);
+  // Restart the running director fresh: the one routine of every agent (agentFresh.ts). Answers at once: the director itself may be the caller.
+  api.post("/agent-director/restart", async (c) => {
+    const r = await restartDirectorFresh(c.get("actor") ?? "unknown");
+    if (!r.ok) return problem(c, r.code === "fresh-busy" ? 409 : 422, r.code, r.detail);
     audit(c.get("actor"), "agentnet.root-restart", r.session, "ok", c.get("trace"), { handoff: r.handoff });
     return c.json({ ok: true, session: r.session, handoff: r.handoff }, 202);
   });

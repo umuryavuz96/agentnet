@@ -1,3 +1,4 @@
+import { varsWithShared } from "./sharedKeys";
 // agentnet agents adopt <name> [--identity <id>] [--text <file>] [--dry-run]: turn a standing agent with a setup of its own into one with
 // a file (standing.ts). An agent on types/<name>/setup.json keeps that folder as its identity (--text adds the identity text to it), and
 // its file holds only its own part. Else its identity is one that exists, or a new one made from a text, and the old setup becomes its
@@ -88,7 +89,7 @@ export function adoptPlan(row: AdoptRow | null, o: AdoptOptions): AdoptPlan {
   const oldRules = join(dirname(def), "rules.md"), keepRules = oldType !== id && existsSync(oldRules);
   if (keepRules) writes.push({ path: join(agentFolder(name), "rules.md"), text: read(oldRules)! });
   // today and after, as a start resolves them
-  const project = typeof e?.from === "string" ? e.from : row.project ?? "/", vars = (() => { try { return typeof e?.env_file === "string" ? readEnvFile(e.env_file) : {}; } catch { return {}; } })();
+  const project = typeof e?.from === "string" ? e.from : row.project ?? "/", vars = varsWithShared(typeof e?.env_file === "string" ? e.env_file : undefined);
   const merged: Def = mergeOwn(file, name, own, I), r0 = resolveDef(old, { project, vars }), r1 = resolveDef({ ...merged, ruleFiles: [] }, { project, vars });
   const hooks = (h: Hooks) => Object.entries(h).flatMap(([ev, g]) => g.flatMap((x) => x.hooks.map((y) => `${ev} ${y.command ?? y.type}`)));
   const perm = (p: unknown, k: string) => strings((p as Json)[k]).map((x) => `${k} ${x}`);

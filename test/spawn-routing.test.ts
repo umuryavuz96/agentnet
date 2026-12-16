@@ -20,7 +20,7 @@ test("spawn without model/soul routes, replies with the audit line and keeps it 
   const r = await call("/v1/admin/spawn", { name: "backend-9", job: "check a typo" });
   expect(r.status).toBe(201);
   const j = await r.json() as { model: string; effort: string; audit: string };
-  expect(j.model).toBeTruthy(); expect(j.audit).toContain(`model=${j.model}`);
+  expect(j.model).toBeTruthy(); expect(j.audit).toContain(`final=claude-code/${j.model}`);
   const a = await (await call("/v1/agent/agents/backend-9")).json() as { agent: { model: string; effort: string; audit: string } };
   expect(a.agent.model).toBe(j.model); expect(a.agent.effort).toBe(j.effort); expect(a.agent.audit).toBe(j.audit);
 });
@@ -31,10 +31,10 @@ test("explicit model wins over the pick", async () => {
   expect(j.model).toBe("haiku");
 });
 
-test("reserve mode refuses with 409 and creates no agent", async () => {
+test("no provider with room: refused with the reason of each, and no agent is made", async () => {
   usage(95);
   const r = await call("/v1/admin/spawn", { name: "backend-7" });
-  expect(r.status).toBe(409); expect(JSON.stringify(await r.json())).toContain("reserve");
+  expect(r.status).toBe(429); expect(JSON.stringify(await r.json())).toContain("reserve mode");
   expect((await call("/v1/agent/agents/backend-7")).status).toBe(404);
 });
 

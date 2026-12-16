@@ -69,7 +69,7 @@ test("prepare: settings from base + deny rules (own token too), trust, only the 
   const r = await call("root", "POST", "/agents/cfg-1/prepare-config", { project, mcp: "playwright" });
   expect(r.status).toBe(200);
   const dir = cfg.agentConfigDir("cfg-1");
-  expect(r.body).toMatchObject({ own: true, dir, env: "CLAUDE_CODE_OAUTH_TOKEN", file: join(ROOT, "accounts", "main", "oauth-token") });
+  expect(r.body).toMatchObject({ own: true, dir, env: "CLAUDE_CODE_OAUTH_TOKEN", read: `cat '${join(ROOT, "accounts", "main", "oauth-token")}'` });
   expect(JSON.stringify(r.body)).not.toContain("CFGSECRET");
   expect(statSync(dir).mode & 0o777).toBe(0o700);
   const s = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
@@ -130,7 +130,7 @@ test("status line: an own config dir reports the usage windows, and the owner's 
 });
 
 test("readers: the agent's transcript is found in its own dir; an agent without an account uses ~/.claude", () => {
-  const dir = cfg.agentConfigDir("cfg-1"), slug = project.replace(/[^a-zA-Z0-9]/g, "-");
+  const dir = cfg.agentConfigDir("cfg-1"), slug = realpathSync(project).replace(/[^a-zA-Z0-9]/g, "-"); // the slug is made from the real folder (Claude Code's cwd), /var is /private/var here
   mkdirSync(join(dir, "projects", slug), { recursive: true }); writeFileSync(join(dir, "projects", slug, "s.jsonl"), "{}\n");
   expect(cfg.configDirOf("cfg-1")).toBe(dir);
   expect(feed.projectDir(project, "cfg-1")).toBe(join(dir, "projects", slug));
@@ -148,7 +148,8 @@ test("spawn route: account is stored and own_config says which flow the boot scr
   expect(r.status).toBe(201); expect(r.body).toMatchObject({ account: "main", own_config: true });
   expect(rt.byName("sp-1")!.account).toBe("main");
   const n = await call("root", "POST", "/spawn", { name: "sp-2", job: "j", goal: "spawn route check", project, project_default: false, account: "nobody" });
-  expect(n.body).toMatchObject({ account: "nobody", own_config: false });
+  // root #20500: a spawn that names an account with no sign-in is refused, it never runs on the owner's own one
+  expect(n.status).toBe(422); expect(JSON.stringify(n.body)).toContain("connect it in Connections");
   expect((await call("root", "POST", "/spawn", { name: "sp-3", job: "j", goal: "spawn route check", project, account: "Bad Id" })).status).toBe(422);
   tok["sp-1"] = readFileSync(r.body.token_file, "utf8").trim();
   expect((await call("sp-1", "POST", "/agents/sp-1/prepare-config", { project })).status).toBe(403); // agents cannot prepare a config dir

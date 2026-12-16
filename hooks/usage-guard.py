@@ -10,6 +10,9 @@ Usage data (the fresher of the two, ignored when older than AGENTNET_USAGE_MAX_A
      ({"last": {"fetchedAt": <s>, "windows": [{"key": "five_hour"|"seven_day", "pct": <0-100>, "resetsAt": <s>}]}})
   2. a status line snapshot: $AGENTNET_USAGE_SNAPSHOT or ~/.claude/hooks/state/usage.json
      ({"ts": <s>, "windows": {"five_hour": {"used": <0-100>, "resets_at": <s>}}})
+An agent of agentnet ($AGENTNET_AGENT) counts only the account it runs on (its row in $AGENTNET_HOME/data/agentnet.db):
+a second Claude account reads claude-usage-<account>.json beside the file of 1, and an agent of another provider passes,
+because these windows are not its own (agentnet's router meets that provider's stop line when an agent starts).
 No data, stale data or any error: the call passes (fail open).
 
 Stop line per window (five_hour, seven_day), first match wins:
@@ -27,7 +30,7 @@ Env:
                            Touch it to let heavy work through for 2 hours.
   AGENTNET_USAGE_GUARD_LOG JSONL log, default $AGENTNET_HOME/logs/usage-guard.jsonl; "off" disables
 """
-import json, os, re, sys, time
+import json, os, re, sqlite3, sys, time
 
 T0 = time.time()
 HOME = os.path.expanduser(os.environ.get("AGENTNET_HOME") or "~/.local/share/agentnet")
@@ -56,14 +59,32 @@ def load(path):
         return None
 
 
-def snapshots():
-    """[(ts, [(key, pct, resets_at)])] from both sources."""
+def runs_on():
+    """(provider, account) of this agent's newest run; the default account when it is no agent or the row cannot be read."""
+    name = os.environ.get("AGENTNET_AGENT")
+    if not name:
+        return "claude-code", "main"
+    try:
+        con = sqlite3.connect(f"file:{os.path.join(HOME, 'data', 'agentnet.db')}?mode=ro", uri=True, timeout=0.5)
+        row = con.execute("SELECT provider, account FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1", (name,)).fetchone()
+        con.close()
+    except sqlite3.Error:
+        row = None
+    return ((row and row[0]) or "claude-code", (row and row[1]) or "main")
+
+
+def snapshots(account="main"):
+    """[(ts, [(key, pct, resets_at)])] from both sources; a second account has its own file and no status line snapshot."""
     out = []
-    a = load(os.environ.get("AGENTNET_USAGE_FILE") or os.path.join(HOME, "data", "claude-usage.json"))
+    path = os.environ.get("AGENTNET_USAGE_FILE") or os.path.join(HOME, "data", "claude-usage.json")
+    own = f"claude-usage-{account}.json"
+    if account != "main" and os.path.basename(path) != own:
+        path = os.path.join(os.path.dirname(path), own)
+    a = load(path)
     last = a.get("last") if isinstance(a, dict) else None
     if isinstance(last, dict) and isinstance(last.get("windows"), list):
         out.append((num(last.get("fetchedAt"), 0), [(w.get("key"), num(w.get("pct"), 0), num(w.get("resetsAt"))) for w in last["windows"] if isinstance(w, dict)]))
-    s = load(os.environ.get("AGENTNET_USAGE_SNAPSHOT") or os.path.expanduser("~/.claude/hooks/state/usage.json"))
+    s = None if account != "main" else load(os.environ.get("AGENTNET_USAGE_SNAPSHOT") or os.path.expanduser("~/.claude/hooks/state/usage.json"))
     if isinstance(s, dict) and isinstance(s.get("windows"), dict):
         out.append((num(s.get("ts"), 0), [(k, num(w.get("used"), 0), num(w.get("resets_at"))) for k, w in s["windows"].items() if isinstance(w, dict)]))
     return out
@@ -114,6 +135,9 @@ def main():
     heavy = tool in HEAVY_TOOLS or bool(d.get("agent_id") or d.get("agent_type")) or bool(cmd and HEAVY_BASH.search(cmd))
     if not heavy:
         return 0
+    provider, account = runs_on()
+    if provider != "claude-code":
+        return 0
     now = time.time()
     ov = os.environ.get("AGENTNET_USAGE_OVERRIDE") or os.path.join(HOME, "state", "usage-override")
     try:
@@ -123,7 +147,7 @@ def main():
         pass
     lines, note = stop_lines(now)
     max_age = num(os.environ.get("AGENTNET_USAGE_MAX_AGE_H"), 3.0) * 3600
-    fresh = [s for s in snapshots() if s[0] and now - s[0] < max_age]
+    fresh = [s for s in snapshots(account) if s[0] and now - s[0] < max_age]
     if not fresh:
         return 0
     _, windows = max(fresh, key=lambda s: s[0])

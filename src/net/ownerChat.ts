@@ -20,15 +20,15 @@ import { streamSSE } from "hono/streaming";
 import { audit } from "../core/logger";
 import { bearer, problem, type Env } from "../core/http";
 import { isRootToken } from "../core/auth";
-import { activeAgents, hooksOnce, mapHookOf, onActivity, onAnyActivity, promptTaken, type MapHook } from "./activity";
+import { activeAgents, hooksOnce, mapHookOf, onActivity, onAnyActivity, promptTaken, turnStarted, type MapHook } from "./activity";
 import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { lastSites, linked } from "./linkCards";
-import { JobFeed, LOOK_WAIT_MS, type JobEvent } from "./jobtail";
-import { parsePermission, promptUp } from "./paneDialog";
-import { answerPermit, onAnyPermit, onPermits, permitsOf, showPane, waitingPermits } from "./permits";
+import { JobFeed, LOOK_WAIT_MS, type JobEvent } from "../runtime/jobtail";
+import { parsePermission, promptUp } from "../runtime/paneDialog";
+import { answerPermit, settleCommand, onAnyPermit, onPermits, permitsOf, showPane, waitingPermits } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
 import { ADMIN, agentByToken, byName, NAME_RE, wakeByName, releaseOwnerHold } from "./routes";
-import { all, live, type Snapshot } from "./store";
+import { all, live, onPatch, type Snapshot } from "./store";
 import { isMarked } from "../core/autoPrompts";
 import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerIsHeld, ownerItems, ownerPersist, ownerPush, ownerQueued, ownerRelease, ownerTook, setOwnerBusy, setOwnerOnTake, setOwnerTurns } from "./ownerPlugin";
 import { ownerQueueStore } from "./ownerQueueStore";
@@ -40,7 +40,7 @@ import { runtimeOfName } from "../runtime";
 
 export const PROMPT_MAX = 8 * 1024;
 export const NO_ABORT = "This agent's plugin cannot stop the turn. The message goes when the turn ends.";
-export const NO_PLUGIN = "Waiting: this agent's agentnet plugin is not connected. It gets the message as soon as it connects.";
+export const NO_PLUGIN = "No agentnet connection: this agent's plugin or hooks are not loaded. It gets the message as soon as they connect.";
 
 export interface ChatDeps { tmux: Tmux; sleep: (ms: number) => Promise<void>; ppid?: (p: number) => number | null; tickMs: number }
 const defaults: ChatDeps = { tmux: realTmux, sleep: (ms) => Bun.sleep(ms), tickMs: 1000 };
@@ -63,6 +63,10 @@ setOwnerBusy((name) => { const r = whoIs(name)?.row; return !!r && r.state === "
 setOwnerTurns((name) => whoIs(name)?.row?.turns ?? 0);
 /** A held item handed out now is dated now in the send list, so the transcript line it becomes claims it after any hold. */
 setOwnerOnTake((name, items) => { for (const i of items) if (i.nonce) { sent.drop(name, i.nonce); sent.add(name, i.text, i.nonce); } promptTaken(name); });
+// Wake open feeds as soon as the store sees the turn, even if the transcript has not changed yet.
+onPatch((patches) => {
+  for (const { snapshot } of patches) if (snapshot.turn) turnStarted(snapshot.name, snapshot.turn.startedAt);
+});
 /** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). A prompt agentnet wrote itself is no send of the page. */
 export function pendingOf(name: string): { text: string; nonce: string | null; at: number; failed?: boolean; why?: string }[] {
   const mine = sent.pending(name), known = new Set(mine.map((e) => e.nonce));
@@ -76,7 +80,7 @@ export function lookAtPane(name: string, d: Pick<ChatDeps, "tmux" | "ppid">, now
   const notices = permitsOf(name).filter((p) => p.terminal);
   if (!notices.length) return;
   const pane = terminalOf(name, d), text = pane ? paneText(pane, d.tmux) : null;
-  if (text === null) return;
+  if (text === null) { for (const p of notices) showPane(p.id, "nopane", now); return; }
   const dialog = parsePermission(text) ?? (promptUp(text) ? "unread" : null);
   for (const p of notices) showPane(p.id, dialog, now);
 }
@@ -167,8 +171,10 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
     if (ask?.pane) {
       const pane = terminalOf(name, d), option = String(b.option ?? ""), [, hash, n] = /^pane:(\w+):(\d+)$/.exec(option) ?? [];
       if (!hash) return problem(c, 409, "Not answered", "That choice is not in the dialog. Nothing was pressed.");
+      if (!ask.options.some(o => o.id === option)) return problem(c, 409, "Not answered", "The terminal screen changed. Nothing was pressed.");
       const why = !pane ? "The agent's terminal is not in tmux any more. Nothing was pressed."
         : (runtimeOfName(name).answerPermission?.(handleOf(name, pane), hash, Number(n)) ?? "This agent's runtime cannot press a choice. Nothing was pressed.");
+      if (!why) settleCommand(name, ask.id, option);
       lookAtPane(name, d);
       if (why) return problem(c, 409, "Not answered", why);
       audit(c.get("actor"), "agentnet.permission-answer", name, "ok", c.get("trace"), { tool: ask.title, option: ask.options.find((o) => o.id === option)?.label ?? option });
@@ -291,7 +297,8 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
   let watcher: FSWatcher | null = null, watched: string | null = null, dirty = false, wake: (() => void) | null = null;
   const poke = () => { dirty = true; wake?.(); };
   const unwatch = () => { try { watcher?.close(); } catch { /* closed */ } watcher = null; watched = null; };
-  const unact = onActivity(name, poke), unask = onPermits(name, poke), unanswer = onAnswers(name, poke);
+  let permitFailure = "";
+  const unact = onActivity(name, poke), unask = onPermits(name, why => { if (why) permitFailure = why; poke(); }), unanswer = onAnswers(name, poke);
   let given = "{}"; // the answered questions as last sent
   let look: Promise<JobEvent[]> | null = null, slow = false; // the job look in flight (one at a time); `slow`: a turn went on without it
   let line = "null", asks = "[]"; // the activity line and the permission prompts as last sent
@@ -329,6 +336,7 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
     lookAtPane(name, d);
     const waits = permitsOf(name), now = JSON.stringify(waits);
     if (now !== asks) { asks = now; await sink.write("permits", waits); }
+    if (permitFailure) { const message = permitFailure; permitFailure = ""; await sink.write("permitError", message); }
     if (jobs) {
       look ??= jobs.look();
       const got = await Promise.race([look, new Promise<null>((res) => setTimeout(res, LOOK_WAIT_MS, null))]);
@@ -338,7 +346,8 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
     // `reset` after permits and jobs: the page is loaded at `reset`, and a pin that arrives later moves in as a new one (G787)
     if (fresh) {
       first = false;
-      p = path ? new FeedParser(path, name) : null; p?.update(); cursor = p?.cursor ?? 0;
+      // a Codex or Antigravity transcript is read by its runtime's parser
+      p = path ? new FeedParser(path, name).reading(runtimeOfName(name)) : null; p?.update(); cursor = p?.cursor ?? 0;
       const pn = pend(); pending = JSON.stringify(pn);
       // `jobsPending`: a job look is still in flight, so its events follow; without it the page draws at once (G819)
       const items = p ? await cards(p.recent(FEED_MAX)) : [];
@@ -365,7 +374,7 @@ export async function historyPage(cache: Map<string, { p: FeedParser; at: number
   let h = cache.get(path);
   if (h) await h.p.updateYielding();
   for (let w = Math.max(win, h ? statSizeOf(path) - h.p.start : 0); ; w *= 4) {
-    if (!h) { h = { p: new FeedParser(path, agent, (a, _t, _ts, id) => (id ? sent.seen(a, id) : null), w, Infinity), at: now }; await h.p.updateYielding(); }
+    if (!h) { h = { p: new FeedParser(path, agent, (a, _t, _ts, id) => (id ? sent.seen(a, id) : null), w, Infinity).reading(runtimeOfName(agent)), at: now }; await h.p.updateYielding(); }
     const all = h.p.items, i = all.findIndex((it) => it.id === before), whole = h.p.start === 0;
     if (i >= n || whole) {
       cache.delete(path); cache.set(path, { p: h.p, at: now });

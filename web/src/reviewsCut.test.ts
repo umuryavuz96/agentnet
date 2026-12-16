@@ -11,8 +11,9 @@ test("a Decided today row can shrink: grid with a shrinking middle column, the r
   expect(vue).toContain('<span class="rn">{{ t.repo }}</span>');
 });
 
-test("the top bar does not rise above the page box, which clips", () => {
-  expect(vue).toMatch(/\.rv-top\{[^}]*height:40px;margin:0 0 -4px\}/);
+test("the head row is the base page's: Reviews has no head row of its own", () => {
+  expect(vue).toContain("<BasePage");
+  expect(vue).not.toContain("rv-top");
 });
 
 // G713: the folded rail put the version beside the dot, over the page content that starts at x=80.

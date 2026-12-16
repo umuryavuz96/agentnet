@@ -22,7 +22,7 @@ Body: `name`, `job`, `boss`, `project`, `team`, and optional `model`, `effort`, 
 `risk` (0-3, default 1), `need` (persona keywords) and `ask` (the owner's words; they can name a model). When `model`, `effort` or `soul`
 is missing, the service picks it: the estimated hours of the brief, or of `job` and `goal` with no brief, pick the model ([model-routing.md](model-routing.md)); a value you give always wins. The 201 reply adds
 `model`, `effort`, `soul`, `audit` (`mode=… model=… effort=… hours=… pct=… reason=…` and `soul=…` lines) and `warnings`. The audit line is kept on the
-agent record. In reserve mode (a usage window at or above its own stop line, 95% by default) the spawn is refused with 409 `Reserve mode`. Members (`kind: "member"`) are not routed.
+agent record. In reserve mode (a usage window at or above its own stop line, 95% by default) a spawn goes to another provider or account that has room; with none it is refused with 429 and the reason of each provider, and a spawn that names a model of the default provider with 409 `Reserve mode`. Members (`kind: "member"`) are not routed.
 `name`, `boss`, `team` and `project` are placed the same way (see "Where a new agent lands" in docs/director.md); the reply adds `name`, `boss`, `team`, `compact_window` (tokens) and `reasons`.
 **Goal.** `goal` (8+ characters) is required for a new agent: the outcome that means it is done, not what it does (that is `job`). A missing or short goal
 is refused with 422 `goal is required: what does done look like?`. Exempt: root, channel bots joining as `kind: "member"` (`agentnet-join.sh`), and the auto team
@@ -83,6 +83,7 @@ A check is a thing only the owner can verify in the real world. It outlives the 
 - `GET /v1/agent/checks?state=pending|answered`: root sees all, an agent its own (MCP tool `list_checks`, root).
 - `GET /v1/panel/checks?state=`: the list for the page.
 - `POST /v1/panel/checks/{id}/resolve {option, note?}` (the label or index of one of the check's options; note is optional on every answer): a panel write (root only). It sends root a `report` from `owner`, subject `Owner answered "<label>": <question>`, with the note. It never spawns or closes anything: root decides. 409 when already resolved.
+- `POST /v1/panel/checks/{id}/close {reason}`: a panel write (root only). A pending check closes with the reason (state `closed`, `closeReason`). A check also closes by itself when its asker is despawned or gone, and after 24 h (`expire_h` in config/checks.json). 409 when not pending. CLI: `agentnet check close <id> --reason "..."`.
 - The panel stream sends a `check` frame (whole row) on every create and resolve; the snapshot carries `checks` (pending plus those answered in the last 30 s).
 
 ## Connections
@@ -100,7 +101,7 @@ Every route is owner only, the read too: an agent token gets 403.
 | `PUT /v1/panel/connections/return {address, probe}` | Save the fixed address: an https origin with no path. 422 unless the probe was opened under that host. `{address: null}` clears it |
 | `POST /v1/panel/connections/{name}/key {key}` | A service with `auth: "key"` (see "Public catalog"): keep the API key and test it by reading the tools. `{connection}`. 422 when the key is refused (it is not kept), has the wrong form, or the service takes no key. The key is in no answer. When the service lists its tools with no key too, or to a made-up random key in the same header and with the same prefix (never the owner's), the list proves nothing: the key is kept and the connection gets `unproven: true` until the first tool call that the service takes; a refused call makes it `needs-sign-in` |
 | `POST /v1/panel/connections/finish {address}` | The paste field: the address the browser landed on, when it runs on another computer. `{connection}` |
-| `PATCH /v1/panel/connections/{name} {rights}` | A service with `auth` `none` or `key`: change the rights (`read` or `all`) at once. `{connection}`. 422 for a sign-in service (its scopes came with the sign-in: remove it and sign in again) or a bad value; 404 for no connection |
+| `PATCH /v1/panel/connections/{name} {rights?, agents?}` | `rights`: a service with `auth` `none` or `key`: change the rights (`read` or `all`) at once. `{connection}`. 422 for a sign-in service (its scopes came with the sign-in: remove it and sign in again) or a bad value; 404 for no connection. `agents`: a built-in service only (see "Built-in services"): the whole list of linked agent names. 422 for a name that is no live agent (an already linked name stays), a service that is not built in, or a body with neither field. Owner only |
 | `DELETE /v1/panel/connections/{name}` | Ends the sign-in at the service where it offers that, then deletes the folder |
 
 States: `new` (never signed in), `ready`, `needs-sign-in` (the service refused the sign-in: only the owner can repair it) and `error`
@@ -144,6 +145,17 @@ on every address. The return page on agentnet's own address shows a touch screen
 **Files:** `$AGENTNET_HOME/connections/<name>/` (0700) holds `connection.json` and `secret.json` (0600). No answer, frame or log line carries
 anything of `secret.json`, and the chat's file route refuses the folder. An agent runs as the same user, so its shell can still open the file.
 
+**A borrowed logo:** an own entry can hold `card: "<id>"`, the id of a service of the public list. Its row then shows that service's logo (for example a second mailbox of Gmail). Nothing else is taken, and the list keeps its own service.
+
+**A program as the service** (`src/net/connections/local.ts`): an own entry with `auth` `key` or `none` and a loopback `url` (127.0.0.1, ::1, localhost) can hold `start: {command, args?, env?}`. `command` is an absolute path; `args` and `env` hold strings only. An entry with `start` and another address, or a bad `start`, is no service. At the first call to `/connections/{name}/mcp`, agentnet starts the program, waits up to 20 s for its port and goes on as for any key service. One process runs for a connection; the next calls reuse it. After a crash the next call starts it again, with a pause that grows while it keeps failing (1 s, 2 s, ... 30 s). Removing the connection or stopping the server stops it. The program gets `PATH`, `HOME` and `start.env` only; the key goes in each request. Its output goes to `logs/local-<name>.log`. The connection row holds `program`: `running`, `starting`, `stopped` or `failed: <reason>`. `GET /v1/panel/connections` never lists `start`.
+
+**Built-in services** (`src/net/connections/builtin/`): agentnet serves some services itself, with no outside MCP server. `GET /v1/panel/connections` lists them in `services` with `from: "builtin"`, `auth: "key"` and `url: ""`. An entry of the registry has `id`, `label`, `about`, `auth`, `checkKey(key)` (answers the account's label), `tools` and `call(name, args, {key, conn})`. The first entry is `telegram`: one connection is one bot.
+- `POST /v1/panel/connections {name, service: "telegram", rights: "all", chat}`: `chat` is the bot's default chat (a number such as `-100123` or `@name`); 422 for another form, or for a service with no default place. A connection to a built-in service has `agents: []`.
+- `POST /v1/panel/connections/{name}/key {key}`: the entry tests the token (Telegram: `getMe`), `{from: "env", env: "<VARIABLE>"}` reads the token from that variable of the owner's env file instead (upper-case name; only its name is ever said). Then agentnet keeps it in `secret.json`, sets `label` to `@username`, `state` to `ready` and `tools` to the entry's tools. 422 and nothing kept when the entry refuses the key. The token is in no answer, event or log line.
+- A connection has `chat`, `label` and `agents` (the names of the agents that may use it). `usedBy` is `[{type: "agent", agents: 1, agent: <name>}]` for each linked agent.
+- Grants: a linked agent has `all` on a built-in connection, any other agent none (403). No setup names it. At the agent's next start, its MCP list gets `/connections/{name}/mcp` for each linked connection.
+- `/connections/{name}/mcp` answers `initialize`, `ping`, `tools/list` and `tools/call` itself (POST only; no stream). Telegram tools: `send_message {text, format?: plain|markdown|html, chat?}`, `send_photo {path, caption?, chat?}` (an absolute path of a jpg, png, gif or webp file up to 10 MB), `edit_message {message_id, text, chat?}`. `markdown` is Telegram's classic Markdown. `chat` defaults to the connection's `chat`. A refusal of the Bot API comes back as a result with `isError: true` and Telegram's words, never the token. agentnet never calls `getUpdates` for it. The tests point it at a stand-in with `AGENTNET_TELEGRAM_API`.
+
 **For agents:** `/connections/{name}/mcp` (MCP, streamable HTTP), with the agent's own token and a grant in its setup; without one it is 403.
 It puts the service's token in and leaves out the tools that the grant does not allow. While the service needs a sign-in or is down,
 the agent keeps its tools and reads why. It never answers 401.
@@ -154,6 +166,25 @@ read-only, also `all` and a list: the service can give wider rights than agentne
 a `headersHelper` that sends the agent's own token into the agent's folder, never a key. A name that is not a connection refuses the start;
 a connection that waits for a sign-in does not. Each live agent that names it then shows the need `connection-sign-in`, and the need clears
 when the owner has signed in. `usedBy` lists each type whose setup names the connection, with its live agents.
+
+### Providers (a provider's own CLI)
+
+The registry of runtimes says what each provider offers (`Runtime.connect`, `src/runtime/connect.ts`): its one method (`method`, AGENT-1244: `key`, `device-code`, `paste-code`, `redirect-to-server` or `endpoint`) and how its sign-in is read. A `paste-code` provider may also declare a local browser (`localBrowser: true`): the page offers it only to a viewer on the machine of the server, and starts it with `method: "oauth-browser"`. Today's kinds: Claude and Antigravity `paste-code`, Codex `device-code`, the API provider `endpoint`. See "Connect methods" in docs/architecture/accounts.md. The page draws a card for each. The secret stays in `accounts/<folder>/` (0700, files 0600); no answer, event or log holds a key or a token. Owner only. Code: `src/net/connections/providers.ts`.
+
+For providers with `multiAccount`, send the account id in `account`. An absent id means `main`. For example, start `work` with `POST /v1/panel/connections/providers/codex/start` and `{"account":"work"}`. Use the same `account` in `/code`, `/choice`, `/finish`, and `/disconnect`. For example, send `{"account":"work","code":"example"}` to `/code`, `{"account":"work","n":1}` to `/choice`, and `{"account":"work"}` to `/finish` or `/disconnect`. The main account keeps a configured account home.
+
+
+| Route | Does |
+|---|---|
+| `GET /v1/panel/connections/providers` | `{providers: [{kind, label, method: {kind, label, hint?, manual?}, localBrowser, methods: [method], status: {connected: boolean or null, account}, login}]}`. `methods` is `[method]`, kept for one release for a page that is still cached; read `method`. `connected: null`: cannot tell, never blocks. `account`: a fixed word (`ChatGPT`, `API key`, `Google login`). `login`: the sign-in that runs or ran last, `{id, method, state, url, code, expiresAt, reason}`, else null |
+| `GET /v1/panel/connections/providers/:kind/accounts` | Lists named accounts with their sign-in state, agent count, and usage windows. For example, `GET /v1/panel/connections/providers/codex/accounts` returns `{accounts: [{id: "main", connected: true, usage: {...}}]}`. |
+| `DELETE /v1/panel/connections/providers/:kind/accounts/:id` | Signs out and removes an account. A live agent using it gives 409. For example, `DELETE /v1/panel/connections/providers/codex/accounts/work` returns `{removed: "work"}`. |
+| `POST /v1/panel/connections/providers/:kind/start {method?, account?, key?, from?, env?}` | `method` is the provider's own kind, else `oauth-browser` for a provider with a local browser; the old word `api-key` is read as `key` for one release. `device-code`: starts the CLI's sign-in and answers when the link and one-time code are known (`login.state` `waiting`). `paste-code`: starts the CLI's remote sign-in and answers with the sign-in page link (`login.needsCode`); the code follows on `/code`. `key`: writes `key`, or the variable `env` of the owner's env file with `from: "env"`, and answers the status. 404 unknown provider, 422 unknown method or a bad key |
+| `POST /v1/panel/connections/providers/:kind/code {code, account?}` | `paste-code`: the code goes to the CLI's stdin once and is never logged. 409 when a code went already, 422 for an empty or too long code |
+| `POST /v1/panel/connections/providers/:kind/choice {n, account?}` | `paste-code`: the answer to a numbered prompt the CLI asks after the code (`login.state` `waiting-choice`, `login.choices`). One answer for each prompt. 409 when none waits, 422 when `n` is not a whole number from 1 to the highest option |
+| `POST /v1/panel/connections/providers/:kind/finish {account?}` | Reads the state again; a waiting login ends as `done` when the account folder says signed in. The page calls it every 2 s while a login waits |
+| `POST /v1/panel/connections/providers/:kind/cancel {account?}` | Stops a sign-in that runs. A login that is there stays; only a folder that this sign-in made, with no login in it, goes |
+| `POST /v1/panel/connections/providers/:kind/disconnect {account?}` | Cancels a login that runs, asks the CLI to sign out and removes the account's secret files. The main account of a provider with no Disconnect keeps its login: there it only stops a running sign-in |
 
 ## Public catalog
 
@@ -166,6 +197,7 @@ Every agentnet reads one public list of things that the owner can add: **service
 | `POST /v1/panel/catalog/{kind}/refresh` | Reads the list now. The same answer. With no network the copy stays, and `error` says why |
 | `GET /v1/panel/catalog/services/logos/{id}.svg` | The logo of a service, one colour, as a plain picture: `image/svg+xml` with a policy that runs nothing. 404 without one |
 | `GET /v1/panel/catalog/services/icons/{id}.svg` and `{id}.png` | The maker's own icon of a service in its own colours, with the same policy: `image/svg+xml` or `image/png`. The card's `icon` names the file. 404 without one |
+| `GET /v1/panel/catalog/site-icons/{host}` | The icon of a site in its own colours, for a row with no icon in the list. agentnet reads the home page's icon links (svg, apple-touch, png), then `/apple-touch-icon.png` and `/favicon.png`, and keeps a file only when it passes the icon check. Kept 30 days, a miss 1 day. 404 without one |
 | `GET /v1/panel/catalog/identities/{id}/text` | `{identity, text}`: the whole text, read from the list's address and checked against its `sha256`. 422 when the text is not the one that the list names |
 | `POST /v1/panel/catalog/identities/{id}/add {name}` | Adds the identity as a new brain with that name (version 1): 201 `{name, file, committed}`. 409 when the name is taken: it never writes over a brain. 422 for a bad name or a text that does not match |
 
@@ -205,15 +237,47 @@ Every route is owner only, the read too: an agent token gets 403. The sign-in wi
 
 | Route | Does |
 |---|---|
-| `GET /v1/panel/browsers` | `{browsers}`. A browser: `name`, `created`, `lastWake`, `state` (`asleep`, `starting`, `awake`, `stopping`, `sign-in`), `agents` (the agents that use it now), `sleepsAt` (when it sleeps with no agent; null while an agent uses it or while it sleeps) |
+| `GET /v1/panel/browsers` | `{browsers, room}` (`room`: see Room). Each browser: `name`, `created`, `lastWake`, `state` (`asleep`, `starting`, `awake`, `stopping`, `sign-in`), `agents` (the agents that use it now), `sleepsAt` (when it sleeps with no agent; null while an agent uses it or while it sleeps) |
 | `POST /v1/panel/browsers {name}` | Adds it, asleep: 201 `{browser}`. 409 when the name is taken |
 | `POST /v1/panel/browsers/{name}/wake` | Starts it: `{browser}`. 501 when this computer has no Chrome |
 | `POST /v1/panel/browsers/{name}/sleep` | Quits it now: `{browser}`. The sign-in stays in its folder |
 | `DELETE /v1/panel/browsers/{name}` | Quits it, then deletes its folder with the sign-in |
 
+### Room
+
+An account is disk (75-240 MB, no limit on the count). An awake browser is memory, so the awake count and the live free memory are
+bounded. Code: `src/net/browser/room.ts`. The numbers have one source: the defaults in `room.ts`, `config/browsers.json` over them
+(read at each use).
+
+| Setting | Default | Means |
+|---|---|---|
+| `maxAwake` | 8 | most browsers awake at once |
+| `perBrowserMb` | 450 | memory one awake browser needs |
+| `reserveMb` | 1536 | free memory that stays for the computer |
+
+`room` in `GET /v1/panel/browsers`: `{awake, max, availableMb, perBrowserMb, more, waiting}`. `availableMb` is `MemAvailable` from
+`/proc/meminfo` when that file exists, else `vm_stat` (free + inactive + speculative + purgeable pages × page size); null when the
+computer cannot say (then only the cap counts). `more = max(0, min(max - awake, floor((availableMb - reserveMb) / perBrowserMb)))`.
+`waiting` is the number of starts in the queue.
+
+`Holder.up` asks for room before the launcher starts. With `more > 0` it starts. Else the awake browser with no agent and no sign-in
+that was used longest ago sleeps, and the memory is read again. Else the start waits in a first-in first-out queue for up to 60 s
+(it tries again when a browser closes or goes idle, and each second). Then 503: `No room for another browser now: <awake> of <max> are
+in use by <agents>. It opens when one closes.` A sign-in browser counts as awake and never sleeps for room. Idle sleep (10 minutes
+with no agent) stays.
+
 **Start:** Chrome is controlled through a pipe, never through a port: a port is open to every program of this user. It has no window
 until a page opens. `AGENTNET_CHROME` names the program; else agentnet looks in the usual place (macOS) or on the `PATH` (Linux:
 `google-chrome`, `chromium`). No switch hides the automation mark or changes the browser's name.
+
+**Keychain (decision, G940 T2):** a saved login (an account) keeps the login keychain. Chrome encrypts its cookies with the "Chrome
+Safe Storage" key there; Chrome itself is on that key's access list, so agentnet in the owner's login session starts it with no prompt.
+When the login keychain cannot be reached (a service with no login session, "keychain not found"), the start fails with 503 and one
+plain sentence, and Chrome never starts, so nothing prompts (`chrome.ts keychainReachable`; it reads the keychain settings only). A
+folder that is thrown away (the empty-folder check page of a sign-in, every test, a spike) gets `--use-mock-keychain` (`MOCK_KEYCHAIN`:
+the key stays in memory, no keychain access), set by the `throwaway` launch option. Tests never start the real Chrome: they run on
+`test/fixtures/fake-chrome`; a test that needs the real one runs only with `AGENTNET_REAL_CHROME=1`. Measured prompts when the
+running service starts a saved profile: pending (root watches the screen).
 
 **Sleep and wake:** with no agent a browser sleeps after 10 minutes. The next agent wakes it, still signed in (170 ms in our test on a Mac).
 
@@ -223,7 +287,7 @@ next start is signed in.
 
 **Files:** `$AGENTNET_HOME/browsers/<name>/` (0700) holds `profile/` (0700, Chrome's own folder with the sign-in) and `browser.json`
 (0600, no secret). A folder outside agentnet's, also through a link, never starts. An agent runs as the same user, so its shell can
-still copy the folder: only another user or a closed box stops that. In a new folder Chrome's own questions are off: "Save
+still copy the folder: only another user stops that. In a new folder Chrome's own questions are off: "Save
 password?", sign in to Chrome, the welcome page.
 
 ### Sign-in window
@@ -233,7 +297,8 @@ agentnet looks into the page. Code: `src/net/browser/signin.ts`. Every route is 
 
 | Route | Does |
 |---|---|
-| `POST /v1/panel/browsers/{name}/sign-in {service}`, `{connection}` or `{address}` | Opens the window: 202 `{signIn}`. Adds the browser when it is not there yet. `service`: an entry of `library/servers.json` with a `browser` field. `connection`: a connection whose service has a `browser` field; when its API sign-in can start, the window's first page is the API consent page (one sign-in, one Allow: `onePress: true`). `address`: any other site, typed by the owner (see below). 409 when a sign-in is open already, in any browser. 404 for an unknown service or connection. 422 when the service has no `browser` field, or the address is not allowed. 501 when this computer has no Chrome |
+| `POST /v1/panel/browsers/{name}/resignin {service \| connection \| address}` | Sign in again on this computer, for a leftover record of the old sealed browser only (409 for any other). Such a record shows `signInAgain: true` in `GET /browsers`. A native sign-in into `profile.next/` of the record; its picture, input, Done and Cancel are the sign-in routes. Signed in: the old profile ends, `profile.next/` becomes `profile/` (the old one stays as `profile.box-old/`), the old fields `kind` and `volume` leave browser.json (the volume stays on disk, agentnet never reads it). Any other end deletes `profile.next/` and changes nothing else. With no body and no signed-in service the record converts at once on an empty profile: `200 {browser}`. Else `202 {signIn}` |
+| `POST /v1/panel/browsers/{name}/sign-in {service \| connection \| address}` | As above. Every sign-in is a picture inside agentnet: no window opens on this computer, and `no-screen` and `signIn.picture` are gone |
 | `GET /v1/panel/browsers/{name}/sign-in` | `{signIn}`: the open sign-in of this browser, else its last one since agentnet started, else null |
 | `POST /v1/panel/browsers/{name}/sign-in/done` | The owner says that the sign-in is done: the window closes and the check runs. `{signIn}`. 409 when no sign-in is open in this browser |
 | `POST /v1/panel/browsers/{name}/sign-in/cancel` | The window closes, no check: `{signIn}` with the state `cancelled`. 409 when no sign-in is open in this browser |
@@ -252,7 +317,6 @@ computer that shows the window: from another computer the page says "The window 
 | `closed` | The window closed, or the owner pressed Done, and the check finds no sign-in |
 | `cancelled` | The owner pressed Cancel |
 | `timeout` | No end after 15 minutes: agentnet closed the window. The check found no sign-in |
-| `no-screen` | This computer has no screen for a window (Linux without `DISPLAY` or `WAYLAND_DISPLAY`, macOS outside a desktop session). No window opened |
 | `failed` | The check could not run: `reason` says why |
 | `cannot-tell` | A typed site looks the same signed in and not, and the owner closed the window with no Done |
 
@@ -331,72 +395,27 @@ the browser's part of it.
 **Stream:** with the topic `browsers` on, the panel stream also sends the frame `tab` (`{browser, tab}`) when a tab opens, lands, gets a
 step, changes hands or closes (`tab.closed: true`).
 
-### Browser in a box
+### Sign-in picture
 
-A browser of the kind `box` runs in a closed box: Google Chrome, unchanged, on a virtual screen in a container. The owner signs in
-through the picture of that screen inside agentnet, so the sign-in works from any computer that opens agentnet. Code:
-`src/net/browser/box.ts`, the image in `src/net/browser/box/`. Every route is owner only: an agent's token gets 403, also the director's.
+The owner signs in through a picture of a hidden page of Chrome inside agentnet, so the sign-in works from any computer or phone that opens
+agentnet. A passkey does not work through the picture: use a password with a code, or the phone prompt. Code: `src/net/browser/nativeSignin.ts`.
+Every route is owner only: an agent's token gets 403, also the director's.
 
 | Route | Does |
 |---|---|
-| `POST /v1/panel/browsers {name, kind: "box"}` | Adds a browser in a box. `kind` is `window` (the default: Chrome on this computer) or `box`, and it never changes: a sign-in is tied to the machine it was made on. 501 with one sentence when no container service runs here |
-| `GET /v1/panel/browsers` | Also `box: {ready, reason}`: `ready` is true when a container service runs; `reason` is one sentence for the owner when not. Each browser has `kind` |
-| `POST /v1/panel/browsers/{name}/sign-in {service \| connection \| address, kind?}` | As above. `kind` counts only when the call adds the browser. In a box the window has no screen of this computer: `signIn.picture` is true and `no-screen` never comes |
-| `GET /v1/panel/browsers/{name}/sign-in/picture` | The box's screen while a sign-in is open: `multipart/x-mixed-replace; boundary=frame`, one `image/jpeg` part per change, the same form as a tab's picture. It ends when the sign-in ends. 409 when no sign-in in a box is open in this browser |
-| `POST /v1/panel/browsers/{name}/sign-in/input {events}` | The owner's clicks and keys into the box's screen: 204. The events of `tabs/{tab}/input`, at most 100. 409 when no sign-in in a box is open in this browser |
+| `GET /v1/panel/browsers/{name}/sign-in/picture` | The page of the sign-in while it is open: `multipart/x-mixed-replace; boundary=frame`, one `image/jpeg` part per change, the same form as a tab's picture. It is a hidden page of Chrome (`Target.createTarget {hidden: true}`: no window), a `Page.captureScreenshot` loop every 500 ms while somebody watches (a screencast gives no frame on a hidden page). It ends when the sign-in ends. 409 when no sign-in is open in this browser |
+| `POST /v1/panel/browsers/{name}/sign-in/input {events}` | The owner's clicks and keys into the page: 204. The events of `tabs/{tab}/input`, at most 100. 409 when no sign-in is open in this browser |
 
-**Which kind, for the owner** (the page says it before the sign-in starts):
-- `window`: the sign-in opens a Chrome window on the computer where agentnet runs, so the owner must sit at that computer. A passkey and the computer's saved passwords work there. It uses this computer's memory while awake.
-- `box`: the sign-in shows as a picture inside agentnet, so it works from any computer or phone that opens agentnet. A passkey does not work through the picture: use a password with a code, or the phone prompt. It runs in the container service with a memory limit of 700 MB.
+**The states** of the sign-in are: `open`, `checking`, `signed-in`, `refused`, `closed` (the page ended, or the owner pressed Done with no sign-in), `cancelled`, `timeout`, `failed`, `cannot-tell`.
 
-**The states** of the sign-in are those of the window: `open`, `checking`, `signed-in`, `refused`, `closed` (the owner closed the box's
-window, or pressed Done with no sign-in), `cancelled`, `timeout`, `failed`, `cannot-tell`.
+**Native sign-in (G940 T2):** Chrome runs with the control pipe on the saved folder, the page is hidden (1280x900), the owner's input is `Input.*` on it, and the end check reads the page's own visits (every committed navigation), not Chrome's history file. A page that opens another page gets no window: it is closed and its address loads in the hidden page.
 
-**No control line during the sign-in:** the picture and the input go through the box's virtual screen, never through the browser's
-debug protocol. After the sign-in the box starts the browser with its control pipe, and the rest is the code of a window browser:
-the check, the gate, the way out, sleep, watch and stop.
+**What the owner types** goes to the page only: no log, no event, no file, no message, no error text. No picture is kept.
 
-**What the owner types** goes to the box's screen only: no log, no event, no file, no message, no error text. No picture is kept.
-
-**The box:** no network of its own (`--network none`): the way out reaches it through `docker exec`, and nothing else does. No port is
-open. No folder of this computer is in it; its profile is a container volume of its own. It runs as a user with no rights, with no
-Linux capability, a read-only system, and a memory limit. agentnet starts, sleeps and ends it by its container id. When agentnet ends,
-also when it is killed, the box ends itself. agentnet never installs or starts the container service.
-
-**Rights beyond the container service's default:** one. The box's system-call filter (`box/seccomp.json`) is the default profile of
-moby/profiles (commit `a0fa70805f74`) plus `clone`, `unshare` and `chroot` with no limit on their arguments. Chrome's own sandbox needs
-them: it puts each page in new user, PID and network namespaces and moves it into an empty root. Without them Chrome would need
-`--no-sandbox`, which removes its sandbox. No Linux capability is added (`--cap-drop ALL`), and `no-new-privileges` is on.
-
-**The download:** only after the owner adds a browser in a box, agentnet makes the box's image once. It downloads Google Chrome
-159.0.8154.58 for Linux from Google's own package list (`dl.google.com`): 141.6 MB for arm64, 151.9 MB for amd64. It checks the
-package's SHA-256 against `box/chrome.json` before it uses a byte, and unpacks it on this computer. The rest of the image is
-`debian:trixie-slim` by its digest and Debian's packages from `snapshot.debian.org` at 2026-12-01. Chrome is not changed: no switch hides
-automation, and its name and fingerprint are Chrome's own. On disk the image takes 1.32 GB (`docker system df -v`): 632.6 MB of base (Debian and its packages) and 689.3 MB of Chrome. Packed it is 367,720,042 bytes (`docker image inspect`, base 148,213,134). A change of the box's files makes a new image; agentnet does not remove the old one.
-
-**Measured** (`BOX_COST=1 bun test src/net/browser/box.test.ts`, this computer, the picture read on loopback): a key to the new
-picture takes 104 ms in the median, 113 ms at p90, 118 ms at most (20 keys). The screen is read 10 times a second at most, so about
-100 ms of that is the wait for the next read. Typing 4 keys a second for one minute sends 13.58 MB in 236 pictures; a still screen sends
-nothing (0 bytes in a minute). The box uses 227 MB with no tab and 360 MB with a large page (4 MB of script data, 16,000 elements), under
-its limit of 700 MB. Not measured: a real home network or another network; the bytes are the same there, the delay grows by the
-network's own time.
-
-**Memory:** before a box starts, agentnet reads the free memory of the container machine. A box needs about 360 MB (the measure
-above, with a large page). With less free, an awake box with no agent and no sign-in sleeps first. With still too little, the start
-answers 503 with one sentence for the owner and the agent: `not enough memory in the container service for a browser: X MB free, it
-needs about 360 MB`. agentnet never changes the container service's memory.
-
-**The window's tabs:** a sign-in window, in a box or on this computer, shows only its own first page. Chrome starts with
+**The window's tabs:** a sign-in page shows only its own first page. Chrome starts with
 `--restore-last-session`, because only that keeps the cookies with no end date of a signed-in account. That switch also brings back the
 tabs of the last window, so each window start first removes Chrome's saved tabs (`Default/Sessions*` in the profile). The cookies stay:
-they are in Chrome's cookie file. The agents' browser opens no window of the last session (`--no-startup-window`).
-
-**Keys:** the box's Chrome runs on Linux (`Launcher.platform`), so a Mac's Cmd becomes Control, and the Mac editing commands are off,
-in the sign-in picture and in a tab of a box browser. The events are those of `tabs/{tab}/input`.
-
-**The wall, and what still passes it:** a program of this computer cannot read the box's profile in its folder: the folder holds no
-cookie. Whoever may use the container service can: with this computer's user, `docker cp`, `docker exec` or a new container with the
-volume read it. The container machine's disk file is readable by the same user too. The volume is not encrypted.
+they are in Chrome's cookie file. The agents' browser opens no window of the last session (`--no-startup-window`). A sign-in start leaves that switch out: Chrome 158 refuses a hidden page for ever on a profile that ran before when it has no window (G1097). The sign-in closes the startup page after it makes its hidden page.
 
 ### Agents in the browser
 
@@ -490,7 +509,7 @@ presses the button in it, never the agent. Questions live in memory: a restart o
 
 **What stays open** (from the gate's report): a page's WebSocket can reach another site of the same browser's list, because Chrome's
 request guard does not see WebSockets and the way out knows the browser, not the agent. A page's scripts read its cookies that are not
-`HttpOnly`. A program of the same computer user can copy the browser folder with the sign-in: only another user or a closed box stops that.
+`HttpOnly`. A program of the same computer user can copy the browser folder with the sign-in: only another user stops that.
 A sign-in page in a frame inside the agent's own site does not count as "on the sign-in page": the gate looks at the tab's main page,
 so `Input.*` and scripts reach that frame.
 
@@ -522,6 +541,12 @@ text (or `identity.md`), the identity's `rules.md`, then the agent's `rules.md`.
 For `permissions`, `settings` and one connection's rights the agent's value wins, key by key. Only `permissions.deny` adds up:
 the identity's rules, then the agent's, without doubles; `effective` shows the identity's ones with `from: "identity"`. A `deny` of
 the base or of the identity stays: no agent file can take it away. The row's `env_def.def` points at the agent file, so a start, a wake, a restart and a reboot build the folder from it.
+
+**Account defaults.** Every built `settings.json` starts with four keys: `disableClaudeAiConnectors: true`, `syncClaudeAiSkills: false`,
+`syncClaudeAiPlugins: false` and `disableDeepLinkRegistration: "disable"`. They keep the owner's claude.ai account and the OS link handler
+out of an agent. A `settings` block in a setup (base, identity or agent) overrides each key. The source is `ACCOUNT_DEFAULTS` in `src/net/agent-config.ts`.
+The director's own folder (`prepareConfig`) gets the same defaults; the base `settings.json` overrides them.
+
 `model`, `effort`, `context_window` and `boss` count at every start; `project` and `channel` at a new start (`.../start`).
 A spawn with `--def` of an agent file answers `brain_text: null` and `soul: "<identity>@v<n>"`: the identity text is in the built
 `CLAUDE.md` once, not in the system prompt too.
@@ -734,3 +759,15 @@ Admin (root agent token, scan phase only): `GET /v1/admin/adopt/facts`, `POST /v
 First-run checklist (panel, this machine only, owner only): `GET /v1/panel/setup` answers `{platform, home, firstRun, rows, ready, busy}` from read-only checks (`xcode-select -p`, the search path, `claude auth status`). `POST /v1/panel/setup/install {id}` runs the one fixed command of a row (`clt`, `brew`, `tmux`, `claude`, `signin`); any other id is 400 and no text of the request reaches a shell. One install runs at a time and rows go in order (409). Output is read as it comes; `GET` carries each row's last lines, so the page polls it. Homebrew (it asks for the Mac password) and the sign-in open a Terminal window.
 
 Director launch (panel): `GET /v1/panel/director` and `GET /v1/panel/adopt` carry `launch {state: idle|starting|waiting|connected|failed, startedAt, deadlineAt, stage: session|claude|trust|hello, error?, sessionName, attach, pane?, dialog?}`. `connected` only for a root hello after `startedAt`; the deadline is 300 s. `dialog {kind: trust|mcp, title, options[{id,label,selected}]}` is set while Claude Code waits at a trust or MCP-approval dialog; `POST /v1/panel/director/answer {option}` (root only) moves the cursor to that option and presses Enter, only when the pane shows exactly that dialog (409 otherwise). Option ids: trust `yes|no`, mcp `use|all|skip`. Retry a failed start with `POST /v1/panel/director/start {dir, restart:true}`. Sign-in: `GET /v1/panel/director` carries `auth {signedIn, authMethod, loginExpiresAt, error}`, the answer of `claude auth status` for the director's config folder (`null` before the first check; `signedIn: null` = could not check, which blocks nothing). `?check=1` asks again; without it the answer is the cached one (checked at server start, before each director start, and every 60 s while not signed in). While `signedIn` is `false` a start answers 422 `not-signed-in` and opens no terminal. `root` is false for a director that is only starting while its launch failed. The adopt view also adds `report.findings[].change {before, after}` and `report.after {director, agents, stay, off, messaging}`.
+
+## Bring your own setup (after an update)
+
+An install that used `~/.claude` for its agents can copy that setup into `~/.agents`, so new agents get it. Copy only: nothing in `~/.claude` changes. Owner only.
+
+| Route | What it does |
+| --- | --- |
+| `GET /v1/panel/setup-move/offer` | The offer the page shows after the Claude sign-in, or none |
+| `GET /v1/panel/setup-move/preview` | `{id, items: [{id, kind, name, canMove, why?, keys?}], undo}`. Key names only, never a value |
+| `POST /v1/panel/setup-move/apply {id, items}` | Copies the items. Key values go to `config/agent-keys.env` (0600) in the data folder. 409 when the setup changed since the preview |
+| `POST /v1/panel/setup-move/undo` | Takes the last copy back. `kept` names the files that were changed since and stay |
+| `POST /v1/panel/setup-move/dismiss` | Hides the offer. Settings, Agent setup opens the list again |

@@ -4,10 +4,11 @@
 // that waits for the owner or is blocked adds a dot in that colour; a gone agent reads muted and says "gone". Click (or
 // Enter) opens that agent's chat; the tooltip says model and state. It never breaks across lines.
 import { computed } from "vue";
-import Globe from "../../next/pagekit/Globe.vue";
+import AgentMark from "../../next/pagekit/AgentMark.vue";
 import "./chatText.css";
 import { agentHue } from "./agentHue";
-import { crewState, modelName } from "../../crewTree";
+import { crewState } from "../../crewTree";
+import { providerModelText } from "../../next/agents/agent";
 import { net } from "../../net";
 import { isDirectorName } from "../../director";
 import { openAgentChat } from "../../mentionNames";
@@ -18,13 +19,13 @@ const st = computed(() => crewState(row.value));
 const gone = computed(() => !row.value?.protected && !isDirectorName(props.name) && (st.value === "done" || st.value === "off"));
 const WORD: Record<string, string> = { working: "Working", waiting: "Needs you", blocked: "Blocked", idle: "Idle", starting: "Starting", done: "Gone", off: "Not running" };
 const word = computed(() => (gone.value ? "Gone" : (st.value === "working" && row.value?.waitingOn) || WORD[st.value] || st.value));
-const tip = computed(() => [props.name, modelName(row.value?.model, row.value?.modelInfo)?.text, word.value].filter(Boolean).join(" · "));
+const tip = computed(() => [props.name, providerModelText(row.value), word.value].filter(Boolean).join(" · "));
 const hue = computed(() => agentHue(props.name));
 </script>
 
 <template>
   <button type="button" :class="['agc', 'agm', 's-' + (gone ? 'gone' : st)]" :style="{ '--h': hue }" :title="tip" :aria-label="`${tip}. Open chat`" @click.stop="openAgentChat(name)">
-    <Globe :name="name" :size="15" /><b>{{ name }}</b><small v-if="gone">gone</small><i v-else-if="st === 'waiting' || st === 'blocked'" class="agm-dot" aria-hidden="true" />
+    <AgentMark :name="name" :size="15" /><b>{{ name }}</b><small v-if="gone">gone</small><i v-else-if="st === 'waiting' || st === 'blocked'" class="agm-dot" aria-hidden="true" />
   </button>
 </template>
 

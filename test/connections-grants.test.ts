@@ -17,6 +17,7 @@ const { loadedOf } = await import("../src/net/loaded");
 const s = await import("../src/net/connections/store");
 const { setupGrants } = await import("../src/net/connections/grants");
 const n = await import("../src/net/needs");
+const { markLogin } = await import("../src/runtime/claudeLogin");
 
 const keep = Object.fromEntries(["AGENTNET_CLAUDE_HOME", "AGENTNET_AGENTS_DIR", "AGENTNET_HOMES"].map((k) => [k, process.env[k]]));
 const put = (f: string, x: unknown) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, typeof x === "string" ? x : JSON.stringify(x)); return f; };
@@ -55,7 +56,11 @@ test("a setup names connections with a grant each; a bad grant or name is a bad 
 test("the built folder holds the local address of each connection and no secret", () => {
   const a = agent({ connections: { mail: "read" }, servers: ["docs"] }), b = prepareEnv(row(a.id), project), d = cfg.ownConfigDir(a.name);
   const entry = json(join(d, ".claude.json")).mcpServers.mail;
-  expect(entry).toEqual({ type: "http", url: expect.stringMatching(/^http:\/\/[^/]+:\d+\/connections\/mail\/mcp$/), headersHelper: expect.stringContaining("$AGENTNET_TOKEN_FILE") });
+  expect(entry).toEqual({ type: "http", url: expect.stringMatching(/^http:\/\/[^/]+:\d+\/connections\/mail\/mcp$/), headersHelper: expect.stringContaining(`$(cat '`) });
+  // 16 Dec: Claude Code's env scrub strips AGENTNET_TOKEN_FILE, and each connection answered 403: the helper works with no variable at all
+  const file = (db().query("SELECT token_file FROM agents WHERE id = ?").get(a.id) as { token_file: string }).token_file;
+  const out = Bun.spawnSync(["/bin/sh", "-c", entry.headersHelper], { env: { PATH: process.env.PATH! } }).stdout.toString();
+  expect(JSON.parse(out)).toEqual({ Authorization: `Bearer ${readFileSync(file, "utf8").trim()}` });
   expect(b.mcpServers.sort()).toEqual(["docs", "mail"]);
   for (const f of files(d)) expect(readFileSync(f, "utf8")).not.toContain(SECRET);
   expect(readFileSync(join(d, ".claude.json"), "utf8")).not.toContain(s.connectionsDir()); // the address only, never the folder
@@ -63,6 +68,10 @@ test("the built folder holds the local address of each connection and no secret"
 
 test("the agent's file tools may not open the connections folder", () => {
   expect(cfg.denyRules()).toEqual(expect.arrayContaining([`Read(/${join(ROOT, "connections/**")})`, `Edit(/${join(ROOT, "connections/**")})`]));
+});
+
+test("the agent's file tools may not open the browser profiles or the browser volume backups", () => {
+  for (const rel of ["browsers/**", "backups/browser-volumes/**"]) expect(cfg.denyRules()).toEqual(expect.arrayContaining([`Read(/${join(ROOT, rel)})`, `Edit(/${join(ROOT, rel)})`]));
 });
 
 test("an unknown connection refuses the start with a plain reason; a signed-out one does not", () => {
@@ -136,4 +145,13 @@ test("AGENT-1176: a server of the work folder's .mcp.json with the name of a con
     rmSync(join(project, ".mcp.json")); prepareEnv(row(a.id), project);
     expect(json(join(d, "settings.json")).disabledMcpjsonServers).toBeUndefined();
   } finally { rmSync(join(project, ".mcp.json"), { force: true }); }
+});
+
+test("the env scrub is on for a token account only, and no start waits at Claude Code's question about Chrome", () => {
+  const a = agent({}), d = cfg.ownConfigDir(a.name), env = () => json(join(d, "settings.json")).env;
+  prepareEnv(row(a.id), project); expect(env().CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe("1");
+  expect(json(join(d, ".claude.json")).claudeInChromeDefaultEnabled).toBe(false);
+  const main = join(ROOT, "accounts", "main"); rmSync(join(main, "oauth-token")); mkdirSync(join(main, "claude"), { recursive: true }); markLogin("main");
+  try { const b = prepareEnv(row(a.id), project); expect(b.token).toBeNull(); expect(env().CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBeUndefined(); } // the scrub forces the permission mode to default
+  finally { rmSync(main, { recursive: true, force: true }); }
 });

@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { dir } from "../core/config";
 import { problem, type Env } from "../core/http";
-import { avatarHosts } from "../../plugin/hooks/providers";
+import { avatarHosts } from "../../plugin/shared/providers";
 import { IMAGE_TYPES, sniff } from "./imageType";
 import { netGet, type Get } from "./linkMeta";
 

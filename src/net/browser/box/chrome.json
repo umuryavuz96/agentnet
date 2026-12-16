@@ -1,9 +1,0 @@
-{
-  "about": "Google Chrome stable for Linux, from Google's own package list (https://dl.google.com/linux/chrome/deb/dists/stable/main/binary-<arch>/Packages). box.ts checks the SHA-256 before it uses a byte.",
-  "version": "159.0.8154.58-1",
-  "url": "https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_{version}_{arch}.deb",
-  "sha256": {
-    "arm64": "389039a64fe60c60471237676876d146d13d8ff2dc1045bc3beb598ea2b3626e",
-    "amd64": "5ab9d93f3a84a2b1d9b5f40ef0561a5f67a242c073988054654f97ba2fa98e9a"
-  }
-}

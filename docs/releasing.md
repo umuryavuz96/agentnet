@@ -19,8 +19,8 @@ Two jobs. Nothing is pushed until the signed build exists, so a cancelled or fai
    can give `patch`, `minor`, `major` or an exact `x.y.z`. `scripts/release-version.mjs next` refuses a version that is
    not after the current one.
 2. *Bump, notes, commit.* `scripts/release-version.mjs set` writes the version into `package.json`,
-   `desktop/package.json`, `desktop/package-lock.json` (both places), `plugin/.claude-plugin/plugin.json` and
-   `PLUGIN_VERSION` in `plugin/hooks/register.ts` and the first line of `plugin/AGENTNET-MANUAL.md` (`test/release.test.ts` keeps them equal).
+   `desktop/package.json`, `desktop/package-lock.json` (both places), `plugin/claude/.claude-plugin/plugin.json` and
+   `PLUGIN_VERSION` in `plugin/claude/hooks/register.ts` and the first line of `plugin/AGENTNET-MANUAL.md` (`test/release.test.ts` keeps them equal).
    `scripts/release-notes.mjs` turns a hand-written `## Unreleased` section of `CHANGELOG.md` into `## X.Y.Z`, or,
    without one, writes the section from the `feat:` and `fix:` commit subjects since the last tag (plain lines, no
    hashes, reverted commits left out), and writes `docs/releases/X.Y.Z.md`. The runner commits
@@ -65,8 +65,8 @@ scripts/sync-public.sh [--push] [--skip-tests] [--from <sha>]
 - **Start.** After the newest `Private-Commit` trailer on public `develop` that `main` contains. `--from <sha>` names the
   last synced private commit instead (needed once, while `develop` has no trailer).
 - **Public changes.** A commit made on `develop` itself (`chore(release)`, an outside pull request) must be in private
-  `main` first. Each file version it made must exist in the history of `main`, and a file it deleted must be gone from
-  `main`. Else nothing is pushed and the paths are named. Backport the change into private `main`, then run again.
+  `main` first. Each file version it made must exist in the history of `main`, or `main`'s tip must hold the change (its
+  patch reverses cleanly onto `main`), and a file it deleted must be gone from `main`. Else nothing is pushed and the paths are named. Backport the change into private `main`, then run again.
 - **Copy.** Each commit's tree, minus the paths in `scripts/release-exclude.txt`, deletions included, on a branch
   `sync/<date>-<main sha>` of the public clone (`~/projects/agentnet-public`, cloned on first use).
 - **Gates.** gitleaks and a grep for the private names in `scripts/release-private.txt` (git-ignored, one regex per

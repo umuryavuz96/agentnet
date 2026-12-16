@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChannelView } from "../net/store";
 import { isAgentnetHealth } from "../core/healthIdentity";
-import { MIN_CLAUDE, RECOMMENDED_CLAUDE, olderThan } from "../core/claudeMin";
+import { MIN_CLAUDE, RECOMMENDED_CLAUDE, olderThan } from "../runtime/claudeMin";
 
 export interface DoctorLine { level: "ok" | "warn" | "FAIL"; check: string; hint: string }
 

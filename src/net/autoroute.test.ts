@@ -1,17 +1,19 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 
-let d = "";
+const d = mkdtempSync(join(tmpdir(), "autoroute-"));
 beforeEach(() => {
-  d = mkdtempSync(join(tmpdir(), "autoroute-"));
+  rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true });
+  setSystemTime(new Date("2026-12-15T12:00:00Z"));
   process.env.AGENTNET_HOME = d;
   process.env.AGENTNET_USAGE_FILE = join(d, "usage.json"); process.env.USAGE_GUARD_FILE = join(d, "none"); process.env.USAGE_OVERRIDE_FILE = join(d, "none2");
   process.env.AGENTNET_USAGE_LIMIT_FILE = join(d, "none3");
 });
-afterEach(() => { process.env.AGENTNET_CLAUDE_BIN = NO_READER; for (const k of ["AGENTNET_HOME", "AGENTNET_USAGE_FILE", "USAGE_GUARD_FILE", "USAGE_OVERRIDE_FILE", "AGENTNET_USAGE_LIMIT_FILE"]) delete process.env[k]; rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { setSystemTime(); process.env.AGENTNET_CLAUDE_BIN = NO_READER; for (const k of ["AGENTNET_HOME", "AGENTNET_USAGE_FILE", "USAGE_GUARD_FILE", "USAGE_OVERRIDE_FILE", "AGENTNET_USAGE_LIMIT_FILE"]) delete process.env[k]; rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true }); });
+afterAll(() => rmSync(d, { recursive: true, force: true }));
 const usage = (pct: number) => writeFileSync(join(d, "usage.json"), JSON.stringify({ last: { fetchedAt: Date.now() / 1000, windows: [{ key: "five_hour", pct, resetsAt: Date.now() / 1000 + 2.5 * 3600, hours: 5 }] } }));
 const { routeSpawn, RouteBlocked, roleCandidates } = await import("./autoroute");
 // No test calls the real reader (test/preload.ts): without reader() it fails and the config's default tier runs.
@@ -32,8 +34,10 @@ const brains = (roles: Record<string, string>) => {
 test("a spawn gets a model, an effort and an audit line with the hours", async () => {
   usage(10); reader(10);
   const r = await routeSpawn({ name: "backend-1", job: "check a typo", goal: "the typo is gone" });
-  expect(r.model).toBe("haiku"); expect(r.effort).toBe("low");
-  expect(r.audit).toMatch(/^mode=normal model=haiku effort=low hours=0\.\d+ pct=\d+ usage=10 pace=five_hour:1\.79 reason=0\.\d+h in 1 piece, priority balance; risk1 backend$/);
+  expect(r.model).toBe("haiku"); expect(r.effort).toBe("low"); expect(r.audit).not.toMatch(/(?:^|\s)model=/);
+  const row = JSON.parse(readFileSync(join(d, "logs", "model-routing.jsonl"), "utf8").trim());
+  expect(row.id).toBe(r.pickId); expect(r.pickId).toBeTruthy();
+  expect(r.audit).toMatch(/^mode=normal tier=small effort=low hours=0\.\d+ pct=\d+ usage=10 pace=five_hour:1\.79 reason=0\.\d+h in 1 piece, priority balance; risk1 backend$/);
 });
 
 test("the hours change the pick; the risk sets a floor under it", async () => {
@@ -43,6 +47,29 @@ test("the hours change the pick; the risk sets a floor under it", async () => {
   reader(5000);
   const hi = await routeSpawn({ name: "backend-1", job: "a large thing", risk: 0 });
   expect([lo.model, hi.model, floor.model]).toEqual(["haiku", "opus", "opus"]); expect(floor.audit).toContain("floor:risk3>=opus");
+});
+
+test("quality priority routes a medium job to terra and a four-hour job to big", async () => {
+  const config = join(d, "routing.json");
+  writeFileSync(config, JSON.stringify({ complexity: { priority: { value: "quality" } } }));
+  process.env.MODEL_ROUTING_FILE = config;
+  try {
+    usage(85); reader(500);
+    const medium = await routeSpawn({ name: "backend-1", job: "medium job", risk: 1 });
+    expect(medium.audit).toContain("hours=1.52");
+    expect(medium.tier).toBe("big");
+    expect(medium.standardTier).toBe("medium");
+    const { rankModels } = await import("./rankModels");
+    const snapshot = { at: Date.now(), providers: [{ kind: "codex", routingPriority: "balance" as const, connected: true, accounts: [{ id: "main", plan: null, readAt: null, stopped: null, windows: [] }], models: [
+      { id: "gpt-6.1-terra", size: "medium" as const, efforts: ["medium"], price: null, slot: 1 },
+      { id: "gpt-6.2-sol", size: "big" as const, efforts: ["medium"], price: null, slot: 4 },
+    ] }] };
+    expect(rankModels({ tier: medium.tier!, standardTier: medium.standardTier, effort: medium.effort ?? null, snapshot, modes: {} })[0]!.model).toBe("gpt-6.1-terra");
+    reader(2150);
+    const big = await routeSpawn({ name: "backend-1", job: "larger job", risk: 2 });
+    expect(big.audit).toContain("hours=4");
+    expect(big.standardTier).toBe("big");
+  } finally { delete process.env.MODEL_ROUTING_FILE; }
 });
 
 test("the reader fails: the default tier runs and the audit line says so", async () => {
@@ -68,15 +95,17 @@ test("explicit soul is kept; the soul line is skipped", async () => {
   expect(r.soul).toBe("my/soul"); expect(r.audit).not.toContain("soul=");
 });
 
-test("reserve mode refuses, even with an explicit model", async () => {
+test("the default provider at its stop line: a named model is refused, any other spawn keeps its tier and says why", async () => {
   usage(95);
-  await expect(routeSpawn({ name: "backend-1" })).rejects.toBeInstanceOf(RouteBlocked);
+  const r = await routeSpawn({ name: "backend-1" });
+  expect(r.reserved).toMatch(/usage reserve: BLOCKED/); expect(r.tier).toBeTruthy(); expect(r.warnings.join()).toContain("usage reserve");
+  await expect(routeSpawn({ name: "backend-1", model: "opus" })).rejects.toBeInstanceOf(RouteBlocked);
   await expect(routeSpawn({ name: "backend-1", model: "opus" })).rejects.toThrow(/reserve/);
 });
 
 test("each window meets its own stop line: a high week stops a spawn although the 5-hour window is low", async () => {
   writeFileSync(join(d, "usage.json"), JSON.stringify({ last: { fetchedAt: Date.now() / 1000, windows: [{ key: "five_hour", pct: 10, resetsAt: null, hours: 5 }, { key: "seven_day", pct: 96, resetsAt: null, hours: 168 }] } }));
-  await expect(routeSpawn({ name: "backend-1" })).rejects.toThrow(/weekly window 96% >= its stop line 95/);
+  expect((await routeSpawn({ name: "backend-1" })).reserved).toMatch(/weekly window 96% >= its stop line 95/);
 });
 
 test("role candidates: name, trailing dash parts dropped, the brain's role, the job's role, then the default", () => {
@@ -91,9 +120,9 @@ test("role candidates: name, trailing dash parts dropped, the brain's role, the 
 test("a name that is no role is routed by its stripped name, else its brain, else the default role (never left on the default model)", async () => {
   usage(85); // eco (H 0.21)
   const stripped = await routeSpawn({ name: "web-dev-brains-1", brainName: "web-dev" });
-  expect(stripped.audit).toMatch(/^mode=eco model=sonnet .* risk1 web-dev(;|$)/);
+  expect(stripped.audit).toMatch(/^mode=eco tier=medium .* risk1 web-dev(;|$)/);
   const byBrain = await routeSpawn({ name: "house-mcp-1", brainName: "backend" });
-  expect(byBrain.audit).toMatch(/^mode=eco model=sonnet .* risk1 backend(;|$)/);
+  expect(byBrain.audit).toMatch(/^mode=eco tier=medium .* risk1 backend(;|$)/);
   brains({ motion: "designer" });
   const mapped = await routeSpawn({ name: "merge-color-3", brainName: "motion" });
   expect(mapped.audit).toContain("risk1 designer");
@@ -264,4 +293,10 @@ test("unlike: a named model that is weaker than that agent's stays, with a warni
   }
   const stronger = await routeSpawn({ name: "backend-1", model: "opus", unlike: "builder-1" });
   expect(stronger.warnings.join("\n")).not.toContain("weaker");
+});
+
+test("unlike an agent on another provider's model does not refuse (the spawn route skips that model among the suggestions)", async () => {
+  usage(10);
+  agents(["cx-builder", "gpt-6.1-terra"]);
+  await expect(routeSpawn({ name: "verifier-1", unlike: "cx-builder" })).resolves.toBeTruthy();
 });

@@ -6,10 +6,11 @@ import { computed } from "vue";
 import { ctxLabel, ctxView } from "../../ctx";
 import type { AgentRow } from "../../net";
 import HeaderRound from "./HeaderRound.vue";
-import Globe from "../pagekit/Globe.vue";
+import AgentMark from "../pagekit/AgentMark.vue";
 import { useNow } from "./useNow";
 import { chatActivity, chatSending } from "./useChat";
 import { modelFamily, stateWord, toneColor } from "./view";
+import { providerModelText } from "../agents/agent";
 import { agentHue } from "../../components/chat/agentHue";
 import SessionMenu from "./SessionMenu.vue";
 import GoalLine from "../../components/GoalLine.vue";
@@ -20,7 +21,7 @@ const act = computed(() => chatActivity[props.agent] ?? null);
 const sending = computed(() => chatSending[props.agent] ?? null);
 const now = useNow(1000, () => props.row?.state === "working" || !!act.value?.hook || sending.value !== null);
 const state = computed(() => stateWord(props.row, now.value, act.value, sending.value));
-const model = computed(() => modelFamily(props.row?.model, props.row?.modelInfo));
+const model = computed(() => (modelFamily(props.row?.model, props.row?.modelInfo) ? providerModelText(props.row, "family") : ""));
 const view = computed(() => ctxView(props.row));
 const pct = computed(() => Math.min(100, Math.max(0, view.value?.pct ?? 0)));
 const ctx = computed(() => ctxLabel(view.value));
@@ -30,7 +31,7 @@ const hue = computed(() => `hsl(${agentHue(props.agent)} var(--an-hue-s) var(--a
 <template>
   <header class="hd" :class="place" :data-titlebar="place === 'window' ? 'drag start row' : undefined">
     <div class="idp an-glass">
-      <Globe :name="agent" :size="22" />
+      <AgentMark :name="agent" :size="22" />
       <h1 :title="agent">{{ agent }}</h1>
       <GoalLine class="full" :held="row?.held" />
       <span v-if="place === 'pane' && model" class="chip full">{{ model }}</span>

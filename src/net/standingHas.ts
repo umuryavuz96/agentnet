@@ -5,8 +5,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { agentHome, homesDir } from "./agentHome";
-import { baseFile, browserText, emptyIdentity, readDef, typeDir, type Def } from "./agentEnv";
+import { baseFile, baseSetup, browserText, emptyIdentity, readDef, typeDir, type Def } from "./agentEnv";
 import { projectClaudeDir } from "../core/layout";
+import { DEFAULT_PROVIDER } from "../runtime";
 import { denyRules, memoryDir, ownConfigDir, ownTranscriptDeny, projectOf, workDirOf } from "./agent-config";
 import { userBrainFile } from "./brains";
 import { skillFrontmatter } from "./library";
@@ -69,7 +70,7 @@ function memoryOf(name: string | null, base: Json, I: Def | null, own: Json | nu
 
 /** What a level has on top of its view's effective lists. `name` and `own`: a standing agent and its file; `id`: an identity. */
 function hasOf(level: Level, eff: Eff, o: { name?: string; own?: Json; id?: string }): Has {
-  const base = readJson(baseFile()), bs = obj(base.settings), common = join(dirname(baseFile()), "rules.md");
+  const base = baseSetup(), bs = obj(base.settings), common = join(dirname(baseFile()), "rules.md");
   const agentDef = (): Def | null => { try { return o.name ? readDef(agentFileOf(o.name)) : null; } catch { return null; } };
   const id = o.id ?? (typeof o.own?.identity === "string" ? o.own.identity : ""), idDef = (): Def | null => {
     if (!id) return null; try { return existsSync(join(typeDir(id), "setup.json")) ? readDef(join(typeDir(id), "setup.json")) : emptyIdentity(id); } catch { return emptyIdentity(id); }
@@ -124,7 +125,7 @@ function hasOf(level: Level, eff: Eff, o: { name?: string; own?: Json; id?: stri
 
   // rules and hooks add up: the work folder's, and the deny rules agentnet puts in for its own files
   const rules = (b: string) => named.filter((n) => n.kind === "permission" && n.name.startsWith(`${b} `)).map((n) => ({ name: n.name.slice(b.length + 1), from: from(n.from) }));
-  const ours = [...denyRules(), ...(o.name ? ownTranscriptDeny(o.name, relative(homesDir(), ownConfigDir(o.name)), homesDir()) : [])].map((name) => ({ name, from: "agentnet" as Source }));
+  const ours = [...denyRules(), ...(o.name ? ownTranscriptDeny(o.name, DEFAULT_PROVIDER, relative(homesDir(), ownConfigDir(o.name)), homesDir()) : [])].map((name) => ({ name, from: "agentnet" as Source }));
   const hooks = named.filter((n) => n.kind === "hook").map((n) => { const i = n.name.indexOf(": "); return { event: n.name.slice(0, i).split(" ")[0]!, run: n.name.slice(i + 2), from: from(n.from) }; });
 
   const usedSkills = new Set([...eff.skills.map((s) => s.name), ...skills.map((s) => s.name)]);

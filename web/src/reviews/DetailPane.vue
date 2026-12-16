@@ -314,7 +314,7 @@ h2{margin:0;font:650 22px/1.25 var(--body);letter-spacing:-.2px;overflow:hidden;
 .rv-f.drop{background:transparent;opacity:.6}
 .rv-f.drop .rv-t{text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--ink) 40%,transparent)}
 .rv-f.added{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--on) 45%,transparent)}
-.fh{display:flex;align-items:center;gap:8px;white-space:nowrap;min-width:0}
+.fh{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;white-space:nowrap;min-width:0}
 .rv-t{margin:0;font-size:14px;line-height:1.5;overflow-wrap:anywhere}.rv-t :deep(p){margin:0}.rv-t :deep(code){font:12.5px var(--mono);padding:1px 5px;border-radius:5px;background:color-mix(in srgb,var(--ink) 9%,transparent)}
 .rv-ck{width:16px;height:16px;flex:none;padding:0;border:0;border-radius:4px;display:grid;place-items:center;background:var(--ink);color:var(--bg);cursor:pointer}
 .rv-ck.off{background:transparent;box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--ink) 35%,transparent)}
@@ -326,7 +326,7 @@ h2{margin:0;font:650 22px/1.25 var(--body);letter-spacing:-.2px;overflow:hidden;
 .rv-fr{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:0 10px;border:0;border-radius:7px;background:none;color:var(--ink);font:13px var(--body);text-align:left;cursor:pointer;box-shadow:inset 0 0 0 1px var(--line)}
 .rv-fr:hover:not(.cur){background:color-mix(in srgb,var(--ink) 5%,transparent)}.rv-fr.cur{box-shadow:inset 0 0 0 1.5px var(--sel);background:color-mix(in srgb,var(--sel) 8%,transparent)}
 .rv-fr:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
-.rv-fr .tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rv-fr .un{color:var(--pend);display:grid}
+.rv-fr .tx{flex:1;min-width:0;padding:6px 0;white-space:normal;overflow-wrap:anywhere}.rv-fr .un{color:var(--pend);display:grid}
 .rv-fr .st{flex:none;width:16px;height:16px;border-radius:50%;display:grid;place-items:center;color:var(--bg);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--ink) 35%,transparent)}
 .rv-fr .st[data-s=approved]{background:var(--on);box-shadow:none}.rv-fr .st[data-s=rejected]{background:var(--bad);box-shadow:none}
 .rv-sub{font-size:12px;color:var(--muted)}.rv-sub.ed{display:inline-flex;align-items:center;gap:5px;color:var(--sel);font-weight:600}.rv-sub.row{display:flex;align-items:center;gap:8px}
@@ -334,14 +334,17 @@ h2{margin:0;font:650 22px/1.25 var(--body);letter-spacing:-.2px;overflow:hidden;
 .rv-khint.btn{border:0;background:none;cursor:pointer;font-family:inherit}
 button.rv-kc{border:0;cursor:pointer;font-family:var(--mono)}
 .rv-diff{border-radius:4px;overflow:hidden;font:12.5px/20px var(--mono);background:var(--panel-2);box-shadow:inset 0 0 0 1px var(--line)}
-.dl{display:grid;grid-template-columns:18px 34px minmax(0,1fr);white-space:pre;padding-right:10px}
+.dl{display:grid;grid-template-columns:18px 34px minmax(0,1fr);padding-right:10px}
 .dl .s{text-align:center;color:var(--muted)}.dl .n{text-align:right;padding-right:10px;color:color-mix(in srgb,var(--muted) 70%,transparent)}
-.dl .c{overflow:hidden;text-overflow:ellipsis}
+.dl .c{white-space:pre-wrap;overflow-wrap:anywhere}
 .dl.a{background:color-mix(in srgb,var(--on) 11%,transparent)}.dl.a .s{color:var(--on)}
 .dl.d{background:color-mix(in srgb,var(--bad) 11%,transparent)}.dl.d .s{color:var(--bad)}
 .rv-hl{color:var(--pend);background:color-mix(in srgb,var(--pend) 16%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pend) 45%,transparent);border-radius:3px;padding:0 2px;cursor:help}
 .rv-hl.hov,.rv-hl:focus-visible{background:color-mix(in srgb,var(--pend) 28%,transparent);outline:none}
-.rv-ev{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);white-space:nowrap;min-width:0}
+.rv-ev{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:12.5px;color:var(--muted);min-width:0}
+/* path and evidence chips wrap inside the finding card (a long path never runs past it) */
+.rv-f .rv-grf,.rv-ev .rv-grf{flex:0 1 auto;min-width:0;height:auto;min-height:23px;padding-top:4px;padding-bottom:4px;line-height:1.3;white-space:normal;overflow-wrap:anywhere}
+.rv-f .fh .rv-grf i{flex:none;white-space:nowrap}
 .rv-ev .nl{display:inline-flex;align-items:center;gap:5px;color:var(--pend);font:700 11.5px var(--body);letter-spacing:.04em;text-transform:uppercase}
 .rv-tip{position:absolute;z-index:6;width:340px;box-sizing:border-box;padding:11px 14px 12px;border-radius:14px;display:flex;flex-direction:column;gap:6px;background:var(--card);box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 16%,transparent),0 14px 30px -10px rgba(0,0,0,.55);font-size:13.5px;line-height:1.45;pointer-events:none}
 :root[data-theme="light"] .rv-tip{box-shadow:0 0 0 1px rgba(22,22,26,.14),0 14px 30px -12px rgba(22,22,26,.3)}
@@ -374,6 +377,18 @@ button.rv-kc{border:0;cursor:pointer;font-family:var(--mono)}
 .rv-ab .rs{display:flex;gap:6px;align-items:center}
 .rv-ab input{height:32px;width:420px;border-radius:999px;border:0;padding:0 14px;font:14px var(--body);color:var(--ink);background:color-mix(in srgb,var(--ink) 6%,transparent);box-shadow:inset 0 0 0 1.5px var(--sel);outline:0}
 .rv-ab .rv-sub{font-size:12.5px;margin-left:2px}
+/* a pane under 860 px (the 960 column minus the queue) has no room for the findings and the 372 px rail side by side: it takes the compact form, one column that scrolls as a whole, and nothing in the head is cut */
+.rv-dp{container-type:inline-size}
+@container (max-width:860px){
+  .rv-rh{padding:14px 16px 12px}
+  .rv-rh .l1{flex-wrap:wrap;row-gap:6px;white-space:normal}
+  .rv-rh h2{font-size:18px;white-space:normal;overflow-wrap:anywhere}
+  .rv-cols{display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain}
+  .rv-fl{flex:none;overflow:visible;padding:14px 16px}
+  .rv-rail{flex:none;overflow:visible;border-left:0;border-top:1px solid var(--line);padding:14px 16px}
+  .rv-ev{flex-wrap:wrap;row-gap:4px;white-space:normal}
+  .rv-ab{flex-wrap:wrap;height:auto;min-height:56px;padding:10px 16px;row-gap:8px}
+}
 /* compact: the Sidekick's form (owner 11947). One column, the rail under the finding, natural height: the Sidekick body scrolls. */
 .rv-dp.compact{overflow:visible;min-height:auto;outline:none}
 .compact .rv-rh{padding:14px 16px 12px}

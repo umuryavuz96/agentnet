@@ -1,0 +1,102 @@
+// X3: start, resume, stop, send, interrupt of the Codex adapter. A fake codex binary and a fake terminal: no real codex, no tmux.
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Tmux } from "./windows";
+
+const top = realpathSync(mkdtempSync(join(tmpdir(), "an-codex-")));
+const KEEP = ["HOME", "AGENTNET_HOMES", "AGENTNET_AGENTS_DIR", "AGENTNET_HOME", "AGENTNET_CODEX_BIN", "FAKE_CODEX_LOG", "FAKE_CODEX_QUEUE_FAIL"] as const, was = Object.fromEntries(KEEP.map((k) => [k, process.env[k]]));
+process.env.HOME = join(top, "user"); mkdirSync(process.env.HOME, { recursive: true });
+process.env.AGENTNET_HOMES = join(top, "homes"); process.env.AGENTNET_AGENTS_DIR = join(top, "agents"); process.env.AGENTNET_HOME = join(top, "home");
+const FAKE = join(import.meta.dir, "..", "..", "test", "fixtures", "codex", "fake-codex.ts"), LOG = join(top, "fake.log");
+process.env.AGENTNET_CODEX_BIN = FAKE; process.env.FAKE_CODEX_LOG = LOG;
+afterAll(() => { for (const k of KEEP) { if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; } rmSync(top, { recursive: true, force: true }); });
+const { Database } = await import("bun:sqlite");
+const { useDatabase, db } = await import("../core/db");
+const store = await import("./store");
+useDatabase(new Database(":memory:")); store._reset();
+const routes = await import("./routes");
+const { codexRuntime, codexProtocolStart } = await import("../runtime/codex");
+const { setTerminal } = await import("../runtime/terminal");
+const ar = await import("./agentRestart");
+const agent = routes.createAgent({ name: "cx-1", job: "j", boss: "root", by: "t" });
+db().run("UPDATE agents SET provider = 'codex' WHERE id = ?", [agent.id]);
+const rt = codexRuntime();
+const { providerDir } = await import("../core/layout");
+mkdirSync(providerDir("cx-1", "codex"), { recursive: true }); // prepareConfig made it at the spawn
+
+/** The terminal is a stub: it keeps every tmux word. */
+const words: string[][] = [];
+const tmux: Tmux = { run: (args) => { words.push(args); return { code: 0, out: "" }; } };
+beforeEach(() => { words.length = 0; setTerminal({ tmux, sleep: async () => {} }); rmSync(LOG, { force: true }); delete process.env.FAKE_CODEX_QUEUE_FAIL; });
+afterAll(() => setTerminal(null));
+const runs = () => (existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
+const H = { agent: "cx-1", session: "agentnet-cx-1", pid: 77, conversation: "11111111-2222-4333-8444-555555555555", project: "/w" };
+
+describe("start and resume", () => {
+  const world = () => {
+    const made = { command: "", script: "" };
+    const t: Tmux = { run: (args) => {
+      if (args[0] === "list-panes") return { code: 0, out: "" };
+      if (args[0] === "new-session") { made.command = args[args.indexOf("sh") + 2]!; const f = /\/bin\/sh '([^']+)'/.exec(made.command)?.[1]; if (f && existsSync(f)) made.script = readFileSync(f, "utf8"); }
+      return { code: 0, out: "" };
+    } };
+    return { made, deps: { tmux: t, ppid: () => null, alive: () => true, proc: () => ({ argv: ["codex"], env: {} }), cwd: () => "/work", transcript: () => true, force: () => {}, now: () => 1, sleep: async () => {} } };
+  };
+  const ENV = { CODEX_HOME: join(top, "agents", "cx-1", "codex"), AGENTNET_AGENT: "cx-1", AGENTNET_URL: "http://127.0.0.1:1/api/v1/agentnet", AGENTNET_TOKEN_FILE: "/h/token", PATH: "/bin" };
+  const spec = (conversation: string | null, extra = {}) => ({ id: agent.id, name: "cx-1", session: "agentnet-cx-1", tokenFile: "/h/token", conversation, model: null, launch: { argv: ["codex", "-m", "gpt-6-luna", "--no-alt-screen"], env: ENV, cwd: top }, by: "t", ...extra });
+  test("a restart builds `codex resume <id>` with the same flags; the runner reads the thread and the prompt back from it", () => {
+    const argv = rt.cmd.resumeArgv(["codex", "-m", "gpt-6-luna", "--no-alt-screen"], H.conversation, null, "go on");
+    expect(argv.slice(0, 3)).toEqual(["codex", "resume", H.conversation]);
+    const s = codexProtocolStart(argv, {}, (() => ({})) as never);
+    expect([s.resume, s.model, s.prompt]).toEqual([H.conversation, "gpt-6-luna", "go on"]);
+  });
+  test("a fresh start builds `codex` with the first prompt last, and the runner has no thread to resume", () => {
+    const argv = rt.cmd.freshArgv(["codex", "-m", "gpt-6-luna", "--no-alt-screen"], "first");
+    expect(argv[argv.length - 1]).toBe("first"); expect(argv).not.toContain("resume");
+    const s = codexProtocolStart(argv, {}, (() => ({})) as never);
+    expect([s.resume, s.prompt]).toEqual([null, "first"]);
+  });
+  test("the session is made with the agentd word new-session", async () => {
+    const seen: string[][] = [];
+    const t: Tmux = { run: (a) => { seen.push(a); return { code: 0, out: "" }; } };
+    await rt.start(spec(null, { prompt: "x" }), { ...world().deps, tmux: t });
+    const ns = seen.find((a) => a[0] === "new-session")!;
+    expect(ns.slice(0, 5)).toEqual(["new-session", "-d", "-s", "agentnet-cx-1", "-n"]);
+  });
+  test("stop kills the session by its name and waits for the process to go", async () => {
+    const seen: string[][] = []; let alive = true;
+    const d = { ...world().deps, tmux: { run: (a: string[]) => { seen.push(a); if (a[0] === "kill-session") alive = false; return { code: 0, out: "" }; } } as Tmux, alive: () => alive };
+    expect(await rt.stop(H, d)).toBe(true);
+    expect(seen[0]).toEqual(["kill-session", "-t", "=agentnet-cx-1"]);
+    expect(await rt.stop({ ...H, pid: null })).toBe(false);
+  });
+});
+
+describe("send, nudge, interrupt, answer", () => {
+  test("send takes nothing from the adapter: the runner polls the mail, no `codex queue` runs and nothing is typed", async () => {
+    const r = await rt.send(H, { text: "SECRET BODY of the message" });
+    expect(r).toEqual({ ok: true, session: H.session });
+    expect(runs()).toEqual([]);
+    expect(words.filter((w) => w[0] === "send-keys")).toEqual([]);
+    expect(await rt.send({ ...H, conversation: null }, { text: "x" })).toMatchObject({ ok: true }); // no thread check: the host holds the thread
+  });
+  test("nudge is true and runs nothing: the runner starts the turn itself", async () => {
+    expect(await rt.nudge!(H)).toBe(true);
+    expect(runs()).toEqual([]);
+  });
+  test("interrupt presses Escape once in the session", async () => {
+    expect(await rt.interrupt!(H)).toBe(true);
+    expect(words).toEqual([["send-keys", "-t", "=agentnet-cx-1:", "Escape"]]);
+  });
+  test("answer presses nothing: a permission goes through the bridge", async () => {
+    expect(await rt.answer!("1")).toMatchObject({ ok: false });
+    expect(words).toEqual([]);
+  });
+  test("restart goes through the shared restart, not back into the adapter", () => {
+    expect(typeof ar.restartAgent).toBe("function");
+    const r = ar.restartAgent("cx-1", "t", { alive: () => false });
+    expect(r.ok).toBe(false);
+  });
+});

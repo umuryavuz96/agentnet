@@ -15,8 +15,8 @@ import http from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
 import { gunzipSync, inflateSync, brotliDecompressSync } from "node:zlib";
-import { itemOf } from "../../plugin/hooks/links";
-import { placeholderTitle } from "../../plugin/hooks/providers";
+import { itemOf } from "../../plugin/shared/links";
+import { placeholderTitle } from "../../plugin/shared/providers";
 import { problem, type Env } from "../core/http";
 import { keptFor, keptMissing, linkCardFor, linkSites } from "./linkCards";
 import { publicAddress } from "./publicHost";
@@ -75,7 +75,7 @@ export const netGet = (resolve: Resolve = system, allowed: (ip: string) => boole
   req.end();
 });
 
-async function follow(from: URL, max: number, get: Get, signal: AbortSignal): Promise<{ url: URL; page: Page } | null> {
+export async function follow(from: URL, max: number, get: Get, signal: AbortSignal): Promise<{ url: URL; page: Page } | null> {
   let url: URL | null = from;
   for (let hop = 0; url && hop <= HOPS; hop++) {
     const page: Page = await get(url, max, signal);
@@ -86,12 +86,12 @@ async function follow(from: URL, max: number, get: Get, signal: AbortSignal): Pr
 }
 
 const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", middot: "·", hellip: "…" };
-const entity = (s: string) => s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (all, e: string) => {
+export const entity = (s: string) => s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (all, e: string) => {
   if (e[0] !== "#") return NAMED[e.toLowerCase()] ?? all;
   const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1));
   return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : all;
 });
-const attrs = (tag: string) => Object.fromEntries([...tag.matchAll(/([a-z:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)].map((m) => [m[1]!.toLowerCase(), m[2] ?? m[3] ?? m[4] ?? ""]));
+export const attrs = (tag: string) => Object.fromEntries([...tag.matchAll(/([a-z:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)].map((m) => [m[1]!.toLowerCase(), m[2] ?? m[3] ?? m[4] ?? ""]));
 /** The title and the icon addresses a page names. */
 export function parsePage(html: string): { title: string; icons: string[] } {
   const metas = [...html.matchAll(/<meta\b[^>]*>/gi)].map((m) => attrs(m[0]));

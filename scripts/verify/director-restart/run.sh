@@ -32,9 +32,13 @@ wait_hello 1 40 || { pane; echo "--- argv log"; cat "$T/log/claude-argv.log"; ec
 say "first director connected; pane:"; pane
 say "agent row after first hello:"; curl -s -H "$(auth)" "$API/agent-director" | "$BUN" -e 'const j=JSON.parse(await Bun.stdin.text());console.log("   root="+j.root,"launch="+j.launch?.state,"session="+j.session)'
 if [ -n "${DR_DEBUG:-}" ]; then P=$(pgrep -f "$T/bin/claude" | head -1); say "debug: readProc($P)"; ps eww -p "$P" | tr " " "\n" | grep -E "^(DR_LOG|AGENTNET_[A-Z_]*|PATH)=" | cut -c1-80; fi
-# the restart: ask nothing of the old director, so the handoff wait is 90 s unless it writes the file. The stand-in never writes it.
-say "POST director/restart (call)"; curl -s -m 20 -H "$(auth)" -w ' http=%{http_code}\n' -X POST "$API/agent-director/restart" -H 'content-type: application/json' -d '{}'
+if [ -n "${DR_HOOK:-}" ]; then say "hook: $DR_HOOK"; "$DR_HOOK" "$URL" 2>&1 | sed 's/^/    hook| /'; [ -n "${DR_HOOK_ONLY:-}" ] && exit 0; fi
+# the restart: the stand-in never writes a handoff, so this script writes it at +${DR_WRITE_AT:-5} s, as the director would. The watcher of the
+# folder of this run must act within seconds of it: no timer, no wait for a limit. DR_WRITE_AT=never leaves the file out (the silent limit then applies).
+say "POST director/restart (call)"; RES="$(curl -s -m 20 -H "$(auth)" -w ' http=%{http_code}' -X POST "$API/agent-director/restart" -H 'content-type: application/json' -d '{}')"; echo "$RES"
+HF="$(printf '%s' "$RES" | "$BUN" -e 'try{console.log(JSON.parse((await Bun.stdin.text()).replace(/ http=\d+$/,"")).handoff??"")}catch{console.log("")}')"
 T0=$(date +%s)
+if [ "${DR_WRITE_AT:-5}" != never ] && [ -n "$HF" ]; then ( sleep "${DR_WRITE_AT:-5}"; printf '# handoff written by the scratch run\nopen job: none\n' > "$HF"; ) & fi
 for i in $(seq 1 200); do
   st="$(curl -s -H "$(auth)" "$API/agent-director" | "$BUN" -e 'const j=JSON.parse(await Bun.stdin.text());console.log((j.restart?.state)+" launch="+(j.launch?.state)+" root="+j.root)')"
   [ "$st" != "$last" ] && { say "restart state: $st"; last="$st"; }
@@ -45,4 +49,6 @@ done
 say "pane after restart:"; pane
 echo "--- stand-in log"; cat "$T/log/claude-argv.log"
 echo "--- server log (restart lines)"; grep -i "restart\|director\|launch" "$T/log/server.log" | tail -15
-if [ "$(hellos)" -ge 2 ]; then say "PASS: the new director said hello alone"; exit 0; else say "FAIL: no hello from the new director"; exit 1; fi
+ELAPSED=$(( $(date +%s) - T0 ))
+if [ "$(hellos)" -ge 2 ] && [ "${DR_WRITE_AT:-5}" != never ] && [ "$ELAPSED" -gt $(( ${DR_WRITE_AT:-5} + 20 )) ]; then say "FAIL: the new director came after ${ELAPSED}s, more than 20 s after the handoff"; exit 1; fi
+if [ "$(hellos)" -ge 2 ]; then say "PASS: the new director said hello alone, ${ELAPSED}s after the call (handoff at +${DR_WRITE_AT:-5}s)"; exit 0; else say "FAIL: no hello from the new director"; exit 1; fi

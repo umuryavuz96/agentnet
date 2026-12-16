@@ -14,8 +14,8 @@ Status: design only, no code. Written 2026-12-13. Nothing here is tested on a li
 | The gate | `src/net/browser/gate.ts` | A WebSocket CDP gate. It checks the token, filters CDP methods by name (`TAB`), strips cookies, and holds each new tab. Playwright is only a client of it. |
 | Account text | `agentEnv.ts` `browserText` | The start text names each `browser-<name>` and says "ask your boss" when two exist and the task names none. |
 | Connections | `connections/gateway.ts` | `/connections/<name>/mcp` is an MCP address hosted by agentnet. It checks token and grant, cuts `tools/list`, proxies the rest to the service. This is the model to copy. |
-| agentnet's own tools | `plugin/hooks/register.ts` | The plugin (a Claude Code mod) calls `$.tool.register` for `WORKER_TOOLS`, `ROOT_TOOLS`, ... after `hello`. Each tool maps to a server route (`ROUTES`). A lead gets `LEAD_TOOLS` later in the same session (`register.ts` poll loop, "Made lead after hello"). So Claude Code accepts new tools during a session through this path. |
-| Tool list source | `src/core/capabilities.ts`, `docs/capabilities.md`, `plugin/hooks/capabilities.gen.ts` | One list of tools with roles, `isDeferred`, descriptions. The manual is generated from it. |
+| agentnet's own tools | `plugin/claude/hooks/register.ts` | The plugin (a Claude Code mod) calls `$.tool.register` for `WORKER_TOOLS`, `ROOT_TOOLS`, ... after `hello`. Each tool maps to a server route (`ROUTES`). A lead gets `LEAD_TOOLS` later in the same session (`register.ts` poll loop, "Made lead after hello"). So Claude Code accepts new tools during a session through this path. |
+| Tool list source | `src/core/capabilities.ts`, `docs/capabilities.md`, `plugin/shared/capabilities.gen.ts` | One list of tools with roles, `isDeferred`, descriptions. The manual is generated from it. |
 
 ## 2. Two other products (docs, not run)
 
@@ -68,7 +68,7 @@ Rule, in order:
 Facts:
 - Grants (sites, browsers) are already read at each call (`join.ts`: "Everything is read at each call: a change counts at once"). So a **removal** or a narrower grant works at once with no tool change: the next call is refused with a plain text.
 - A tool **added** in a session works through `$.tool.register` (the lead path in `register.ts`).
-- A tool **removed**: no unregister was found in the plugin code or `plugin/types/index.d.ts`. Not tested.
+- A tool **removed**: no unregister was found in the plugin code or `plugin/claude/types/index.d.ts`. Not tested.
 - MCP `list_changed` works for Claude Code per its docs (S1), but needs a stream from the server to the client. The connections gateway answers `GET` with 405 today, so it sends none.
 
 Design:
@@ -104,7 +104,7 @@ Switch for all of it: `"builtin_toolsets": true` in `base/setup.json` (a base fi
 
 **Job 1: probe and registry (no browser).**
 Build: a toolset registry in `src/net/toolsets/` (one entry type), `hello` and `/poll` carry `toolsets`, and the plugin registers any tool it does not have. Add a probe set `echo` for tests only. Probe on a scratch server (not :3096): does a tool registered by the plugin return an image? Can a tool be removed or changed? Does a mid-session register show to the model?
-Check: `bun test` passes; `claude plugin validate plugin` says "Validation passed"; a test shows an agent with `echo` in its setup sees `mcp__agentnet__echo` and one without does not; the probe answers are written in the job's report. Undo: the switch off.
+Check: `bun test` passes; `claude plugin validate plugin/claude` says "Validation passed"; a test shows an agent with `echo` in its setup sees `mcp__agentnet__echo` and one without does not; the probe answers are written in the job's report. Undo: the switch off.
 
 **Job 2: browser set, proxy.**
 Build: the `browser` set. A child pool: one `@playwright/mcp` per (agent, browser), started on the first call with the agent's token in env (same as `browserEntry`), closed when idle, closed when the grant goes. The filter and the account rule of section 4. The version of `@playwright/mcp` is pinned.
@@ -120,7 +120,7 @@ Check: `bun test`; the verifier reports PASS with its own run, and the `browser`
 
 **Job 5: history set, docs, remove the old path.**
 Build: `history_search` and `history_read`, the entry in `docs/capabilities.md` (the generated manual), and after one week with the switch on and no regression, delete `browserEntry` and the old server code.
-Check: `bun test`, `claude plugin validate plugin`, `bun run scripts/sync-capabilities.ts` leaves no diff, and a test that an agent cannot read another agent's history. Undo: the delete is the last commit; revert it.
+Check: `bun test`, `claude plugin validate plugin/claude`, `bun run scripts/sync-capabilities.ts` leaves no diff, and a test that an agent cannot read another agent's history. Undo: the delete is the last commit; revert it.
 
 ## 8. Risks
 

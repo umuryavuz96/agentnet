@@ -3,11 +3,15 @@ import type { Context, Hono } from "hono";
 import { rootOnly } from "../../core/access";
 import { problem, type Env } from "../../core/http";
 import { logEvent } from "../../core/logger";
+import { byName } from "../routes";
 import { topicKind } from "../topics";
 import { finishSignIn, signInEnd, signInRunning, signOut, startSignIn } from "./oauth";
 import { firstOrigin, pageOrigin, returnAt, returnSetting } from "./returnTo";
+import { builtinEntry } from "./builtin";
 import { readTools, takesAnyKey } from "./gateway";
 import { addConnection, getConnection, listConnections, onConnection, ownKeys, panelServices, removeConnection, serviceFor, updateConnection, writeSecret } from "./store";
+import { programState } from "./local";
+import { cancelProvider, disconnectProvider, finishProvider, listProviders, providerAccounts, removeProviderAccount, sendChoice, sendCode, startProvider } from "./providers";
 import { listPrograms } from "./programs";
 import { ConnectionError, type Client, type Connection, type ConnectionView, type Grants, type Rights } from "./types";
 
@@ -30,7 +34,7 @@ const CUT = "This is only the start of the address. Press Share, then Copy, on t
 
 export function connectionRoutes(api: Hono<Env>, grants: Grants) {
   topicKind("connections", (_arg, ctx) => onConnection((e) => ctx.write("connection", { ...e })));
-  const view = (c: Connection): ConnectionView => ({ ...c, usedBy: grants.usedBy(c.name), signIn: signInEnd(c.name), running: signInRunning(c.name) });
+  const view = (c: Connection): ConnectionView => ({ ...c, ...(serviceFor(c)?.start ? { program: programState(c.name) ?? "stopped" } : {}), usedBy: grants.usedBy(c.name), signIn: signInEnd(c.name), running: signInRunning(c.name) });
   const body = async (c: Context<Env>) => { const j: unknown = await c.req.json().catch(() => null); return (j && typeof j === "object" ? j : {}) as Record<string, unknown>; };
   const guarded = (run: (c: Context<Env>) => Promise<Response>) => async (c: Context<Env>) => {
     try { return await run(c); } catch (e) {
@@ -39,6 +43,16 @@ export function connectionRoutes(api: Hono<Env>, grants: Grants) {
       return problem(c, 500, "Internal Server Error", "the connection request failed");
     }
   };
+  // the providers' own CLIs, from the runtime registry (providers.ts). Before the `:name` routes: "providers" is no connection.
+  api.get("/connections/providers", rootOnly, guarded(async (c) => c.json({ providers: await listProviders() })));
+  api.get("/connections/providers/:kind/accounts", rootOnly, guarded(async (c) => c.json({ accounts: await providerAccounts(c.req.param("kind")!) })));
+  api.delete("/connections/providers/:kind/accounts/:id", rootOnly, guarded(async (c) => { await removeProviderAccount(c.req.param("kind")!, c.req.param("id")!); return c.json({ removed: c.req.param("id") }); }));
+  api.post("/connections/providers/:kind/start", rootOnly, guarded(async (c) => c.json({ provider: await startProvider(c.req.param("kind")!, await body(c)) })));
+  api.post("/connections/providers/:kind/code", rootOnly, guarded(async (c) => c.json({ provider: await sendCode(c.req.param("kind")!, await body(c)) })));
+  api.post("/connections/providers/:kind/choice", rootOnly, guarded(async (c) => c.json({ provider: await sendChoice(c.req.param("kind")!, await body(c)) })));
+  api.post("/connections/providers/:kind/finish", rootOnly, guarded(async (c) => { const b = await body(c); return c.json({ provider: await finishProvider(c.req.param("kind")!, b.account) }); }));
+  api.post("/connections/providers/:kind/cancel", rootOnly, guarded(async (c) => { const b = await body(c); return c.json({ provider: await cancelProvider(c.req.param("kind")!, b.account) }); }));
+  api.post("/connections/providers/:kind/disconnect", rootOnly, guarded(async (c) => { const b = await body(c); return c.json({ provider: await disconnectProvider(c.req.param("kind")!, b.account) }); }));
   api.get("/connections", rootOnly, (c) => c.json({ connections: listConnections().map(view), services: panelServices() }));
   api.post("/connections", rootOnly, guarded(async (c) => {
     const added = addConnection(await body(c));
@@ -69,15 +83,25 @@ export function connectionRoutes(api: Hono<Env>, grants: Grants) {
   // No answer, event, log or error holds it; a refused key is dropped, so the owner can paste another one. `from: "env"`: the key that
   // the owner's env file holds for an own entry ("Use the key you have"); only its name is ever said.
   api.post("/connections/:name/key", rootOnly, guarded(async (c) => {
-    const name = c.req.param("name")!, { key, from } = await body(c), conn = getConnection(name), svc = conn && serviceFor(conn);
+    const name = c.req.param("name")!, { key, from, env } = await body(c), conn = getConnection(name), svc = conn && serviceFor(conn);
     if (!conn) throw new ConnectionError(`no connection ${name}`, 404);
     if (svc?.auth !== "key") throw new ConnectionError(`${svc?.label ?? name} takes no API key`, 422);
     if (from !== undefined && from !== "env") throw new ConnectionError("from must be env, or send the key", 422);
-    if (from === "env" && !svc.keyFrom) throw new ConnectionError(`${svc.label} reads no key from your env file: paste the key`, 422);
-    const had = from === "env" ? ownKeys()[svc.keyFrom!.name] : key;
-    if (from === "env" && !had) throw new ConnectionError(`your env file does not set ${svc.keyFrom!.name}`, 422);
+    // an own entry names its variable (`keyFrom`); a built-in service has none, so the owner names it: `env`
+    const varName = svc.keyFrom?.name ?? (svc.from === "builtin" && typeof env === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(env) ? env : undefined);
+    if (from === "env" && !varName) throw new ConnectionError(`${svc.label} reads no key from your env file: paste the key${svc.from === "builtin" ? ", or name the variable in env" : ""}`, 422);
+    const had = from === "env" ? ownKeys()[varName!] : key;
+    if (from === "env" && !had) throw new ConnectionError(`your env file does not set ${varName}`, 422);
     const k = typeof had === "string" ? had.trim() : "";
     if (!/^[\x21-\x7e]{8,4096}$/.test(k)) throw new ConnectionError("the key must be 8 to 4096 letters, digits or signs, with no spaces", 422);
+    const built = svc.from === "builtin" ? builtinEntry(svc.id) : undefined;
+    if (built) { // agentnet serves it itself: the entry tests the key, and its tools are the entry's own
+      const who = await built.checkKey(k).catch((e: Error) => { throw new ConnectionError(e.message, 422); });
+      writeSecret(name, { apiKey: k });
+      const kept = updateConnection(name, { state: "ready", reason: null, label: who.label, tools: built.tools });
+      logEvent("info", "connection key set", { name, state: kept.state });
+      return c.json({ connection: view(kept) });
+    }
     writeSecret(name, { apiKey: k });
     updateConnection(name, { state: "ready", reason: null });
     await readTools(name);
@@ -92,12 +116,19 @@ export function connectionRoutes(api: Hono<Env>, grants: Grants) {
   // the rights of a service with no sign-in or with a key change at once. A sign-in service asked for its scopes with the rights: the
   // owner signs in again for other ones.
   api.patch("/connections/:name", rootOnly, guarded(async (c) => {
-    const name = c.req.param("name")!, { rights } = await body(c), conn = getConnection(name);
+    const name = c.req.param("name")!, { rights, agents } = await body(c), conn = getConnection(name);
     if (!conn) throw new ConnectionError(`no connection ${name}`, 404);
-    const auth = serviceFor(conn)?.auth;
-    if (auth !== "none" && auth !== "key") throw new ConnectionError("the rights came with the sign-in: remove the connection and sign in again with other rights", 422);
-    const kept = updateConnection(name, { rights: rights as Rights });
-    logEvent("info", "connection rights", { name, rights: kept.rights });
+    const svc = serviceFor(conn), auth = svc?.auth;
+    if (rights === undefined && agents === undefined) throw new ConnectionError("send rights or agents", 422);
+    if (agents !== undefined) { // the agents that may use a built-in service: the whole list, by name
+      if (svc?.from !== "builtin") throw new ConnectionError("only a built-in service links agents: the others are granted in a setup", 422);
+      if (!Array.isArray(agents) || !agents.every((a) => typeof a === "string")) throw new ConnectionError("agents must be a list of agent names", 422);
+      const gone = (agents as string[]).filter((a) => !(conn.agents ?? []).includes(a) && !byName(a));
+      if (gone.length) throw new ConnectionError(`no agent ${gone.map((a) => a.slice(0, 40)).join(", ")}`, 422);
+    }
+    if (rights !== undefined && auth !== "none" && auth !== "key") throw new ConnectionError("the rights came with the sign-in: remove the connection and sign in again with other rights", 422);
+    const kept = updateConnection(name, { ...(rights !== undefined ? { rights: rights as Rights } : {}), ...(agents !== undefined ? { agents: agents as string[] } : {}) });
+    logEvent("info", "connection changed", { name, ...(rights !== undefined ? { rights: kept.rights } : {}), ...(agents !== undefined ? { agents: kept.agents?.length } : {}) });
     return c.json({ connection: view(kept) });
   }));
   api.get("/programs", rootOnly, (c) => c.json({ programs: listPrograms() }));

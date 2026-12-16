@@ -1,7 +1,7 @@
 // The team crew tree: members arranged by boss link, lead on top. Pure (rows in, tree out) so a test pins it down.
 // Order inside a level is by name, never by state, so a status change never moves a card.
 import type { AgentRow } from "./net";
-import { modelInfoOf, type ModelInfo } from "./next/agents/agent";
+import { modelInfoOf, type Mark, type ModelInfo } from "./next/agents/agent";
 
 export type CrewState = "working" | "idle" | "waiting" | "blocked" | "done" | "starting" | "off";
 export interface CrewNode { name: string; row: AgentRow | null; lead: boolean; state: CrewState; kids: CrewNode[] }
@@ -16,12 +16,12 @@ export function crewState(r: AgentRow | null): CrewState {
 
 /** A name never breaks before its trailing number: "agentnet-designer-1" may wrap at a hyphen, not as "designer-" + "1". */
 export const brk = (n: string) => n.replace(/-(\d+)$/, "-\u2060$1");
-/** The one model label: "Opus 5.5" for an Opus id, the family alone for an alias (no number is invented), and `anthropic` for the logo. A release date and a context suffix are not shown. A model of another maker keeps its name and gets no logo. */
-export function modelName(m: string | null | undefined, info?: ModelInfo | null): { text: string; anthropic: boolean } | null {
+/** The one model label: "<Family> 5.5" for a versioned id, the family alone for an alias (no number is invented), and the mark of its runtime (ModelInfo.mark, null when it declares none). A release date and a context suffix are not shown. */
+export function modelName(m: string | null | undefined, info?: ModelInfo | null): { text: string; mark: Mark | null } | null {
   const mi = modelInfoOf(m, info);
   if (!mi) return null;
   const known = !!mi.vendor; // the maker comes from the row or from the adapter's catalog (ModelInfo.vendor), never from the id text
-  return { text: known || info ? mi.label.charAt(0).toUpperCase() + mi.label.slice(1) : m!.replace(/\[.*\]$/, "").trim(), anthropic: mi.vendor === "anthropic" };
+  return { text: known || info ? mi.label.charAt(0).toUpperCase() + mi.label.slice(1) : m!.replace(/\[.*\]$/, "").trim(), mark: mi.mark ?? null };
 }
 
 export function buildCrew(members: string[], lead: string | null, rowOf: (n: string) => AgentRow | null, bosses: Record<string, string | null> = {}): CrewNode[] {

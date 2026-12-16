@@ -11,6 +11,8 @@ process.env.AGENTNET_OWNER_ASKS = "1";
 const { Database } = await import("bun:sqlite");
 const { db, useDatabase } = await import("../src/core/db");
 const st = await import("../src/net/store");
+// the service loads routes.ts first; its modules import each other, so a test that enters at another file loads it first too
+await import("../src/net/routes");
 const oa = await import("../src/net/ownerAsks");
 const bind = await import("../src/net/artifacts/bind");
 const bf = await import("../src/net/artifacts/eventsBackfill");

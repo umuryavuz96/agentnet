@@ -3,14 +3,17 @@
 // Flag: AGENTNET=1 (index.ts mounts nothing without it). Tasks live inside the fold (no separate table: smaller).
 import { db, schema } from "../core/db";
 import { foldJob, settleJob, type Ask, type Job } from "./jobs";
-import { readParts, type CtxPart } from "../../plugin/hooks/ctxparts";
+import { readParts, type CtxPart } from "../../plugin/shared/ctxparts";
 
 // The DDL is registered only when the feature is mounted (AGENTNET=1) or a test asks for it: importing this module must
 // never add tables to the live DB (2026-11-07 incident).
 let registered = false;
+const migrated = new WeakSet<object>();
+// The ALTER columns below belong to one database: a test file that swaps the handle (useDatabase) gets them again at the next call, without a _reset.
 export function ensureSchema() {
-  if (registered) return; registered = true;
-  schema(
+  if (registered && migrated.has(db())) return;
+  const first = !registered; registered = true; migrated.add(db());
+  if (first) schema(
   `CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, gen INTEGER NOT NULL, job TEXT, boss TEXT, model TEXT, effort TEXT, soul TEXT,
      project TEXT, spawned_by TEXT, spawned_at INTEGER NOT NULL, token_hash TEXT UNIQUE, archived_at INTEGER, placement TEXT)`,
   "CREATE UNIQUE INDEX IF NOT EXISTS agents_live_name ON agents (name) WHERE archived_at IS NULL",
@@ -19,6 +22,8 @@ export function ensureSchema() {
   "CREATE INDEX IF NOT EXISTS agent_events_agent ON agent_events (agent_id, seq)",
   // usage.ts reads the finished turns of the last weeks: from this index alone, not by a scan of every event (G587)
   "CREATE INDEX IF NOT EXISTS agent_events_turns ON agent_events (ts, agent_id, data) WHERE type = 'TurnEnded'",
+  // providerUsage.ts sums the CostMeasured figures of a window: seek by time (AGENT-1296)
+  "CREATE INDEX IF NOT EXISTS agent_events_cost ON agent_events (ts, agent_id, data) WHERE type = 'CostMeasured'",
   // trailStats.ts reads the tool calls of one agent in a 30 min window: seek by time, the agent's whole history is large (G613)
   "CREATE INDEX IF NOT EXISTS agent_events_tools ON agent_events (ts, agent_id) WHERE type IN ('ToolFinished', 'ToolStarted')",
   "CREATE TABLE IF NOT EXISTS agent_status (agent_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, v INTEGER NOT NULL, json TEXT NOT NULL, updated_at INTEGER NOT NULL)",
@@ -88,7 +93,7 @@ export function ensureSchema() {
   // The launch record: how an agent was started, rewritten on every start (launchRecord.ts). One row per agent id.
   db().run(`CREATE TABLE IF NOT EXISTS agent_launch (agent_id TEXT PRIMARY KEY, argv TEXT NOT NULL, first_prompt TEXT, cwd TEXT, env TEXT NOT NULL DEFAULT '{}', files TEXT NOT NULL DEFAULT '[]',
      session_id TEXT, tmux_socket TEXT, tmux_session TEXT, source TEXT NOT NULL DEFAULT 'spawn', updated_at INTEGER NOT NULL)`);
-  for (const col of ["options", "answer", "answer_tone"]) try { db().run(`ALTER TABLE checks ADD COLUMN ${col} TEXT`); } catch { /* fresh or already added */ }
+  for (const col of ["options", "answer", "answer_tone", "close_reason"]) try { db().run(`ALTER TABLE checks ADD COLUMN ${col} TEXT`); } catch { /* fresh or already added */ }
   try { db().run("ALTER TABLE messages ADD COLUMN subject TEXT"); } catch { /* fresh table has it; the live table from 2026-11-07 did not */ }
   // A message its receiver answered is handled (routes.ts enqueueMessage marks it). This marks the rows answered before that rule. Mail to
   // @admin is the director's.
@@ -130,14 +135,14 @@ const endSession = (rows: BgRow[] | undefined, at: number): BgRow[] =>
 /** The channel of an agent as the service sees it (channelWatch.ts). `poller`: the pid of its own one. Never the token. */
 export interface ChannelView { id: string; server: string; state: "ok" | "down" | "held" | "unknown" | "off"; poller: number | null; token: boolean; /** The plugin's word for the MCP server; null = not reported. */ plugin: string | null; held_by?: number }
 /** The fold: what root and the page read. Every field has one owner (observed: hooks/connection; reported: the agent's tools). */
-/** Something only a person can do for the agent (needs.ts). `what`: the account, the server or the connection; `action`: what to do, in a sentence; `button`: where
+/** A reported need or provider status (needs.ts). `what`: the account, server, connection or provider; `action`: what to do, in a sentence; `button`: where
  *  it is done: save a token for the account `what`, the agent's own terminal, or the Connections page; null = only the sentence. `by`: a check said it, or a turn that failed. */
 /** A server need that the connect window can do (needs.ts connectOf): the window's service, its label, and the agent type whose direct entry the connection takes the place of. */
 /** `type`: the setup whose `servers` entry the connection takes the place of (a type, or a standing agent's identity). `agent`: a standing
  *  agent whose own file names the server: the move goes there (PUT /v1/panel/who/agent/{agent}), not to the type. */
 /** `given`: that setup has the connection now in place of the server (needs.ts givenOf); what is left is a start, and a new process clears the need. */
 export interface NeedConnect { service: string; label: string; type: string; agent?: string; given?: true }
-export interface Need { kind: "claude-sign-in" | "mcp-sign-in" | "connection-sign-in" | "browser-sign-in" | "browser-ask" | "api-turn"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | "open-connections" | "connect" | null; connect?: NeedConnect; at: number; by: "check" | "turn" }
+export interface Need { kind: "claude-sign-in" | "mcp-sign-in" | "connection-sign-in" | "browser-sign-in" | "browser-ask" | "api-turn" | "usage-limit" | "busy"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | "open-connections" | "connect" | null; connect?: NeedConnect; /** usage-limit: the reset the provider gave (ms) */ until?: number; /** busy: the consecutive no-capacity attempt */ attempt?: number; at: number; by: "check" | "turn" }
 const connectOf = (x: unknown): { connect?: NeedConnect } => {
   const c = x && typeof x === "object" ? x as Record<string, unknown> : null;
   return c && typeof c.service === "string" && typeof c.label === "string" && typeof c.type === "string" ? { connect: { service: c.service, label: c.label, type: c.type, ...(typeof c.agent === "string" ? { agent: c.agent } : {}), ...(c.given === true ? { given: true as const } : {}) } } : {};
@@ -147,10 +152,14 @@ export interface Snapshot {
   /** Where it runs (paneOf.ts): from the agents row; absent on folds from before it existed (originOf reads the roles). */ origin?: AgentOrigin;
   /** The tmux target recorded at spawn and at hello (`=<session>:` or a pane id); null = none known. paneOf.ts reads it. */ pane?: string | null;
   spawnedAt: number; session: string | null; pid: number | null; version: string | null; /** The agentnet plugin version this session loaded (hello); null = it predates the report, so it is old. */ plugin?: string | null; connectedAt: number | null;
-  life: Life; lifeSince: number; goneReason: string | null;
+  life: Life; lifeSince: number; goneReason: string | null; /** Why a start failed, in words: the host and its output. Set with AgentGone (restart_failed). */ goneDetail: string | null;
   state: Activity; stateSince: number;
   /** Asleep since (sleep.ts): `life` stays live, no process runs, a message resumes the same conversation. */
   asleepAt?: number | null;
+  /** A fresh restart in progress (agentFresh.ts): the phase and when the run began. Absent when none runs. */
+  fresh?: { state: "asking" | "stopping" | "rotating" | "starting"; since: number } | null;
+  /** The time (ms) the server finishes this agent after its done report, unless the boss grades it first (finish.ts reachable wait). Absent when it does not wait. */
+  finishAt?: number | null;
   /** Only an agent with its own channel. */
   channel?: ChannelView;
   /** The owner interrupted its turn: agent and system messages wait until the owner types to it or presses Resume (routes.ts). */
@@ -179,10 +188,10 @@ export interface Snapshot {
   bg?: BgRow[];
   /** Session cron jobs (CronCreate), removed by CronDelete or when the agent goes. Absent on rows folded before this existed. */
   schedules?: ScheduleRow[];
-  /** parts: what fills it (plugin/hooks/ctxparts.ts), from Claude Code's last breakdown; absent when the engine gave no breakdown. */
+  /** parts: what fills it (plugin/shared/ctxparts.ts), from Claude Code's last breakdown; absent when the engine gave no breakdown. */
   context: { tokens: number; window: number; pct: number; parts?: CtxPart[] } | null; cost: number | null;
   /** The card's cost and context come from the agent's own tokens (liveCost.ts) once it has sent one; Claude Code's figure (session.measure, per turn end) is then only `ccCost`, a check. */
-  own?: { cost?: true; context?: true }; ccCost?: number | null;
+  own?: { cost?: true; context?: true }; ccCost?: number | null; /** Model calls the tailed transcript holds (the adapter's own count): the request count of a row. */ requests?: number | null;
   weekly: { pct: number; resetsAt: string | null } | null;
   lastMsg: { id: number | null; dir: "in" | "out"; peer: string; kind: string; snippet: string; at: number } | null; lastReport: { to: string; at: number } | null;
   /** A Terminal window is attached to the agent's tmux session (M8); null until the sweep has looked. */
@@ -214,7 +223,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
   if (!s) {
     if (e.type !== "AgentSpawned") return null;
     return { id: String(d.id), name: String(d.name), gen: num(d.gen) ?? 1, ...(d.director ? { director: true } : {}), ...(d.protected ? { protected: true } : {}), ...(d.scan ? { scan: true } : {}), ...(isOrigin(d.origin) ? { origin: d.origin } : {}), ...(str(d.pane) ? { pane: str(d.pane) } : {}), job: str(d.job), boss: str(d.boss), model: str(d.model), effort: str(d.effort), soul: str(d.soul), goal: str(d.goal), audit: str(d.audit), compactWindow: num(d.compactWindow), project: str(d.project), permissionMode: str(d.permissionMode),
-      spawnedAt: at, session: null, pid: null, version: null, connectedAt: null, life: "starting", lifeSince: at, goneReason: null, state: "idle", stateSince: at,
+      spawnedAt: at, session: null, pid: null, version: null, connectedAt: null, life: "starting", lifeSince: at, goneReason: null, goneDetail: null, state: "idle", stateSince: at,
       turn: null, turns: 0, action: null, lastTool: null, reported: null, tasks: [], context: null, cost: null, weekly: null, lastMsg: null, lastReport: null, window: null, lastEventAt: at, seq: 0, v: 0 };
   }
   const n: Snapshot = { ...s, lastEventAt: Math.max(s.lastEventAt, at) };
@@ -235,19 +244,22 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
   switch (e.type) {
     case "ChannelChecked": n.channel = d as unknown as ChannelView; break;
     case "AgentSlept": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; n.pid = null; n.asleepAt = at; state("idle"); break;
-    case "AgentWoke": n.asleepAt = null; if (s.life === "gone" || s.life === "failed") { life("live"); n.goneReason = null; } break; // a gone one is started again (sleep.ts startAgent)
+    case "AgentWoke": n.asleepAt = null; if (s.life === "gone" || s.life === "failed") { life("live"); n.goneReason = null; n.goneDetail = null; } break; // a gone one is started again (sleep.ts startAgent)
     case "AgentConnected": {
       if (s.asleepAt) n.asleepAt = null;
       const pid = num(d.pid);
       if (s.pid && pid && pid !== s.pid) n.bg = endSession(n.bg, at); // a new process: what the old one ran is not watched any more
       else if (pid && pid === s.pid) n.bg = n.bg?.map(({ lost, ...b }) => (lost ? { ...b, state: "running", endedAt: null } : b)); // gone in error: the same process is back
-      n.session = str(d.session) ?? n.session; n.pid = pid ?? n.pid; if (str(d.pane)) n.pane = str(d.pane); n.version = str(d.version) ?? n.version; n.plugin = str(d.plugin) ?? n.plugin ?? null; n.connectedAt = at; n.model = str(d.model) ?? n.model; life("live"); break;
+      n.session = str(d.session) ?? n.session; n.pid = pid ?? n.pid; if (str(d.pane)) n.pane = str(d.pane); n.version = str(d.version) ?? n.version; n.plugin = str(d.plugin) ?? n.plugin ?? null; n.connectedAt = at; n.goneReason = null; n.goneDetail = null; n.model = str(d.model) ?? n.model; life("live"); break;
     }
     case "AgentStopping": life("stopping"); break;
+    case "FreshChanged": n.fresh = typeof d.state === "string" ? { state: d.state as NonNullable<Snapshot["fresh"]>["state"], since: num(d.since) ?? at } : null; break;
+    case "FinishAtChanged": n.finishAt = num(d.until) ?? null; break;
+    case "SettingsChanged": n.model = str(d.model) ?? n.model; n.effort = str(d.effort) ?? n.effort; if (str(d.mode)) n.permissionMode = str(d.mode); break; // a live switch the session confirmed (liveTerminal.ts, controls.ts)
     case "AgentRestarted": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; state("idle"); break; // its process was replaced
     case "AgentGone": if (s.asleepAt) n.asleepAt = null; if (s.needs) n.needs = []; // a process that is gone needs nothing; a refused start says it again
-      n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.turn = null; n.action = null; state("idle"); break;
-    case "AgentFailed": life("failed"); n.goneReason = str(d.reason) ?? "no hello"; break;
+      n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.goneDetail = str(d.detail); n.turn = null; n.action = null; state("idle"); break;
+    case "AgentFailed": life("failed"); n.goneReason = str(d.reason) ?? "no hello"; n.goneDetail = null; break;
     case "DesiredChanged": if (d.desired === "retired" && s.needs) n.needs = []; break; // it never starts again
     case "TurnStarted": n.turn = { id: String(d.turn ?? at), startedAt: at, snippet: str(d.snippet), tools: 0 }; n.turns = s.turns + 1; n.model = str(d.model) ?? n.model; state("working"); break;
     case "ToolStarted": n.action = { tool: String(d.tool), target: str(d.target), at }; if (n.turn) n.turn.tools++; if (!n.reported?.blockedOn) state("working"); break;
@@ -267,7 +279,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
       else if (num(d.window) && s.context) { const window = num(d.window)!; n.context = { ...s.context, window, pct: Math.min(100, (s.context.tokens / window) * 100), parts }; if (!parts?.length) delete n.context.parts; } // Claude Code knows the window: the tokens stay ours
       break;
     }
-    case "CostMeasured": if (d.src === "tokens") { n.cost = num(d.usd); n.own = { ...s.own, cost: true }; } else { n.ccCost = num(d.usd); if (!s.own?.cost) n.cost = num(d.usd); } break;
+    case "CostMeasured": if (d.src === "tokens") { n.cost = num(d.usd); if (num(d.calls) != null) n.requests = num(d.calls); n.own = { ...s.own, cost: true }; } else { n.ccCost = num(d.usd); if (!s.own?.cost) n.cost = num(d.usd); } break;
     case "RateWindow": n.weekly = { pct: num(d.pct) ?? 0, resetsAt: str(d.resetsAt) }; break;
     case "BgUpdated": {
       const id = str(d.id), kind = str(d.kind) as BgKind | null, state = str(d.state) as BgState | null;
@@ -301,7 +313,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     case "EventRouted": n.lastEvent = { event: Number(d.event), source: str(d.source) ?? "", kind: str(d.kind) ?? "", subject: str(d.subject) ?? "", title: str(d.title) ?? "", at }; break;
     case "NeedChanged": {
       const rest = (s.needs ?? []).filter((x) => x.kind !== d.kind || x.what !== d.what), action = str(d.action);
-      n.needs = action ? [...rest, { kind: d.kind as Need["kind"], what: String(d.what), why: str(d.why) ?? "", action, button: (str(d.button) ?? null) as Need["button"], ...connectOf(d.connect), at, by: d.by === "turn" ? "turn" : "check" }] : rest; break;
+      n.needs = action ? [...rest, { kind: d.kind as Need["kind"], what: String(d.what), why: str(d.why) ?? "", action, button: (str(d.button) ?? null) as Need["button"], ...connectOf(d.connect), ...(num(d.until) ? { until: num(d.until)! } : {}), ...(num(d.attempt) ? { attempt: num(d.attempt)! } : {}), at, by: d.by === "turn" ? "turn" : "check" }] : rest; break;
     }
     case "WindowChanged": n.window = { open: d.open === true }; break;
     case "ActivityReconciled": state((str(d.state) as Activity) ?? "idle"); if (n.state === "idle") { n.turn = null; n.action = null; } break;

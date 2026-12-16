@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOOP, rootToken } from "../../../test/helpers";
 import type { ConnectionEvent } from "./types";
+import { keepEnv } from "../../../test/env-keep"; keepEnv(); // the agents folder the file sets goes back at its end
 
 const { Database } = await import("bun:sqlite");
 (await import("../../core/db")).useDatabase(new Database(":memory:")); (await import("../store"))._reset();
@@ -38,6 +39,7 @@ beforeEach(() => { process.env.AGENTNET_AGENTS_DIR = agents; rmSync(s.connection
 
 test("add, list and remove; folder 0700, files 0600", async () => {
   expect((await call("GET", P)).json).toEqual({ connections: [], services: [
+    { id: "telegram", label: "Telegram bot", url: "", home: "https://telegram.org", from: "builtin", auth: "key", about: "Send messages and photos as one Telegram bot" }, // built in (builtin/index.ts)
     { id: "post", label: "Post", url: "http://127.0.0.1:9/mcp", from: "own", scopes: { read: ["r"] }, clientHelp: "https://post.example/help" },
     { id: "plain", label: "plain", url: "https://plain.example/mcp", from: "own" }, // a link that is no web address is left out
   ] });

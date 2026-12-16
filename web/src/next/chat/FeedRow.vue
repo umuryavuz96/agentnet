@@ -6,7 +6,7 @@ import AgentnetChatBody from "../../components/AgentnetChatBody.vue";
 import Icon from "../../ui/Icon.vue";
 import type { Row } from "../../chatFeed";
 import type { KeyMap } from "../../chatLinks";
-import Globe from "../pagekit/Globe.vue";
+import AgentMark from "../pagekit/AgentMark.vue";
 import HookBlockCard from "./HookBlockCard.vue";
 import OwnerBubble from "./OwnerBubble.vue";
 import RowShell from "./RowShell.vue";
@@ -39,7 +39,7 @@ const fold = (e: Event, key: string) => emit("toggle", key, (e.currentTarget as 
     <div v-if="day" class="day" role="heading" aria-level="3"><span>{{ day }}</span></div>
     <div class="line">
       <div class="gutter">
-        <span v-if="row.type === 'assistant' && head" class="face"><Globe :name="agent" :size="26" still /></span>
+        <span v-if="row.type === 'assistant' && head" class="face"><AgentMark :name="agent" :size="26" still /></span>
         <time v-else-if="row.type === 'assistant' || row.type === 'hookblock'">{{ clock(row.at) }}</time>
       </div>
       <div class="body">

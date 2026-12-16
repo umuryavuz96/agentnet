@@ -1,162 +1,171 @@
-# A provider-agnostic agentnet
+Gemini was removed on 2026-12-15 (AGENT-1280).
 
-Goal G1028 (AGENT-1064). Design only: no code changes. Picture: `docs/research/provider-agnostic.png` (source `provider-agnostic.html`).
-Owner words 13841, 13846: no part of the server or the UI may depend on one AI provider or its surface. Several providers must run at once.
+# How agentnet stays provider-agnostic
 
-## 1. Inventory: where the code is Claude-specific today
+This doc describes the code at base `0e78362b`. Each claim names its file. Check a claim in its file before you rely on it.
+The first design picture is `docs/research/provider-agnostic.png` (source `provider-agnostic.html`). The text of that first design is in git history before this doc.
 
-Counts are from `grep -l` on `src/**/*.ts` without tests: `tmux` 36 files, `claude` 65, `.jsonl` 22, `settings.json`/hooks 57, `CLAUDE_CONFIG_DIR`/`.claude` 43.
-There is no provider layer. One piece is already neutral: the event vocabulary (`TurnStarted`, `ToolStarted`, `TurnEnded`, `AwaitingInput`,
-`ContextMeasured`, `CostMeasured`; `routes.ts:1071`). The plugin posts it. It is the model for the adapter output.
+## 1. Terms
 
-| Capability | What is Claude-specific | Examples (file:line) |
-|---|---|---|
-| Start, stop, restart | Command line `claude --resume --session-id --add-dir --channels --dangerously-load-development-channels`; tmux `new-session` as the process host; a launcher file | `agentRestart.ts:56,173`, `director.ts:70,233,256`, `rootRestart.ts:37,40,237`, `agentStart.ts` |
-| Start questions | Screen scrape of the pane: trust folder, development channels, login, credit balance | `launch.ts:64,65,133,212`, `sleep.ts:262`, `claude-trust.ts:2` |
-| Send a message, interrupt | tmux `send-keys` (Escape, Enter, permission digits); channel plugin push | `windows.ts:72`, `ownerChat.ts:72,170,179`, `ownerPlugin.ts:84` |
-| Read what the agent did | Claude transcript `<config>/projects/<slug>/<session>.jsonl`; record shape (one record per content block, repeated message id) | `director.ts:133-139`, `feed.ts:381`, `liveCost.ts:1-12`, `trailSearch.ts:105`, `lines.ts:280` |
-| Usage and price | `usage` keys `input_tokens`, `cache_read_input_tokens`, `cache_creation.ephemeral_5m`; account windows from Claude's status line `rate_limits`; Claude price table | `usage.ts:20-26`, `claudeUsage.ts:1-8`, `core/prices.ts`, `modelPrices.json` |
-| Events in | Claude hooks (`settings.json` `hooks`), the plugin module `plugin/hooks/register.ts`, `--settings` with agentnet's status line | `cli.ts:356-367`, `statusLineSettings.ts:1-10`, `channelPlugins.ts:41`, `hooks.ts:207`, `hooks/*.py` |
-| Tools, MCP, skills, rules | `.mcp.json`, `settings.json` `enabledPlugins`, `CLAUDE.md`, `claude plugin validate`; one config folder per agent | `agent-config.ts:20,173`, `loaded.ts:38,115`, `lean.ts:34`, `adopt-scan.ts:112` |
-| Session and resume | `session` id = a Claude conversation; `.session.json`; "is the conversation saved where `claude --resume` looks" | `agentHome.ts:137-154`, `agentRestart.ts:59`, `agentFresh.ts` |
-| Models and effort | Names `haiku sonnet opus fable`, `claude-…-5-5` ids, `--model`, effort levels; chip text strips `claude-` | `routing.ts:150`, `autoroute.ts:27`, `web/src/next/chat/view.ts:35`, `web/src/crewTree.ts:18`, `web/src/next/pagekit/breakdown.ts:11,21` |
-| Login and account | `claude setup-token`, `CLAUDE_CODE_OAUTH_TOKEN`, `claude auth status`, onboarding that ignores the token | `accounts.ts:3,22`, `agent-config.ts:116`, `director.ts:152` |
-| Web | 43 of 472 web files name claude; 65 touch hooks (server-wide hook logs, `net.ts:313`) | `web/src/net.ts:151,313`, `loaded.ts`, `permissionMode.ts` |
+- **Provider**: one AI coding CLI or API that runs an agent. Examples: Claude Code, Codex, Gemini, an API loop.
+- **Provider kind**: the id of a provider. It is the value of `agents.provider`. Claude is `claude-code`. Codex is `codex`. Gemini is `gemini`. The API loop is `api`.
+  Source: `src/runtime/index.ts` (`CLAUDE_KIND`, `CODEX_KIND`, `GEMINI_KIND`, `API_KIND`; `DEFAULT_PROVIDER = CLAUDE_KIND`).
+- **Runtime**: one object per kind. It runs the agent and says what the agent can do. One provider is one `Runtime` entry.
+  Source: `src/runtime/types.ts` (`interface Runtime`), `src/runtime/index.ts` (the `adapters` map).
+- **Core**: the rest of the server. The core asks the registry. It never names a provider's process, flag, folder or key.
 
-Root cause: one fact (a Claude Code process in a tmux window) is spread over 36+ files. Each file knows the process, the folder layout and the screen text.
+## 2. The seam
 
-## 2. The design
+The seam is the set of types between the core and a runtime. The core calls these types. It does not read a provider's files.
 
-### Layers
+### 2.1 Runtime
 
-UI reads capability flags -> core server -> `Runtime` interface -> one adapter per provider kind. Data flows down as commands and up as neutral events.
-Where each Claude part moves is drawn in the picture.
+Source: `src/runtime/types.ts`.
 
-### What stays in the core
+| Field or method | What it does |
+|---|---|
+| `kind`, `label` | The id, and the name the UI shows. |
+| `caps` | What the adapter can do (section 2.2). |
+| `ownBoot`, `dirs` | Whether the adapter writes its own boot script. The names of its folders. |
+| `cmd` | A `Command` object (section 2.3). Builds argv and flags. |
+| `connect` | How the owner signs in (section 2.5). Absent: nothing to sign in to. |
+| `start`, `stop`, `restart` | Run and stop the agent's process. |
+| `launch(plan)` | Build the command, the environment and the files of a new start. Pure. |
+| `prepareConfig`, `beforeStart`, `env` | Make the config folder. Steps before a start. Variables a start adds. |
+| `send`, `interrupt`, `nudge`, `answer`, `answerPermission`, `refusePermission`, `confirmStart` | Talk to the running agent. An optional method exists only when its `caps` flag is set. |
+| `history`, `transcriptPath`, `transcriptDir`, `transcriptFile`, `transcriptFiles` | Read what the agent did. |
+| `usage`, `tokens`, `models`, `parseTranscript` | Usage and models (section 6). |
+| `account`, `requestsToday` | The provider's usage window or request counter (section 6). |
 
-Agent row, jobs, goals, steps, Sidekick works, chat blocks, messages and teams, the owner queue, usage windows (as numbers), routing policy, the event log
-(`agent_events`), the live fold (`store.ts`). The core never reads a transcript, a pane or a settings file. It reads events and capability flags.
+### 2.2 Caps
 
-### The adapter interface (one TypeScript type, `src/runtime/types.ts`)
+Source: `src/runtime/types.ts` (`interface Caps`). The UI reads these flags and never a provider name.
 
-```ts
-interface Runtime {
-  kind: string;                                   // "claude-code", "cli-agent", "api"
-  caps: Caps;                                     // flags below
-  start(spec: StartSpec): Promise<Handle>;        // spec: agent, work dir, model, effort, tools, prompt, resume?
-  stop(h: Handle): Promise<void>;
-  send(h: Handle, msg: Inbound): Promise<void>;   // message, wake text, owner answer
-  interrupt?(h: Handle): Promise<void>;           // only if caps.interrupt
-  answer?(h: Handle, q: Question, a: string): Promise<void>;   // permission, trust, login
-  events(h: Handle): AsyncIterable<AgentEvent>;   // the neutral vocabulary, with usage in one shape
-  history(h: Handle, o: Page): Promise<Turn[]>;   // what the agent did (feed, trail, cost recheck)
-  resume?(h: Handle): Promise<Handle>;            // only if caps.resume
-  models(): ModelInfo[];                          // id, label, family, price per Mtok, window
-  account?(): AccountState;                       // login state, usage windows if the provider has them
-}
-interface Caps { resume: boolean; interrupt: boolean; screen: boolean; permissions: boolean; mcp: boolean;
-  plugin: boolean; channels: boolean; sleep: boolean; ownDir: boolean; transcript: boolean; accountWindows: boolean }
+- Always set: `resume`, `interrupt`, `screen`, `permissions`, `mcp`, `plugin`, `channels`, `sleep`, `ownDir`, `transcript`, `accountWindows`, `process`.
+- Optional: `interruptHook` (false: the CLI fires no hook on Escape), `spawn` (false: the owner cannot start this kind from the UI).
+
+`caps.process` decides whether an agent runs a process. `runsNoProcess` in `src/runtime/index.ts` reads it. An API agent runs no process.
+
+### 2.3 Command
+
+Source: `src/runtime/types.ts` (`interface Command`). Examples: `src/runtime/codex.ts`, `src/runtime/claude.ts`.
+
+- Program: `bin`.
+- Argv: `argvHead`, `keptArgs`, `freshArgv`, `resumeArgv`, `setFlag`, `launcherArgs`.
+- Director: `directorCommand`, `directorFlags`.
+- Start and status: `startScript`, `withStatus`, `statusSettings`.
+- Conversation: `hasConversation`, `ensureConversation`.
+- Variables to pass on: `passEnv`.
+
+The core builds no flag and no path of a provider. It asks the `Command` object.
+
+### 2.4 ModelInfo
+
+Source: `src/runtime/types.ts` (`interface ModelInfo`). One row for each model.
+
+- `match`: the text that the model id contains. The first matching row wins.
+- `in`, `out`, `cacheRead`, `cacheWrite5m`, `cacheWrite1h`: the list price in USD per million tokens.
+- `label`, `family`, `vendor`, `slot`: how the UI draws the model.
+
+`modelFits` in `src/runtime/index.ts` checks a model id against the rows of one kind. The Codex rows are in `src/runtime/codexModels.json`. The Gemini rows are in `src/runtime/geminiModels.json`.
+
+### 2.5 Connect
+
+Source: `src/runtime/connect.ts` (`interface Connect`). It tells the Connections page how to sign in to one kind.
+
+- `home()`: the account folder.
+- `env(dir)`: the variables that point the CLI at the account folder. The CLI does not read the owner's own home.
+- `status`: the command that asks if the CLI is signed in. Or a file check.
+- `device`, `key`, `logout`: the sign-in methods.
+
+`connectProviders` in `src/runtime/index.ts` lists each kind that has a `connect` entry.
+
+### 2.6 Folders
+
+- Agent folder: `providerDir` in `src/core/layout.ts` joins the agent's folder with the `home` name from `Runtime.dirs`.
+- Kind folder names: `registerProviderDirs` in `src/core/layout.ts`. The registry calls it for each runtime that has `dirs` (`src/runtime/index.ts`).
+- Account folder: `accounts/<id>` under the agentnet root. The defaults are `codex-main` (`src/runtime/codex.ts`) and `gemini-main` (`src/runtime/gemini.ts`).
+
+## 3. Add a provider
+
+Run the steps in order. Each step names its file.
+
+1. Create `src/runtime/<kind>.ts`. Export the kind constant and a function that returns a `Runtime`. Copy the shape of `src/runtime/gemini.ts`. Fill `kind`, `label`, `caps`, `cmd` and every method that `Runtime` requires (`src/runtime/types.ts`).
+2. Add the adapter to the `adapters` map in `src/runtime/index.ts`. Export its kind constant from there.
+3. Set `dirs` (`{ agent, home }`) on the runtime. The registry registers the folder names (`src/runtime/index.ts`, `src/core/layout.ts`).
+4. Write the model rows. Add `models()` and a rows file such as `src/runtime/<kind>Models.json`. Each row needs `match` and the prices.
+5. Add the sign-in entry (`connect`) in `src/runtime/connect.ts`. Keep a key in the account folder, mode 0600. Never write a key to a log.
+6. Add the instruction style. Add an entry to `INSTRUCTION_STYLES` and `INSTRUCTION_FILES` in `src/runtime/instructions.ts`. The text comes from `src/core/instructions.ts`.
+7. Add the plugin for the CLI, when the CLI takes plugins. Put it in `plugin/<kind>/`. Install it from `src/runtime/bridgeInstall.ts`. Reuse `plugin/bridge/mcp.ts` and `plugin/bridge/hook.ts`.
+8. Add usage. Implement `parseTranscript` (the tailer reads the file), or post `TurnEnded` events (the plugin does). Implement `account()` when the provider has a usage window (`caps.accountWindows`). Implement `requestsToday()` when it has a request cap.
+9. Add the new provider name to the guard. Add it to `NAME` and `PROVIDERS` in `test/provider-names.test.ts`. The guard looks only for the names in those lists.
+10. Run the guards and the tests: `bun test test/provider-names.test.ts src/runtime` and `scripts/verify/runtime-seam.sh`. The script prints PASS for each check.
+11. After any change under `plugin/`, run `claude plugin validate plugin`. It must print "Validation passed" (`CLAUDE.md`).
+12. Add a test next to the adapter (`src/runtime/<kind>.test.ts`). Test the command line and the config folder without a real process and without a real model call.
+
+A provider should need no file in `src/core`. If a step needs one, the seam lacks a field. Add the field to `src/runtime/types.ts` first.
+
+## 4. Delivery
+
+Delivery moves a message or a tool call between agentnet and the agent. It has two paths.
+
+- **Tools.** `plugin/bridge/mcp.ts` is a stdio MCP server. It lists the tools from `SCHEMAS` in `plugin/shared/tools.ts`. It runs each tool through `ROUTES` against the server. Claude gets the same tools from its own plugin (`plugin/claude/hooks/register.ts` imports `plugin/shared/tools.ts`). Codex and Gemini get them from this server.
+- **Hooks.** `plugin/bridge/hook.ts` is one command hook. It reads the hook JSON on stdin and posts a neutral event to `POST /events`. It never holds the CLI for more than 3 s. Only the work gate may deny, and only when the service says so (the file header).
+  - Claude: `plugin/claude/hooks/hooks.json`.
+  - Codex: `plugin/codex/agentnet/hooks`.
+  - Gemini: `plugin/gemini/hooks/hooks.json`.
+- **Message to a running agent.** Each adapter does this its own way.
+  - Claude: `send` types the whole message into the session (`src/runtime/claude.ts`, `send`).
+  - Codex: the hooks deliver the mail. An idle session gets a nudge through `codex queue --message` (`src/runtime/codex.ts`, `queueNudge`). No typing.
+  - Gemini: the hooks deliver the mail. An idle session gets a typed nudge (`src/runtime/geminiStart.ts`, `nudge`).
+- **Typing.** `src/runtime/terminal.ts` sends the keys. Codex and Gemini type only a short nudge or a dialog answer. Claude types the message itself.
+
+**Plugin folder layout.** `plugin/claude`, `plugin/codex` and `plugin/gemini` hold what each CLI loads. `plugin/bridge` holds the MCP server and the hook for CLIs without a Claude-style plugin. `plugin/shared` holds code that the web, the server, the bridge and the Claude plugin all import (tool table, links, providers, pictures). A marketplace install copies only `plugin/claude`, so `scripts/sync-plugin-shared.ts` writes generated copies into `plugin/claude/hooks/shared`; a test keeps them equal. One path source finds the plugin folder: `src/runtime/pluginDir.ts`. Put a provider name only in its own folder under `plugin/`.
+
+## 5. Instructions
+
+One neutral source makes the instruction text for every CLI.
+
+- The text comes from `WORK_RULES`, `WRITING_RULES` and the worker tools in `src/core/capabilities.ts`. `renderInstructions` in `src/core/instructions.ts` joins them.
+- A style says how the CLI names an agentnet tool and how large its file may be. Codex reads `AGENTS.md` and stops at 32 KiB minus 1 KiB (`src/runtime/instructions.ts`). Gemini reads `GEMINI.md` and stops at 32 KiB.
+- Claude reads the plugin manual, `plugin/AGENTNET-MANUAL.md`. Its text comes from the same constants. `src/core/instructions.ts` says the manual keeps its own file.
+
+## 6. Usage
+
+Usage has four parts: the tailer, the usage API, the guard and the request counter.
+
+- **Tailer.** `src/net/transcriptTail.ts` reads the transcript of each agent whose runtime has `parseTranscript`. It stores each priced turn in the table `provider_usage`. The key is the agent and the record (`PRIMARY KEY (agent_id, k)`). A second read of a line counts nothing. A partial last line waits for its newline. The tailer writes nothing to `agent_events`.
+- **Usage API.** `GET /v1/usage/providers` in `src/net/providerUsage.ts` returns each kind with its windows, requests, tokens, cost and agents. Tokens come from the tailer. A runtime with no parser gets its tokens from `TurnEnded` events. The function `spend` skips those events for a runtime with a parser, so a turn never counts twice.
+- **Guard.** `providerGuard(kind)` in `src/net/providerUsage.ts` says whether one kind is full. A kind is full when one of its windows is at or over its stop line, or when its request count is at its cap. The guard reads only that kind's numbers. The route that starts an agent of a kind calls it (`src/net/routes.ts`, the `providerGuard(provider)` call).
+- **Request counter.** `requestsToday` in `src/runtime/gemini.ts` counts the requests of the current UTC day. The field is in `src/runtime/types.ts`. The default cap is `DEFAULT_REQUEST_CAP` in `src/runtime/providerMeta.ts`. The usage API reports `caps.requestCounter`.
+
+## 7. Accounts
+
+An account is a login folder. Agents of one kind read one account folder. Each agent keeps its own config folder.
+
+- **One login folder per account.** Sign-in writes into the account folder: `accounts/codex-main` and `accounts/gemini-main` by default (`src/runtime/codex.ts`, `src/runtime/gemini.ts`). The folder is mode 0700.
+- **The Connect page signs in in place.** `Connect.env(dir)` sets the variables that point the CLI at the account folder (`src/runtime/connect.ts`). The sign-in runs with that folder as its home. The flow is in `docs/plans/codex-gemini-adapters.md`, §11.4.
+- **Codex agents link the login.** `linkLogin` in `src/runtime/codexConfig.ts` makes `auth.json` and `auth.lock` in the agent's `codex` folder into symbolic links to the account folder. A refresh writes through the link into the account folder. One lock covers all agents (`docs/plans/codex-gemini-adapters.md`, §11.5).
+- **Gemini agents copy the login.** `prepareConfig` in `src/runtime/geminiStart.ts` copies `oauth_creds.json` into the agent's `.gemini` folder at each start. Gemini replaces its credential file by rename. A link would become a plain file on the first refresh (`docs/plans/codex-gemini-adapters.md`, §11.5).
+- **Gemini API keys are not copied.** The start reads the key from the account file `key` and passes it as an environment variable. The key is never written to another file (`src/runtime/gemini.ts`, the comment above `geminiAccountHome`).
+- **Refresh tokens rotate.** The plan says Google does not rotate a Gemini refresh token on use. The plan marks this as not verified (`docs/plans/codex-gemini-adapters.md`, §11.5). Check it with a live run before you rely on the copy.
+
+## 8. Guards
+
+Two guards keep provider names inside the seam. Each guard uses a ratchet: a count can only fall.
+
+- **Provider-names test.** `test/provider-names.test.ts` scans `src`, `web/src`, `plugin` and `scripts`. It skips `src/runtime`, `plugin/bridge` and `plugin/<provider>`. It compares the provider-name lines of each file with `test/provider-names.allow.json`. It fails on a new file, on a higher count, on a stale entry, and on a lower count that the allow file does not show. Measured at base `0e78362b`: 106 files and 472 lines in the allow file. Set `PN_DUMP=<path>` to write today's counts.
+- **Seam script.** `scripts/verify/runtime-seam.sh` counts the source files outside `src/runtime` that name `claude` or `tmux`. The count is in `scripts/verify/runtime-seam.count`: 86 at base. It also counts the path joins of `projects`, `sessions` and `.claude` in `scripts/verify/runtime-seam-paths.count`: 35 at base. The script checks moved symbols, `send-keys`, `new-session`, a `--resume` flag and the web model parser. `--record` writes a lower count and refuses a higher one.
+- **Rule.** `CLAUDE.md`, rule 8 under "General mechanisms", says where provider names live. The audit `docs/audits/general-not-patches-2026-12-02.md` lists the other refactors.
+
+## 9. Check the claims
+
+Run these commands before you change this doc or the code it describes.
+
+```
+bun test test/provider-names.test.ts
+scripts/verify/runtime-seam.sh
+claude plugin validate plugin
 ```
 
-Six calls and one event stream. `Usage` is one shape (`input, output, cacheRead, cacheWrite, turns`); an adapter maps its own keys. A provider with no
-cache reports zero. Prices come from `models()`, so `core/prices.ts` stops knowing model names.
-
-### What each provider supplies
-
-| Kind | Host | Events from | History from | Sleep and resume |
-|---|---|---|---|---|
-| `claude-code` (today) | tmux window | plugin module and hooks (events), status line (usage windows) | `.jsonl` transcript | yes (`--resume`) |
-| `cli-agent` (another terminal agent) | tmux window or pty | its log or exit codes; the adapter parses it | its log file | if the CLI has a session id |
-| `api` (no tmux, no screen) | the server process: a loop that calls the API and the agentnet tools | the loop itself emits the events | rows in `agent_events` | by replaying history; sleep costs nothing |
-
-The tmux host is a *helper* used by terminal adapters (`src/runtime/terminal.ts`: new-session, send-keys, capture-pane, reaper). It is not part of the interface.
-An API agent has `screen:false`, `permissions:false`, `plugin:false`. It still gets agentnet tools: the adapter serves the same tool set over the HTTP API it already uses for the plugin.
-
-### Mixed providers in one team
-
-Teams, bosses, messages and `team_tasks` are core data: they carry names, not processes. A message to an agent becomes `runtime.send`. A report becomes an event.
-Each agent row gets `provider` (a kind) and `model` (a model id of that provider's `models()`). Routing (`model-routing.json`) picks `provider + model` per role
-from a list of the `models()` of every enabled adapter, with a `family` (light, builder, max) as the neutral tier. The usage guard works per provider account:
-`account().windows` is one list per provider, and the 90 % reserve rule runs on each list. A team lead can spawn a worker of any enabled kind.
-
-### Capability flags the UI reads
-
-The UI never tests a provider name. It reads `agent.caps` from the snapshot: `interrupt` shows the stop-turn button, `permissions` shows the permission sheet,
-`screen` shows the terminal view, `resume` enables Resume, `sleep` shows Sleep, `accountWindows` shows the usage meters, `mcp`/`plugin` show the Loaded page.
-Model chips use `models()` (`label`, `family`). The hook pages become "event sources" pages fed by the adapter. This follows the rules in `CLAUDE.md`
-(no product name in a branch; one source per list; detect capabilities). Provider look (logo, colour) goes in the existing provider registry (`plugin/hooks/providers.ts`).
-
-### Migration in small steps (each step ships alone, tests stay green)
-
-1. **Name the seam, change nothing visible.** Add `src/runtime/types.ts` and `src/runtime/claude.ts`. The Claude adapter *delegates* to today's functions
-   (`startSession`, `capturePane`, `transcriptFor`, `tokOf`). Add column `agents.provider` (additive, default `claude-code`). Add a test that every row resolves to an adapter.
-   No caller changes.
-2. **Move callers to the seam, one capability at a time.** Order: models and prices (`models()`), then usage shape, then `history`, then `send/interrupt/answer`, then
-   `start/stop/resume`. After each move, delete the direct import in the caller. A check counts `claude`/`tmux` files outside `src/runtime/`; the count may only fall.
-3. **Flags to the UI.** Add `caps` to the agent snapshot. Replace each provider test in `web/src` (65 hook files, 43 claude files) with a flag. Rename the hook pages.
-4. **Second adapter: `api`.** Smallest provider: loop, tools over HTTP, events. It proves the seam has no hidden tmux dependency. Then `cli-agent`.
-5. **Mixed routing and per-provider usage windows.**
-
-### Not decided here
-
-Which second provider the owner wants first. How to bill and cap a provider with no subscription window (a dollar cap per window is the likely rule).
-Whether the plugin (`plugin/`) stays Claude-only or becomes the generic "agentnet tools" server; the `api` adapter needs the same tools, so the likely answer is
-to split the tool set from the Claude module wrapper.
-
-## 3. Folder structure
-
-Owner ask 13852. Picture: `docs/research/provider-agnostic-folders.png` (source `provider-agnostic-folders.html`).
-
-### Today: three layouts at once
-
-| Layout | Where | Holds | Code |
-|---|---|---|---|
-| A. Home tree | `$AGENTNET_HOME/agents/<name>/{token,records,claude/}` | token (0600), handover records, the Claude config dir (`claude/` has `projects/` transcripts, `sessions/`, `settings.json`, `.claude.json`, links into `claude/base/`) | `core/layout.ts:8-14`, `agent-config.ts:20` (`agentConfigDir`), `agent-config.ts:72` (`ownTranscriptDeny`) |
-| B. Homes tree (AGENT-1083, G1000) | `<homes>/agents/<type>/<name>/current/{config,repo,work}`, dated older sessions beside `current`; old agents keep `<homes>/<name>` | `config` = `CLAUDE_CONFIG_DIR`; `repo` = git worktree on `agent/<name>`; `work` = empty start folder | `agentHome.ts:3-9,66-80`, `makePlace` |
-| C. Setup files | `base/setup.json`, `types/<type>/{setup.json,rules.md,brain.md}`, `agents/<name>/setup.json` (standing agents) | what an agent gets: hooks, tools, rules, identity | `agentEnv.ts:4-7,34` |
-
-Plan `docs/internal/one-folder/PLAN.md` §1 describes A; the code moved on to B for new agents. Shared files: `claude/base/` (CLAUDE.md, rules, skills, hooks, `mcp.json`),
-`accounts/<id>/oauth-token`, `config/model-routing.json`, `modelPrices.json`, `data/agentnet.db`. Per agent: everything under `<name>/`.
-The Claude config dir mixes three kinds of file: agentnet data (token, records), Claude's own state (`projects/*.jsonl`, `.claude.json`, `sessions/`), and a copy of shared setup (links).
-
-### Target
-
-```
-agents/<name>/                 one folder per agent, no <type> level in the path (type is a row field)
-  agentnet/                    owned by the core, provider-neutral
-    token  records/  setup.json  session.json (provider, kind, conversation id, branch)
-  work/                        the agent's start folder: git worktree (was repo/) or empty folder
-  provider/<kind>/             owned by one adapter; the core never opens it
-    claude-code/               = today's config folder (settings.json, .claude.json, projects/, sessions/, links)
-    api/                       its own state, if any (cache, conversation log)
-```
-
-Rule: **the core reads only `agentnet/` and `work/`.** Anything under `provider/<kind>/` is reached through the adapter (`history()`, `account()`, `start()`).
-Two kinds side by side are possible for one agent name (a restart on another provider keeps `agentnet/` and `work/`).
-Shared setup stays shared and outside the agent folder: `base/`, `types/<type>/`, `accounts/`. The adapter copies or links from them into its `provider/<kind>/` at start, as `agent-config.ts` does now.
-Dated older sessions (`current`, `2026-12-13-1403`) move to `agentnet/sessions/<stamp>/`; each holds its own `provider/` pointer so an old transcript stays readable.
-
-### What breaks, and the fix
-
-| Reader | Breaks because | Fix |
-|---|---|---|
-| `feed.ts:373-385` `projectDir`, `transcriptFor`; `liveCost.ts`; `lines.ts:280`; `director.ts:133-139` `transcriptPath` | build `<config>/projects/<slug>/<session>.jsonl` | move behind `Runtime.history()`; the claude adapter keeps the formula, with the new base path |
-| `trailSearch.ts:105` (cass index over `.jsonl`), `PRIVATE_SESSION_RE`, `agentOfSession` | indexes paths of all configs; maps a session file to an agent by path | adapter lists its transcript roots; index takes them from adapters |
-| `agent-config.ts:20,72,100`: `agentConfigDir`, `ownTranscriptDeny` default `agents/<name>/claude` | path constant and the deny rule for the agent's own transcripts | one `providerDir(name, kind)` in `core/layout.ts`; deny rule built from it |
-| `CLAUDE_CONFIG_DIR` in `launchRecord.ts:10`, `sleep.ts:129`, `director.ts:148`, `statusLineSettings.ts:10`, `loaded.ts`, `lean.ts` | env value is the old path; stored launch records name it | value comes from `providerDir`; old records are read as is until the agent restarts once |
-| `agentHome.ts` `agentRoot/agentHome/homeNames`, `makePlace`, `.session.json`, `leftWork` (`repo/`) | know `config`, `repo`, `work`, `<type>` levels | rename `repo` to `work` in the path function only; keep reading both |
-| Running agents | the process holds `CLAUDE_CONFIG_DIR` and its transcript path open | never move a live agent: the move happens at its restart (stop, move, start) |
-| Hooks and status line scripts with a baked path (`hooks/agentnet-statusline.py`, `claude-usage.json`) | absolute path in generated `settings.json` | `settings.json` is rebuilt at every start by `buildEnv`, so a restart fixes it |
-| Claude's project trust (`.claude.json` `projects["<dir>"]`) and `--resume` | keyed by the work dir path: a new work path asks the trust question again and `--resume` finds no conversation | move `work/` first only for agents that start fresh; keep the old `work` path as a symlink for resumed ones; `preAnswerProject` runs at start |
-
-The transcript slug is the work path with each non-alphanumeric character as `-`. If the work path changes, the transcript folder name changes. This is the main trap: a path change is a conversation loss for `--resume`.
-
-### Migration, one agent first
-
-1. Add `providerDir(name, kind)`, `agentnetDir(name)`, `workDir(name)` to `core/layout.ts`. Each returns the old path while the agent is unmoved (like the `legacy*` fallbacks there). Nothing moves.
-2. Pick one temporary agent that has no transcript to keep. Move its folder at its next start: write `agentnet/` and `provider/claude-code/` (a rename of `config/`, `claude/`), leave a symlink at the old path, record `layout: 2` in its `session.json`.
-3. Run that agent a full cycle: start, work, restart with `--resume`, sleep, wake, `trail_search`, feed, cost. Compare the feed, cost and usage numbers with an unmoved agent.
-4. Move the others when they restart. Remove the symlinks and the three legacy fallbacks (`layout.ts` one-folder fallbacks marked "remove after 0.7") when no row has `layout < 2`.
-5. The director moves last. Its launcher file names `CLAUDE_CONFIG_DIR`: change the launcher data, not the code (`director-one-lifecycle.md`).
-
-Check for the build: a test fails if a file outside `src/runtime/` and `core/layout.ts` joins a path with `"projects"`, `"sessions"` or `.claude`.
+The counts in sections 8 and 3 come from the files named there. When a count moves, change the number in this doc and in the count file in the same commit.

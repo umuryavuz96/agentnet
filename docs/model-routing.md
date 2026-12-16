@@ -97,6 +97,8 @@ Edge cases:
 - The audit line shows `pace=five_hour:1.79,seven_day:0.64` (H per window). `--windows seven_day=<used%>/<hours left>` sets both by hand.
 - Old configs: the fixed `careful.min_pct` and `eco.min_pct` lines and the `usage.pace` projection are dropped when the config loads. The two cuts take their defaults (1.0, 0.8). A saved cut stays.
 
+The picker reads the default provider's windows. At its stop line a spawn still starts when another provider or account has room: each one meets the line with its own usage. A spawn that names a model of the default provider is refused. The audit line names whose number it shows: `<default provider>_usage=` is the picker's, `account_usage=` is that of the account the agent runs on.
+
 To lift the reserve block for 2 hours, set `AGENTNET_USAGE_OVERRIDE` to a file path and touch that file. Eco rules then apply. The override is off when the variable is unset.
 
 ## Config

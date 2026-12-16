@@ -1,6 +1,7 @@
 // Usage as data (agentnet-mac Sources/Screens/Stats/UsageScreen.swift, old pages/Usage.vue): the week meter's marks and
 // words, the live cost and the ranked agents of a window.
 import type { UsageAgent } from "../../net";
+import { MODE_CAPS } from "./routing";
 
 export type Win = "fiveHour" | "weekly";
 export const WINS: readonly (readonly [Win, string])[] = [["fiveHour", "5 Hours"], ["weekly", "Week"]];
@@ -16,7 +17,7 @@ export function modeRule(m: Mode | null): string {
   const stop = Math.round(m?.thresholds.reserve ?? 95), eco = Math.round(m?.thresholds.eco ?? 50);
   switch (m?.mode) {
     case "careful": return `Big models only where they matter. At ${eco}% eco mode starts.`;
-    case "eco": return `Builders run on Sonnet at most, light roles on Haiku, one job team of up to 3 agents. At ${stop}% heavy work stops and only chat runs.`;
+    case "eco": return `${MODE_CAPS.eco} At ${stop}% heavy work stops and only chat runs.`;
     case "reserve": return "Only light work and chat until the window resets.";
     default: return "Routing picks models by task size, no limits.";
   }
@@ -49,6 +50,14 @@ export function liveCosts(agents: readonly UsageAgent[]) {
   const rows = agents.filter((a) => a.live && (a.costNow ?? 0) > 0).sort((a, b) => b.costNow! - a.costNow!).map((a) => ({ name: a.agent, cost: Math.round(a.costNow! * 100) / 100 }));
   return { rows, total: rows.reduce((n, r) => n + Math.round(r.cost * 100), 0) / 100 };
 }
+/** An agent's cost at list price in a window, ended agents too; null: no reading. */
+export const costIn = (a: Pick<UsageAgent, "cost">, win: Win): number | null => a.cost?.[win] ?? null;
+/** The sum of every agent's cost in a window, to the cent: the same figure as the tile (the sum of the provider cards). */
+export const costTotal = (agents: readonly Pick<UsageAgent, "cost">[], win: Win): number => Math.round(agents.reduce((n, a) => n + (costIn(a, win) ?? 0), 0) * 100) / 100;
+/** The list total: the server's sum of the same window (the tile) when it has one, else the rows' sum rounded once. */
+export const listTotal = (tile: { usd: number; window: string } | null, agents: readonly Pick<UsageAgent, "cost">[], win: Win): number =>
+  tile && tile.window === (win === "weekly" ? "weekly" : "five_hour") ? Math.round(tile.usd * 100) / 100 : costTotal(agents, win);
+export const LIVE_COST_NOTE = "at list price, since they started";
 export interface UsageRow { a: UsageAgent; rank: number; total: number; share: number; turns: number }
 /** Agents with work in the window, most tokens first; share is of the listed agents' input, output and cache written. */
 export function usageRows(agents: readonly UsageAgent[], win: Win): UsageRow[] {

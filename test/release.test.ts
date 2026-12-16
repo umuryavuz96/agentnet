@@ -13,7 +13,7 @@ const ROOT = join(import.meta.dir, "..");
 describe("version sync", () => {
   test("package.json, the desktop app, its lock, the plugin, PLUGIN_VERSION and the manual say the same version", () => {
     const all = versions(ROOT) as { file: string; version: string }[];
-    expect(all.map((v) => v.file)).toEqual(["package.json", "desktop/package.json", "desktop/package-lock.json", "plugin/.claude-plugin/plugin.json", "plugin/hooks/register.ts", "plugin/AGENTNET-MANUAL.md"]);
+    expect(all.map((v) => v.file)).toEqual(["package.json", "desktop/package.json", "desktop/package-lock.json", "plugin/claude/.claude-plugin/plugin.json", "plugin/claude/hooks/register.ts", "plugin/codex/agentnet/.codex-plugin/plugin.json", "plugin/AGENTNET-MANUAL.md", "plugin/claude/AGENTNET-MANUAL.md"]);
     expect(new Set(all.map((v) => v.version)).size).toBe(1);
     expect(all[0].version).toMatch(/^\d+\.\d+\.\d+$/);
   });

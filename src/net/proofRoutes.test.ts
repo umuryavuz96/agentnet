@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { keepEnv } from "../../test/env-keep"; keepEnv(); // the agents folder the file sets goes back at its end
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "sd-proofr-"));
 const agents = mkdtempSync(join(tmpdir(), "sd-proofr-agents-"));

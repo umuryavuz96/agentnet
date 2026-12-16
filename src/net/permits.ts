@@ -6,13 +6,13 @@
 // until the session's tmux pane shows a dialog that can be read (paneDialog.ts): then it holds that dialog's choices, and
 // a tap presses the choice in the pane (ownerChat.ts).
 import { redactText, stepTitle } from "./feed";
-import { switchesMode, type PaneAsk } from "./paneDialog";
+import { switchesMode, type PaneAsk } from "../runtime/paneDialog";
 
 export interface PermitOption { id: "yes" | "always" | "no" | `pane:${string}`; label: string }
 /** What the chat shows. `detail` is what the call was given; `clipped` says the chat does not hold all of it. */
-export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: PermitOption[]; terminal?: true; /** read from the session's pane */ pane?: true; /** the dialog's own question */ ask?: string; since: number }
+export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: PermitOption[]; terminal?: true; /** the agent has no terminal to read: only the owner at the machine can answer */ nopane?: true; /** read from the session's pane */ pane?: true; /** the dialog's own question */ ask?: string; since: number }
 export type Decision = { behavior: "allow"; updatedPermissions?: unknown[] } | { behavior: "deny"; message: string };
-interface Held { agent: string; shown: Permit; rules: unknown[]; decision: Decision | null; polled: number; waiting: Set<() => void>; /** a terminal notice before its pane was read */ plain: Permit; /** the pane has shown its dialog */ read?: true; /** since when the pane has shown no prompt */ unseen?: number }
+interface Held { pinned?: string; agent: string; shown: Permit; rules: unknown[]; decision: Decision | null; polled: number; waiting: Set<() => void>; /** a terminal notice before its pane was read */ plain: Permit; /** the pane has shown its dialog */ read?: true; /** since when the pane has shown no prompt */ unseen?: number }
 
 export const DETAIL_MAX = 4_000;
 /** A plugin asks again at once after each wait; one silent this long has ended or lost the call. */
@@ -22,12 +22,13 @@ export const NO_WORDS = "The owner said no to this tool call in the agentnet cha
 export const GONE_AFTER_MS = 1_000;
 const PER_AGENT = 20;
 const held = new Map<string, Held>();
-const subs = new Map<string, Set<() => void>>();
+const subs = new Map<string, Set<(error?: string) => void>>();
+export function permitError(agent: string, error: string) { for (const f of subs.get(agent) ?? []) f(error); }
 const anyone = new Set<() => void>();
 const told = (agent: string) => { for (const f of subs.get(agent) ?? []) f(); for (const f of anyone) f(); };
 /** Any agent's asks changed (the map's stream). */
 export function onAnyPermit(f: () => void): () => void { anyone.add(f); return () => { anyone.delete(f); }; }
-export function onPermits(agent: string, f: () => void): () => void {
+export function onPermits(agent: string, f: (error?: string) => void): () => void {
   const set = subs.get(agent) ?? subs.set(agent, new Set()).get(agent)!;
   set.add(f);
   return () => { set.delete(f); if (!set.size) subs.delete(agent); };
@@ -65,7 +66,7 @@ export function alwaysOf(suggestions: unknown): { rules: unknown[]; label: strin
 }
 
 export interface AskInput { tool: string; input?: unknown; suggestions?: unknown; reason?: unknown; terminal?: unknown }
-export function addPermit(agent: string, a: AskInput, now = Date.now()): Permit {
+export function addPermit(agent: string, a: AskInput, now = Date.now(), dialog?: PaneAsk): Permit {
   const input = (a.input && typeof a.input === "object" ? a.input : {}) as Record<string, unknown>;
   const tool = a.tool.slice(0, 120), full = safe(detailOf(tool, input)).trim(), always = alwaysOf(a.suggestions);
   const reason = str(a.reason).trim(), terminal = a.terminal === true;
@@ -81,6 +82,12 @@ export function addPermit(agent: string, a: AskInput, now = Date.now()): Permit 
   const mine = [...held].filter(([, h]) => h.agent === agent);
   for (const [id] of mine.slice(0, Math.max(0, mine.length - PER_AGENT + 1))) drop(id);
   held.set(shown.id, { agent, shown, plain: shown, rules: always?.rules ?? [], decision: null, polled: now, waiting: new Set() });
+  if (dialog) {
+    const h = held.get(shown.id)!;
+    h.pinned = dialog.hash;
+    showPane(shown.id, dialog, now);
+    return h.shown;
+  }
   told(agent);
   return shown;
 }
@@ -107,14 +114,18 @@ export function waitingPermits(now = Date.now()): Record<string, Permit> {
 /** What the pane of a terminal notice shows now: a dialog, a prompt that cannot be read ("unread"), or none (null). A
  *  notice that never showed a dialog stays as it is. One that did follows the screen: plain again while the prompt cannot
  *  be read, and ended once no prompt is on it. */
-export function showPane(id: string, dialog: PaneAsk | "unread" | null, now = Date.now()) {
+export function showPane(id: string, dialog: PaneAsk | "unread" | "nopane" | null, now = Date.now()) {
   const h = held.get(id);
   if (!h?.shown.terminal || h.decision) return;
+  if (h.pinned && dialog !== null && (typeof dialog === "string" || dialog.hash !== h.pinned)) dialog = null;
   if (dialog === null) {
     if (!h.read) return;
     h.unseen ??= now;
     if (now - h.unseen < GONE_AFTER_MS) return;
     h.decision = { behavior: "deny", message: "The prompt left the terminal." }; // the plugin only reads that it ended, and stops waiting
+  } else if (dialog === "nopane") {
+    if (h.shown.nopane || h.read) return;
+    h.shown = { ...h.plain, nopane: true };
   } else if (dialog === "unread") {
     h.unseen = undefined;
     if (h.shown === h.plain) return;
@@ -123,7 +134,7 @@ export function showPane(id: string, dialog: PaneAsk | "unread" | null, now = Da
     h.unseen = undefined; h.read = true;
     const full = safe(dialog.detail).trim();
     const shown: Permit = {
-      ...h.shown, pane: true, title: dialog.title, ask: safe(dialog.question), detail: full.slice(0, DETAIL_MAX), clipped: full.length > DETAIL_MAX,
+      ...h.plain, pane: true, title: dialog.title, ask: safe(dialog.question), detail: full.slice(0, DETAIL_MAX), clipped: full.length > DETAIL_MAX,
       options: dialog.options.flatMap((o, n) => (switchesMode(o.label) ? [] : [{ id: `pane:${dialog.hash}:${n}` as const, label: safe(o.label).slice(0, 300) }])),
     };
     if (JSON.stringify(shown) === JSON.stringify(h.shown)) return;
@@ -132,14 +143,27 @@ export function showPane(id: string, dialog: PaneAsk | "unread" | null, now = Da
   if (h.decision) for (const f of h.waiting) f();
   told(h.agent);
 }
+/** A command question has no polling plugin. Its successful keypress settles the card immediately. */
+export function settleCommand(agent: string, id: string, option: string) {
+  if (held.get(id)?.pinned) answerPermit(agent, id, option);
+}
 /** The owner's tap. False: the ask is gone or answered, or it has no such option. */
 export function answerPermit(agent: string, id: string, option: string): Permit | null {
   const h = held.get(id);
   if (!h || h.agent !== agent || h.decision || !permitsOf(agent).some((p) => p.id === id) || !h.shown.options.some((o) => o.id === option)) return null;
-  h.decision = option === "no" ? { behavior: "deny", message: NO_WORDS } : { behavior: "allow", ...(option === "always" ? { updatedPermissions: h.rules } : {}) };
+  h.decision = option === "no" || (h.pinned && option === h.shown.options[1]?.id) ? { behavior: "deny", message: NO_WORDS } : { behavior: "allow", ...(option === "always" ? { updatedPermissions: h.rules } : {}) };
   for (const f of h.waiting) f();
   told(agent);
   return h.shown;
+}
+export const STOP_WORDS = "The turn was stopped in agentnet, so this tool call did not run.";
+/** A stop of the turn: every ask of the agent that still waits gets a deny, so a hook that blocks on it returns and the turn can end.
+ *  A deny never grants a tool, so this does not answer for the owner. Returns how many asks it denied. */
+export function denyPermits(agent: string, message = STOP_WORDS): number {
+  let n = 0;
+  for (const h of held.values()) if (h.agent === agent && !h.decision) { h.decision = { behavior: "deny", message }; for (const f of h.waiting) f(); n++; }
+  if (n) told(agent);
+  return n;
 }
 export type PollAnswer = { state: "pending" } | { state: "answered"; decision: Decision } | { state: "gone" };
 /** The plugin's wait for one ask, up to `waitMs`. An answer is handed out once. */

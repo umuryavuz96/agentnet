@@ -9,6 +9,8 @@ import { problem, type Env } from "../core/http";
 import { ADMIN, body, bad, enqueueMessage, ownerSpawn, resolveTo, setBoss, type AgentRow } from "./routes";
 import { directorRow, isDirector } from "./roles";
 import { addMember, removeMember, teamsOf, NAME_RE } from "./teams";
+import { resolveRuntime, runtimeViews } from "../runtime";
+import { effortError } from "../runtime/modelInfo";
 import { ownerAsksOn, rootDrop, rootGoal } from "./ownerAsks";
 import { flush, get } from "./store";
 
@@ -119,15 +121,26 @@ export function mapPanelRoutes(api: Hono<Env>) {
     audit(c.get("actor"), "agentnet.map-connect", agent, "error" in out ? "failed" : "ok", c.get("trace"), { boss: boss ?? "" });
     return "error" in out ? problem(c, out.status, "Can't do that", out.error) : c.json(out);
   });
+  api.get("/agentnet-panel/runtimes", (c) => c.json(runtimeViews()));
   api.post("/agentnet-panel/map/spawn", async (c) => {
-    const b = await body(c as never), name = text(b.name, 40), role = text(b.role, 40), job = text(b.job, 500), goal = text(b.goal, 500);
+    const b = await body(c as never), name = text(b.name, 40), role = text(b.role, 40), job = text(b.job, 500), goal = text(b.goal, 500), provider = text(b.provider, 64), model = text(b.model, 100), effort = text(b.effort, 16), mode = text(b.permissionMode, 32);
     if ((!name && !role) || (name && !NAME_RE.test(name)) || (role && !NAME_RE.test(role))) return bad(c, "give a role or a name: lowercase letters, digits and dashes");
+    if (provider) { // a kind the registry lists and lets the owner start; the same registry the dialog read
+      const v = runtimeViews().find((x) => x.kind === provider);
+      if (!v) return bad(c, `unknown provider "${provider}". Known: ${runtimeViews().map((x) => x.kind).join(", ")}`);
+      if (!v.spawn.ok) return bad(c, v.spawn.reason ?? `${provider} cannot start agents from here`);
+    }
+    if (effort) { const ee = effortError(resolveRuntime({ provider: provider || undefined }), model, effort); if (ee) return bad(c, ee); } // AGENT-1260: 422 before anything starts
+    if (mode) { // a mode the provider's adapter lists (Runtime.startModes): the dialog offered no other
+      const own = (resolveRuntime({ provider: provider || undefined }).startModes?.() ?? []).map((m) => m.value);
+      if (!own.includes(mode)) return bad(c, `permissionMode ${mode} is not a start mode of ${provider || "the default provider"}. It takes: ${own.join(", ") || "none"}`);
+    }
     if (!job) return bad(c, "job is required");
     if (goal.length < 8) return bad(c, "goal is required: what does done look like? (8+ characters)");
     // every job names its goal (ownerAsks.ts): the owner's own words make one
     const made = ownerAsksOn() ? rootGoal(goal) : null;
     if (made && "error" in made) return bad(c, made.error);
-    const out = await ownerSpawn({ ...(name ? { name } : {}), ...(role ? { role } : {}), job, goal, ...(made ? { goal_id: made.id } : {}) });
+    const out = await ownerSpawn({ ...(name ? { name } : {}), ...(role ? { role } : {}), ...(provider ? { provider } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(mode ? { permissionMode: mode } : {}), job, goal, ...(made ? { goal_id: made.id } : {}) });
     if (!out.ok && made) rootDrop(made.id, "the agent from the map did not start");
     audit(c.get("actor"), "agentnet.map-spawn", out.name ?? (name || role), out.ok ? "ok" : "failed", c.get("trace"));
     return out.ok ? c.json({ name: out.name }) : problem(c, out.status, "Not started", out.error);

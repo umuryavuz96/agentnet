@@ -5,6 +5,7 @@
 // on a phone a half sheet with no backdrop): the baseline chart, picks, and proposals.
 // Proposals and their approve / reject buttons exist only for root (the detail says `root`). Data: GET v1/panel/lines (every 30 s)
 // and v1/panel/lines/<line>; writes: POST v1/panel/lines/proposals/<id>/approve|reject.
+import BasePage from "../next/pagekit/BasePage.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import Skel from "../ui/Skel.vue";
@@ -134,14 +135,14 @@ onBeforeUnmount(() => { clearInterval(timer); clearTimeout(slowT); ro?.disconnec
 </script>
 
 <template>
-  <section class="page fp sx pgb ln" aria-label="Lines">
-    <div class="sx-top"><h1>Lines</h1>
-      <span v-if="list && !off && counts.all" class="sum"><b class="num">{{ counts.live }}</b> live of <b class="num">{{ counts.all }}</b> lines · <b class="num">{{ roles }}</b> roles<template v-if="counts.probation"> · <b class="num">{{ counts.probation }}</b> on probation</template></span>
-      <div class="acts">
-        <span v-if="loading && list" class="upd" role="status"><Icon name="loader" :size="14" class="spin" />Updating</span>
+  <BasePage class="pgb ln" title="Lines">
+    <template #head>
+<span v-if="list && !off && counts.all" class="sum"><b class="num">{{ counts.live }}</b> live of <b class="num">{{ counts.all }}</b> lines · <b class="num">{{ roles }}</b> roles<template v-if="counts.probation"> · <b class="num">{{ counts.probation }}</b> on probation</template></span>
+    </template>
+    <template #actions>
+<span v-if="loading && list" class="upd" role="status"><Icon name="loader" :size="14" class="spin" />Updating</span>
         <Seg v-if="list && !off && counts.all" v-model="order" :items="ORDERS" fill label="Order" class="seg-w" />
-      </div>
-    </div>
+    </template>
 
     <div v-if="!list && !err" class="sx-card state" role="status"><Skel :lines="4" /><p>{{ slow ? "Loading the lines is taking longer than usual." : "Loading lines…" }}</p></div>
     <div v-else-if="!list && err" class="sx-card state" role="alert">
@@ -271,7 +272,7 @@ onBeforeUnmount(() => { clearInterval(timer); clearTimeout(slowT); ro?.disconnec
       </Transition>
       </div>
     </template>
-  </section>
+  </BasePage>
 </template>
 
 <style src="../next/pagekit/pgb.css"></style>

@@ -1,14 +1,14 @@
 <script setup lang="ts">
-// "Needs you: sign in": one need of one agent (needs.ts), the same part on the map, the card, the chat and the details panel.
+// "Needs you: sign in" (or wait for a usage limit, with an hourglass): one need of one agent (needs.ts), the same part on the map, the card, the chat and the details panel.
 // A key and the lock colour: amber is a question and red is blocked, and an agent can have those at the same time. On the map
 // and in Cards only the first agent with a need says the whole sentence; the others name it in one line. The button is the one
 // the service gives. `compact` (map, card) has no room for the token field: its button asks for the panel, where the field is.
 // `runs`: its process runs now (agents/agent.ts runsNow). When the token or the connection is there, what is left is "Start <agent>" or
 // "Restart <agent>"; a refused one stays here (director.refused) until the owner reads it.
-// A question of agentnet's browser ("X wants to sign in to Y") has its answer here: Allow opens the sign-in window, No tells the agent.
+// A question of agentnet's browser ("X wants to sign in to Y") has its answer here: Allow opens the sign-in sheet, No tells the agent.
 import { computed, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
-import { actionParts, alsoLine, askToken, holdersOf, needTitle, savedAt, saysAll, tokenFocus, tokenSaved, type Need } from "../needs";
+import { actionParts, alsoLine, needIcon, askToken, holdersOf, needTitle, savedAt, saysAll, tokenFocus, tokenSaved, type Need } from "../needs";
 import { useTokenSave } from "../tokenSave";
 import { director, openTerminal } from "../next/agents/actions";
 import { can, startWord } from "../next/agents/agent";
@@ -50,10 +50,10 @@ async function answer(how: "allow" | "no") {
     const { asks } = await api<{ asks: { id: string; agent: string; address: string }[] }>("v1/panel/browser-asks");
     const a = asks.find((x) => x.agent === props.agent && x.address === props.need.what);
     if (!a) throw new Error("This question is gone: it was answered, or agentnet started again and the agent asks again");
-    const r = await api<{ signIn?: { browser: string; picture: boolean } }>(`v1/panel/browser-asks/${a.id}/${how}`, { method: "POST" });
-    // a box browser signs in in the page: the Connections page shows its picture, the same as its own Sign in
-    if (how === "allow" && r.signIn?.picture) { conn.show = r.signIn.browser; toConnections(); return; }
-    toast(how === "allow" ? "A sign-in window opens. Press the button there yourself" : `${props.agent} does not sign in there`);
+    const r = await api<{ signIn?: { browser: string } }>(`v1/panel/browser-asks/${a.id}/${how}`, { method: "POST" });
+    // the sign-in shows as the page picture: the Connections page opens its sheet, the same as its own Sign in
+    if (how === "allow" && r.signIn) { conn.show = r.signIn.browser; toConnections(); return; }
+    toast(how === "allow" ? "The sign-in opens in the Connections page. Press the button there yourself" : `${props.agent} does not sign in there`);
   } catch (e) { askErr.value = (e as Error).message; } finally { answering.value = ""; }
 }
 watch(() => tokenFocus.n, focusField);
@@ -62,7 +62,7 @@ onMounted(focusField);
 
 <template>
   <section class="nsi" :class="{ compact }" :aria-label="`${agent} needs you: ${title}`" :data-need="need.kind">
-    <p class="nt"><Icon name="key-round" :size="compact ? 13 : 15" class="nk" /><b>{{ title }}</b></p>
+    <p class="nt"><Icon :name="needIcon([need])" :size="compact ? 13 : 15" class="nk" /><b>{{ title }}</b></p>
     <template v-if="whole">
       <p v-if="saved" class="nx">{{ connects ? `${need.connect!.label} is connected.` : "The token is saved." }} {{ word }} it to use it.</p>
       <p v-else-if="ask" class="nx">{{ need.why }}</p>

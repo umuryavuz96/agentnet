@@ -2,6 +2,7 @@
 // Scores (design file artboard "Scores"): three tiles (average grade with its bands, task discipline, graded tasks), the
 // five habits with the days, the grade next to the cost per model, the best agents / roles / brains or the trends, and the
 // ones that need a look. The page stays put; the columns and the lists scroll inside.
+import BasePage from "../next/pagekit/BasePage.vue";
 import { computed, onBeforeUnmount, ref } from "vue";
 import Icon from "../ui/Icon.vue";
 import MetricsTrend from "../components/MetricsTrend.vue";
@@ -86,8 +87,10 @@ const scale = (s: number | null | undefined) => `scaleX(${Math.min(1, Math.max(0
 </script>
 
 <template>
-  <section class="page fp sx pgb sc" aria-label="Scores">
-    <div class="sx-top"><h1>Scores</h1><div class="acts"><Seg v-model="kind" :items="KINDS" fill label="List" class="seg-w" /></div></div>
+  <BasePage class="pgb sc" title="Scores">
+    <template #actions>
+<Seg v-model="kind" :items="KINDS" fill label="List" class="seg-w" />
+    </template>
     <div v-if="err" class="sx-card"><p class="empty" role="status">{{ err }}</p></div>
     <template v-else>
       <div class="sx-hero">
@@ -219,7 +222,7 @@ const scale = (s: number | null | undefined) => `scaleX(${Math.min(1, Math.max(0
         </div>
       </div>
     </template>
-  </section>
+  </BasePage>
 </template>
 
 <style src="../next/pagekit/pgb.css"></style>

@@ -11,7 +11,7 @@ import { db } from "../core/db";
 import { logEvent } from "../core/logger";
 import { problem, type Env } from "../core/http";
 import { costUsd, priceFor, type Tok } from "../core/prices";
-import { allModels, providerOf, resolveRuntime } from "../runtime";
+import { allModels, providerOf, readRuntime } from "../runtime";
 import { all, emit, flush } from "./store";
 import { jobCounts, openJob, type Job } from "./jobs";
 import { dailyRows, dayOf, disciplineOf, readSnapshots as readSnaps, type DayRow, type JobFacts, writeSnapshot } from "./discipline";
@@ -75,7 +75,7 @@ function sdb(): Database {
 /** Tokens (input+output+cache write) and list-price dollars of the agent's finished turns in [from, to]. Null cost when no turn had a priced model. */
 export function windowCost(agentId: string, from: number, to: number): { tokens: number; costUsd: number | null; tokensIn: number; tokensOut: number; cacheRead: number } {
   const rows = db().query("SELECT data FROM agent_events WHERE agent_id = ? AND type = 'TurnEnded' AND ts >= ? AND ts <= ?").all(agentId, from, to) as { data: string }[];
-  const prices = allModels(), rt = resolveRuntime({ provider: providerOf(agentId) }); let tokens = 0, usd = 0, priced = 0, tokensIn = 0, tokensOut = 0, cacheRead = 0;
+  const prices = allModels(), rt = readRuntime({ provider: providerOf(agentId) }); let tokens = 0, usd = 0, priced = 0, tokensIn = 0, tokensOut = 0, cacheRead = 0;
   for (const r of rows) {
     let u: Record<string, unknown> | null = null; try { u = (JSON.parse(r.data) as { usage?: Record<string, unknown> | null }).usage ?? null; } catch { /* skip */ }
     if (!u) continue;

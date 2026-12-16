@@ -50,7 +50,7 @@ async function tap(option: string) {
 /* the slot (MapNode.vue .under) starts at the card's drawn bottom edge and clips there, so the capsule comes out from under it */
 .mapask{overflow:hidden;padding-bottom:8px;cursor:pointer;text-align:left}
 .maskin{display:flex;flex-direction:column;gap:6px;padding:7px;border-radius:0 0 14px 14px;background:color-mix(in srgb,var(--warn) 13%,var(--cd));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 45%,transparent)}
-.maskq{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-width:0;margin:0;padding:0 4px;border:0;border-radius:7px;background:none;color:var(--ink);font:500 12.5px/17px var(--body);text-align:left;overflow-wrap:anywhere;cursor:pointer}
+.maskq{display:block;min-width:0;margin:0;padding:0 4px;border:0;border-radius:7px;background:none;color:var(--ink);font:500 12.5px/17px var(--body);text-align:left;overflow-wrap:anywhere;cursor:pointer}
 .maskopts{display:flex;flex-wrap:wrap;gap:6px}
 .maskopt{flex:1 1 56px;min-width:56px;max-width:100%;min-height:28px;padding:5px 10px;border:0;border-radius:7px;background:color-mix(in srgb,var(--ink) 11%,transparent);color:var(--ink);font:600 12px/16px var(--body);overflow-wrap:anywhere;cursor:pointer;transition:transform .14s cubic-bezier(.23,1,.32,1),opacity .14s ease}
 .maskopt.always{flex-basis:100%}

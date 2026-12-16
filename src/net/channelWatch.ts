@@ -11,7 +11,7 @@ import { mcpView } from "./mcpControl";
 import { inTree } from "./procTree";
 import { byName } from "./routes";
 import { tellBoss } from "./sleep";
-import { claudeConfigDir } from "./statusLineSettings";
+import { claudeConfigDir } from "../runtime/statusLineSettings";
 import { getLaunch } from "./launchRecord";
 import { isHeld } from "./restartHold";
 import { emit, flush, live, type ChannelView, type Snapshot } from "./store";

@@ -13,7 +13,8 @@ const { Database } = await import("bun:sqlite");
 (await import("../../core/db")).useDatabase(new Database(":memory:")); (await import("../store"))._reset();
 const { buildApp, makeFetch } = await import("../../server");
 const s = await import("./store"), h = await import("./holder"), si = await import("./signin");
-const { findChrome, chromeLauncher } = await import("./chrome");
+import { realChrome } from "../../../test/real-chrome";
+const { chromeLauncher } = await import("./chrome");
 const cs = await import("../connections/store"), oauth = await import("../connections/oauth"), gateway = await import("../connections/gateway");
 
 /** The shop: /login?hand=1 signs in by itself (the stand-in for the owner's hand), /login?hand=refuse goes to /rejected (the site does not
@@ -67,7 +68,7 @@ function service() {
 }
 
 // Linux with no screen (a CI machine): a Chrome with a window ends at once there, so the real window tests are skipped; no-screen still runs.
-const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : findChrome(), it = chrome ? test : test.skip;
+const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : realChrome(), it = chrome ? test : test.skip;
 const w = shop(), api = service(), agents = mkdtempSync(join(tmpdir(), "an-signin-")), f = makeFetch(buildApp());
 let root = "";
 const call = async (method: string, path: string, body?: unknown, token = root) => {
@@ -116,7 +117,7 @@ beforeAll(async () => {
     post: { url: `${api.url}/mcp`, browser: { start: `${api.url}/signin`, check: `${api.url}/home`, sites: ["127.0.0.1"] } },
   }));
 });
-beforeEach(() => { process.env.AGENTNET_AGENTS_DIR = agents; si.configureSignIn({ hasScreen: () => true, openMs: undefined, windows: undefined, addressRule: undefined }); });
+beforeEach(() => { process.env.AGENTNET_AGENTS_DIR = agents; si.configureSignIn({ openMs: undefined, addressRule: undefined }); });
 afterEach(async () => { await si.endSignIns(); });
 afterAll(async () => { await si.endSignIns(); await h.endBrowsers(); w.stop(); api.stop(); h.configureBrowsers({ launcher: chromeLauncher }); delete process.env.AGENTNET_AGENTS_DIR; });
 
@@ -251,9 +252,6 @@ it("a cancelled try does not hide a sign-in that still works", async () => {
   expect((await call("POST", "/v1/panel/browsers/keeps/sign-in", { service: "shop" })).status).toBe(202);
   expect((await call("POST", "/v1/panel/browsers/keeps/sign-in/cancel")).json.signIn).toMatchObject({ state: "cancelled", service: "shop" });
   expect(services("keeps").shop).toMatchObject({ state: "signed-in" });
-  si.configureSignIn({ hasScreen: () => false });
-  expect((await call("POST", "/v1/panel/browsers/keeps/sign-in", { service: "shop" })).json.signIn).toMatchObject({ state: "no-screen" });
-  expect(services("keeps").shop).toMatchObject({ state: "signed-in" });
 }, 90_000);
 
 it("the window closed with no sign-in gives closed", async () => {
@@ -264,14 +262,6 @@ it("the window closed with no sign-in gives closed", async () => {
   const v = await until("main", ["closed", "signed-in", "failed", "timeout"]);
   expect(v.state).toBe("closed");
   expect(v.reason).toBeString();
-}, 60_000);
-
-it("on macOS a window that the owner closes ends the sign-in, also while Chrome still runs", async () => {
-  let seen = 0; si.configureSignIn({ windows: () => (++seen < 3 ? 1 : 0) }); // a window, then none
-  expect((await call("POST", "/v1/panel/browsers/main/sign-in", { service: "shop-waits" })).status).toBe(202);
-  const v = await until("main", ["closed", "signed-in", "failed", "timeout"]);
-  expect(v.state).toBe("closed");
-  expect(mainChrome("main").filter((c) => !c.args.includes("remote-debugging"))).toEqual([]);
 }, 60_000);
 
 it("Cancel closes the window and gives cancelled; Done with no sign-in gives closed", async () => {
@@ -293,15 +283,6 @@ it("no end for a long time gives timeout", async () => {
   expect(v.state).toBe("timeout");
   expect(mainChrome("main").filter((c) => !c.args.includes("remote-debugging"))).toEqual([]);
 }, 60_000);
-
-test("a computer with no screen gives no-screen and opens no window", async () => {
-  si.configureSignIn({ hasScreen: () => false });
-  const r = await call("POST", "/v1/panel/browsers/headless-box/sign-in", { service: "shop-waits" });
-  expect(r.status).toBe(202);
-  expect(r.json.signIn).toMatchObject({ state: "no-screen" });
-  expect((r.json.signIn as SignInView).reason).toContain((r.json.signIn as SignInView).computer);
-  expect(mainChrome("headless-box")).toEqual([]);
-});
 
 it("two sign-ins at once: the second gets a plain answer", async () => {
   expect((await call("POST", "/v1/panel/browsers/main/sign-in", { service: "shop-waits" })).status).toBe(202);

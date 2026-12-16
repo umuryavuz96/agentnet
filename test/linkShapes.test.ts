@@ -3,8 +3,8 @@
 // real sample was found (Mac transcripts: Gmail only; the owner's laptop: Atlassian, Notion, Figma, Gmail); the shape is
 // then the vendor's documented one (docs/mcp-contracts.md) and a real answer may differ.
 import { describe, expect, test } from "bun:test";
-import { cardOf } from "../plugin/hooks/links";
-import { PROVIDERS, typeKey, typeLook } from "../plugin/hooks/providers";
+import { cardOf } from "../plugin/shared/links";
+import { PROVIDERS, typeKey, typeLook } from "../plugin/shared/providers";
 
 const text = (o: unknown) => ({ content: [{ type: "text", text: typeof o === "string" ? o : JSON.stringify(o) }], isError: false });
 const user = (n: string) => ({ accountId: "u1", emailAddress: "sam@example.com", displayName: n, active: true, avatarUrls: { "48x48": "https://example.com/a.png" } });

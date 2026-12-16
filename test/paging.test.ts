@@ -111,7 +111,7 @@ test("inbox answers at most 40 KB of bodies; the rest stays unread for the next 
 });
 
 test("plugin guard: an answer over 60 KB becomes a notice with how to page; inbox is never cut", async () => {
-  const { guardAnswer, ANSWER_MAX } = await import(`../plugin/hooks/register.ts?p=${Date.now()}`) as { guardAnswer: (t: string, x: string) => string; ANSWER_MAX: number }; // a computed path: the plugin has its own tsconfig
+  const { guardAnswer, ANSWER_MAX } = await import(`../plugin/shared/tools.ts?p=${Date.now()}`) as { guardAnswer: (t: string, x: string) => string; ANSWER_MAX: number }; // a computed path: the plugin has its own tsconfig
   const small = JSON.stringify({ a: 1 });
   expect(guardAnswer("list_agents", small)).toBe(small);
   const big = JSON.stringify({ x: "y".repeat(ANSWER_MAX) });

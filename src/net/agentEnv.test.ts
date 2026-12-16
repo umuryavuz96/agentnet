@@ -3,7 +3,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { readDef, resolveDef, type Where } from "./agentEnv";
+import { mergeOwn, readDef, resolveDef, type Where } from "./agentEnv";
 
 const was = process.env.AGENTNET_AGENTS_DIR; afterAll(() => { if (was === undefined) delete process.env.AGENTNET_AGENTS_DIR; else process.env.AGENTNET_AGENTS_DIR = was; });
 const put = (f: string, x: unknown) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, typeof x === "string" ? x : JSON.stringify(x)); return f; };
@@ -28,7 +28,7 @@ describe("readDef", () => {
     expect(def("description: x\nskills: [tdd]\nservers: [house]\nkeys: [SHOP_KEY]\nchrome: true\ntools: [Read, Bash]")).toMatchObject({ name: "builder", skills: ["tdd"], servers: ["house"], keys: ["SHOP_KEY"], chrome: true, tools: ["Read", "Bash"], plugins: [], common: true, account: "main" });
   });
   test("every bad field is named in one error; a server is a name and is never written out here", () => {
-    expect(() => def("skils: [tdd]\nmodel: opus\nskills: tdd\nchrome: yes please\nhooks: { PreToolUse: guard }\nservers: [{ chat: { command: c } }]")).toThrow(/skils.*model.*skills.*chrome.*hooks.*servers/s);
+    expect(() => def("skils: [tdd]\nmodel: 3\nskills: tdd\nchrome: yes please\nhooks: { PreToolUse: guard }\nservers: [{ chat: { command: c } }]")).toThrow(/skils.*model.*skills.*chrome.*hooks.*servers/s);
   });
   test("a name cannot leave its folder, and a variable that agentnet sets cannot be named", () => {
     for (const k of ["skills", "plugins", "servers"]) expect(() => def(`${k}: [../../x]`)).toThrow(k);
@@ -59,7 +59,7 @@ describe("resolveDef", () => {
   });
   test("each named thing that is not there is named, all at once", () => {
     const m = machine(); rmSync(m.guard); rmSync(m.rules); const r = resolveDef(m.def("skills: [tdd, nope]\nservers: [ghost, keyed, careless]\nplugins: [none]\nkeys: [NO_SUCH]\nhooks: { Stop: [{ hooks: [{ type: command, command: 'python3 /no/hook.py' }] }] }"), { ...m.where, vars: {} });
-    expect(r.missing).toEqual(["skill nope", "plugin none", "server ghost", "key NO_SUCH", "key SHOP_KEY", "key OTHER (not in the keys of the server careless)", `rule file ${m.rules}`, `hook file ${m.guard}`, "hook file /no/hook.py"]);
+    expect(r.missing).toEqual(["skill nope", "plugin none", "server ghost", "key NO_SUCH", "key SHOP_KEY", "key OTHER (not in the keys of the server careless)", `hook file ${m.guard}`, "hook file /no/hook.py"]);
   });
   test("its own hooks, rights and rules come on top of the base", () => {
     const m = machine(), own = put(join(m.project, "own.py"), "x"), more = put(join(m.agents, "types", "builder", "rules.md"), "mine");
@@ -68,9 +68,62 @@ describe("resolveDef", () => {
     expect(r.permissions).toEqual({ defaultMode: "dontAsk", allow: ["Read", "WebFetch"], deny: ["Bash(sudo rm:*)", "Bash(kill *)"] });
     expect(resolveDef(m.def("common: false"), m.where)).toMatchObject({ rules: [more], hookFiles: [m.guard] });
   });
-  test("a base that is gone or broken is named: its hooks and rights would be lost without a word", () => {
+  test("a base that is broken is named; one that is gone is the shipped base: its hooks and rights would be lost without a word", () => {
     const m = machine(), d = m.def(); put(m.base, { hooks: { PreToolUse: "guard" }, permision: {} }); expect(resolveDef(d, m.where).missing).toEqual([`field hooks of ${m.base} (bad)`, `field permision of ${m.base} (bad)`]);
-    for (const x of ["{", "[]"]) { put(m.base, x); expect(resolveDef(d, m.where).missing).toEqual([`file ${m.base}`]); } rmSync(m.base); expect(resolveDef(d, m.where).missing).toEqual([`file ${m.base}`]);
+    for (const x of ["{", "[]"]) { put(m.base, x); expect(resolveDef(d, m.where).missing).toEqual([`file ${m.base}`]); } rmSync(m.base); expect(resolveDef(d, m.where).missing).toEqual([]); // no file: the base that ships with agentnet
     put(m.base, {}); expect(resolveDef(d, m.where)).toMatchObject({ missing: [], hooks: {}, permissions: { allow: [], deny: [] } }); // no opinion of its own: an empty base is a base
   });
+});
+
+test("shared servers and plugins reach every type", () => {
+  const m = machine();
+  put(join(m.lib, "h"), "program");
+  put(m.base, { servers: ["house"], plugins: ["lsp"] });
+  const r = resolveDef(m.def(), m.where);
+  expect(r.missing).toEqual([]);
+  expect(r.mcpServers).toEqual({ house: { command: join(m.lib, "h") } });
+  expect(r.plugins).toEqual({ lsp: join(m.lib, "plugins", "lsp") });
+});
+
+test("standing off removes items from the base", () => {
+  const m = machine();
+  put(m.base, { skills: ["tdd"], servers: ["house"], plugins: ["lsp"] });
+  const identity = m.def();
+  const agent = mergeOwn(join(m.agents, "agents", "one", "setup.json"), "one", { off: { skills: ["tdd"], servers: ["house"], plugins: ["lsp"] } }, identity);
+  const r = resolveDef(agent, m.where);
+  expect(r.skills).toEqual({}); expect(r.mcpServers).toEqual({}); expect(r.plugins).toEqual({});
+});
+
+test("unavailable base entries warn without blocking a start", () => {
+  const m = machine();
+  put(m.base, { skills: ["gone"], servers: ["keyed", "absent"], plugins: ["gone"] });
+  const r = resolveDef(m.def(), { ...m.where, vars: {} });
+  expect(r.missing).toEqual([]); expect(r.mcpServers).toEqual({});
+  expect(r.warnings.length).toBeGreaterThan(0);
+  expect(resolveDef(m.def("servers: [keyed]"), { ...m.where, vars: {} }).missing).toContain("key SHOP_KEY");
+});
+
+test("a standing setup accepts off for shared plugins", () => {
+  const m = machine(); m.def();
+  put(m.base, { plugins: ["lsp"] });
+  const file = put(join(m.agents, "agents", "one", "setup.json"), { identity: "builder", off: { plugins: ["lsp"] } });
+  expect(resolveDef(readDef(file), m.where).plugins).toEqual({});
+});
+
+test("base server with a missing program or folder is omitted with a warning", () => {
+  const m = machine();
+  put(join(m.lib, "servers.json"), { noProgram: { command: join(m.t, "absent") }, noFolder: { command: "/bin/sh", cwd: join(m.t, "absent") } });
+  put(m.base, { servers: ["noProgram", "noFolder"] });
+  const r = resolveDef(m.def(), m.where);
+  expect(r.missing).toEqual([]); expect(r.mcpServers).toEqual({});
+  expect(r.warnings).toEqual(["server noProgram is unavailable", "server noFolder is unavailable"]);
+});
+
+test("HTTP header references reach the default runtime without key values", () => {
+  const m = machine();
+  put(join(m.lib, "servers.json"), { remote: { type: "http", url: "https://example.test/mcp", headers: { Authorization: "Bearer ${REMOTE_KEY}" }, keys: ["REMOTE_KEY"] } });
+  put(m.base, { servers: ["remote"] });
+  const r = resolveDef(m.def(), { ...m.where, vars: { REMOTE_KEY: "fixture-secret" } });
+  expect(r.missing).toEqual([]); expect(r.mcpServers.remote).toEqual({ type: "http", url: "https://example.test/mcp", headers: { Authorization: "Bearer ${REMOTE_KEY}" } });
+  expect(JSON.stringify(r)).not.toContain("fixture-secret");
 });

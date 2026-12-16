@@ -22,7 +22,7 @@ const cs = await import("../src/net/connections/store");
 const bs = await import("../src/net/browser/store");
 const h = await import("../src/net/browser/holder");
 const si = await import("../src/net/browser/signin");
-const { findChrome } = await import("../src/net/browser/chrome");
+import { realChrome } from "./real-chrome";
 const j = await import("../src/net/browser/join");
 const n = await import("../src/net/needs");
 
@@ -89,21 +89,25 @@ test("a setup names browsers apart from connections: <service> is in main, <brow
 test("the folder holds one Playwright entry per browser with the gate's address, and no token, cookie or folder path", () => {
   const a = agent({ browser: ["shop"], servers: ["docs"] }), b = prepareEnv(row(a.id), project), d = cfg.ownConfigDir(a.name);
   const e = json(join(d, ".claude.json")).mcpServers["browser-main"];
-  expect(e).toEqual({ type: "stdio", command: "/bin/sh", args: ["-c", expect.stringContaining("$AGENTNET_TOKEN_FILE"), "npx", "@playwright/mcp@latest", "--cdp-endpoint", expect.stringMatching(/^ws:\/\/[^/]+:\d+\/browsers\/main\/cdp$/)] });
+  expect(e).toEqual({ type: "stdio", command: "/bin/sh", args: ["-c", expect.stringContaining("$(cat '"), "npx", "@playwright/mcp@latest", "--cdp-endpoint", expect.stringMatching(/^ws:\/\/[^/]+:\d+\/browsers\/main\/cdp$/)] });
   expect(e.args[1]).toContain("PLAYWRIGHT_MCP_CDP_HEADERS"); // the header goes in the program's environment, never on its command line
   expect(e.args).not.toContain("--isolated"); // a new context would be a new empty profile: the gate refuses it
   expect(b.mcpServers.sort()).toEqual(["browser-main", "docs"]);
-  for (const x of files(d)) { const s = readFileSync(x, "utf8"); expect(s).not.toContain(COOKIE); expect(s).not.toContain(a.token); expect(s).not.toContain(bs.browsersDir()); }
+  for (const x of files(d)) {
+    let s = readFileSync(x, "utf8");
+    if (x.endsWith("settings.json")) { const o = JSON.parse(s); delete o.permissions; s = JSON.stringify(o); } // its deny rules name browsers/** on purpose (3c3d8eef)
+    expect(s).not.toContain(COOKIE); expect(s).not.toContain(a.token); expect(s).not.toContain(bs.browsersDir());
+  }
 });
 
 test("the started browser tool gets the agent's token as its header, and the token is on no command line of its process tree", async () => {
   const lib = json(join(t, "agents", "library", "servers.json")), mark = join(t, "mark");
   // a stand-in for Playwright: it says whether it got the header, and stays a moment so that its command line can be read
-  lib.playwright = { type: "stdio", command: "/bin/sh", args: ["-c", `[ "$PLAYWRIGHT_MCP_CDP_HEADERS" = "Authorization: Bearer $(cat "$AGENTNET_TOKEN_FILE")" ] && echo header > "${mark}"; sleep 3`] };
+  lib.playwright = { type: "stdio", command: "/bin/sh", args: ["-c", `[ "$PLAYWRIGHT_MCP_CDP_HEADERS" = "Authorization: Bearer $(cat "$WANT_FILE")" ] && echo header > "${mark}"; sleep 3`] };
   put(join(t, "agents", "library", "servers.json"), lib);
   const a = agent({ browser: ["shop"] }); prepareEnv(row(a.id), project);
   const e = json(join(cfg.ownConfigDir(a.name), ".claude.json")).mcpServers["browser-main"], tokenFile = put(join(t, "token"), a.token);
-  const p = Bun.spawn([e.command, ...e.args], { env: { PATH: process.env.PATH!, AGENTNET_TOKEN_FILE: tokenFile }, stdout: "ignore", stderr: "ignore" });
+  const p = Bun.spawn([e.command, ...e.args], { env: { PATH: process.env.PATH!, WANT_FILE: tokenFile }, stdout: "ignore", stderr: "ignore" });
   try {
     await Bun.sleep(1000);
     const all = (await new Response(Bun.spawn(["ps", "-axww", "-o", "pid=,ppid=,command="]).stdout).text()).split("\n").map((l) => /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(l)).filter((m) => m !== null);
@@ -291,7 +295,7 @@ test("who may use it: per type, tools and browser apart; a change keeps every ot
 
 // ---------------- helper hosts are learned by agentnet's own check (a real Chrome) ----------------
 
-const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : findChrome(), it = chrome ? test : test.skip;
+const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : realChrome(), it = chrome ? test : test.skip;
 it("after a sign-in the hosts of the check page and of the sites' first pages are kept as helpers of that service; the service's sites are not", async () => {
   const pic = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(new Uint8Array([71, 73, 70]), { headers: { "content-type": "image/gif" } }) });
   const sess = new Set<string>();
@@ -307,7 +311,6 @@ it("after a sign-in the hosts of the check page and of the sites' first pages ar
   } });
   const base = `http://127.0.0.1:${site.port}`;
   put(join(t, "agents", "library", "servers.json"), { pics: { browser: { start: `${base}/login`, check: `${base}/account`, sites: ["127.0.0.1", "home.localhost", "gone.localhost", "*.pics.localhost"] } } });
-  si.configureSignIn({ hasScreen: () => true });
   try {
     expect((await call("POST", "/v1/panel/browsers/pics/sign-in", { service: "pics" })).status).toBe(202);
     for (const t0 = Date.now(); !["signed-in", "closed", "failed", "timeout"].includes(si.signInOf("pics")?.state ?? "") && Date.now() - t0 < 45_000;) await Bun.sleep(200);

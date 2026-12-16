@@ -1,4 +1,5 @@
 // The words of the Connections page: what a connection's state says to the owner. Types: src/net/connections/types.ts.
+import type { Room } from "../../../../src/net/browser/room";
 import type { BrowserView, ServiceSignIn, SignInView } from "../../../../src/net/browser/types";
 import type { ConnectionView, Rights, Service, ServiceView } from "../../../../src/net/connections/types";
 
@@ -72,8 +73,7 @@ export const isWeb = (url: string) => URL.canParse(url) && /^https?:$/.test(new 
 export const MAIN = "main";
 /** The connection name of a service's first account. */
 export const firstName = (service: string) => freeName({ id: service }, []);
-/** A shared browser holds the first account of each service in it: main, and the browsers that the choice of kind adds (`page`,
- *  `window`). A next account's own browser has the account's name as its label. */
+/** A shared browser holds the first account of each service in it: main, and the browsers that a first account adds (`window`). A next account's own browser has the account's name as its label. */
 export const isShared = (b: Pick<BrowserView, "name" | "label">) => b.name === MAIN || !b.label;
 /** Other sites let you sign in with this account: the service's entry names their pages (`asks`). */
 export const hasOwnBrowser = (s: Pick<ServiceView, "browser"> | undefined) => !!s?.browser?.asks?.length;
@@ -88,24 +88,19 @@ export function connectionFor(browser: string, service: string, browsers: readon
   return browser === MAIN || (b && isShared(b)) ? firstName(service) : browser;
 }
 
-/** Where a browser signs in (docs/api.md "Browser in a box"): a window on agentnet's computer, or a box whose screen shows in this page.
- *  A browser's kind never changes. */
-export type Kind = "window" | "box";
-export const kindOf = (b: Pick<BrowserView, "kind">): Kind => b.kind ?? "window";
-/** The browser of a service's first account, of the given kind. A website: main when it has that kind or does not exist yet, else the first
- *  other shared browser of that kind without this service, else a new one, `page` for a box and `window` for a window. An account of
- *  `hasOwnBrowser`: the browser with its name, never a shared one, and no website goes there. A taken name gets a number. `add`: the kind
- *  to send when the sign-in adds the browser. */
-export function browserForKind(kind: Kind, service: string, browsers: readonly BrowserView[], services: readonly ServiceView[]): { name: string; add: Kind | null } {
-  const free = (base: string) => { let name = base; for (let n = 2; browsers.some((x) => x.name === name); n++) name = `${base}-${n}`; return { name, add: kind }; };
-  const own = firstName(service), at = browsers.find((b) => b.name === own);
-  if (hasOwnBrowser(services.find((s) => s.id === service))) return at && kindOf(at) === kind ? { name: own, add: null } : free(own);
+/** The browser of a service's first account. A service that other sites sign in with (`hasOwnBrowser`): the browser with its name. A website:
+ *  main, or when main is a leftover record that needs a sign-in again, the first other shared browser that is native and has no such
+ *  account, else a new `window`. A taken name gets a number. */
+export function browserForService(service: string, browsers: readonly BrowserView[], services: readonly ServiceView[]): string {
+  const own = firstName(service);
+  if (hasOwnBrowser(services.find((s) => s.id === service))) return own;
   const main = browsers.find((b) => b.name === MAIN);
-  if (!main) return { name: MAIN, add: kind };
-  if (kindOf(main) === kind) return { name: MAIN, add: null };
+  if (!main || !main.signInAgain) return MAIN;
   const kept = services.filter(hasOwnBrowser).map((s) => firstName(s.id));
-  const b = browsers.find((x) => x.name !== MAIN && isShared(x) && !kept.some((k) => x.name === k || x.name.startsWith(`${k}-`)) && kindOf(x) === kind && !holds(x, service));
-  return b ? { name: b.name, add: null } : free(kind === "box" ? "page" : "window");
+  const b = browsers.find((x) => x.name !== MAIN && isShared(x) && !kept.some((k) => x.name === k || x.name.startsWith(`${k}-`)) && !x.signInAgain && !holds(x, service));
+  if (b) return b.name;
+  let name = "window"; for (let n = 2; browsers.some((x) => x.name === name); n++) name = `window-${n}`;
+  return name;
 }
 /** A free name for a next account: `<service>-<label>`, never one that a browser or a connection has. */
 export function nextName(service: string, label: string, taken: readonly string[]): string {
@@ -138,6 +133,8 @@ export interface Account {
   /** what the service offers: tools (an API address) and a browser (a `browser` field or a typed site) */
   hasTools: boolean;
   hasBrowser: boolean;
+  /** the browser record is a leftover of the removed sealed box: it offers "Sign in again on this computer" (G940 spec 8) */
+  signInAgain: boolean;
 }
 
 /** The service of a browser that `nextName` named: the longest service id that the name starts with. */
@@ -154,7 +151,7 @@ export function accountsOf(list: readonly ConnectionView[], services: readonly S
     if (!out.has(key)) out.set(key, {
       key, service, label: s?.label ?? service, account: browser === MAIN ? null : b?.label ?? null, purpose: browser === MAIN ? null : b?.purpose ?? null,
       browser, tools: null, web: b?.services?.[service] ?? null, inBrowser: !!b, typed, signIn: null,
-      hasTools: !!s?.url, hasBrowser: !!s?.browser || typed,
+      hasTools: !!s?.url, hasBrowser: !!s?.browser || typed, signInAgain: !!b?.signInAgain,
     });
     return out.get(key)!;
   };
@@ -183,11 +180,11 @@ export function rowSignIns(tools: boolean, browser: boolean): { button: "tools" 
 }
 
 /** The Browser cell. `again`: the owner can repair it with a new sign-in. */
-export function browserStatusOf(a: Account, computer: (v: SignInView) => string): Status & { again: boolean; add: boolean } {
+export function browserStatusOf(a: Account): Status & { again: boolean; add: boolean } {
   const r = a.signIn;
-  if (r?.state === "open") return { tone: "info", word: "Signing in", note: r.picture ? "It shows in agentnet: Show the sign-in." : `A window is open on ${computer(r)}.`, signIn: false, again: false, add: false };
+  if (r?.state === "open") return { tone: "info", word: "Signing in", note: "It shows in agentnet: Show the sign-in.", signIn: false, again: false, add: false };
   if (r?.state === "checking") return { tone: "info", word: "Checking", note: "agentnet checks the sign-in.", signIn: false, again: false, add: false };
-  if (a.web?.state === "signed-in") return { tone: "ok", word: "Signed in", note: a.web.reason ? sentence(a.web.reason) : a.typed ? "agentnet cannot see which account." : a.account === null && a.browser !== firstName(a.service) ? "In the browser of your websites." : "In a browser of its own.", signIn: false, again: false, add: false };
+  if (a.web?.state === "signed-in") return { tone: "ok", word: "Signed in", note: a.web.reason ? sentence(a.web.reason) : a.typed ? "agentnet cannot see which account." : a.account === null && a.browser !== firstName(a.service) ? "In the shared browser." : "In a browser of its own.", signIn: false, again: false, add: false };
   if (a.web?.state === "needs-sign-in") return { tone: "warn", word: "Needs you", note: sentence(a.web.reason ?? "") || "Sign in again.", signIn: true, again: true, add: false };
   if (a.inBrowser) return { tone: "", word: "Not signed in", note: "Agents can use it after you sign in.", signIn: true, again: true, add: false };
   if (a.hasBrowser) return { tone: "", word: "Not connected", note: "", signIn: false, again: false, add: true };
@@ -197,37 +194,36 @@ export function browserStatusOf(a: Account, computer: (v: SignInView) => string)
 /** What the sign-in window step shows for a state: the chip, a title, one line, and the way on. `tools`: the service has tools as the
  *  other way in. `kept`: the service was signed in before this try, and that sign-in still works. */
 export interface WindowLook { tone: "" | "ok" | "warn" | "bad" | "info"; word: string; title: string; note: string; next: "wait" | "done" | "again" | "tools" }
-export function windowLook(v: SignInView, label: string, where: string, o: { tools: boolean; kept: boolean; typed: boolean }): WindowLook {
+export function windowLook(v: SignInView, label: string, o: { tools: boolean; kept: boolean; typed: boolean }): WindowLook {
   const why = sentence(v.reason ?? "");
   switch (v.state) {
     case "open": return o.typed
-      ? { tone: "info", word: "Signing in", title: `Sign in to ${label} in the window.`, note: "agentnet cannot see when you are done on this site. Press Done when you see your account.", next: "wait" }
-      : { tone: "info", word: "Signing in", title: `A browser window is open ${where}.`, note: `Sign in to ${label} there. A password, a passkey or your phone all work.`, next: "wait" };
-    case "checking": return { tone: "info", word: "Checking", title: "agentnet checks the sign-in.", note: "The window has closed. This takes a few seconds.", next: "wait" };
+      ? { tone: "info", word: "Signing in", title: `Sign in to ${label} in the page.`, note: "agentnet cannot see when you are done on this site. Press Done when you see your account.", next: "wait" }
+      : { tone: "info", word: "Signing in", title: `Sign in to ${label} in the page.`, note: "A password with a code, or the prompt on your phone, works. A passkey does not.", next: "wait" };
+    case "checking": return { tone: "info", word: "Checking", title: "agentnet checks the sign-in.", note: "The page has closed. This takes a few seconds.", next: "wait" };
     case "signed-in": return v.connection && !v.onePress
       // The window signed the browser in, but the service gave no API consent in it: the tools have their own sign-in.
       ? { tone: "ok", word: "Signed in", title: `${label}'s browser is signed in.`, note: `The tools need their own sign-in: press Sign in on the row of ${label}.`, next: "done" }
       : { tone: "ok", word: "Signed in", title: `${label} is connected.`, note: why || "No agent uses it yet. You choose which agents get it.", next: "done" };
     case "refused": return { tone: "bad", word: "Not signed in", title: `${label} did not accept agentnet's browser.`, note: "Your account is safe. Nothing was saved.", next: o.tools ? "tools" : "again" };
-    case "no-screen": return { tone: "bad", word: "No window", title: `${v.computer} has no screen for the window.`, note: why, next: o.tools ? "tools" : "again" };
     case "failed": return { tone: "bad", word: "Not checked", title: "agentnet could not check the sign-in.", note: why, next: "again" };
     case "cannot-tell": return { tone: "warn", word: "Cannot tell", title: "agentnet cannot tell whether you signed in.", note: why, next: "again" };
     case "cancelled": if (o.kept) return { tone: "ok", word: "Signed in", title: "You cancelled. Your earlier sign-in still works.", note: "The agents go on with it.", next: "done" };
     // falls through: a cancel with no earlier sign-in
     case "closed": case "timeout": return {
       tone: "", word: "Not signed in", next: "again",
-      title: v.state === "timeout" ? "No sign-in after 15 minutes." : v.state === "cancelled" ? "You cancelled." : "The window closed with no sign-in.",
-      note: v.state === "timeout" ? "agentnet closed the window. Nothing changed." : v.state === "cancelled" ? "Nothing changed." : "Nothing changed. Sign in before you close the window.",
+      title: v.state === "timeout" ? "No sign-in after 15 minutes." : v.state === "cancelled" ? "You cancelled." : "The page closed with no sign-in.",
+      note: v.state === "timeout" ? "agentnet closed the page. Nothing changed." : v.state === "cancelled" ? "Nothing changed." : "Nothing changed. Sign in before you close the page.",
     };
   }
 }
 
-/** The page runs on the computer that shows the window: then "on this computer", else its name. */
+/** The page runs on the computer where agentnet runs: then the service may return to this page's own address. */
 export const isThisComputer = (host: string) => ["localhost", "127.0.0.1", "::1", "[::1]"].includes(host);
 
 /** Why the Connect sheet opens. `new`: a service chosen on the discovery page. `site`: another site, with the text the owner typed. `another`: a next account of a service. `tools`: the tools of a connection
  *  sign in (again). `add-tools`: an account with a browser gets its tools. `browser`: the browser part of an account signs in (again, or
- *  for the first time). `show`: the open window of a browser. */
+ *  for the first time). `resignin`: a leftover account of the removed box signs in again on this computer (POST resignin: a native profile replaces it). `show`: the open window of a browser. */
 export type Intent =
   | { kind: "new"; service: string }
   | { kind: "site"; address?: string }
@@ -235,6 +231,7 @@ export type Intent =
   | { kind: "tools"; name: string }
   | { kind: "add-tools"; service: string; name: string }
   | { kind: "browser"; browser: string; service: string; typed: boolean }
+  | { kind: "resignin"; browser: string; service: string; typed: boolean }
   | { kind: "show"; browser: string };
 
 /** An address that the owner typed for another site: https is added when no scheme is given. null when it is no web address. */
@@ -243,4 +240,25 @@ export function siteAddress(typed: string): string | null {
   if (!t || /\s/.test(t)) return null;
   const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `https://${t}`;
   return URL.canParse(full) && new URL(full).hostname.includes(".") ? new URL(full).href : null;
+}
+
+/** The disk that a signed-in profile takes (docs/plans/browser-native-2026-12-14.md section 3: 235.8 MB measured). One constant for the room line. */
+export const PROFILE_MB = 240;
+/** What `GET /v1/panel/browsers` says of room for awake browsers (src/net/browser/room.ts). */
+export type RoomView = Room;
+/** The line under the name field before Connect: the disk of an account and the room for open browsers. `wait`: no browser can open now,
+ *  so Connect waits and says why. null while the room is not read yet. */
+export function roomLine(r: RoomView | null): { text: string; wait: boolean } | null {
+  if (!r) return null;
+  if (r.more <= 0) return { text: `All ${r.max} browsers are in use. The sign-in opens when one closes.`, wait: true };
+  return { text: `Uses about ${PROFILE_MB} MB of disk. Room for ${r.more} more open ${r.more === 1 ? "browser" : "browsers"} now.`, wait: false };
+}
+/** The state word of an account's browser on its row: asleep, in use by agents, or a start that waits for room. null: no word (a sign-in
+ *  shows its own chip; a browser that stops has none). */
+export function awakeWord(b: Pick<BrowserView, "state" | "agents"> | undefined, r: RoomView | null): { word: string; tone: "" | "ok" | "warn" } | null {
+  if (!b) return null;
+  if (b.state === "starting" && (r?.waiting ?? 0) > 0) return { word: "Waiting for room", tone: "warn" };
+  if (b.state === "awake" || b.state === "starting") return b.agents.length ? { word: `Open for ${b.agents.join(", ")}`, tone: "ok" } : { word: "Open", tone: "ok" };
+  if (b.state === "asleep") return { word: "Asleep", tone: "" };
+  return null;
 }

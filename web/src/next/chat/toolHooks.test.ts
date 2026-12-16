@@ -17,7 +17,7 @@ plugin({
     });
   },
 });
-Object.assign(globalThis, { location: new URL("http://x/"), document: { addEventListener() {}, hidden: false } }); // some modules under it read the page
+Object.assign(globalThis, { location: new URL("http://x/"), document: { addEventListener() {}, hidden: false, hasFocus: () => false, documentElement: { dataset: {} } } }); // some modules under it read the page
 const { default: ToolRun } = await import("./ToolRun.vue");
 const { chatCtx } = await import("./ctx");
 

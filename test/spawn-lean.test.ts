@@ -31,7 +31,7 @@ describe("without --lean", () => {
     expect(r.code).toBe(0);
     expect(r.claude.match(/ --[a-z-]+(?= )/g)!.map((x) => x.trim()).slice(0, 3)).toEqual(["--settings", "--plugin-dir", "--append-system-prompt-file"]);
     const want = Bun.spawnSync([process.execPath, "src/cli.ts", "spawn-settings"], { cwd: REPO, env: { PATH: process.env.PATH!, HOME: r.t, AGENTNET_HOME: join(r.t, "data") } }).stdout.toString().trim();
-    expect(Object.keys(JSON.parse(want))).toEqual(["statusLine", "showThinkingSummaries"]);
+    expect(Object.keys(JSON.parse(want))).toEqual(["statusLine", "showThinkingSummaries", "disableClaudeAiConnectors", "syncClaudeAiSkills", "syncClaudeAiPlugins", "disableDeepLinkRegistration", "env"]); // the shared path adds the claude.ai safety defaults (d389e00f, e2df32f4)
     const q = Bun.spawnSync(["bash", "-c", "printf %q \"$1\"", "_", want]).stdout.toString();
     expect(r.claude.startsWith(`claude --settings ${q} --plugin-dir `)).toBe(true);
     expect(existsSync(r.mcpFile)).toBe(false);

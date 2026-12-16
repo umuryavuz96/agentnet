@@ -2,21 +2,25 @@
 // Cost breakdown by model (design board UsageBreakdown, notes board UsageBreakdownNotes, 6 Dec): the period total with
 // its change, a Cost / Tokens / Requests switch, one bar per model in three parts, its share under it, a hover per part.
 // The card keeps its size in every measure and window: only bar heights and labels move (transform and opacity, 180 ms).
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import Seg from "../ui/Seg.vue";
-import { axisText, breakdown, change, changeText, foldTip, MEASURES, partTip, valueText, type Measure } from "./breakdown";
+import { axisText, breakdown, chartHeading, change, changeText, foldTip, MEASURES, partTip, valueText, type Measure } from "./breakdown";
 import type { ModelWindow } from "../../net";
 import type { Win } from "./usage";
+import { loadRuntimes, priceDates } from "../agents/runtimes";
 
 const p = defineProps<{ data: ModelWindow | null; win: Win; loading: boolean }>();
 const measure = ref<Measure>("cost");
+// "List prices, not the bill" says when each provider's prices were read (the server takes the date from each provider's price file)
+const dates = ref("");
+onMounted(() => { loadRuntimes().then((l) => { dates.value = priceDates(l); }).catch(() => { /* no dates: the line stays as it was */ }); });
 const PH = 186; // plot height, px
 const GAP = 2;
 
 const b = computed(() => breakdown(p.data, measure.value));
 const period = computed(() => (p.win === "weekly" ? "the week" : "the 5 hours"));
-const heading = computed(() => `${MEASURES.find(([m]) => m === measure.value)![1]}, ${p.win === "weekly" ? "this week" : "last 5 hours"}${measure.value === "cost" ? " (estimate)" : ""}`);
+const heading = computed(() => chartHeading(measure.value, p.win));
 const ch = computed(() => change(p.data, b.value.total, measure.value));
 const noPrev = computed(() => (p.win === "weekly" ? "No last week yet" : "No 5 hours before yet"));
 const since = computed(() => (p.win === "weekly" ? "since last week" : "since the 5 hours before"));
@@ -130,7 +134,7 @@ const label = (i: number) => { const c = b.value.cols[i]!; return `${c.title}: $
           <template v-else><div v-for="c in b.cols" :key="c.key" class="bd-l" :class="[c.hue, { old: c.old }]"><span class="chip mono"><i />{{ c.label }}</span><span class="bd-sh mono">{{ c.share }}%</span></div></template>
         </div>
       </div>
-      <p class="bd-foot">{{ FOOT[measure] }}</p>
+      <p class="bd-foot">{{ FOOT[measure] }}<template v-if="measure === 'cost' && dates"> Prices read: {{ dates }}.</template></p>
     </div>
   </section>
 </template>

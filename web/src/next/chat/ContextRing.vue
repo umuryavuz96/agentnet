@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The context ring in the composer bar and its popover: used of window, free, and the parts map. Parts come from the
-// engine's own breakdown (plugin/hooks/ctxparts.ts) and add up to the measured figure. Before / After of a compaction
+// engine's own breakdown (plugin/shared/ctxparts.ts) and add up to the measured figure. Before / After of a compaction
 // is not drawn: agentnet does not read that data yet.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Popover from "../ui/Popover.vue";

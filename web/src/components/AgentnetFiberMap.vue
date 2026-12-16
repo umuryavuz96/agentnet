@@ -21,9 +21,12 @@ import { api, toast } from "../ui/api";
 import { bounds, dockDrop, dockLinks, dockTargets, dragAlong, unlink, fitFields, handPlaces, loadMapPrefs, mapPrefs, openUnder, pushAside, saveMapPrefs, shiftSaved, snap, undoPush, type Push, type Spot } from "../mapPlaces";
 import { directorName, mapShows } from "../director";
 import { selectedNodeId } from "../mapSelect";
-import { bearGlobes } from "../next/pagekit/globeHost";
 import { crewState } from "../crewTree";
 import ModelLabel from "./ModelLabel.vue";
+import Chip from "./chat/Chip.vue";
+import { oldFailedStarts } from "../startFailed";
+import FailedStarts from "./FailedStarts.vue";
+import { stopAgent } from "../next/agents/despawn";
 import { agoWords } from "../trail";
 import MapNode from "./MapNode.vue";
 import { useMapHooks } from "../mapHooks";
@@ -43,7 +46,12 @@ const props = defineProps<{ selected: string | null; cover?: number; /** pixels 
 const emit = defineEmits<{ select: [id: string]; details: [id: string]; resume: []; fresh: []; /** the first layout is placed and its draw starts */ drawn: [] }>();
 
 const strip = (n: string) => n.replace(/#\d+$/, "");
-const live = computed(() => Object.values(net.agents).filter((a) => mapShows(a) && !placing.has(a.name)));
+const live = computed(() => { const all = Object.values(net.agents); return all.filter((a) => mapShows(a, undefined, all, net.now) && !placing.has(a.name)); });
+// AGENT-1273: old failed starts leave the map; one chip holds them, a click lists them with their reason and Remove
+const oldFails = computed(() => oldFailedStarts(Object.values(net.agents), net.now));
+const failsOpen = ref(false), failsBusy = ref("");
+const removeFail = async (name: string) => { failsBusy.value = name; try { await stopAgent(name); } finally { failsBusy.value = ""; } };
+watch(() => oldFails.value.length, (n) => { if (!n) failsOpen.value = false; });
 const byName = computed(() => new Map(live.value.map((a) => [strip(a.name), a])));
 const people = computed<Person[]>(() => {
   const rows = live.value, names = new Set(rows.map((a) => strip(a.name)));
@@ -362,7 +370,7 @@ const wirePath = computed(() => { const w = wire.value; if (!w) return ""; const
 const refit = () => { userView = false; release(); pinned = null; focusOn = null; relayout(true); };
 // the agent the owner just made from the map: when its card is there, the camera shows it
 watch(() => !!props.reveal && people.value.some((p) => p.name === props.reveal), (there) => { if (there) refit(); }, { flush: "post" });
-const onDbl = (e: MouseEvent) => { if (!(e.target as Element).closest(".fcard, .fquiet, .fit, [data-ask], .frg-h, [data-tray]")) refit(); };
+const onDbl = (e: MouseEvent) => { if (!(e.target as Element).closest(".fcard, .fquiet, .fit, .ffail, .ffl, [data-ask], .frg-h, [data-tray]")) refit(); };
 
 // ---------- layout and motion ----------
 // Places: target (from the layout) and cur (drawn now). A move tweens cur to target; every frame writes the nodes' positions
@@ -502,7 +510,7 @@ function relayout(glide = false) {
   guessed = new Set([...m.at.keys()].filter((id) => !vf.findNode(id)?.dimensions.height));
   // the draw: after the move, never during it
   enterAfter = first ? 0 : inPlace;
-  void nextTick(() => { if (fresh.length) enter(fresh, enterAfter, !first); lit.value = true; });
+  void nextTick(() => { if (fresh.length) enter(fresh, enterAfter); lit.value = true; });
   // camera: fit on open, resize and Fit; a live change keeps the camera, unless the user has not moved it and the map no
   // longer fits (a card grew or an agent joined, so the lowest card would slide off the bottom)
   const fk = narrow.value ? Math.max(0.7, Math.min(1, aw / bb.w)) : Math.max(KMIN, Math.min(aw / bb.w, fh / bb.h, 1.6));
@@ -558,8 +566,8 @@ const nodeEl = (id: string) => host.value?.querySelector<HTMLElement>(`.vue-flow
 const cardEl = (id: string) => nodeEl(id)?.querySelector<HTMLElement>(".fcard") ?? null;
 /** The draw (mapDraw.ts): each node's line grows from its boss to it, and the node comes in as the line arrives (fade; a
  *  card or name card also grows from 0.96). Top down, the nodes under one boss a short step apart, the whole of it inside
- *  the cap however many there are. `after` is when the move before it ends; `born`: the map was open already. Reduced motion: plain fades, same order. */
-function enter(ids: string[], after = 0, born = false) {
+ *  the cap however many there are. `after` is when the move before it ends; Reduced motion: plain fades, same order. */
+function enter(ids: string[], after = 0) {
   void fiberGeo.value; // who hangs under whom, as drawn now
   const upOf = (id: string) => link.get(id)?.up ?? quietUp.get(id) ?? null, isField = (id: string) => nodeKinds.get(id) === "field";
   const byPlace = (a: string, b: string) => { const p = target.get(a), q = target.get(b); return (p?.y ?? 0) - (q?.y ?? 0) || (p?.x ?? 0) - (q?.x ?? 0); };
@@ -578,8 +586,6 @@ function enter(ids: string[], after = 0, born = false) {
     if (el) anims.push(el.animate([reduce || field ? { opacity: 0, offset: 0 } : { opacity: 0, transform: "scale(.96)", offset: 0 }], { duration: cardMs, delay, easing: reduce ? "ease" : EASE, fill: "backwards" }));
     if (n) n.class = ""; // the animation holds it unseen from here
     if (!el) continue;
-    // a card that forms while the map is open: its globe is born with it, from its centre, when the card starts to show
-    if (born) words.push(() => bearGlobes(el, delay));
     // team signage comes in word by word (GSAP; the words are aria-hidden copies, the name itself is never split)
     if (!reduce && id.startsWith("rg:")) words.push(() => { const ws = el.querySelectorAll(".fw"); if (ws.length) gsap.from(ws, { yPercent: 70, opacity: 0, duration: 0.4, ease: "power3.out", stagger: 0.04, delay: delay / 1000, clearProps: "transform,opacity" }); });
     // reduced motion: a line fades in with its card
@@ -896,6 +902,8 @@ provide(MAP, {
       <dl><template v-for="r in peek.rows" :key="r[0]"><dt>{{ r[0] }}</dt><dd><ModelLabel v-if="r[2]" :model="r[2]" />{{ r[1] }}</dd></template></dl>
     </div>
     <button type="button" class="fit" aria-label="Fit map to view" @click="refit">Fit</button>
+    <button v-if="oldFails.length" type="button" class="ffail" :aria-expanded="failsOpen" aria-label="Failed starts" @click="failsOpen = !failsOpen"><Chip tone="warn" :text="oldFails.length + (oldFails.length === 1 ? ' failed start' : ' failed starts')" /></button>
+    <FailedStarts v-if="oldFails.length" :rows="oldFails" :open="failsOpen" :busy="failsBusy" @remove="removeFail" />
   </section>
 </template>
 
@@ -943,6 +951,8 @@ provide(MAP, {
 .fpop dt{color:var(--muted)}.fpop dd{margin:0;overflow-wrap:anywhere}
 .g{width:7px;height:7px;border-radius:2px;flex:none}
 .fit{position:absolute;right:calc(12px + var(--cover,0px));top:12px;z-index:6;height:32px;padding:0 14px;border:0;border-radius:999px;background:var(--cd);box-shadow:0 0 0 .75px var(--cdl),var(--nd);color:var(--ink);font:600 12px/1 var(--body);cursor:pointer;transition:box-shadow var(--hv-d) var(--hv-e)}
+.ffail{position:absolute;right:calc(12px + var(--cover,0px));bottom:12px;z-index:6;height:32px;min-width:44px;padding:0 10px;border:0;border-radius:16px;background:var(--cd);box-shadow:0 0 0 .75px var(--cdl),var(--nd);cursor:pointer}
+.ffail:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
 .fit:hover{box-shadow:0 0 0 .75px var(--muted),var(--nd)}
 .fit:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){

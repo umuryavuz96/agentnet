@@ -95,7 +95,7 @@ paths:
         "200":
           description: Already pending
     get:
-      summary: "agent checks: root sees all, an agent its own; ?state=pending|answered"
+      summary: "agent checks: root sees all, an agent its own; ?state=pending|answered|closed"
       responses:
         "200":
           description: OK
@@ -350,6 +350,50 @@ paths:
           description: OK
         "404":
           description: no such work
+  /v1/panel/setup-move/apply:
+    post:
+      summary: "panel copy the chosen items of the user's own setup into the setup of new agents (body {id, items}: the id of the preview)"
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+        "409":
+          description: "The setup changed since the preview, or there is nothing to do"
+  /v1/panel/setup-move/dismiss:
+    post:
+      summary: "panel hide the offer to bring the user's own setup over"
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+  /v1/panel/setup-move/offer:
+    get:
+      summary: "panel the offer to bring the user's own setup over, or none"
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+  /v1/panel/setup-move/preview:
+    get:
+      summary: "panel what can be brought over from the user's own setup, with the reason for each item that cannot; key names only, never a value"
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+  /v1/panel/setup-move/undo:
+    post:
+      summary: "panel take the last copy back; a file changed since is kept and named"
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+        "409":
+          description: "The setup changed since the preview, or there is nothing to do"
   /v1/panel/works/drafts:
     get:
       summary: 'open drafts {drafts: DraftState[]}'
@@ -1077,6 +1121,37 @@ paths:
           description: Starting
         "409":
           description: It is in a turn, runs already, has no saved conversation, or its channel is in use
+  /v1/panel/agents/{name}/live-settings:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: panel agents {name} live-settings (change mode, model or effort of a running agent, with no restart; root only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode:
+                  type: string
+                model:
+                  type: string
+                effort:
+                  type: string
+      responses:
+        "200":
+          description: Applied. `from` is "session" or "next turn"
+        "404":
+          description: No live agent by that name
+        "409":
+          description: The runtime cannot change that setting live, or the session refused the line
+        "422":
+          description: No setting sent, or a value the runtime does not offer
   /v1/panel/agents/{name}/permission:
     parameters:
       - name: name
@@ -1470,6 +1545,20 @@ paths:
           description: OK
         "409":
           description: Already resolved
+  /v1/panel/checks/{id}/close:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: "panel checks close: body {reason}. Root closes a pending check (root only). 409 when not pending"
+      responses:
+        "200":
+          description: OK
+        "409":
+          description: Not pending
   /v1/panel/goals:
     get:
       summary: "panel goals: the owner's asks of the last 7 days (all open, doing and stuck), each with items, proof and links. {on, goals}"
@@ -2621,14 +2710,20 @@ paths:
           description: No such live agent
         "422":
           description: The director, a loop, or no agent name
+  /v1/panel/runtimes:
+    get:
+      summary: every runtime kind with its label, caps, spawn flag (ok and reason) and models, for the spawn dialog
+      responses:
+        "200":
+          description: OK
   /v1/panel/map/spawn:
     post:
-      summary: start an agent from the map, with no boss until the owner connects it
+      summary: start an agent from the map, with no boss until the owner connects it; optional provider and model
       responses:
         "200":
           description: OK
         "422":
-          description: Missing role or name, job or goal
+          description: Missing role or name, job or goal, an unknown provider, or a provider that cannot start agents
         "403":
           description: Forbidden (root only)
         "502":
@@ -2656,6 +2751,18 @@ paths:
           description: agentd still holds an agent
         "422":
           description: Another word
+  /v1/panel/usage/providers:
+    get:
+      summary: usage of every provider (root only): account windows, request counter, tokens and cost of the UTC day, live agents
+      responses:
+        "200":
+          description: OK
+  /v1/usage/providers:
+    get:
+      summary: usage of every provider (root only): account windows, request counter, tokens and cost of the UTC day, live agents
+      responses:
+        "200":
+          description: OK
   /v1/panel/stop-lines:
     get:
       summary: panel usage stop line per window (root only), with the plan, its windows and any temporary override
@@ -3566,6 +3673,14 @@ paths:
           description: An PNG image
         "404":
           description: No such icon
+  /v1/panel/catalog/site-icons/{host}:
+    get:
+      summary: panel the icon of a site in its own colours (SVG or PNG), found on its home page and kept 30 days; owner only
+      responses:
+        "200":
+          description: An SVG or PNG image
+        "404":
+          description: The site has no icon that passes the check
   /v1/panel/catalog/identities/{id}/text:
     get:
       summary: panel the whole text of an identity of the catalog, checked against its sha256; owner only
@@ -3636,6 +3751,104 @@ paths:
           description: "{probe}"
         "403":
           description: An agent token
+  /v1/panel/connections/providers:
+    get:
+      summary: every provider kind that has a connect flow, with its sign-in state (connected, method, account folder state)
+      responses:
+        "200":
+          description: OK
+  /v1/panel/connections/providers/{kind}/accounts:
+    get:
+      summary: list the named accounts and their usage; owner only
+      responses:
+        "200":
+          description: OK
+  /v1/panel/connections/providers/{kind}/accounts/{id}:
+    delete:
+      summary: remove an account when no live agent uses it; owner only
+      responses:
+        "200":
+          description: OK
+        "409":
+          description: A live agent uses this account
+  /v1/panel/connections/providers/{kind}/start:
+    post:
+      summary: start the sign-in of a provider kind with one of its methods: a device code, or an API key written into the account folder
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
+        "422":
+          description: The kind has no such method
+        "501":
+          description: The method is not built yet
+  /v1/panel/connections/providers/{kind}/finish:
+    post:
+      summary: read the sign-in state of a provider kind and end a device login that has finished
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
+  /v1/panel/connections/providers/{kind}/cancel:
+    post:
+      summary: stop a running sign-in; a login that is there stays
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
+  /v1/panel/connections/providers/{kind}/disconnect:
+    post:
+      summary: cancel a running sign-in, ask the CLI to sign out and remove the secret files of the account folder
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
+  /v1/panel/connections/providers/{kind}/code:
+    post:
+      summary: send the code a paste-code sign-in shows to the CLI of a provider kind, once; the code is never logged or shown
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
+        "409":
+          description: No paste-code sign-in waits, or the code was sent already
+        "422":
+          description: The code is empty, over 4096 characters or has a newline
+  /v1/panel/connections/providers/{kind}/choice:
+    post:
+      summary: answer a numbered prompt the CLI of a paste-code sign-in asks after the code (for example a plan), once for each prompt
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                n:
+                  type: integer
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
+        "409":
+          description: No choice waits for an answer
+        "422":
+          description: n is not a whole number from 1 to the highest option
   /v1/panel/connections/finish:
     post:
       summary: panel end a sign-in with the pasted address, when the browser runs on another computer; owner only
@@ -3729,6 +3942,18 @@ paths:
       responses:
         "200":
           description: "{browser}"
+        "403":
+          description: An agent token
+        "404":
+          description: No such browser
+  /v1/panel/browsers/{name}/resignin:
+    post:
+      summary: panel sign in again on this computer, for a record that an earlier version made for a sealed box; owner only
+      responses:
+        "200":
+          description: "{browser}, the record now holds a native profile"
+        "202":
+          description: "{signIn: SignInView} (src/net/browser/types.ts), the sign-in window is open"
         "403":
           description: An agent token
         "404":

@@ -122,6 +122,14 @@ worker blocked -> report state=blocked -> boss: job_open, step_add (because: mes
 | You do not know which tool fits | `capabilities` |
 | You must show text, a table or a status in chat | a `ui` block or marker from the chat section |
 
+## Naming: teams and agents
+
+- **Team name** is the title of the epic or project the team works on, in plain words, at most 40 characters, cut at a word. The server sets it when a lead starts. A lead team shows `Task-time estimator`, never `agentnet-product-lead-1`.
+- **Agent name** is the role and a counter (`backend-dev-3`), or a fixed identity name the owner chose. The agent name stays on the agent. It is never the team name.
+- **The id never changes.** A team id and an agent name are stable keys: routes, members and goals use them. A rename changes the shown name only.
+- **Set a name yourself.** Spawn with `name` for the agent. Spawn a lead with `team_name` for its team: it replaces the epic title. Do not use an agent name as a team name.
+- **Where each shows.** The map, the teams list and the chat show the team name. A team id shows in links, API paths and `team` fields. An agent name shows on its card and in `@name` chips.
+
 ## Sidekick: showing your work
 
 Your job belongs to a work G<n>. The Sidekick panel of that work shows what you make, in tabs: Screens, Code, Files, Design, Objects, Tests, Reviews, Drafts, Notes. Most of it binds by itself. Some needs a cite. The long form is `docs/sidekick-standard.md`.
@@ -238,7 +246,7 @@ Example: `{"team":"t1","action":"list"}`
 
 ### `plan_set`
 
-Set the plan of your job: at most 7 steps, each an outcome the brief asks for.
+Plan: one short outcome title per step, under 80 characters; checks go in the brief's Details, not the step line.
 
 **Use it when:** You start a job and the brief has no `## Steps` section. Allowed until your first step is closed, and once more to adjust.
 
@@ -258,7 +266,7 @@ Example: `{"evidence":["check: bun test 12 pass 0 fail"]}`
 
 ### `step_add`
 
-Add one step to your plan when the scope grew; it runs after the active step.
+Add a short outcome title under 80 characters; checks go in the brief's Details, not the step line.
 
 **Use it when:** Your boss or root asked for more. because is that message id, or "self". A job holds 12 steps at most, dropped ones not counted, and 2 of your own.
 
@@ -298,11 +306,33 @@ Keep a process running after you finish, by pid or port, with the reason it must
 
 Example: `{"port":4100,"reason":"the preview server stays up for review"}`
 
+#### Chat
+
+### `generate_image` (deferred: load it with ToolSearch)
+
+Make one image, or edit or combine reference images, and save it in your own agent folder; the answer is the full path.
+
+**Use it when:** The owner or your job asks for a picture. One image at a time. Only an agent whose setup lists this tool has it.
+
+**Do not:** Do not call it for a screenshot or a chart: draw those with code.
+
+A relative path starts in your agent folder. A path outside it is refused. A refusal says why: quota reached, no image tool, timeout or path outside your folder.
+
+Example: `{"prompt":"make the lemon green and put it on a blue plate","path":"images/lime.png","images":["images/lemon.png"]}`
+
+### `agentnet_chat_guide`
+
+How your replies show in the agentnet chat: every `ui` block, `ui-html`, text markers, link rules.
+
+**Use it when:** Once, before your first rich reply to the owner.
+
+Example: `{}`
+
 #### Past work
 
 ### `trail_search`
 
-Search past work: agent decision notes, checkpoints, past Claude sessions. At most 3 compact hits.
+Search past work: agent decision notes, checkpoints, past agent sessions. At most 3 compact hits.
 
 **Use it when:** Call before your first Read, Grep or Bash on code, with what you are about to do in a few words.
 
@@ -348,21 +378,11 @@ Example: `{"hit":42}`
 
 Ask the owner to check something only they can see, with 2-4 answer buttons, then stop.
 
-**Use it when:** A result needs the owner's eyes (a device, a screen, a real account). Do not idle waiting: the check stays until they tap.
+**Use it when:** A result needs the owner's eyes (a device, a screen, a real account). Do not idle waiting: the check stays until they tap. It closes with a reason when you finish or after 24 h.
 
 Write `question` as a plain question. Without options the buttons are Works / Not yet. The answer reaches root.
 
 Example: `{"question":"Do you see a Voice button in the bot header?","options":[{"label":"Yes, it's there","tone":"good"},{"label":"No button","tone":"bad"}]}`
-
-#### Chat
-
-### `agentnet_chat_guide`
-
-How your replies show in the agentnet chat: every `ui` block, `ui-html`, text markers, link rules.
-
-**Use it when:** Once, before your first rich reply to the owner.
-
-Example: `{}`
 
 #### Sidekick
 
@@ -473,7 +493,7 @@ Root, or a lead of a team for its own goals: create a new agent and start it. Pi
 
 **Do not:** Run plan_spawn first when unsure where it would land: that changes nothing.
 
-The spawner sets the goal. What the agent may use comes from the setup of its type (types/<type>/setup.json), which follows from its role; add_mcp and add_skill give this one job more from the library, and shared: <reason> keeps the owner's shared setup. A lead names a child of a goal it holds, or omits goal_id: the server then makes a child of its active goal (title = job, check = goal). A sub-team lead gets the goal you name; a verifier gets the goal it checks; one job holds one goal. The boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn). For a verifier, pass unlike: <builder>. A lead names a member `<type>-<n>` (for example `ios-dev-1`); the type is read from the name and must be one your lead type may spawn. A top product lead may name any type that has a brain file (for example `android-dev-1` after `android-dev.md` joins the brains dir); other leads keep a narrow list. A refusal lists those types. Ask for a lead when a product gets more than one ticket, or work that needs a team: give lead_type (a lead type of the hierarchy file), or a name or role that is one. The lead gets that type's text, setup, model and product team. product is the repo it leads; it defaults to the project. plan_spawn shows `lead` before anything starts. Work for a team (team: true, a brief `## Tickets` section, or a goal with tickets) goes to a lead: root_rule in the answer names it, or says spawn lead_type <type> goal_id G<n> when no lead fits. A lead ends when its epic closes, unless it is standing.
+The spawner sets the goal. What the agent may use comes from the setup of its type (types/<type>/setup.json), which follows from its role; add_mcp and add_skill give this one job more from the library, and shared: <reason> keeps the owner's shared setup. A lead names a child of a goal it holds, or omits goal_id: the server then makes a child of its active goal (title = job, check = goal). A sub-team lead gets the goal you name; a verifier gets the goal it checks; one job holds one goal. The boss is the lead. The server runs the launcher, so the agent is started when the call answers started: true; a failed start is an error with the launcher's text. Name, boss, team and model are placed too (see plan_spawn). For a verifier, pass unlike: <builder>. A lead names a member `<type>-<n>` (for example `ios-dev-1`); the type is read from the name and must be one your lead type may spawn. A top product lead may name any type that has a brain file (for example `android-dev-1` after `android-dev.md` joins the brains dir); other leads keep a narrow list. A refusal lists those types. Ask for a lead when a product gets more than one ticket, or work that needs a team: give lead_type (a lead type of the hierarchy file), or a name or role that is one. The lead gets that type's text, setup, model and product team. product is the repo it leads; it defaults to the project. plan_spawn shows `lead` before anything starts. A lead team is named after its epic (plain words, at most 40 characters); pass team_name to set another name. The team id and the agent name stay as they are (see Naming in the manual). Work for a team (team: true, a brief `## Tickets` section, or a goal with tickets) goes to a lead: root_rule in the answer names it, or says spawn lead_type <type> goal_id G<n> when no lead fits. A lead ends when its epic closes, unless it is standing.
 
 Example: `{"name":"web-dev-1","job":"build the settings page","goal":"the settings page passes the UI gate at 390 and 1920"}`
 
@@ -529,9 +549,9 @@ Example: `{"agent":"web-dev-1","id":12}`
 
 ### `list_checks` (deferred: load it with ToolSearch)
 
-Root: owner checks (question, options, state pending|answered, answer). Default pending only, 25 per call.
+Root: owner checks (state pending|answered|closed, answer, close_reason). Default pending only, 25 per call.
 
-**Use it when:** You look for the owner's answers to checks agents asked.
+**Use it when:** You look for the owner's answers to checks agents asked. A check closes by itself when its asker ends or after 24 h.
 
 Example: `{"state":"pending"}`
 

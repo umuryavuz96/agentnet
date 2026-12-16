@@ -3,20 +3,22 @@
 // and the frames of the watch topics the page turned on (topics.ts: `hook-fire`, `feed`).
 // Every frame carries `id: <seq>` and `data.prev` (EventSource drops unknown fields). Phase 1 floor: `hello` on every
 // reconnect, no ring buffer. Panel auth (requireAuth on the api app), not the agent token.
+import { jobsOf } from "./jobs";
 import { onWorksEvent, type WorksEvent } from "./works/events";
 import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { db } from "../core/db";
 import { bearer, type Env } from "../core/http";
 import { all, desiredOf, doing, progressPct, ensureSchema, lastSeq, onBoard, onPatch, type Patch, type Snapshot } from "./store";
-import { presence } from "./presence";
+import { presence, startFailedOf } from "./presence";
 import { heldView } from "./ownerAsks";
 import { idleEpicOf } from "./idleEpic";
 import { rowFacts } from "./leads";
-import { rowCaps } from "../runtime";
+import { providerOf, rowCaps } from "../runtime";
 import { notices } from "./notices";
 import { onCheck, visibleChecks, type Check } from "./checks";
 import { isStale, staleHow } from "./pluginStale";
+import { webBuild } from "./webBuild";
 import { standingOf } from "./teams";
 import { VERSION } from "../core/config";
 import { nameMap, onMessage, subjectOf } from "./routes";
@@ -45,7 +47,7 @@ export function messageRow(id: number): MsgRow | null { const m = db().query(`SE
 /** The page row: the fold plus what is wanted (`desired`) and `presence` (presence.ts), the one answer to "is it there". */
 export const row = (s: Snapshot) => {
   const desired = desiredOf(s.id) ?? "running", hasRecord = !!db().query("SELECT 1 FROM agent_launch WHERE agent_id = ?").get(s.id);
-  return { ...s, ...standingOf(s.id), ...rowFacts(s.id), ...rowCaps(s.id, s.model), doing: doing(s), progressPct: progressPct(s), pluginStale: isStale(s), pluginMove: staleHow(s), held: heldView(s), idle_epic: idleEpicOf(s.name), desired, presence: presence(desired, s, { hasRecord }) };
+  return { ...s, ...(s.jobs ? { jobs: jobsOf(s) } : {}), ...standingOf(s.id), ...rowFacts(s.id), ...rowCaps(s.id, s.model), provider: providerOf(s.id), doing: doing(s), progressPct: progressPct(s), pluginStale: isStale(s), pluginMove: staleHow(s), held: heldView(s), idle_epic: idleEpicOf(s.name), desired, presence: presence(desired, s, { hasRecord }), startFailed: s.needs?.length ? null : startFailedOf(desired, s) };
 };
 /** True once any agent row exists, a retired one too: a fresh install (false) shows Start director, an install that lost its agents does not. */
 export const everHadAgents = (): boolean => (ensureSchema(), !!db().query("SELECT 1 FROM agents LIMIT 1").get());
@@ -111,7 +113,7 @@ export function agentnetStreamRoutes(api: Hono<Env>) {
     stream.onAbort(() => { off(); offMsg(); offCheck(); offReady(); offWorks(); offRevoke(); end(); wake?.(); });
     const hello = snapshot(); prev = hello.seq;
     for (const [id, s] of Object.entries(hello.agents)) last.set(id, s as unknown as Record<string, unknown>);
-    await stream.writeSSE({ id: String(hello.seq), event: "hello", data: JSON.stringify({ ...hello, prev: 0, cid }) });
+    await stream.writeSSE({ id: String(hello.seq), event: "hello", data: JSON.stringify({ ...hello, prev: 0, cid, build: webBuild() }) });
     let beat = Date.now();
     while (!stream.aborted && !revoked) {
       if (!queue.length) await new Promise<void>((r) => { wake = r; setTimeout(r, 15_000); });

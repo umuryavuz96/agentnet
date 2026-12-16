@@ -1,24 +1,65 @@
 // The api adapter: an agent that runs as a loop inside the server, over an OpenAI-compatible chat endpoint
 // (POST <baseUrl>/chat/completions with function tools). No process, no terminal. It talks to agentnet over the same HTTP API
-// the plugin uses, with the agent's own token: hello, poll, ack, events and the tool routes (plugin/hooks/register.ts ROUTES).
+// the plugin uses, with the agent's own token: hello, poll, ack, events and the tool routes (plugin/shared/tools.ts ROUTES).
 // The endpoint, the key's env var name, the models and the turn limit come from one config entry (apiConfig); no provider or
 // model name is typed here. Design: docs/research/provider-agnostic.md §2 row api, migration step 4.
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { db } from "../core/db";
+import { accountDir } from "../core/layout";
 import { DEFAULT_HOST, PORT, ROOT } from "../core/config";
+import type { Connect } from "./connect";
 import type { Caps, Command, Handle, HistoryItem, ModelInfo, Runtime, StartResult, Tok, Usage } from "./types";
+import { API_SETUP, unwritten } from "./setup";
 
 export const API_KIND = "api";
-const CAPS: Caps = { resume: true, sleep: true, transcript: false, screen: false, permissions: false, interrupt: false, mcp: false, plugin: false, channels: false, ownDir: false, accountWindows: false };
+const CAPS: Caps = { resume: true, sleep: true, transcript: false, screen: false, permissions: false, interrupt: false, mcp: false, plugin: false, channels: false, ownDir: false, accountWindows: false, process: false };
 
 /** The one config entry: `api` in <AGENTNET_HOME>/config/runtimes.json (AGENTNET_RUNTIMES_FILE wins). */
-export interface ApiModel extends ModelInfo { id: string; window?: number }
+export interface ApiModel extends ModelInfo { id: string; /** Per-model context limit from the API runtime's own config entry. */ window?: number }
 export interface ApiConfig { baseUrl: string; keyEnv?: string; models: ApiModel[]; maxTurns?: number; tools?: string[] }
 export const runtimesFile = () => process.env.AGENTNET_RUNTIMES_FILE ?? join(ROOT, "config", "runtimes.json");
 export function apiConfig(file = runtimesFile()): ApiConfig | null {
   try { const c = (JSON.parse(readFileSync(file, "utf8")) as { api?: ApiConfig }).api; return c?.baseUrl ? { ...c, models: c.models ?? [] } : null; } catch { return null; }
 }
+/** The account folder of the API row (accounts/api-main, 0700): `api.key` holds the endpoint's key (0600). The endpoint itself is the `api` entry of runtimes.json. */
+export const apiAccountHome = (): string => accountDir(API_KIND, "main");
+export const API_KEY_FILE = "api.key";
+/** The key of the endpoint: the variable the config names, else the account's key file. Never logged. */
+export function apiKey(c: ApiConfig, env: Record<string, string | undefined> = process.env, dir = apiAccountHome()): string | undefined {
+  const v = c.keyEnv ? env[c.keyEnv] : undefined;
+  if (v) return v;
+  try { return readFileSync(join(dir, API_KEY_FILE), "utf8").trim() || undefined; } catch { return undefined; }
+}
+/** How the owner connects the API row (connect.ts): one `endpoint` method (base URL, model, key). Connected when an endpoint is set and a key is there. */
+export const apiConnect: Connect = {
+  kind: API_KIND,
+  label: "API endpoint",
+  method: { kind: "endpoint", label: "Add an endpoint", hint: "Any OpenAI-compatible chat endpoint." },
+  home: apiAccountHome,
+  env: () => ({}),
+  status: {
+    argv: null,
+    parse: (_o, _e, _d, has) => {
+      const c = apiConfig();
+      return c && (has(API_KEY_FILE) || (c.keyEnv && process.env[c.keyEnv])) ? { connected: true, account: "Endpoint" } : { connected: false, account: null };
+    },
+  },
+  endpoint: {
+    /** The `api` entry of runtimes.json; the other keys of the file stay. */
+    write(v) {
+      const file = runtimesFile();
+      let all: Record<string, unknown> = {};
+      try { const j = JSON.parse(readFileSync(file, "utf8")) as unknown; if (j && typeof j === "object" && !Array.isArray(j)) all = j as Record<string, unknown>; } catch { /* no file yet */ }
+      all[API_KIND] = { ...(apiConfig(file) ?? {}), baseUrl: v.baseUrl, keyEnv: "AGENTNET_API_KEY", models: [{ id: v.model }] };
+      mkdirSync(join(file, ".."), { recursive: true });
+      const tmp = `${file}.tmp`; writeFileSync(tmp, JSON.stringify(all, null, 2) + "\n"); renameSync(tmp, file);
+    },
+  },
+  key: { file: API_KEY_FILE, env: "AGENTNET_API_KEY", accept: (k) => /^[\x21-\x7e]{8,4096}$/.test(k) },
+  logout: { files: [API_KEY_FILE] },
+};
+
 /** The agentnet tools an api agent gets, unless the config names its own list. */
 export const API_TOOLS = ["send", "inbox", "report", "set_status", "plan_set", "step_done", "step_add"];
 const DEFAULT_TURNS = 8;
@@ -27,11 +68,10 @@ const POLL_S = 25;
 type Json = Record<string, unknown>;
 interface Msg { role: "system" | "user" | "assistant" | "tool"; content: string | null; tool_calls?: Call[]; tool_call_id?: string }
 interface Call { id: string; type: "function"; function: { name: string; arguments: string } }
-/** The plugin's tool data, read from the plugin file itself: the schema, the route, the description. Never copied by hand. */
+/** The shared tool data (plugin/shared/tools.ts, the table every CLI plugin reads): the schema, the route, the description. Never copied by hand. */
 interface ToolData { SCHEMAS: Record<string, Json>; ROUTES: Record<string, (a: Json) => { method: string; path: string; body?: Json }>; describe: (id: string) => string }
 export const toolData = async (): Promise<ToolData> => {
-  // a path, not a literal: the plugin is built against Claude Code's types, which the server's typecheck does not load
-  const reg = await import(join(import.meta.dir, "..", "..", "plugin", "hooks", "register.ts")) as Pick<ToolData, "SCHEMAS" | "ROUTES">, caps = await import("../core/capabilities");
+  const reg = await import("../../plugin/shared/tools"), caps = await import("../core/capabilities");
   return { SCHEMAS: reg.SCHEMAS, ROUTES: reg.ROUTES, describe: caps.descriptionOf };
 };
 
@@ -57,7 +97,7 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
 
   const modelOf = (c: ApiConfig, asked: string | null): string => c.models.find((m) => m.id === asked)?.id ?? c.models[0]?.id ?? asked ?? "";
   const priceOf = (c: ApiConfig, model: string, u: Usage): number | null => {
-    const m = c.models.find((x) => x.id === model); if (!m) return null;
+    const m = c.models.find((x) => x.id === model); if (!m || m.in === undefined || m.out === undefined) return null;
     return (u.input * m.in + u.output * m.out + u.cacheRead * (m.cacheRead ?? m.in)) / 1e6;
   };
 
@@ -72,7 +112,7 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
     let answer: string | null = null, reason = "answer";
     try {
       for (let i = 0; i < (c.maxTurns ?? DEFAULT_TURNS); i++) {
-        const key = c.keyEnv ? env[c.keyEnv] : undefined;
+        const key = apiKey(c, env);
         const r = await http(c.baseUrl.replace(/\/$/, "") + "/chat/completions", { method: "POST", signal: l.stop.signal, headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify({ model: l.model, messages: l.messages, tools: fns }) });
         // A failed turn ends as reason "error" with a fixed phrase: the status or the shape. The body is never copied (it may echo a key).
         if (!r.ok) { reason = "error"; answer = `endpoint ${r.status}`; break; }
@@ -139,10 +179,14 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
   };
   const handleOf = (l: Loop): Handle => ({ agent: l.name, session: "", pid: null, conversation: l.id, project: l.spec.launch.cwd });
   const none = (): never => { throw new Error("The api runtime runs no command line."); };
-  const cmd: Command = { argvHead: () => 0, keptArgs: (a) => a, freshArgv: (a) => a, resumeArgv: (a) => a, setFlag: (a) => a, launcherArgs: (a) => a, directorFlags: () => [], startScript: none, directorCommand: none, authStatus: "", hasConversation: () => true, ensureConversation: () => true };
+  const cmd: Command = { bin: () => "", passEnv: [], withStatus: (a) => a, statusSettings: none, argvHead: () => 0, keptArgs: (a) => a, freshArgv: (a) => a, resumeArgv: (a) => a, setFlag: (a) => a, pickFlags: (a) => a, launcherArgs: (a) => a, directorFlags: () => [], startScript: none, directorCommand: none, authStatus: "", hasConversation: () => true, ensureConversation: () => true };
 
   const rt: Runtime & { loops: Map<string, Loop> } = {
-    kind: API_KIND, caps: CAPS, cmd, loops,
+    kind: API_KIND, label: "API endpoint", caps: CAPS, ...unwritten(API_SETUP), cmd, loops, connect: apiConnect,
+    launch: none,
+    prepareConfig: () => { throw new Error("The api runtime has no config folder."); },
+    beforeStart: () => ({}),
+    env: () => ({}),
     async start(spec): Promise<StartResult> {
       const c = cfg(); if (!c) return { state: "failed", detail: `No api entry in ${runtimesFile()}.` };
       const old = loops.get(spec.name); if (old) await rt.stop(handleOf(old));
@@ -182,7 +226,10 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
     transcriptFiles: () => [],
     usage: (raw) => toUsage(raw),
     tokens(raw): Tok { const u = toUsage(raw); return [u.input, u.output, u.cacheRead, 0, 0, 1]; },
-    models: () => (cfg()?.models ?? []).map(({ id, window: _w, ...m }) => ({ ...m, match: m.match ?? id })),
+    models: () => (cfg()?.models ?? []).map(({ id, window, ...m }) => {
+      const contextWindow = window ?? m.contextWindow;
+      return { ...m, match: m.match ?? id, ...(contextWindow ? { contextWindow } : {}) };
+    }),
   };
   return rt;
 }

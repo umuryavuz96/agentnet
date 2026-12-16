@@ -1,4 +1,4 @@
-// The service's side of link chips (plugin/hooks/links.ts has the rules). A plugin reads a link of its reply through its
+// The service's side of link chips (plugin/shared/links.ts has the rules). A plugin reads a link of its reply through its
 // session's MCP servers and posts the card here; the chat feed puts the card on the item that has the link, waiting a
 // moment for a read that runs, so the chip shows filled the first time. A link whose chat has no card (its agent is gone
 // or lacks the server) is asked of another live agent whose plugin reported that server; the ask rides on its long-poll.
@@ -6,8 +6,8 @@
 // can see: only the cleaned card is stored. Only links that appear in a chat are ever asked about.
 // The last card of an item also stays in link_old for OLD_MS, and goes on its items marked `old`, so a chip is filled the
 // first time it is drawn; the page then reads it again.
-import { CARD_EXTRAS, keyBaseOf, knownSiteKeys, setSiteHosts, setSiteKeys, splitKeys } from "../../plugin/hooks/providers";
-import { itemOf, KEEP_MS, linksIn, LOOKUP_MS, serves, type Card, type ItemRef, type Provider } from "../../plugin/hooks/links";
+import { CARD_EXTRAS, keyBaseOf, knownSiteKeys, setSiteHosts, setSiteKeys, splitKeys } from "../../plugin/shared/providers";
+import { itemOf, KEEP_MS, linksIn, LOOKUP_MS, serves, type Card, type ItemRef, type Provider } from "../../plugin/shared/links";
 import { db, schema } from "../core/db";
 import { redactText } from "./bgsum";
 import type { FeedItem } from "./feed";

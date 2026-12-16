@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { keepEnv } from "./env-keep"; keepEnv(); // the agents folder the file sets goes back at its end
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-sfirst-"));
 const { Database } = await import("bun:sqlite");
@@ -28,6 +29,8 @@ const plain = () => realpathSync(mkdtempSync(join(tmpdir(), "sf-plain-")));
 const projectOf = (name: string) => rt.byName(name)?.project;
 
 beforeAll(() => {
+  // These tests are about the folders of the shared setup: a scratch base says it is not the default (the shipped base says it is)
+  process.env.AGENTNET_AGENTS_DIR = join(mkdtempSync(join(tmpdir(), "sf-agents-")), "agents"); mkdirSync(join(process.env.AGENTNET_AGENTS_DIR, "base"), { recursive: true }); writeFileSync(join(process.env.AGENTNET_AGENTS_DIR, "base", "setup.json"), '{"default":false}');
   useDatabase(new Database(":memory:")); st._reset(); sc.useScoreDb(new Database(":memory:"));
   rootTok = rt.createAgent({ name: "root", director: true, by: "root" }).token;
 });

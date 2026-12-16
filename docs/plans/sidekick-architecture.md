@@ -54,7 +54,7 @@ Every row was read in the code at `a0e981d3`. "On screen" says what the owner se
 | 10 | Extraction with the light model | `src/net/works/extract.ts:96` | New Status lines; tokens in the footer |
 | 11 | Source reads through a live session's connector | `src/net/works/sourceRead.ts:40` | Design frames and source lines |
 | 12 | Pictures, versions, boxes, vision marking | `src/net/works/pictures.ts:85`, `src/net/works/picturesRoutes.ts:69`, `src/net/works/boxes.ts:67`, `src/net/works/vision.ts:17` | The Design tab |
-| 13 | Plan graph, actual graph, diff, approve | `src/net/works/graph.ts:197`, `plugin/hooks/register.ts:79` | The Code tab; tool `work_plan` |
+| 13 | Plan graph, actual graph, diff, approve | `src/net/works/graph.ts:197`, `plugin/claude/hooks/register.ts:79` | The Code tab; tool `work_plan` |
 | 14 | Tabs and views by what the enabled sources can do | `src/net/works/views.ts:11`, `src/net/works/views.ts:18` | Status, Design, Code tabs |
 | 15 | Works list, one work, patch (title, pinned, state), merge, split | `src/net/works/routes.ts:54`, `src/net/works/routes.ts:65`, `src/net/works/routes.ts:73` | Works page, "Mark done", "Reopen" |
 | 16 | Status lines of a work with Now and Next | `src/net/works/routes.ts:85` | Status tab |
@@ -67,7 +67,7 @@ Every row was read in the code at `a0e981d3`. "On screen" says what the owner se
 | 23 | Owner edit route; one message to the agent per edit | `src/net/works/drafts.ts:142`, `src/net/works/drafts.ts:130` | Row edits; the agent gets `[draft-edit]` |
 | 24 | Action route: sends the prompt as the owner, sets `run` to running | `src/net/works/drafts.ts:156`, `src/net/works/drafts.ts:132` | Button spins; "the agent is on it" |
 | 25 | Close route: state `closed`, the work's state `done` | `src/net/works/drafts.ts:168`, `src/net/works/drafts.ts:98` | The pill says Closed; nothing else moves |
-| 26 | Agent tool route: open, update, get, result | `src/net/works/drafts.ts:174`, `plugin/hooks/register.ts:75` | Tool `work_draft` |
+| 26 | Agent tool route: open, update, get, result | `src/net/works/drafts.ts:174`, `plugin/claude/hooks/register.ts:75` | Tool `work_draft` |
 | 27 | The draft rule every session gets at start | `src/core/chatKinds.ts:54` | None |
 | 28 | Stream events `work`, `work-suggest`, `work-draft` | `src/net/works/api.ts:35`, `src/net/works/api.ts:37`, `src/net/works/drafts.ts:36`, `src/net/stream.ts:79` | Live updates |
 
@@ -422,7 +422,7 @@ meanwhile.
 Do not paste the list." No actions given: one default, `{id: "done", label: "Looks good"}`, as today
 (`src/net/works/drafts.ts:107`).
 
-The tool's input schema in `plugin/hooks/register.ts` is built from `kinds.ts` by a script, with an equality test, since
+The tool's input schema in `plugin/claude/hooks/register.ts` is built from `kinds.ts` by a script, with an equality test, since
 the plugin bundle cannot import server files at run time (same pattern as the version constant).
 
 ### 8.2 Errors
@@ -515,7 +515,7 @@ Each row is one check a verifier can run. Test files named here are written by t
 | A23 | The four refer menus are one: no view draws its own | `grep -rn "Refer in chat" web/src/components/works/views web/src/components/works/kinds` prints nothing |
 | A24 | Live: the Questions toggle opens Sidekick at Questions; no second panel is in the page | `node scripts/verify/sidekick-controls.mjs` prints `PASS questions-inside` |
 | A25 | Live: open and dismiss move only `margin` of the slot and `opacity`; `web/src/next/split/` is unchanged by the build | `git diff --stat main -- web/src/next/split` prints nothing |
-| A20 | The house gates | `bun test`, `bun run web:check`, `bun run web:build`, `claude plugin validate plugin`, `node ~/scripts/lib/ui-check/ui-check.mjs <url>` at 390 and 1920 |
+| A20 | The house gates | `bun test`, `bun run web:check`, `bun run web:build`, `claude plugin validate plugin/claude`, `node ~/scripts/lib/ui-check/ui-check.mjs <url>` at 390 and 1920 |
 
 ## 11. Build jobs, in order
 
@@ -813,9 +813,9 @@ Check: N6's ui-check, plus a 1920 shot of `#/agents?chat=root&work=42` next to t
 **Logos.** Wherever a work or draft is drawn (home card, switcher row, the work's own header), it shows the logo of the tool
 it goes to. There is one lookup, `toolOf(work)`, in `web/src/works/tool.ts`. It returns a provider id or null, read in this order:
 1. `content.meta.tool`: a new optional field on the tickets, text and review kinds (`src/net/works/kinds.ts:46-66`). It
-   holds a provider id from `plugin/hooks/providers.ts`, for example `jira`, `x`, `github` or `linear`. `work_draft` lists
+   holds a provider id from `plugin/shared/providers.ts`, for example `jira`, `x`, `github` or `linear`. `work_draft` lists
    the ids in the field's description and refuses an id it does not know.
-2. A review's `meta.pr`, or any `meta` address, read with `parseLink(href).provider` (`plugin/hooks/providers.ts:306`).
+2. A review's `meta.pr`, or any `meta` address, read with `parseLink(href).provider` (`plugin/shared/providers.ts:306`).
 3. For a tracked work, the provider of its first anchor (`work_anchors.source`).
 4. Otherwise null: the kind's own icon (`KINDS[].icon`) is drawn.
 

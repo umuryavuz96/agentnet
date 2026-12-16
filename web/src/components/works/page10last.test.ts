@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-(globalThis as { location?: URL }).location ??= new URL("http://page.test/");
+import "../../testPage";
 const { kindById } = await import("../../../../src/net/works/kinds");
 const { CORE_REF_KINDS } = await import("../../../../src/net/works/refs");
 const R = await import("../../works/refer");

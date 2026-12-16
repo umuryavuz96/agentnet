@@ -9,6 +9,7 @@ import Icon from "../ui/Icon.vue";
 import HomeRow from "./HomeRow.vue";
 import { net, pendingChecks, placing, type AgentRow } from "../net";
 import { directorName } from "../director";
+import { oldFailedStarts } from "../startFailed";
 import { agentsUnder, buildHomeTree, DIRECTOR_KEY, flatten, groupingOf, needsOwner, treeKey, type FlatRow, type GroupNode, type HomeTree, type TreeNode } from "../homeTree";
 
 const props = defineProps<{ detailed: boolean; grouping: string; selected: string | null; hadRoot: boolean; stopped: boolean; last: { dir: string | null; at: number } | null }>();
@@ -17,8 +18,9 @@ const emit = defineEmits<{ select: [id: string]; details: [id: string]; open: [n
 // ---- the tree: rebuilt on a grouping change only ----
 // a new agent waits while the team list loads (net.ts placing), so it lands in its place, not first at the top
 const shown = () => Object.fromEntries(Object.entries(net.agents).filter(([, a]) => !placing.has(a.name)));
-const key = computed(() => treeKey(net.agents) + "|" + [...placing].join(",") + "|" + props.grouping);
-const build = () => buildHomeTree(shown(), directorName(), groupingOf(props.grouping));
+// AGENT-1273 r3: a failed start turns old with time (startFailed.ts): the ids of the old ones are in the key, so the tree regroups when one does
+const key = computed(() => treeKey(net.agents) + "|" + [...placing].join(",") + "|" + props.grouping + "|" + oldFailedStarts(Object.values(net.agents), net.now).map((r) => r.id).sort().join(","));
+const build = () => buildHomeTree(shown(), directorName(), groupingOf(props.grouping), net.now);
 const tree = shallowRef<HomeTree>(build());
 // ---- folds: the owner's own choices, per browser (storage can be blocked: then they last for the visit) ----
 const FOLD = "anv-tree-fold";
@@ -50,6 +52,8 @@ const descOf = (r: FlatRow) => (props.detailed || isGroup(r.node) ? undefined : 
 
 // ---- motion: rows slide from where they were ----
 const scroller = ref<HTMLElement | null>(null);
+/** The box that scrolls: the base page's .sx-fill around the tree. */
+const pane = () => scroller.value?.closest<HTMLElement>(".sx-fill") ?? scroller.value;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 let pointer: { x: number; y: number } | null = null;
 const rowEl = (k: string) => scroller.value?.querySelector<HTMLElement>(`[data-key="${CSS.escape(k)}"]`) ?? null;
@@ -67,7 +71,7 @@ function anchorKey(): string | null {
   if (f && sc.contains(f)) return f.dataset.key!;
   const s = sc.querySelector<HTMLElement>("[data-key][aria-selected='true']");
   if (s) return s.dataset.key!;
-  const top = sc.getBoundingClientRect().top;
+  const top = (pane() ?? sc).getBoundingClientRect().top;
   return [...sc.querySelectorAll<HTMLElement>("[data-key]")].find((el) => el.getBoundingClientRect().bottom > top)?.dataset.key ?? null;
 }
 /** Call before a change reaches the screen: after the render the rows move from their old place to the new one. */
@@ -75,9 +79,9 @@ async function slide(hold: boolean) {
   const sc = scroller.value; if (!sc) return;
   const before = measure(), ak = hold ? anchorKey() : null, akTop = ak != null ? before.get(ak) : undefined;
   await nextTick();
-  if (ak && akTop != null) { const el = rowEl(ak); if (el) sc.scrollTop += el.getBoundingClientRect().top - akTop; }
+  if (ak && akTop != null) { const el = rowEl(ak), box = pane(); if (el && box) box.scrollTop += el.getBoundingClientRect().top - akTop; }
   if (reduced.matches) return;
-  const view = sc.getBoundingClientRect();
+  const view = (pane() ?? sc).getBoundingClientRect();
   sc.querySelectorAll<HTMLElement>("[data-key]").forEach((el) => {
     const r = el.getBoundingClientRect(), t0 = before.get(el.dataset.key!);
     if (r.bottom < view.top - 400 || r.top > view.bottom + 400) return; // far out of view: nothing to see
@@ -151,8 +155,9 @@ const onMove = (e: PointerEvent) => { pointer = { x: e.clientX, y: e.clientY }; 
 </template>
 
 <style scoped>
-/* the tree is the only thing that scrolls on Home; scroll anchoring is ours (the row under the pointer stays put) */
-.ht{flex:1;min-width:0;min-height:0;overflow-y:auto;overflow-anchor:none;padding:2px 2px 16px;outline:none}
+/* the base page's .sx-fill scrolls the tree; scroll anchoring is ours (the row under the pointer stays put) */
+.ht{min-width:0;padding:2px 2px 16px;outline:none}
+:global(.sx-fill:has(> .sx-page > .ht)){overflow-anchor:none}
 .ti{--step:20px;position:relative;display:flex;align-items:flex-start;min-width:0;border-radius:8px;cursor:pointer;outline:none;transition:background-color .15s var(--ease)}
 .ti:hover{background:color-mix(in srgb,var(--ink) 4%,transparent)}
 .ti:focus-visible{box-shadow:inset 0 0 0 2px var(--sel)}

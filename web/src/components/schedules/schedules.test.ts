@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { effectScope, nextTick, ref } from "vue";
 import type { AgentRow } from "../../net";
 import type { Job } from "./useSchedules";
@@ -22,7 +22,8 @@ const { toastMsg, runToastAction } = await import("../../ui/api");
 afterAll(() => { Object.assign(g, was); });
 
 const job = (id: number, o: Partial<Job> = {}): Job => ({ id, agent: "a-1", name: `Job ${id}`, cron: "0 8 * * *", text: "every day at 08:00", tz: "Europe/Amsterdam", prompt: "Do it", state: "on", pausedWhy: null, nextAt: 1, createdAt: 1, updatedAt: 1, lastRun: null, ...o });
-const rest = () => new Promise((r) => setTimeout(r, 5));
+const advance = async (ms: number) => { await nextTick(); jest.advanceTimersByTime(ms); for (let i = 0; i < 8; i++) await Promise.resolve(); await nextTick(); };
+const rest = () => advance(5);
 const LIST = "GET /schedules?agent=a-1";
 async function mount(agent: "ok" | "stopped" | "gone" = "ok") {
   const scope = effectScope(), name = ref("a-1"), on = ref(false);
@@ -30,7 +31,8 @@ async function mount(agent: "ok" | "stopped" | "gone" = "ok") {
   const s = scope.run(() => useSchedules(() => name.value, () => on.value, () => agent))!; console.warn = warn;
   await rest(); return { s, name, on, scope };
 }
-beforeEach(() => { calls = []; replies = { [LIST]: () => ({ jobs: [job(1), job(2)] }), "GET /agents/a-1/schedules": () => ({ schedules: [] }), "GET /schedules/1": () => ({ runs: [] }) }; });
+beforeEach(() => { jest.useFakeTimers(); calls = []; replies = { [LIST]: () => ({ jobs: [job(1), job(2)] }), "GET /agents/a-1/schedules": () => ({ schedules: [] }), "GET /schedules/1": () => ({ runs: [] }) }; });
+afterEach(() => jest.useRealTimers());
 
 describe("times", () => {
   const now = Date.UTC(2026, 11, 12, 22, 30); // 23:30 in Amsterdam, 12 December
@@ -102,13 +104,13 @@ describe("the form", () => {
     expect([s.form!.error.when, s.form!.fail, s.form!.saving]).toEqual(["The hour is 25. It must be 0 to 23.", "", false]);
     replies["POST /schedules/preview"] = () => ({ cron: "0 2 * * *", text: null, tz: "UTC", next: [] });
     s.form!.when = "0 2 * * *"; await nextTick(); expect(s.form!.error.when).toBe("The hour is 25. It must be 0 to 23.");
-    await new Promise((r) => setTimeout(r, ASK_MS + 50)); expect(s.form!.error.when).toBeUndefined(); s.close();
+    await advance(ASK_MS + 50); expect(s.form!.error.when).toBeUndefined(); s.close();
   });
   test("a wrong time says its fault while the field has the focus, after a pause; an old fault never stops Save", async () => {
     const { s } = await mount(); s.edit(null); Object.assign(s.form!, { name: "n", prompt: "p" }); await nextTick();
     replies["POST /schedules/preview"] = () => no(422, { field: "when", detail: "Wrong." }); s.form!.when = "every 7 hours";
-    await new Promise((r) => setTimeout(r, ASK_MS + 50)); expect(s.form!.left.when).toBeUndefined(); // half a word is not wrong yet
-    await new Promise((r) => setTimeout(r, SAY_MS)); expect([s.form!.left.when, errorsOf(s.form!).when]).toEqual([true, "Wrong."]);
+    await advance(ASK_MS + 50); expect(s.form!.left.when).toBeUndefined(); // half a word is not wrong yet
+    await advance(SAY_MS); expect([s.form!.left.when, errorsOf(s.form!).when]).toEqual([true, "Wrong."]);
     replies["POST /schedules"] = () => ({ job: job(8) }); s.form!.when = "every 6 hours"; await s.save(); expect(s.form).toBeNull();
   });
   test("a name over the limit is said and not sent; spaces at the ends do not count", async () => {
@@ -136,7 +138,7 @@ describe("the form", () => {
 });
 
 describe("typing in When", () => {
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const sleep = advance;
   const red = (s: Awaited<ReturnType<typeof mount>>["s"]) => s.errors(s.form!).when;
   /** The service knows "weekdays at HH:MM" only: every shorter text of it is a fault, as on the live page. */
   async function open() {

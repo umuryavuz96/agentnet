@@ -18,6 +18,7 @@ export interface OwnerItem { nonce: string | null; text: string; at: number; /**
 const queue = new Map<string, OwnerItem[]>(); // agent name -> items
 const capable = new Set<string>();             // agent names whose plugin said hello with caps "owner-chat"
 const abortable = new Set<string>();           // agent names whose plugin said hello with caps "owner-abort"
+const steers = new Set<string>();              // agent names whose host said "owner-steer": Send now goes into the running turn, no new turn answers it
 const cuts = new Map<string, { turn: string; at: number; keep: boolean }>(); // agent name -> a turn to end, not yet fetched
 const lastCut = new Map<string, number>();
 const taken = new Map<string, Map<string, number>>(); // agent name -> nonce -> when the plugin took it
@@ -113,6 +114,8 @@ export function ownerRelease(name: string, nonce: string): boolean {
 export const ownerReady = (name: string) => capable.has(name) && (ownerHas(name) || cuts.has(name));
 export const setOwnerAbortable = (name: string, on: boolean) => { if (on) abortable.add(name); else abortable.delete(name); };
 export const ownerAbortable = (name: string) => abortable.has(name);
+/** A protocol host (protocolHost.ts) steers Send now into the running turn: no turn starts for it, so the rest wait only for that turn's end. */
+export const setOwnerSteers = (name: string, on: boolean) => { if (on) steers.add(name); else steers.delete(name); };
 /** Ask the agent's plugin to end the running turn. `turn` = the turn the owner saw ("" = whatever runs).
  *  `keep`: a command that runs in the turn goes on in the background (Send now); without it the command ends with the turn (Stop).
  *  False = this plugin cannot do it (an older one, or it is not polling). */
@@ -129,7 +132,7 @@ export function ownerTake(name: string, now = Date.now()): OwnerItem[] {
   if (!capable.has(name)) return [];
   const take = open(name, now), l = queue.get(name) ?? [];
   if (!take.length) return take;
-  if (take.length < l.length) goTook.set(name, { turns: turnsOf(name), at: now }); // Send now's rows: the rest wait for the answer
+  if (take.length < l.length && !steers.has(name)) goTook.set(name, { turns: turnsOf(name), at: now }); // Send now's rows: the rest wait for the answer
   if (take.length === l.length) queue.delete(name); else queue.set(name, l.filter((i) => !take.includes(i)));
   save(name); tookAll(name, take); onTake(name, take);
   return take;
@@ -137,4 +140,4 @@ export function ownerTake(name: string, now = Date.now()): OwnerItem[] {
 /** Tests only. */
 export function ownerReset() { ownerForget(); }
 /** A service restart, as far as memory goes: everything above is forgotten, the database keeps the queue. Tests only. */
-export function ownerForget() { goTook.clear(); queue.clear(); capable.clear(); abortable.clear(); cuts.clear(); lastCut.clear(); taken.clear(); loaded = false; }
+export function ownerForget() { goTook.clear(); queue.clear(); capable.clear(); abortable.clear(); steers.clear(); cuts.clear(); lastCut.clear(); taken.clear(); loaded = false; }

@@ -3,6 +3,7 @@
 // verified proof, a goal when all its items are closed. A one-minute tick links, syncs, pings root about unlinked goals and runs the stall
 // ladder (agent 45 min, root 90, owner 135). Off unless AGENTNET_OWNER_ASKS=1 and the config file exists. The only model calls are the
 // classify call per owner message and one coverage call per goal (claude -p --model haiku on the subscription, redacted, capped per day).
+import { serviceEnv } from "../runtime/accountLogin";
 import { held } from "../core/slowLog";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, openSync, readSync, closeSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
@@ -202,7 +203,7 @@ export const claudeModel: Model = async (system, input, model) => {
   const bin = process.env.AGENTNET_CLAUDE_BIN || "claude";
   try {
     const p = Bun.spawn([bin, "-p", "--no-session-persistence", "--model", model ?? lightModel(), "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--system-prompt", system, "--output-format", "json"],
-      { stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "ignore", cwd: tmpdir(), env: { ...process.env, AGENTNET_AGENT: "", AGENTNET_URL: "", AGENTNET_TOKEN_FILE: "" } });
+      { stdin: new TextEncoder().encode(input), stdout: "pipe", stderr: "ignore", cwd: tmpdir(), env: serviceEnv() });
     const t = setTimeout(() => p.kill(), 40_000);
     const out = await new Response(p.stdout).text(); clearTimeout(t); await p.exited;
     const o = JSON.parse(out) as { result?: string; usage?: Record<string, number> }; const u = o.usage ?? {};

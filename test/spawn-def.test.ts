@@ -35,7 +35,7 @@ const repoAt = (name: string) => cfg.realPath(join(agentHome(name), "repo")); //
 const lib = (...f: string[]) => join(t, "agents", "library", ...f);
 /** The setup of a type, its fields written as YAML. */
 const def = (name: string, fields = "") => put(join(t, "agents", "types", name, "setup.json"), Bun.YAML.parse(fields) ?? {});
-const base = (more: object = {}) => put(join(t, "agents", "base", "setup.json"), { hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "$LIBRARY/hooks/guard.py" }] }] }, ...more });
+const base = (more: object = {}) => put(join(t, "agents", "base", "setup.json"), { hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "$LIBRARY/hooks/guard.py" }] }] }, default: false, ...more }); // the shipped base is the default: these tests start from the owner who turned it off
 const brain = (name: string) => put(join(t, "brains", `${name}.md`), `---\nname: ${name}\nversion: 1\ndescription: x\nskills: []\n---\nYou are ${name}.\n`);
 beforeEach(() => {
   useDatabase(new Database(":memory:")); store._reset(); hold._reset(); sleep._reset();
@@ -79,7 +79,9 @@ async function again(name: string, launch: { argv: string[]; env: Record<string,
 /** Its own folder, one launch for all, and nothing of the caller or of the env file that the definition did not name. */
 function isolated(s: ReturnType<typeof started>, dir: string, vars: string[]) {
   expect(s.env.CLAUDE_CONFIG_DIR).toBe(dir); expect(s.argv.filter((a) => a === "--append-system-prompt-file")).toHaveLength(1);
-  for (const f of ["--setting-sources", "--add-dir", "--mcp-config", "--strict-mcp-config", "--no-chrome", "--disallowed-tools"]) expect(s.argv.some((x) => x.startsWith(f))).toBe(false); // nothing is ignored: as any Claude session
+  for (const f of ["--add-dir", "--no-chrome", "--disallowed-tools"]) expect(s.argv.some((x) => x.startsWith(f))).toBe(false); // nothing else is ignored: as any Claude session
+  // AGENT-1262 12.1: only the setup shows. The work folder's .mcp.json and .claude/skills are shut (live proof: CLAUDE-LIVE.md).
+  expect(s.argv).toContain("--strict-mcp-config"); expect(s.argv[s.argv.indexOf("--mcp-config") + 1]).toEndWith("/records/mcp.json"); expect(s.argv.slice(s.argv.indexOf("--setting-sources"), s.argv.indexOf("--setting-sources") + 2)).toEqual(["--setting-sources", "user"]);
   const ok = /^(AGENTNET_(HOME|BIN|MOD|AGENT|JOB|BOSS|URL|TOKEN_FILE)|CLAUDE_CONFIG_DIR|CLAUDE_CODE_AUTO_COMPACT_WINDOW|HOME|USER|LOGNAME|SHELL|TERM|TMPDIR|LANG|PATH|SSH_AUTH_SOCK|PWD|OLDPWD|SHLVL|_|__CF.*)$/;
   expect(Object.keys(s.env).filter((k) => !ok.test(k)).sort()).toEqual([...vars].sort());
   expect(Object.values(s.env).join("\n")).not.toContain("leak");
@@ -91,7 +93,7 @@ describe("spawn --def", () => {
   test("a job agent starts with the four parts, the token from its file and only the variables it names", async () => {
     brain("builder"); const s = await boot("builder-1", "--def", def("builder", "skills: [tdd]\nservers: [house]\nkeys: [SHOP_KEY]\n"), "--env-file", envFile), d = cfg.ownConfigDir("builder-1");
     isolated(s, d, [TOKEN, "SHOP_KEY"]); expect(s.env[TOKEN]).toBe("made-up-token"); expect(s.env.SHOP_KEY).toBe('a "b" c'); expect(s.env.AGENTNET_AGENT).toBe("builder-1");
-    expect(s.script).not.toContain("made-up-token"); expect(s.cwd).toBe(repoAt("builder-1")); expect(git(s.cwd, "rev-parse", "HEAD")).toBe(git(project, "rev-parse", "HEAD")); expect(s.after("--plugin-dir")).toEndWith("/plugin"); expect(s.argv.at(-1)).toStartWith("[agentnet:boot] You are builder-1"); expect(s.argv.at(-1)).toContain(`a git worktree of ${cfg.realPath(project)} on your own branch agent/builder-1.`);
+    expect(s.script).not.toContain("made-up-token"); expect(s.cwd).toBe(repoAt("builder-1")); expect(git(s.cwd, "rev-parse", "HEAD")).toBe(git(project, "rev-parse", "HEAD")); expect(s.after("--plugin-dir")).toEndWith("/plugin/claude"); expect(s.argv.at(-1)).toStartWith("[agentnet:boot] You are builder-1"); expect(s.argv.at(-1)).toContain(`a git worktree of ${cfg.realPath(project)} on your own branch agent/builder-1.`);
     const text = readFileSync(s.after("--append-system-prompt-file"), "utf8");
     expect(text).toStartWith("# Brain: builder v1"); expect(text).toContain("\nYou are builder.\n"); expect(text).toContain("# House rules (these come AFTER the brain and WIN over it)"); expect(text).toContain("plan_set");
     expect(readdirSync(join(d, "skills"))).toEqual(["tdd"]); expect(Object.keys(json(join(d, ".claude.json")).mcpServers)).toEqual(["house"]);
@@ -104,14 +106,14 @@ describe("spawn --def", () => {
     expect(JSON.parse(row("builder-1")!.env_def)).toMatchObject({ add_servers: ["shop"], add_skills: ["brand"], dir: d });
   }, 30_000);
   test("a setup with a mistake leaves no agent and no folder behind", async () => {
-    for (const [front, why] of [["skills: [ghost]\n", "skill ghost"], ["servers: [ghost]\n", "server ghost"], ["keys: [SHOP_KEY]\n", "key SHOP_KEY"], ["model: opus\n", "model (not a field)"]] as const) {
+    for (const [front, why] of [["skills: [ghost]\n", "skill ghost"], ["servers: [ghost]\n", "server ghost"], ["keys: [SHOP_KEY]\n", "key SHOP_KEY"], ["model: no-such-model\n", "model"], ["provider: no-such-kind\n", "provider"]] as const) {
       const r = await spawn("builder-1", "--print-boot", "--def", def("builder", front)); expect(r.code).toBe(1); expect(r.err).toContain(why);
     }
     expect(row("builder-1")).toBeNull(); expect(existsSync(homes)).toBe(false);
   }, 60_000);
   test("no sign-in: the start is refused, the agent says what it needs and does not count as running; with the token the same name starts", async () => {
     brain("builder"); const d = def("builder"), secret = join(ROOT, "accounts", "main", "oauth-token"); rmSync(secret);
-    const r = await spawn("b-1", "--def", d, "--print-boot"); expect(r.code).toBe(1); expect(r.err).toContain("token of account main");
+    const r = await spawn("b-1", "--def", d, "--print-boot"); expect(r.code).toBe(1); expect(r.err).toContain("sign-in of account main");
     const s = store.get(row("b-1")!.id)!; expect(s.life).toBe("failed"); expect(s.needs?.map((n) => [n.kind, n.what])).toEqual([["claude-sign-in", "main"]]);
     put(secret, "made-up-token\n"); expect((await spawn("b-1", "--def", d, "--print-boot")).code).toBe(0); expect(store.get(row("b-1")!.id)!.life).toBe("starting");
   });
@@ -217,7 +219,7 @@ describe("the type of the agent decides, without a flag, once the owner says so"
   test("on: the setup of its type, and none of the owner's by accident", async () => {
     types(true); const s = await boot("be-1", "--brain", "backend"), d = cfg.ownConfigDir("be-1"); isolated(s, d, [TOKEN]); expect(s.cwd).toBe(repoAt("be-1")); expect(readdirSync(join(d, "skills"))).toEqual(["tdd"]);
     expect(JSON.parse(row("be-1")!.env_def).def).toBe(join(t, "agents", "types", "backend", "setup.json")); expect(readFileSync(s.after("--append-system-prompt-file"), "utf8")).toStartWith("# Brain: backend v1");
-    const no = await spawn("w-1", "--print-boot", "--brain", "writer"); expect(no.code).toBe(1); expect(no.err).toContain("no setup for the type writer"); expect(row("w-1")).toBeNull();
+    const no = await spawn("w-1", "--print-boot", "--brain", "writer"); expect(no.code).toBe(0); expect(JSON.parse(row("w-1")!.env_def).def).toBe(join(t, "agents", "types", "writer", "setup.json")); // a type with no file is an empty identity (G1087)
     put(join(t, "agents", "base", "setup.json"), "{"); const broken = await spawn("be-3", "--print-boot", "--brain", "backend"); expect(broken.code).toBe(1); expect(broken.err).toContain("base/setup.json"); types(true); // never by accident with the owner's
     const kept = await boot("be-2", "--brain", "backend", "--shared", "why"); expect(kept.env.CLAUDE_CONFIG_DIR).toBeUndefined();
   }, 30_000);
@@ -273,7 +275,7 @@ describe("without --def", () => {
     await boot("back-1", "--def", def("builder")); rt.retireAgent(rt.byName("back-1")!, "despawn", Date.now(), () => {});
     const s = await boot("back-1"); expect(s.env.CLAUDE_CONFIG_DIR).toBeUndefined(); expect(cfg.configDirOf("back-1")).toBe(join(t, ".claude"));
   }, 30_000);
-  test("no star stands for every server", () => { for (const f of ["scripts/spawn-agent.sh", "src/net/claude-trust.ts"]) expect(readFileSync(join(REPO, f), "utf8")).not.toMatch(/MCP='\*'|has\("\*"\)/); });
+  test("no star stands for every server", () => { for (const f of ["scripts/spawn-agent.sh", "src/runtime/claude-trust.ts"]) expect(readFileSync(join(REPO, f), "utf8")).not.toMatch(/MCP='\*'|has\("\*"\)/); });
 });
 
 describe("a standing agent from its file (agents/<name>/setup.json)", () => {

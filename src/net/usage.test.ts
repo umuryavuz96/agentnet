@@ -90,15 +90,46 @@ test("the turns of the windows are read from an index alone, never by a scan of 
   const ran: string[] = [], d = new Database(":memory:");
   useDatabase(slowSql(d, 0, (s) => ran.push(s.sql))); st._reset(); spawn("a#1"); turn("a#1", 1, 5); ran.length = 0;
   usageByAgent(NOW);
-  const reads = ran.filter((s) => s.includes("FROM agent_events"));
+  const reads = ran.filter((s) => s.includes("FROM agent_events") && s.includes("seq") === false); // the cost reads name seq: they have their own index test below
   expect(reads.length).toBe(1);
   const plan = (d.prepare(`EXPLAIN QUERY PLAN ${reads[0]!.replace("'?'", "'TurnEnded'")}`).all(0) as { detail: string }[]).map((r) => r.detail).join();
   expect(plan).toContain("USING COVERING INDEX agent_events_turns");
 });
 
-test("the usage feed carries the adapters' catalog: maker, family and hue slot, no prices", () => {
+test("the usage feed carries the adapters' catalog: maker, family, hue slot and the maker's mark, no prices", () => {
   const u = usageByAgent(NOW);
   expect(u.catalog.length).toBeGreaterThan(5);
-  expect(u.catalog.find((r) => r.match === "sonnet-5")).toEqual({ match: "sonnet-5", family: "sonnet", vendor: "anthropic", slot: 2 });
+  const row = u.catalog.find((r) => r.match === "sonnet-5")!;
+  expect(row).toMatchObject({ match: "sonnet-5", family: "sonnet", vendor: "anthropic", slot: 2 });
+  // every row of one maker carries that maker's one mark (the runtime declares it), or none when the runtime has no mark
+  for (const r of u.catalog) {
+    const mark = (r as { mark?: { viewBox: string; paths: unknown[] } | null }).mark;
+    if (mark) { expect(typeof mark.viewBox).toBe("string"); expect(mark.paths.length).toBeGreaterThan(0); }
+    const same = u.catalog.filter((x) => x.vendor === r.vendor).map((x) => JSON.stringify((x as { mark?: unknown }).mark ?? null));
+    expect(new Set(same).size).toBe(1);
+  }
   expect(u.catalog.every((r) => !("in" in r) && !("out" in r))).toBe(true);
+});
+
+test("an ended agent keeps its cost in each window (CostMeasured fold, list price); the window changes it", () => {
+  writeFileSync(join(d, "claude-usage.json"), JSON.stringify({ last: { fetchedAt: NOW / 1000 - 60, windows: [{ key: "seven_day", pct: 20, resetsAt: (NOW + 24 * H) / 1000 }] } }));
+  spawn("old#1"); spawn("run#1");
+  const cost = (id: string, usd: number, ago: number) => st.emit({ agent: id, type: "CostMeasured", data: { usd, src: "tokens" }, source: "mod", ts: NOW - ago * H });
+  cost("old#1", 1, 30); cost("old#1", 3, 20); // ended 20 h ago: in the week, not in 5 hours
+  cost("run#1", 2, 10); cost("run#1", 5, 1); // 5 hours: 3 above its figure before; week: 5
+  st.emit({ agent: "old#1", type: "AgentGone", data: { reason: "done" }, source: "spawn", ts: NOW - 19 * H });
+  st.flush();
+  const u = usageByAgent(NOW), old = u.agents.find((x) => x.agent === "old")!, run = u.agents.find((x) => x.agent === "run")!;
+  expect(old.live).toBe(false);
+  expect(old.cost).toEqual({ fiveHour: null, weekly: 3 });
+  expect(run.cost).toEqual({ fiveHour: 3, weekly: 5 });
+});
+
+test("the cost reads of a window use their own index (by time), and one seek for each agent before it", async () => {
+  const { slowSql } = await import("../core/slowLog");
+  const ran: string[] = [], d = new Database(":memory:");
+  useDatabase(slowSql(d, 0, (s) => ran.push(s.sql))); st._reset(); spawn("a#1"); st.emit({ agent: "a#1", type: "CostMeasured", data: { usd: 1, src: "tokens" }, source: "mod", ts: NOW - H }); st.flush(); ran.length = 0;
+  usageByAgent(NOW);
+  const win = ran.find((s) => s.includes("ts >= ?") && s.includes("seq"))!.replace("'?'", "'CostMeasured'");
+  expect((d.prepare(`EXPLAIN QUERY PLAN ${win}`).all(0) as { detail: string }[]).map((r) => r.detail).join()).toContain("USING COVERING INDEX agent_events_cost");
 });

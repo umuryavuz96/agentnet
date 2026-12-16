@@ -26,7 +26,7 @@ test("the catalog the web reads: vendor on every Claude row, a hue slot on the f
   const slots = new Map<string, number>(); for (const r of cat) if (r.slot !== undefined) slots.set(r.family, r.slot);
   expect([...slots].sort((a, b) => a[1] - b[1]).map((x) => x[0])).toEqual(["opus", "fable", "sonnet", "haiku"]);
   expect(cat.find((r) => r.family === "mythos")?.slot).toBeUndefined();
-  expect(cat.find((r) => r.match === "opus-5-5")).toEqual({ match: "opus-5-5", family: "opus", vendor: "anthropic", slot: 0 });
+  expect(cat.find((r) => r.match === "opus-5-5")).toEqual({ match: "opus-5-5", family: "opus", vendor: "anthropic", mark: rt.mark, slot: 0 }); // the row carries its runtime's mark
 });
 test("a row with no vendor gives a view with none", () => {
   const own = { ...rt, models: () => [{ match: "zed", in: 1, out: 1, family: "zed" }] };

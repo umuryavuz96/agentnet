@@ -1,12 +1,16 @@
 // The Claude Code command line and where its conversation lives (G1033, move 5 of the provider seam). Moved here, unchanged, from
-// agentRestart.ts, rootRestart.ts, agentStart.ts and director.ts: the flags a restart keeps, the --resume flag, the director's
+// agentRestart.ts, agentFresh.ts, agentStart.ts and director.ts: the flags a restart keeps, the --resume flag, the director's
 // shell command, the one-shot start script and the check that a conversation is saved where `--resume` looks. Nothing here starts
 // a process: the callers hand the text to tmux (terminal.ts newSession). The core reaches these through `Runtime.cmd`.
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { outOfBundle } from "../core/pluginDir";
-import type { Command, DirectorOpts } from "./types";
+import { outOfBundle, pluginSource } from "./pluginDir";
+// statusLineSettings reaches net/agent-config and so runtime/index.ts: read at call time, as claude.ts does for agent-config, or the first load fails
+const status = () => require("./statusLineSettings") as typeof import("./statusLineSettings");
+import { pickFlagsOf } from "./argv";
+import { SECURE_STORAGE_ENV } from "./claudeEnv";
+import type { Command, DirectorOpts, LaunchOut, LaunchPlan } from "./types";
 
 const RESUME_VALUE = new Set(["--resume", "-r", "--session-id"]), RESUME_BARE = new Set(["--continue", "-c", "--fork-session"]);
 /** Claude Code flags that take exactly one value, and those that take every following word. */
@@ -77,13 +81,13 @@ export function startScript(argv: string[], env: Record<string, string>): string
  *  AGENTNET_URL goes inside the substitution (a prefix before eval would apply too late for it) and always, so a scratch instance never points at the real one and the command never guesses a port.
  *  Every default the core owns (the repo, the port, the plugin folder, the settings file) comes in with `o`. */
 export function directorCommand(dir: string, o: DirectorOpts): string {
-  const { mode, repo, port, host, resume, promptFile, home, roots, rootToken, args = [], mod, settings, scan } = o;
+  const { mode, repo, port, host, resume, promptFile, home, roots, rootToken, args = [], mod, settings, scan, login } = o;
   // The join must carry run/root.token: without it /spawn answers 401 and the pane dies (the Resume / Start fresh buttons did nothing, owner msg 8154).
-  const url = (mod === join(repo, "plugin") ? "" : `AGENTNET_MOD_DIR=${q(mod)} `) + `AGENTNET_ROOT_TOKEN_FILE=${q(rootToken)} ` + `AGENTNET_URL=${q(`http://${host}:${port}/api/v1/agentnet`)} `;
+  const url = (mod === pluginSource(repo) ? "" : `AGENTNET_MOD_DIR=${q(mod)} `) + `AGENTNET_ROOT_TOKEN_FILE=${q(rootToken)} ` + `AGENTNET_URL=${q(`http://${host}:${port}/api/v1/agentnet`)} `;
   // eval of an empty string succeeds, so a refused join used to fall through to claude with an empty --plugin-dir. unset first (a stale tmux env must not pass the test), then require the path join exports.
   const join_ = (p: string, who = "root Director") => `unset AGENTNET_MOD && eval "$(${url}${q(join(repo, "scripts", "agentnet-join.sh"))} ${who} ${q(p)})" && [ -n "$AGENTNET_MOD" ]`;
   // AskUserQuestion opens a picker only the terminal shows; the chat cannot show or answer it, so the director waited unseen. It asks in plain text instead.
-  const tail = `claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion --settings ${q(settings)}${args.map((a) => ` ${q(a)}`).join("")}${promptFile ? ` --append-system-prompt-file ${q(promptFile)}` : ""}`;
+  const tail = `${login ? `${SECURE_STORAGE_ENV}=${q(login)} ` : ""}claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion --settings ${q(settings)}${args.map((a) => ` ${q(a)}`).join("")}${promptFile ? ` --append-system-prompt-file ${q(promptFile)}` : ""}`;
   if (mode === "clean") return `cd ${q(home)} && ${join_(home)} && ${tail}${resume ? ` --resume ${q(resume)}` : ""}${dir !== home ? ` --add-dir ${q(dir)}` : ""}`;
   if (mode === "scan") return `cd ${q(dir)} && export AGENTNET_ADOPT_PHASE=scan AGENTNET_ADOPT_ROOTS=${q((roots?.length ? roots : [dir]).join(":"))} && ${join_(dir, `${scan!.agent} ${q(scan!.job)}`)} && ${tail} --setting-sources user --strict-mcp-config -n scan ${q(scan!.prompt)}`;
   return `cd ${q(dir)} && ${join_(dir)} && ${tail}${resume ? ` --resume ${q(resume)}` : ""}`;
@@ -92,8 +96,9 @@ export function directorCommand(dir: string, o: DirectorOpts): string {
 export const AUTH_STATUS = "claude auth status";
 
 // ---------- is the conversation saved where --resume looks ----------
-/** claude keeps a conversation at <config>/projects/<cwd with every non-alphanumeric char as "-">/<session>.jsonl. */
-export const transcriptSlug = (dir: string): string => dir.replace(/[^A-Za-z0-9]/g, "-");
+/** claude keeps a conversation at <config>/projects/<cwd with every non-alphanumeric char as "-">/<session>.jsonl.
+ *  The cwd is the real folder: the OS resolves symlinks when it starts claude. So the slug is made from the resolved path (a path that is not there keeps its own). */
+export const transcriptSlug = (dir: string): string => { let real = dir; try { real = realpathSync(dir); } catch { /* not there: its own path */ } return real.replace(/[^A-Za-z0-9]/g, "-"); };
 /** Is the conversation saved where `claude --resume` of this process would look? */
 export const hasConversation = (env: Record<string, string>, cwd: string, session: string): boolean =>
   existsSync(join(env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude"), "projects", transcriptSlug(cwd), `${session}.jsonl`));
@@ -108,5 +113,23 @@ export function ensureConversation(dir: string, session: string, own: string | n
   try { mkdirSync(dirname(mine), { recursive: true, mode: 0o700 }); copyFileSync(legacy, mine); return true; } catch { return false; }
 }
 
+/** The program of a Claude Code start. AGENTNET_CLAUDE_BIN: a scratch service starts a stub instead of the real claude. */
+export const bin = (env: Record<string, string | undefined>): string => env.AGENTNET_CLAUDE_BIN || "claude";
+
+/** The first start of an agent: flags in the order the launcher always wrote them (spawn-agent.sh), and the variables it exports. Pure. */
+export function launch(p: LaunchPlan): LaunchOut {
+  const argv = ["claude"];
+  if (p.model) argv.push("--model", p.model);
+  if (p.effort) argv.push("--effort", p.effort);
+  if (p.permissionMode) argv.push("--permission-mode", p.permissionMode);
+  if (p.settings) argv.push("--settings", p.settings);
+  if (p.leanFile) argv.push(p.leanChrome, "--strict-mcp-config", "--mcp-config", p.leanFile); // before another flag: --mcp-config takes every word up to the next one
+  if (p.channelFlag) argv.push(p.channelFlag, p.channel);
+  argv.push(...p.extraArgs, "--plugin-dir", p.mod, "--append-system-prompt-file", p.soulFile, "-n", p.name);
+  const env: Record<string, string> = { AGENTNET_AGENT: p.name, AGENTNET_JOB: p.job, AGENTNET_BOSS: p.boss, AGENTNET_URL: p.url, AGENTNET_TOKEN_FILE: p.tokenFile, AGENTNET_MOD: p.mod, CLAUDE_CODE_AUTO_COMPACT_WINDOW: p.compactWindow, LANG: p.lang };
+  if (p.configDir) env.CLAUDE_CONFIG_DIR = p.configDir;
+  return { argv, env, files: [p.soulFile] };
+}
+
 /** The command-line half of the Claude Code adapter. */
-export const claudeCommand: Command = { argvHead, keptArgs, freshArgv, resumeArgv, setFlag, launcherArgs, directorFlags, startScript, directorCommand, authStatus: AUTH_STATUS, hasConversation, ensureConversation };
+export const claudeCommand: Command = { bin, passEnv: ["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], withStatus: (argv, env) => status().withStatusLine(argv, status().claudeConfigDir(env)), statusSettings: (dir) => status().launchSettings(dir), argvHead, keptArgs, freshArgv, resumeArgv, setFlag, pickFlags: pickFlagsOf(setFlag), launcherArgs, directorFlags, startScript, directorCommand, authStatus: AUTH_STATUS, hasConversation, ensureConversation };

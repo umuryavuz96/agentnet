@@ -19,10 +19,10 @@ const g = await import("../src/net/browser/gate");
 const j = await import("../src/net/browser/join");
 const n = await import("../src/net/needs");
 const { noticeAddress } = await import("../src/net/browser/signin");
-const { findChrome } = await import("../src/net/browser/chrome");
+import { realChrome } from "./real-chrome";
 const { buildApp, makeFetch } = await import("../src/server");
 
-const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : findChrome(), it = chrome ? test : test.skip;
+const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : realChrome(), it = chrome ? test : test.skip;
 const until = async (ok: () => boolean | Promise<boolean>, ms: number, what: string) => { const t = Date.now(); while (!(await ok())) { if (Date.now() - t > ms) throw new Error(`no ${what} in ${ms} ms`); await Bun.sleep(100); } };
 const put = (f: string, x: unknown) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, JSON.stringify(x, null, 2)); return f; };
 const needs = (id: string) => { flush(); return (get(id)?.needs ?? []).map(({ kind, what }) => `${kind} ${what}`).sort(); };

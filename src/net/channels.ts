@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { alive, sameProcess } from "./liveness";
-import { claudeConfigDir } from "./statusLineSettings";
+import { claudeConfigDir } from "../runtime/statusLineSettings";
 import { parentOf } from "./windows";
 
 /** The `channel` column of an agent: the spec and the state folder it was spawned with, and the env file that is read at every start. */

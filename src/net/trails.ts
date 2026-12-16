@@ -137,7 +137,7 @@ export const AVOID_AT = 2;
 
 // ---------- Entire ----------
 /** Agentnet boilerplate that says nothing about the work: the boot line, the task-list rule, delivery lines, the mod note. */
-const NOISE = [/^(?:\[agentnet:boot\] )?You are [a-z0-9-]+ on the agentnet\b/i, /^#\d+ \[[a-z]+\] /, /^agentnet: \d+ messages/, /PRIORITY RULE: (task management|the plan comes first)/, /^Messages from other agents arrive/, /^\[(Voice|Chat)/];
+const NOISE = [/^(?:\[agentnet:boot\] )?You are [a-z0-9-]+ on (?:the )?agentnet\b/i, /^#\d+ \[[a-z]+\] /, /^agentnet: \d+ messages/, /PRIORITY RULE: (task management|the plan comes first)/, /^Messages from other agents arrive/, /^\[(Voice|Chat)/];
 /** The prompt without boilerplate lines (delivery lines keep their quoted subject, which names the work). */
 export function cleanPrompt(p: string) {
   return p.split("\n").map((l) => { const m = /^#\d+ \[[a-z]+\] [a-z0-9@-]+: "(.*)"$/.exec(l.trim()); return m ? m[1]! : NOISE.some((r) => r.test(l.trim())) ? "" : l.replace(/^\s*You are [a-z0-9-]+(?: for [^.]+)?\.\s*Boss: [a-z0-9-]+\.\s*(?:Teammates?: [^.]*\.\s*)?(?:Job:\s*)?/i, ""); }).filter((l) => l.trim()).join("\n");
@@ -175,10 +175,14 @@ function workTrailer(repo: string, sha: string, values: string) {
  *  Stops when a test swaps the database. */
 async function sliced<T>(d: Database, items: T[], each: (x: T) => void) {
   for (let i = 0; i < items.length && handle === d;) {
-    d.transaction(() => { const end = performance.now() + SLICE_MS; do each(items[i++]!); while (i < items.length && performance.now() < end); })();
+    const start = performance.now();
+    d.transaction(() => { const end = start + SLICE_MS; do each(items[i++]!); while (i < items.length && performance.now() < end); })();
+    const took = performance.now() - start; sliceStats.count++; sliceStats.worst = Math.max(sliceStats.worst, took); sliceStats.held.push(took); if (sliceStats.held.length > 2000) sliceStats.held.shift();
     await new Promise((turn) => setImmediate(turn));
   }
 }
+/** How long the longest slice held the loop (its transaction and commit), and how many slices ran, and each slice time: tests read it, nothing else. */
+export const sliceStats = { worst: 0, count: 0, /** the last 2000 slice times, ms */ held: [] as number[] };
 async function indexRepo(d: Database, repo: string, r: Resolver) {
   if (!existsSync(join(repo, ".git"))) return;
   const refs = new Map((await gitLong(repo, "for-each-ref", "--format=%(objectname) %(refname)", "refs/entire/checkpoints/")).trim().split("\n").filter(Boolean)

@@ -1,23 +1,23 @@
 <script setup lang="ts">
 // The one agent card: the 2D map, the Cards view and the director (running, not running, first set-up) all draw this.
-// Anatomy: the agent's dotted globe, whose motion is the state (an amber or red edge when it needs you or is blocked);
+// Anatomy: the agent's maker logo, dimmed when it has no live session (an amber or red edge when it needs you or is blocked);
 // name, chips, state ring and details button in one top row; the model and the context figure under it; the line it works on; plan progress; the context window
 // as a fill along the card's bottom edge. A working card carries a soft wash of its colour. A state change cross-fades the wash
-// and the globe's edge, sweeps one band of light up the card and cross-fades the ring. Nothing changes size on a state, selection or hover change:
+// and the logo's edge, sweeps one band of light up the card and cross-fades the ring. Nothing changes size on a state, selection or hover change:
 // every effect is a layer whose transform or opacity moves.
 // Hover: every part reads one class (`hot`) and one token pair (--hv-d, --hv-e), so they start and end on the same frame.
 import { computed, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import TrailLine from "./TrailLine.vue";
 import { agentSlot, hueForSlot } from "./chat/agentHue";
-import Globe from "../next/pagekit/Globe.vue";
-import type { GlobeState } from "../next/pagekit/globe";
+import AgentMark from "../next/pagekit/AgentMark.vue";
+import type { MarkState } from "../next/pagekit/agentMark";
 import { net, windows, humanDoing, ctxView, type AgentRow } from "../net";
 import { curJob, endedText, planCount, planLine } from "../plan";
 import { short } from "../trailView";
 import { isBypass, modeText } from "../permissionMode";
 import { brk, crewState } from "../crewTree";
-import ModelLabel from "./ModelLabel.vue";
+import ProviderModel from "./ProviderModel.vue";
 import Logo from "../next/chat/Logos/Logo.vue";
 import RollText from "./RollText.vue";
 import FoldKey from "./FoldKey.vue";
@@ -32,7 +32,10 @@ import { useDirectorLaunch } from "../ui/directorLaunch";
 import { directorRowState, launchErrorLine } from "../ui/launchText";
 import { restWord } from "../cardline";
 import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
-import { can, runsNow } from "../next/agents/agent";
+import { can, finishLeft, freshView, runsNow } from "../next/agents/agent";
+import { restartAgent } from "../next/agents/actions";
+import { stopAgent } from "../next/agents/despawn";
+import { failedFor, startFailedWords } from "../startFailed";
 
 const props = withDefaults(defineProps<{
   row: AgentRow | null; name: string; id?: string; dir?: boolean; lead?: boolean; sel?: boolean;
@@ -62,6 +65,7 @@ const st = computed<St>(() => directorRowState(st0.value, !!isRoot.value, boot.v
 const st0 = computed<St>(() => {
   const r = props.row;
   if (!r) return props.hadRoot ? "notrunning" : "setup";
+  const f = freshView(r); if (f) return f.st; // a fresh restart shows its phase, whatever the life of the row says
   if (isRoot.value && gone.value) return "notrunning";
   if (r.life === "starting") return "starting";
   if (r.life === "stopping") return "stopping";
@@ -71,7 +75,13 @@ const st0 = computed<St>(() => {
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
-const word = computed(() => (st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value]));
+// AGENT-1273: a start that failed stays on the map with its reason, Retry and Remove
+const sf = computed(() => !isRoot.value && !!props.row?.startFailed);
+const sfText = computed(() => (sf.value ? startFailedWords(props.row?.startFailed) : null));
+const sfBusy = ref(false);
+const retry = async () => { sfBusy.value = true; try { await restartAgent(props.name); } finally { sfBusy.value = false; } };
+const remove = async () => { sfBusy.value = true; try { await stopAgent(props.name); } finally { sfBusy.value = false; } };
+const word = computed(() => (sf.value ? "Start failed" : null) ?? freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
 // one ripple per state change, none on first paint
 const rip = ref(0);
 watch(st, () => { rip.value++; });
@@ -83,8 +93,8 @@ const win = computed(() => (ctxv.value ? tok(ctxv.value.window) : null));
 // each agent its own colour (owner msg 8240: "all agents are in same color"): the shared rule in chat/agentHue.ts, so the chat
 // shows the same hue as this card.
 const hue = computed(() => hueForSlot(isRoot.value ? 0 : agentSlot(props.name)));
-// the agent's globe turns with the card's state: no live session is still and grey, work and starting spin, the rest turn slowly
-const globe = computed<GlobeState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
+// the maker logo's state: no live session dims it; the rest draw it plain
+const globe = computed<MarkState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
 const ctxTip = computed(() => (ctxv.value ? `${tok(ctxv.value.tokens)} of ${tok(ctxv.value.window)} context used` : word.value));
 const isLead = computed(() => props.lead ?? Object.values(net.agents).some((a) => a.boss === props.name && a.name !== props.name));
 const winOpen = computed(() => (props.row?.window as { open?: boolean } | undefined)?.open === true);
@@ -110,9 +120,10 @@ const hooked = computed<ReturnType<typeof hookCard>>((prev) => {
 // the clock is read only where a card shows a time, so a tick renders no other card
 const marks = computed(() => marksOf(props.row?.recentTools));
 const cost = computed(() => costText(props.row?.cost));
-const runTime = computed(() => { const r = props.row, t0 = r?.spawnedAt; return t0 ? runText((gone.value ? r.lifeSince : net.now) - t0) : ""; });
+const finish = computed(() => finishLeft(props.row, net.now)); // a finished agent waits for its boss: the server finishes it then
+const runTime = computed(() => { const r = props.row, t0 = r?.spawnedAt, f = r ? failedFor(r, net.now) : null; if (f != null) return `failed ${runText(f)} ago`; return t0 ? runText((gone.value ? r.lifeSince : net.now) - t0) : ""; });
 const needs = computed(() => (props.row && props.row.life !== "gone" ? props.row.needs ?? [] : []));
-const foot = computed(() => !!props.row && (!!cost.value || !!runTime.value || marks.value.length > 0 || !!props.kids));
+const foot = computed(() => !!props.row && (!!finish.value || !!cost.value || !!runTime.value || marks.value.length > 0 || !!props.kids));
 
 // a director that ran before and is gone: where it ran and when
 const folder = computed(() => props.last?.dir?.replace(/^\/Users\/[^/]+/, "~") ?? null);
@@ -136,7 +147,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 </script>
 
 <template>
-  <div ref="el" :class="['fcard', 'anc', 's-' + st, { dir: isRoot, sel, hot: isHot, near, norow: !row, ctxl: ctx != null }]" :data-id="id ?? row?.id ?? name" :data-s="st" :style="{ '--ah': hue }" role="button" tabindex="0" :aria-pressed="sel ? 'true' : 'false'"
+  <div ref="el" :class="['fcard', 'anc', 's-' + st, { sf, dir: isRoot, sel, hot: isHot, near, norow: !row, ctxl: ctx != null }]" :data-id="id ?? row?.id ?? name" :data-s="st" :style="{ '--ah': hue }" role="button" tabindex="0" :aria-pressed="sel ? 'true' : 'false'"
     @click="emit('pick')" @keydown.enter.self.prevent="emit('pick')" @keydown.space.self.prevent="emit('pick')" @pointerenter="onEnter" @pointerleave="onLeave" @pointermove="onMove">
     <i class="fsh" aria-hidden="true" />
     <span class="ffx" aria-hidden="true">
@@ -150,7 +161,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
     <span v-if="ctx != null && win" class="fcr" :title="ctxTip">{{ win }}</span>
 
     <span class="fhd">
-      <span class="fav" aria-hidden="true"><Globe :name="name" :size="32" :state="globe" /><Transition name="xf"><i v-if="st === 'waiting' || st === 'blocked'" :key="st" class="fring" :data-s="st" /></Transition></span>
+      <span class="fav" aria-hidden="true"><AgentMark :name="name" :size="32" :state="globe" /><Transition name="xf"><i v-if="st === 'waiting' || st === 'blocked'" :key="st" class="fring" :data-s="st" /></Transition></span>
       <span class="fid">
         <span class="fr top">
           <span class="fch">
@@ -166,7 +177,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
           <button v-if="row" type="button" class="fdet" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop @pointerdown.stop><Icon name="panel-right" :size="14" /></button>
         </span>
         <span v-if="row" class="fr fmr">
-          <ModelLabel v-if="row.model" class="fmd" :model="row.model" :info="row.modelInfo" />
+          <ProviderModel class="fmd" :row="row" />
           <span v-if="isRoot" class="fchip role">Director</span><span v-else-if="isLead" class="fchip role">Lead</span>
           <span v-if="row.standing && !isRoot" class="fchip" title="Standing: not finished or put to sleep">Standing</span>
           <span v-if="winOpen" class="fchip win" title="Its Terminal window is open on the server Mac"><Icon name="square-terminal" :size="11" /> open</span>
@@ -178,8 +189,9 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 
     <template v-if="row">
       <GoalLine :held="row.held" />
-      <span v-if="hook !== undefined || failText || blockedOn || pl || doing" :class="['fact', { hooked, stepped: !blockedOn && pl && 'no' in pl }]" :data-map="hook !== undefined ? '' : undefined">
+      <span v-if="hook !== undefined || failText || sfText || blockedOn || pl || doing" :class="['fact', { hooked, stepped: !blockedOn && pl && 'no' in pl }]" :data-map="hook !== undefined ? '' : undefined">
         <span v-if="failText" :key="'f' + failText" class="fline bad fx" :title="failText">{{ shortenAt(failText, STEP_MAX) }}</span>
+        <span v-else-if="sfText" :key="'s' + sfText" class="fline bad fx" :title="sfText"><b>Start failed</b> · {{ sfText }}</span>
         <span v-else-if="blockedOn" :key="'b' + blockedOn" class="fline bad fx" :title="blockedOn">Blocked: {{ shortenAt(blockedOn, STEP_MAX - 9) }}</span>
         <span v-else-if="pl && 'no' in pl" :key="pl.no" class="fline fstep fx" :title="pl.text"><span class="fno">{{ pl.no }}</span>{{ pl.text }}</span>
         <span v-else-if="pl" :key="'job' + pl.ended.id" class="fline fx" :title="ended">{{ shortenAt(ended, STEP_MAX) }}</span>
@@ -187,17 +199,22 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
         <HookAct v-if="hooked" :hook="hooked" />
       </span>
 
-      <TrailLine :row="row" />
+      <TrailLine v-if="!sf" :row="row" />
       <!-- Cards view: a sign-in it needs. On the map the strip stands under the card (MapNeeds.vue) -->
       <div v-if="acts && needs.length" class="fneed"><NeedSignIn v-for="n in needs" :key="needKey(n)" compact :agent="name" :live="row.life === 'live'" :runs="runsNow(row)" :need="n" @token="emit('details')" /></div>
       <span v-if="foot" class="fft">
         <span v-if="cost || runTime" class="fcost"><RollText v-if="cost" :text="cost" :class="{ shim: st === 'working' }" /><template v-if="cost && runTime"> · </template>{{ runTime }}</span>
         <span v-if="marks.length" class="ftl" aria-label="Tools it used"><template v-for="m in marks" :key="m.key"><Logo v-if="'logo' in m" :server="m.logo" :size="15" /><Icon v-else :name="m.icon" :size="15" /></template></span>
+        <span v-if="finish" class="ffin num" title="The server finishes this agent when the time ends, or at once when its boss grades the job">{{ finish }}</span>
         <FoldKey v-if="kids" :n="kids" :folded="!!folded" noun="report" @fold="emit('fold')" />
       </span>
       <span v-if="offer" class="acts" @click.stop @keydown.stop>
         <button v-if="can(row, 'resume')" type="button" class="cta" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')"><template v-if="boot">{{ launch.word.value }}</template><template v-else>Resume director <Icon name="arrow-up-right" :size="14" /></template></button>
         <button type="button" class="fresh" :disabled="boot" @click="emit('fresh')">Start fresh</button>
+      </span>
+      <span v-else-if="sf" class="acts" @click.stop @keydown.stop @pointerdown.stop>
+        <button type="button" class="cta" :disabled="sfBusy" @click="retry"><Icon name="rotate-ccw" :size="14" /> Retry</button>
+        <button type="button" class="fresh" :disabled="sfBusy" @click="remove">Remove</button>
       </span>
       <span v-else-if="acts" class="acts" @click.stop @keydown.stop>
         <button v-if="can(row, 'screen')" type="button" class="btn sm" :disabled="btnOff" :title="btnTip" :aria-label="`Open ${name} in Terminal`" @click="emit('open')"><Icon name="square-terminal" :size="14" /> Open</button>
@@ -227,8 +244,9 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fcard:focus-visible{outline:2px solid var(--sel);outline-offset:3px}
 /* idle agents step back; a stopping one too. The box stays opaque: --dim mixes its fill with the canvas and dims the content */
 .fcard.s-idle:not(.sel):not(.hot):not(:focus-visible){--dim:55%}
-.fcard:is(.s-stopping,.s-closed,.s-failed):not(.sel):not(.hot){--dim:60%}
-.fcard:is(.s-idle,.s-stopping,.s-closed,.s-failed) > :not(.fsh,.fsheen){opacity:var(--dim,1);transition:opacity var(--hd) var(--he)}
+.fcard:is(.s-stopping,.s-closed,.s-failed):not(.sel):not(.hot):not(.sf){--dim:60%}
+.fcard.sf{--sc:var(--bad)}
+.fcard:is(.s-idle,.s-stopping,.s-closed,.s-failed):not(.sf) > :not(.fsh,.fsheen){opacity:var(--dim,1);transition:opacity var(--hd) var(--he)}
 /* rings: selection (::before), needs you and the message glow (::after; the map animates its opacity) */
 .fcard::before,.fcard::after{content:"";position:absolute;inset:-2px;border-radius:18px;pointer-events:none;opacity:0;z-index:3}
 .fcard::before{box-shadow:0 0 0 2px var(--sel);transition:opacity .16s ease}
@@ -277,10 +295,10 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 /* top row: name, then the state ring, 8 px before the details button */
 .fr.top{gap:0}
 /* the model row: the Anthropic mark and model, then the chips; a chip is whole or not drawn */
-.fmr{min-height:16px;align-items:center;gap:4px}
+.fmr{min-height:16px;align-items:center;gap:2px 4px;flex-wrap:wrap}
 .fmd{flex:0 1 auto;font-size:12px;line-height:16px;color:var(--muted)}
 .fmr > .fchip{flex:none}
-/* the globe's slot; a still amber or red edge round it when the agent needs you or is blocked */
+/* the logo's slot; a still amber or red edge round it when the agent needs you or is blocked */
 .fav{position:relative;flex:none;width:32px;height:32px}
 .fring{position:absolute;inset:-2px;border-radius:50%;pointer-events:none;box-shadow:inset 0 0 0 1.5px var(--sc)}
 /* the state word: a grid cell flush right; the roll leaves and enters in the same cell; a longer word ends in an ellipsis */
@@ -294,6 +312,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fspin[data-s="working"],.fspin[data-s="setup"]{--pc:var(--on)}.fspin[data-s="waiting"]{--pc:var(--warn)}.fspin[data-s="blocked"]{--pc:var(--bad);border-color:var(--bad)}
 .xf-enter-active,.xf-leave-active{transition:opacity .45s ease}
 .xf-enter-from,.xf-leave-to{opacity:0}
+.ffin{flex:none;min-width:17ch;margin-left:auto;text-align:right;color:var(--pend);font-weight:550;font-variant-numeric:tabular-nums;white-space:nowrap}
 .fchip{display:inline-flex;align-items:center;gap:3px;height:16px;padding:0 5px;border-radius:5px;font-weight:550;font-size:10.5px;line-height:16px;color:var(--muted);background:color-mix(in srgb,var(--ink) 7%,transparent);white-space:nowrap}
 .fchip.byp{color:var(--bad);background:color-mix(in srgb,var(--bad) 15%,transparent)}
 .fchip.grew{color:var(--pend);background:color-mix(in srgb,var(--pend) 13%,transparent)}

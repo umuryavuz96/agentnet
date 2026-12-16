@@ -126,7 +126,7 @@ describe("review", () => {
 describe("tool schema", () => {
   test("the plugin's copy of the kinds equals kinds.ts (bun scripts/sync-kinds.ts writes it)", async () => {
     const { kindsLine } = await import("../../../scripts/sync-kinds");
-    const reg = await Bun.file(join(import.meta.dir, "../../../plugin/hooks/register.ts")).text();
+    const reg = await Bun.file(join(import.meta.dir, "../../../plugin/shared/tools.ts")).text();
     expect(reg).toContain(kindsLine());
     expect(reg.match(/const WORK_KINDS: /g)?.length).toBe(1);
   });

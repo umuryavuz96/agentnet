@@ -1,0 +1,8 @@
+{
+  "conversation_id": "c0ffee00-1111-4222-8333-444455556666",
+  "status": "SUCCESS",
+  "response": "hello",
+  "usage": { "input_tokens": 120, "output_tokens": 30, "cached_tokens": 40 },
+  "num_turns": 2,
+  "duration_seconds": 3.5
+}

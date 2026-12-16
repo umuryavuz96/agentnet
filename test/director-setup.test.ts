@@ -10,16 +10,16 @@ const { ROOT } = await import("../src/core/config");
 const { useDatabase } = await import("../src/core/db");
 const store = await import("../src/net/store");
 const { createAgent } = await import("../src/net/routes");
-const rr = await import("../src/net/rootRestart");
+const af = await import("../src/net/agentFresh");
 const { startDirector } = await import("../src/net/director");
 const cfg = await import("../src/net/agent-config");
 const put = (f: string, x: unknown) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, typeof x === "string" ? x : JSON.stringify(x)); return f; };
 const conf = join(ROOT, "config", "director.json"), TOOLS = { tmux: true, claude: true } as Parameters<typeof startDirector>[2];
-afterAll(() => { rmSync(conf, { force: true }); rr._reset(); for (const k of keys) if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; });
+afterAll(() => { rmSync(conf, { force: true }); af._reset(); for (const k of keys) if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; });
 
 let t = "", homes = "", def = "", launcher = "";
 beforeEach(() => {
-  useDatabase(new Database(":memory:")); store._reset(); rr._reset(); t = realpathSync(mkdtempSync(join(tmpdir(), "an-dir-"))); homes = process.env.AGENTNET_HOMES = join(t, "homes"); process.env.AGENTNET_AGENTS_DIR = join(t, "agents");
+  useDatabase(new Database(":memory:")); store._reset(); af._reset(); t = realpathSync(mkdtempSync(join(tmpdir(), "an-dir-"))); homes = process.env.AGENTNET_HOMES = join(t, "homes"); process.env.AGENTNET_AGENTS_DIR = join(t, "agents");
   rmSync(join(ROOT, "agents", "root"), { recursive: true, force: true }); put(join(t, "agents", "base", "setup.json"), {}); put(join(t, "agents", "base", "rules.md"), "rules"); put(join(t, "agents", "library", "servers.json"), { house: { command: "h" } });
   def = put(join(t, "agents", "types", "boss", "setup.json"), { servers: ["house"], keys: ["SHOP_KEY"], tools: ["Read"], account: "own" }); launcher = put(join(t, "launch"), "#!/bin/sh\n");
   createAgent({ name: "root", job: "Director", by: "test" });

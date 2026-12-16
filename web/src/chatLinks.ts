@@ -2,18 +2,18 @@
 // icon, a name and a title, never a raw or cut address. Pure: no DOM. md.ts parses the markdown first and asks here about
 // each link it found, so a link is always whole. A bare ticket key becomes a link only when the chat knows where its
 // project lives, like a GitHub autolink: prefix to address. With no known address it is a chip that is no link.
-import { itemOf } from "../../plugin/hooks/links";
-import { decode, knownSiteKeys, parseLink, providerById, ticketMarkOk, typeLook, type Card, type KeyMap, type LinkKind } from "../../plugin/hooks/providers";
+import { itemOf } from "../../plugin/shared/links";
+import { decode, knownSiteKeys, parseLink, providerById, ticketMarkOk, typeLook, type Card, type KeyMap, type LinkKind } from "../../plugin/shared/providers";
 import { iconSvg } from "./chatIcons";
 import { esc } from "./chatMarkers";
 import { logoHtml } from "./next/chat/Logos/logoSheet";
 
-export type { LinkKind } from "../../plugin/hooks/providers";
+export type { LinkKind } from "../../plugin/shared/providers";
 export interface KnownLink {
   kind: LinkKind;
   /** a ticket's key, a pull request or issue number, a short commit id; else the address */ id: string;
   /** "owner/repo" on GitHub */ repo?: string;
-  /** the registry entry that owns the address (plugin/hooks/providers.ts) */ provider?: string;
+  /** the registry entry that owns the address (plugin/shared/providers.ts) */ provider?: string;
   /** the brand mark the chip wears (next/chat/Logos, the same files the tool rows use) */ logo?: string;
   /** what the chip calls the thing; for a page of no known kind, its host */ name: string;
   /** a title the address itself carries */ slug?: string;
@@ -102,7 +102,7 @@ export function linkChip(href: string, words: string, meta?: LinkMeta): string |
   return `<a class="cx-chip cx-ref" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-ref="${REF[kind] ?? "link"}" data-id="${esc(id)}"${repo ? ` data-repo="${esc(repo)}"` : ""}${fetch ? ` data-fetch="${fetch}"` : ""}>${mark}<b${SAME_NAMED.has(kind) ? ' class="cx-title"' : ""}>${esc(name)}</b>${title ? `<span class="cx-lt">${esc(title)}</span>` : ""}${card?.status ? `<span class="cx-st">${esc(card.status)}</span>` : ""}${card?.owner ? (card.type ? avatarHtml(card.owner, card.avatar) : `<span class="cx-own">${esc(card.owner)}</span>`) : ""}</a>`;
 }
 
-export { setSiteKeys, splitKeys, TICKET_MARK, type KeyMap, type KeyPart } from "../../plugin/hooks/providers";
+export { setSiteKeys, splitKeys, TICKET_MARK, type KeyMap, type KeyPart } from "../../plugin/shared/providers";
 // a ticket's own page only: that is the address a bare key can be completed with
 const JIRA_PAGE = /^(https:\/\/[A-Za-z0-9-]+\.atlassian\.net\/browse\/)(([A-Z][A-Z0-9]{1,9})-[1-9]\d{0,6})\/?$/;
 /** `map` plus what these addresses teach; a newer address wins. The same object when nothing is new. */

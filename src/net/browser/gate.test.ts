@@ -2,7 +2,7 @@
 // into one signed-in browser. Each agent gets only the sites of its grant; every call that is not on the list is refused; the way out
 // holds for what a page does by itself. Made-up sites only (*.test on a local port). Skipped with no Chrome; the Playwright part also
 // with no Playwright MCP: set PLAYWRIGHT_MCP to its cli.js (`npm i @playwright/mcp` in a folder of your own) to run it.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, jest, test } from "bun:test";
 import { createSocket } from "node:dgram";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,11 +20,12 @@ const s = await import("./store");
 const h = await import("./holder");
 const w = await import("./wayout");
 const g = await import("./gate");
-const { chromeLauncher, findChrome } = await import("./chrome");
+import { realChrome } from "../../../test/real-chrome";
+const { chromeLauncher } = await import("./chrome");
 const { buildApp, makeFetch } = await import("../../server");
 
 // No Chrome, or Linux with no screen (this Chrome has a window and ends at once there): the real-Chrome tests are skipped.
-const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : findChrome(), PW = process.env.PLAYWRIGHT_MCP ?? "", pw = !!chrome && !!PW && existsSync(PW);
+const chrome = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? null : realChrome(), PW = process.env.PLAYWRIGHT_MCP ?? "", pw = !!chrome && !!PW && existsSync(PW);
 if (chrome && !pw) console.log("gate.test: the Playwright part is skipped; set PLAYWRIGHT_MCP to the cli.js of @playwright/mcp to run it");
 const T = 60_000;
 const until = async (ok: () => boolean, ms: number, what: string) => { const t = Date.now(); while (!ok()) { if (Date.now() - t > ms) throw new Error(`no ${what} in ${ms} ms`); await Bun.sleep(50); } };
@@ -315,8 +316,12 @@ test("a tab that holds an open page stays open past HOP_MS, its init script does
   const nav = await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, agentSession);
   expect(nav.error).toBeUndefined();
   // the page lands: the gate's guard hears of it, as Chrome says it
-  fake.tell({ method: "Page.frameNavigated", sessionId: `G-${targetId}`, params: { frame: { id: "main", url: "https://www.amazon.nl/" } } });
-  await Bun.sleep(2 * g.HOP_MS + 500);
+  jest.useFakeTimers();
+  try {
+    fake.tell({ method: "Page.frameNavigated", sessionId: `G-${targetId}`, params: { frame: { id: "main", url: "https://www.amazon.nl/" } } });
+    jest.advanceTimersByTime(2 * g.HOP_MS + 500);
+    await Promise.resolve();
+  } finally { jest.useRealTimers(); }
   expect(fake.sent.slice(from).some((x) => x.method === "Page.navigate" && x.sessionId === `G-${targetId}` && x.params.url === "about:blank")).toBe(false);
   expect(fake.sent.slice(from).some((x) => x.method === "Target.closeTarget" && x.params.targetId === targetId)).toBe(false);
   // the agent's init script reaches Chrome as it is: no gate line in front of it that throws on this page

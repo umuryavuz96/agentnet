@@ -1,6 +1,9 @@
 // One reading of an agent's job plan. The panel's plan, the card line and the team panel all draw from it, so the three
 // never disagree. Pure: no clock, no fetch.
+import { stepTitle } from "../../src/net/jobs";
 import type { AgentRow, Ask, Evidence, Job, Step } from "./net";
+
+export const displayStep = (step: Pick<Step, "title" | "text">) => step.title ?? stepTitle(step.text);
 
 /** The current job (the last one), or null on an agent that has none yet or was folded before jobs existed. */
 export const curJob = (a: Pick<AgentRow, "jobs" | "activeJob">): Job | null => {
@@ -65,7 +68,7 @@ export function planLine(a: Pick<AgentRow, "jobs">): PlanLine | null {
   if (!j || j.legacy || !j.steps.length) return null;
   if (j.closedAt != null) { const s = j.steps.find((x) => stepLook(x) === "unfinished"); return { ended: j, at: s ? stepNo(j, s) : null }; }
   const s = activeStep(j);
-  return s ? { no: stepNo(j, s), text: s.text } : null;
+  return s ? { no: stepNo(j, s), text: displayStep(s) } : null;
 }
 /** How an ended job reads on one line. `ago` is the time since it closed, already formatted. */
 export const endedText = (l: { ended: Job; at: string | null }, ago: string) => `Job ${l.ended.id} ${l.ended.outcome}` + (l.at ? ` at step ${l.at}` : ` · reported ${ago} ago`);

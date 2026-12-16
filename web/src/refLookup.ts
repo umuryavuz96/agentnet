@@ -1,8 +1,9 @@
+import { displayStep } from "./plan";
 // What a reference chip points at (docs/CHAT-TEXT-MARKERS.md). A commit, branch, pull request or message is asked from
 // the service (src/net/chatRefs.ts) and kept as long as the service says (a pull request, up to ten minutes), else 60 s;
 // a step or job is looked up in the agent's plan. A hover only reads what is kept, and asks when that is missing or old.
 import { knownLink, type LinkKind, type LinkMeta } from "./chatLinks";
-import { providerById, typeLook } from "../../plugin/hooks/providers";
+import { providerById, typeLook } from "../../plugin/shared/providers";
 import { agoWords } from "./trail";
 import type { Job } from "./net";
 import type { ChipTone } from "./chatMarkers";
@@ -102,7 +103,7 @@ export function planCard(jobs: readonly Job[] | undefined, kind: "step" | "job",
   if (!job) return null;
   const state = (text: string): StateChip => ({ tone: STATE_TONE[text] ?? "info", text });
   const step = job.steps.find((s) => s.n === at!.step);
-  if (step) return { head: `step ${job.id}.${step.n}`, state: state(step.status), title: step.text, line: job.goal ? `Job ${job.id}: ${job.goal}` : `Job ${job.id}` };
+  if (step) return { head: `step ${job.id}.${step.n}`, state: state(step.status), title: displayStep(step), line: job.goal ? `Job ${job.id}: ${job.goal}` : `Job ${job.id}` };
   const live = job.steps.filter((s) => s.status !== "dropped"), done = live.filter((s) => s.status === "done").length;
   return { head: `job ${job.id}`, state: state(job.outcome ?? "open"), title: job.goal ?? job.brief ?? "No goal written", line: live.length ? `${done} of ${live.length} steps done` : "No steps" };
 }

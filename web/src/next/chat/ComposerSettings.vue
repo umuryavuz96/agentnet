@@ -1,22 +1,23 @@
 <script setup lang="ts">
-// The composer's settings (agentnet-mac Sources/Chat/Composer/ComposerSettings): the key that
-// sends, what happens while the agent works, and how the feed reads. Kept in chatPrefs.
+import ComposerSwitches from "./ComposerSwitches.vue";
+import type { ChatData } from "./useChat";
 import { computed } from "vue";
 import Seg from "../ui/Seg.vue";
 import Switch from "../ui/Switch.vue";
 import { prefs } from "../../chatPrefs";
 
-const props = defineProps<{ agent: string; isRoot: boolean }>();
+const props = defineProps<{ chat: ChatData }>();
 const KEYS = [["enter", "Enter"], ["mod", "⌘ Enter"]] as const;
 const BUSY = [["queue", "Queue"], ["interrupt", "Interrupt"]] as const;
 const SIZES = [["s", "Small"], ["m", "Medium"], ["l", "Large"]] as const;
-const whileLabel = computed(() => `While ${props.agent} works`);
+const whileLabel = computed(() => `While ${props.chat.name} works`);
 </script>
 
 <template>
   <div class="set">
+    <ComposerSwitches :chat="chat" />
     <div class="r"><span>Send with</span><Seg v-model="prefs.sendKey" :items="KEYS" label="Send with" /></div>
-    <div v-if="!isRoot" class="r"><span>{{ whileLabel }}</span><Seg v-model="prefs.busy" :items="BUSY" :label="whileLabel" /></div>
+    <div v-if="!chat.isRoot" class="r"><span>{{ whileLabel }}</span><Seg v-model="prefs.busy" :items="BUSY" :label="whileLabel" /></div>
     <div class="r"><span>Tool calls start expanded</span><Switch v-model="prefs.toolsOpen" label="Tool calls start expanded" /></div>
     <div class="r"><span>Text size</span><Seg v-model="prefs.size" :items="SIZES" label="Text size" /></div>
   </div>

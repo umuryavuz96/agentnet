@@ -30,7 +30,10 @@ const { sent } = await import("./feed");
 const spawned: string[] = [], exits: ((code: number) => void)[] = [], keys: string[][] = [], sessions = new Set<string>(["agentnet-ctl-agent"]);
 const tmux: import("./windows").Tmux = { run: (a) => { keys.push(a); if (a[0] === "has-session") return { code: sessions.has(a[2]!.replace(/^=/, "")) ? 0 : 1, out: "" }; return { code: 0, out: "" }; } };
 setTerminal({ tmux }); afterAll(() => setTerminal(null));
-const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); ct.agentControlRoutes(api, { spawn: (c, onExit) => { spawned.push(c); if (onExit) exits.push(onExit); }, tmux, kill: () => {} }); app.route("/api/v1", api);
+const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); const typed: string[] = []; let typeRefusal: { ok: false; code: "input-busy"; detail: string } | null = null;
+let askWaitMs: number | undefined;
+let simulated: import("./liveTerminal").LiveTermDeps["type"];
+ct.agentControlRoutes(api, { get askWaitMs() { return askWaitMs; }, spawn: (c, onExit) => { spawned.push(c); if (onExit) exits.push(onExit); }, tmux, kill: () => {}, mode: async (name, mode) => { if (typeRefusal) return { ok: false, code: "failed", detail: typeRefusal.detail }; typed.push(`${name}: mode ${mode}`); return { ok: true }; }, type: async (name, key, command) => { if (simulated) return simulated(name, key, command); if (typeRefusal) return typeRefusal; typed.push(`${name}: ${command}`); return { ok: true, session: "agentnet-ctl-agent" }; }, }); app.route("/api/v1", api);
 const req = (method: string, path: string, body?: unknown) => app.request(`/api/v1/agentnet/agents/ctl-agent${path}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
 const inbox = (to: string) => (rt.nameMap(), (useDatabaseRows(to)));
 let dbh: InstanceType<typeof Database>;
@@ -38,6 +41,7 @@ const useDatabaseRows = (to: string) => (dbh.query("SELECT m.* FROM messages m W
 const aid = (n: string) => st.live().find((s) => s.name === n)!.id;
 
 beforeEach(() => {
+  typed.length = 0; typeRefusal = null;
   dbh = new Database(":memory:"); useDatabase(dbh); st._reset(); op.ownerReset(); spawned.length = 0; keys.length = 0; sessions.clear(); sessions.add("agentnet-ctl-agent");
   rt.createAgent({ name: "lead-1", boss: "root", job: "t", by: "test" });
   rt.createAgent({ name: "ctl-agent", boss: "lead-1", job: "t", by: "test" });
@@ -97,6 +101,8 @@ describe("schedulesOf", () => {
   });
 });
 
+let pressed = 0;
+afterAll(async () => { (await import("../runtime")).unregisterRuntime("fake-nohook"); });
 describe("routes", () => {
   test("GET schedules lists them; unknown agent is 404", async () => {
     await bg({ id: "j1", kind: "schedule", state: "active", cron: "*/5 * * * *", prompt: "ping" });
@@ -161,6 +167,30 @@ describe("routes", () => {
     expect(sent.pending("ctl-agent").find((e) => e.nonce === "stop-2")!.failed).toBe(true);
     sent.drop("ctl-agent", "stop-2");
   });
+  test("Stop of an agent whose CLI has no Escape hook (caps.interruptHook false): the turn ends in the store", async () => {
+    op.ownerReset();
+    const db = (await import("../core/db")).db;
+    const rtm = await import("../runtime"), base = rtm.resolveRuntime({ provider: "codex" }); pressed = 0;
+    rtm.registerRuntime({ ...base, kind: "fake-nohook", caps: { ...base.caps, interruptHook: false }, interrupt: async () => { pressed++; return true; } });
+    db().run("UPDATE agents SET provider = 'fake-nohook' WHERE name = 'ctl-agent'");
+    st.emit({ agent: aid("ctl-agent"), type: "TurnStarted", data: { turn: "t-gem" }, source: "mod", ts: Date.now() }); st.flush();
+    expect(st.get(aid("ctl-agent"))!.state).toBe("working");
+    expect((await req("POST", "/stop")).status).toBe(200);
+    expect(pressed).toBe(1);
+    const s = st.get(aid("ctl-agent"))!; expect(s.turn).toBeNull(); expect(s.state).toBe("idle");
+    expect(db().query("SELECT data FROM agent_events WHERE agent_id = ? AND type = 'TurnEnded'").all(aid("ctl-agent")).map((r: any) => JSON.parse(r.data).reason)).toEqual(["interrupted-by-owner"]);
+  });
+  test("Stop of an idle agent whose adapter presses nothing: a 200 no-op, not 'Stop failed' (live run 2026-12-15)", async () => {
+    op.ownerReset();
+    const rtm = await import("../runtime"), db = (await import("../core/db")).db;
+    rtm.registerRuntime({ ...rtm.resolveRuntime({ provider: "fake-nohook" }), kind: "fake-idle", interrupt: async () => false });
+    try {
+      db().run("UPDATE agents SET provider = 'fake-idle' WHERE name = 'ctl-agent'");
+      expect(st.get(aid("ctl-agent"))!.state).toBe("idle");
+      const r = await req("POST", "/stop"); expect(r.status).toBe(200);
+      expect(await r.json()).toMatchObject({ stopped: false, wasWorking: false, denied: 0 });
+    } finally { db().run("UPDATE agents SET provider = 'fake-nohook' WHERE name = 'ctl-agent'"); rtm.unregisterRuntime("fake-idle"); }
+  });
   test("Stop on an agent that only waits on a background job: no turn was running, queued owner messages stay", async () => {
     op.ownerReset();
     for (const [type, data] of [["AgentConnected", {}], ["BgUpdated", { id: "bg:w", kind: "shell", label: "tests", state: "running" }], ["TurnEnded", {}]] as const) st.emit({ agent: aid("ctl-agent"), type, data, source: "mod", ts: Date.now() });
@@ -193,5 +223,121 @@ describe("routes", () => {
     rt.createAgent({ name: "root", job: "director", by: "test", kind: "member" }); // its row says director + protected (roles.ts)
     for (const p of ["/stop", "/despawn"]) expect((await app.request(`/api/v1/agentnet/agents/root${p}`, { method: "POST" })).status).toBe(403);
     expect(rt.nameMap().get("@panel")).toBe("admin");
+  });
+});
+
+describe("live settings route: Claude Code takes /model and /effort typed into the running session", () => {
+  const live = (body: unknown) => req("POST", "/live-settings", body);
+  const row = () => dbh.query("SELECT model, effort FROM agents WHERE name = 'ctl-agent'").get() as { model: string | null; effort: string | null };
+  for (const result of ["confirmed", "declined", "timeout", "wrong model"]) test("a model question: " + result, async () => {
+    const { permitsOf, onPermits, clearPermits } = await import("./permits");
+    const { screen } = await import("../../test/fixtures/dialogs/fake");
+    const name = "ctl-agent", runtime = (await import("../runtime")).runtimeFor(aid(name));
+    const h = { agent: name, session: "test", terminal: "%1", conversation: null, project: null, pid: null };
+    const was = row(), idle = "──────────\n❯ \n──────────\n  Haiku 5.5 · 7d 89%";
+    let pane = idle, error = "";
+    const sent: string[] = [], off = onPermits(name, (why) => { if (why) error = why; });
+    setTerminal({ sleep: async () => {}, tmux: { run(args) {
+      if (args[0] === "capture-pane") return { code: 0, out: pane };
+      const key = args.at(-1)!;
+      sent.push(key);
+      if (key === "Escape") pane = idle;
+      if (key === "Enter") pane = pane === idle ? screen("model-switch") : result === "confirmed" ? idle.replace("Haiku", "Sonnet") : "Set model to Other";
+      return { code: 0, out: "" };
+    } } });
+    simulated = async (_, key, line) => {
+      const r = await runtime.liveType!(h, key, line);
+      return r.ok ? { ...r, session: h.session } : { ok: false, code: "failed", detail: r.reason };
+    };
+    askWaitMs = result === "timeout" ? 5 : 1000;
+    try {
+      const model = runtime.models().find(m => m.family === "sonnet" && m.id?.endsWith("5-5"))!.id!, r = await live({ model });
+      expect(r.status).toBe(202);
+      expect(await r.json()).toMatchObject({ from: "asked", detail: "waiting for your answer" });
+      expect(row()).toEqual(was);
+      const card = permitsOf(name)[0]!;
+      expect(card.title).toBe("Switch model?");
+      expect(card.options.map(o => o.label)).toEqual(["Yes, switch to Sonnet 5.5", "No, go back"]);
+      expect(sent).toEqual(["/model " + model, "Enter"]);
+      if (result !== "timeout") {
+        const n = result === "declined" ? 1 : 0, option = card.options[n]!.id;
+        const chat = new Hono<Env>();
+        chat.use("*", tracing);
+        (await import("./ownerChat")).ownerChatRoutes(chat, { tmux });
+        const tap = await chat.request("/agentnet/agents/ctl-agent/permission", { method: "POST", body: JSON.stringify({ id: card.id, option }) });
+        expect(tap.status).toBe(200);
+      }
+      await Bun.sleep(result === "timeout" ? 25 : 1);
+      expect(permitsOf(name)).toEqual([]);
+      expect(sent.slice(2)).toEqual([result === "timeout" || result === "declined" ? "Escape" : "Enter"]);
+      expect(row()).toEqual(result === "confirmed" ? { ...was, model } : was);
+      if (result === "confirmed") expect(st.get(aid(name))!.model).toBe(model); // the card shows it now, not after the next turn
+      if (result === "timeout") expect(error).toContain("timed out");
+    } finally { off(); clearPermits(name); simulated = undefined; askWaitMs = undefined; setTerminal({ tmux }); }
+  });
+  test("model and effort are typed as slash commands, model first; the row takes them", async () => {
+    const r = await live({ model: "claude-sonnet-5-5", effort: "high" }); expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ applied: { model: "claude-sonnet-5-5", effort: "high" }, from: "session" });
+    expect(typed).toEqual(["ctl-agent: /model claude-sonnet-5-5", "ctl-agent: /effort high"]);
+    expect(row()).toEqual({ model: "claude-sonnet-5-5", effort: "high" });
+    expect(st.get(aid("ctl-agent"))).toMatchObject({ model: "claude-sonnet-5-5", effort: "high" }); // the card, before any turn
+  });
+  test("one field types one command", async () => {
+    expect((await live({ effort: "low" })).status).toBe(200); expect(typed).toEqual(["ctl-agent: /effort low"]);
+  });
+  test("a failed send is a plain error: the row keeps its values", async () => {
+    const was = row(); typeRefusal = { ok: false, code: "input-busy", detail: "the terminal shows a dialog" };
+    const r = await live({ model: "claude-sonnet-5-5" }); expect(r.status).toBe(409);
+    expect(JSON.stringify(await r.json())).toContain("the terminal shows a dialog"); expect(row()).toEqual(was);
+  });
+  test("a mode is asked of the session after model and effort; the row takes it; a refusal is a plain error", async () => {
+    const dbMode = () => (dbh.query("SELECT permission_mode FROM agents WHERE name = 'ctl-agent'").get() as { permission_mode: string | null }).permission_mode;
+    expect((await live({ mode: "plan", effort: "low" })).status).toBe(200);
+    expect(typed).toEqual(["ctl-agent: /effort low", "ctl-agent: mode plan"]); expect(dbMode()).toBe("plan");
+    typeRefusal = { ok: false, code: "input-busy", detail: "the mode never showed" }; typed.length = 0;
+    const r = await live({ mode: "acceptEdits" }); expect(r.status).toBe(409); expect(JSON.stringify(await r.json())).toContain("the mode never showed"); expect(dbMode()).toBe("plan");
+  });
+  test("a runtime with no live setting answers 409 with a plain reason; nothing is typed or stored", async () => {
+    const rtm = await import("../runtime");
+    rtm.registerRuntime({ ...rtm.runtimeFor(aid("ctl-agent")), kind: "fake-no-live", liveSettings: undefined });
+    try {
+      dbh.run("UPDATE agents SET provider = 'fake-no-live' WHERE name = 'ctl-agent'");
+      const r = await live({ mode: "plan" }); expect(r.status).toBe(409);
+      const text = JSON.stringify(await r.json()); expect(text).toMatch(/cannot change mode in a running session/); expect(text).not.toMatch(/restart/i); expect(typed).toEqual([]);
+    } finally { rtm.unregisterRuntime("fake-no-live"); }
+  });
+  test("an unsafe model text is refused before any key is typed", async () => {
+    const r = await live({ model: "x\n/exit" }); expect(r.status).toBe(422); expect(typed).toEqual([]);
+  });
+});
+
+describe("live settings route", () => {
+  const live = (body: unknown) => req("POST", "/live-settings", body);
+  const row = () => dbh.query("SELECT model, effort, permission_mode FROM agents WHERE name = 'ctl-agent'").get() as { model: string | null; effort: string | null; permission_mode: string | null };
+  const asCodex = () => dbh.run("UPDATE agents SET provider = 'codex', model = 'gpt-5.5' WHERE name = 'ctl-agent'");
+  test("an unknown agent is 404, an empty body 422", async () => {
+    expect((await app.request("/api/v1/agentnet/agents/nobody-here/live-settings", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(404);
+    asCodex(); expect((await live({})).status).toBe(422);
+  });
+  test("a value the runtime does not offer answers 422 with the reason", async () => {
+    asCodex();
+    for (const b of [{ mode: "auto" }, { mode: "bypassPermissions" }, { mode: "bypass" }, { effort: "ultra" }, { mode: "acceptEdits" }]) { const r = await live(b); expect(r.status).toBe(422); expect(JSON.stringify(await r.json()).length).toBeGreaterThan(30); }
+    expect(row().permission_mode).toBeNull();
+  });
+  test("a good patch answers 200, stores model, effort and mode on the row and queues the wire values for the host", async () => {
+    asCodex();
+    const r = await live({ mode: "default", model: "gpt-5.5", effort: "high" }); expect(r.status).toBe(200);
+    expect(row()).toEqual({ model: "gpt-5.5", effort: "high", permission_mode: "default" });
+  });
+  test("pending values survive a server restart until the adapter acks them", async () => {
+    asCodex(); const ls = await import("./liveSettings"), id = aid("ctl-agent");
+    expect((await live({ mode: "plan", model: "gpt-5.5", effort: "high" })).status).toBe(200);
+    const want = { model: "gpt-5.5", effort: "high", approval: "on-request", sandbox: "read-only" };
+    expect(ls.liveTake(id)).toEqual({ rev: 1, wire: want }); expect(ls.liveTake(id)).toBeNull(); // handed out once per module life
+    ls._liveReset(); // the server restarted: the module forgets what it sent, the DB keeps the values
+    expect(ls.liveReady(id)).toBe(true); expect(ls.liveTake(id)).toEqual({ rev: 1, wire: want });
+    await live({ effort: "low" }); ls.liveAck(id, 1); // a newer patch stays after an ack of the older one
+    expect(ls.liveTake(id)).toEqual({ rev: 2, wire: { ...want, effort: "low" } });
+    ls.liveAck(id, 2); ls._liveReset(); expect(ls.liveReady(id)).toBe(false); expect(ls.liveTake(id)).toBeNull();
   });
 });
