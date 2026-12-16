@@ -125,3 +125,23 @@ describe("generate_image", () => {
     expect(await generateImage(a, { prompt: "p", path: "b/three.png" }, { make: async () => ({ ok: true, bytes: PNG, ext: ".png" }) })).toMatchObject({ ok: true });
   });
 });
+
+describe("the tool call never waits past Claude Code's limit", () => {
+  const { answerImage } = require("./imageGen") as typeof import("./imageGen");
+  const after = (ms: number, r: import("./imageGen").ImageAnswer) => new Promise<import("./imageGen").ImageAnswer>((ok) => setTimeout(() => ok(r), ms));
+  test("a fast picture is the answer itself, and no message goes out", async () => {
+    const told: string[] = [];
+    expect(await answerImage(after(5, { ok: true, path: "/a/x.png", ms: 5 }), "x.png", (s) => told.push(s), 60)).toEqual({ ok: true, path: "/a/x.png", ms: 5 });
+    await Bun.sleep(90); expect(told).toEqual([]);
+  });
+  test("a slow one answers `making` in time, then one message says where it is, or why it failed", async () => {
+    const told: string[][] = [], t0 = Date.now();
+    expect(await answerImage(after(80, { ok: true, path: "/a/x.png", ms: 80 }), "x.png", (...m) => told.push(m), 20)).toMatchObject({ ok: true, making: true });
+    expect(Date.now() - t0).toBeLessThan(75);
+    await answerImage(after(60, { ok: false, status: 504, error: "agentnet: timeout: too slow" }), "y.png", (...m) => told.push(m), 10);
+    await answerImage(new Promise((_, no) => setTimeout(() => no(new Error("disk full")), 60)), "z.png", (...m) => told.push(m), 10);
+    await Bun.sleep(120);
+    expect(told.map((m) => m[0]).sort()).toEqual(["Your picture failed", "Your picture failed", "Your picture is ready"]);
+    expect(told.map((m) => m[1]).join()).toContain("/a/x.png"); expect(told.map((m) => m[1]).join()).toContain("timeout: too slow"); expect(told.map((m) => m[1]).join()).toContain("disk full");
+  });
+});

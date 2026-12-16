@@ -11,6 +11,9 @@ import { emit } from "./store";
 export const IMAGE_LIMIT: number | null = null;
 /** How long one picture may take before the run is stopped. */
 export const IMAGE_TIMEOUT_MS = 5 * 60_000;
+/** How long the tool call waits for the picture. Claude Code ends a plugin's tool call after 30 s (measured 16 Dec 2026: the agent got an
+ *  error at 30 s, the picture was saved at 190 s), so a longer one answers before that and the agent gets a message at the end. */
+export const ANSWER_MS = 20_000;
 const OK_EXT = [".png", ".jpg", ".jpeg", ".webp"];
 
 export type ImageAnswer = { ok: true; path: string; ms: number } | { ok: false; status: number; error: string };
@@ -46,6 +49,16 @@ export function makerStopped(now = Date.now()): string | null {
   const a = p.accounts[0]!, full = a.windows.filter((w) => w.resetsAt && w.pct >= 90).map((w) => w.resetsAt!).sort((x, y) => x - y)[0];
   const at = full ? ` It resets at ${new Date(full).toTimeString().slice(0, 5)}.` : "";
   return `${a.stopped ?? "the account is at its stop line"}${at}`;
+}
+
+/** The tool call's answer: the picture when it is ready in `waitMs`, else `making`; then `tell` gets one message when it is saved or failed. */
+export async function answerImage(run: Promise<ImageAnswer>, path: string, tell: (subject: string, body: string) => void, waitMs = ANSWER_MS): Promise<ImageAnswer | { ok: true; making: true; note: string }> {
+  let late = false, t: ReturnType<typeof setTimeout> | undefined;
+  const safe = run.catch((e): ImageAnswer => ({ ok: false, status: 500, error: `agentnet: no image: ${(e as Error).message}` }));
+  void safe.then((r) => { if (late) tell(r.ok ? "Your picture is ready" : "Your picture failed", r.ok ? `The picture is saved at ${r.path}. Look at it, then use it. Do not generate it again.` : `No picture was made for ${path}. ${r.error}`); });
+  const first = await Promise.race([safe, new Promise<null>((ok) => { t = setTimeout(() => { late = true; ok(null); }, waitMs); })]);
+  clearTimeout(t);
+  return first ?? { ok: true, making: true, note: `The picture is still being made; it can take up to ${IMAGE_TIMEOUT_MS / 60_000} minutes. Do not call generate_image again and do not wait for the file. You get one message when it is saved, or when it failed.` };
 }
 
 export async function generateImage(agent: { id: string; name: string }, input: { prompt?: unknown; path?: unknown; images?: unknown }, deps: ImageDeps = seam): Promise<ImageAnswer> {

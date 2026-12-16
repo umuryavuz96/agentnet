@@ -9,7 +9,7 @@ import { slashOf, withChatOrigin } from "./chatOrigin";
 import { chatBrief } from "../core/chatKinds";
 import { answerCapabilities } from "../core/capabilities";
 import { grantsOf } from "./grants";
-import { generateImage } from "./imageGen";
+import { answerImage, generateImage } from "./imageGen";
 import { manualFile, ownFolder } from "../runtime/pluginDir";
 import { ensureDirectorHome } from "./director";
 import { PERMISSION_MODES } from "../runtime/permissionModes";
@@ -1466,7 +1466,8 @@ export function agentnetRoutes(api: Hono<Env>) {
   r.post("/images/generate", async (c: Ctx) => { // generate_image tool (imageGen.ts): only an agent whose setup lists it
     const a = c.get("agent"), row = byName(a.name);
     if (!grantsOf(row).includes("generate_image")) return problem(c, 403, "Forbidden", "agentnet: generate_image is not in your setup, so you may not use it.");
-    const out = await generateImage(a, await body(c));
+    const b = await body(c), out = await answerImage(generateImage(a, b), String(b.path ?? ""), (subject, text) => { const to = byName(a.name); if (to) enqueueMessage(ADMIN, to, text, "info", null, subject); });
+    if (out.ok && "making" in out) return c.json({ state: "making", note: out.note });
     return out.ok ? c.json({ path: out.path, ms: out.ms }) : problem(c, out.status, "Can't do that", out.error);
   });
   r.post("/keep", async (c: Ctx) => { // keep tool: a process (pid or listening port) the finish must not stop
