@@ -269,6 +269,8 @@ export interface Runtime {
   parseTranscript?(line: string): { history?: HistoryItem; /** more feed items of the same record (a text answer with tool calls) */ more?: HistoryItem[]; tok?: Tok; model?: string; window?: AccountWindow[]; plan?: string; /** the record id: a record written again repeats it, a reader counts each key once */ key?: string } | null;
   /** Only when caps.accountWindows. `id` names one account of the provider; absent: the account the adapter reads today. `peek`: read only what is kept; start no CLI and no background read (a spawn does this). */
   account?(now?: number, id?: string, peek?: boolean): AccountState;
+  /** Only when caps.accountWindows: read the account's windows now (the router asks before each pick). Resolves when the read ends or fails. */
+  refreshAccount?(): Promise<void>;
   /** The requests the provider counted today (a calendar day of `now`, in seconds), for a provider with a request cap and no usage window. */
   requestsToday?(now?: number): { day: string; count: number };
 }

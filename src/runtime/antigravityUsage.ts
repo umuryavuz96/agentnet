@@ -73,6 +73,13 @@ export function keptLimits(bin: string, now = Date.now() / 1000, env: Record<str
   }
   return fresh ?? kept;
 }
+/** Read now, whatever the age of the kept reading (the router asks before each pick). Keeps and returns the new one; null when the read fails. */
+export async function freshLimits(bin: string, env: Record<string, string> = {}): Promise<Limits | null> {
+  if (reading) await reading.catch(() => {});
+  const l = await readLimits(bin, 10_000, env).catch(() => null);
+  if (l) kept = l;
+  return l;
+}
 /** Tests: wait for the read in flight, and forget the kept reading. */
 export const _waitLimits = async (): Promise<void> => { await reading; };
 export const _resetLimits = (): void => { kept = null; tried = 0; reading = null; };

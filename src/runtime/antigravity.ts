@@ -15,7 +15,7 @@ import { linkLogin, markAccount, markOnboarded, syncLogin, writeConfig } from ".
 import { acpArgv, createAcpAgent } from "./antigravityAcp";
 import type { ProtocolStart } from "./protocolRun";
 import { parseAntigravityLine, readRecords } from "./antigravityTranscript";
-import { keptLimits, usageOf } from "./antigravityUsage";
+import { freshLimits, keptLimits, usageOf } from "./antigravityUsage";
 import { firstUrl, plain, type Connect, type PastePrompts } from "./connect";
 import { argvHead, pickFlagsOf, setFlag, startScript } from "./argv";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
@@ -279,6 +279,7 @@ export function antigravityRuntime(): Runtime {
     startModes: () => AGY_START_MODES,
     parseTranscript: parseAntigravityLine,
     /** The account windows of `agy usage --json`, kept 15 minutes (no model turn). */
+    async refreshAccount(): Promise<void> { await freshLimits(bin(process.env), { ...ANTIGRAVITY_ENV, HOME: accountHome() }); },
     account(now = Date.now() / 1000, id?: string, peek = false): AccountState {
       onlyDefaultAccount(id);
       const base = { readAt: null as number | null, source: "agy usage", plan: null as string | null, noSessionLimit: false };

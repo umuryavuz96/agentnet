@@ -11,7 +11,7 @@ import MODELS from "./codexModels.json";
 import type { AgentDeps } from "../net/agentRestart";
 import { onlyDefaultAccount } from "./oneAccount";
 import { CODEX_START_MODES, codexBinary, configuredAccountHome, policyOf, prepareCodexConfig, rememberCodexMachine } from "./codexConfig";
-import { keptLimits } from "./codexLimits";
+import { freshLimits, keptLimits } from "./codexLimits";
 import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
 import { press, sessionTarget, typeText } from "./terminal";
 import { pickFlagsOf } from "./argv";
@@ -293,6 +293,7 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     priceDoc: () => (MODELS as { _doc?: string })._doc ?? null,
     defaultModel: codexDefaultModel,
     parseTranscript: parseRolloutLine,
+    async refreshAccount(): Promise<void> { await freshLimits(bin(process.env), configuredAccountHome()); },
     account(now = Date.now() / 1000, id?: string, peek = false): AccountState {
       onlyDefaultAccount(id);
       const base = { readAt: null as number | null, source: "rollout", plan: null as string | null, noSessionLimit: false };
