@@ -8,7 +8,7 @@ const notice = computed(() => undoNotice(moveKept.value, moveBackup.value));
 const grouped = computed(() => moveGroups(movePreview.value?.items ?? []));
 </script>
 <template>
-  <Sheet :open="moveOpen" :width="620" :height="680" label="Bring your setup" @close="moveOpen = false">
+  <Sheet :open="moveOpen" :width="620" :height="680" fit label="Bring your setup" @close="moveOpen = false">
     <h2>Bring your setup</h2>
     <p v-if="movePreview && !movePreview.undo">{{ movePreview.intro }}. Choose what to copy. You can undo the copy.</p>
     <p v-else-if="movePreview?.undo" role="status">{{ copySummary(movePreview.counts ?? {}) }}</p>
@@ -42,5 +42,5 @@ const grouped = computed(() => moveGroups(movePreview.value?.items ?? []));
   </Sheet>
 </template>
 <style scoped>
-h2,p{margin:0} p,small{color:var(--an-muted)} .items{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:6px}.group{display:flex;flex-direction:column;gap:6px}.group h3{margin:8px 0 2px;font:var(--an-font-small);font-weight:650}.group h3 span{color:var(--an-muted)}.unavailable summary{cursor:pointer;padding:12px 0;font-weight:650}.unavailable .item{margin-bottom:6px}.item{display:flex;gap:12px;padding:10px;border:1px solid var(--an-line);border-radius:10px}.item span{display:flex;flex-direction:column;min-width:0}.item small{overflow-wrap:anywhere}.actions{display:flex;gap:8px}.space{flex:1}.kept{flex:none;max-height:160px;overflow:auto;color:var(--an-ink);font:var(--an-font-small)}.kept ul{margin:4px 0;padding-left:20px;overflow-wrap:anywhere}.error{color:var(--an-pend)}
+h2,p{margin:0} p,small{color:var(--an-muted)} .items{flex:1 1 auto;min-height:0;max-height:440px;overflow:auto;display:flex;flex-direction:column;gap:6px}.group{display:flex;flex-direction:column;gap:6px}.group h3{margin:8px 0 2px;font:var(--an-font-small);font-weight:650}.group h3 span{color:var(--an-muted)}.unavailable summary{cursor:pointer;padding:12px 0;font-weight:650}.unavailable .item{margin-bottom:6px}.item{display:flex;gap:12px;padding:10px;border:1px solid var(--an-line);border-radius:10px}.item span{display:flex;flex-direction:column;min-width:0}.item small{overflow-wrap:anywhere}.actions{display:flex;gap:8px}.space{flex:1}.kept{flex:none;max-height:160px;overflow:auto;color:var(--an-ink);font:var(--an-font-small)}.kept ul{margin:4px 0;padding-left:20px;overflow-wrap:anywhere}.error{color:var(--an-pend)}
 </style>
