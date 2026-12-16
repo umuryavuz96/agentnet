@@ -151,3 +151,23 @@ test("tier mappings list each connected provider using the router's nearest mode
   const sn = snap(prov(MAIN), prov(OTHER, { connected: false }));
   expect(tierModels(sn).medium).toEqual([{ provider: MAIN, model: `${MAIN}-medium` }]);
 });
+
+test("a plan cap (plan_max_size) keeps a small plan off the biggest model, so a roomier account's big model ranks first", () => {
+  const plus = { ...acct("main", 10), plan: "Plus" };
+  const caps = { plus: "medium" as const };
+  // alone: the plus account runs a big job on its medium model
+  const one = rankModels({ tier: "big", effort: null, snapshot: snap(prov(OTHER, { accounts: [plus] })), modes: {}, planCaps: caps });
+  expect(top(one)).toEqual([`${OTHER}/main/${OTHER}-medium`]);
+  expect(one[0]!.reason).toContain("plan Plus caps big to medium");
+  // with another provider after it in the order: the big model elsewhere wins on size
+  const both = rankModels({ tier: "big", effort: null, snapshot: snap(prov(OTHER, { accounts: [plus] }), prov(MAIN)), modes: {}, order: [OTHER, MAIN], planCaps: caps });
+  expect(top(both)[0]).toBe(`${MAIN}/main/${MAIN}-big`);
+  // a medium job is not touched by a medium cap
+  expect(top(rankModels({ tier: "medium", effort: null, snapshot: snap(prov(OTHER, { accounts: [plus] })), modes: {}, planCaps: caps }))).toEqual([`${OTHER}/main/${OTHER}-medium`]);
+});
+
+test("planCaps reads plan=size words and drops bad ones", async () => {
+  const { planCaps } = await import("./routing");
+  expect(planCaps({ plan_max_size: { value: ["Plus=medium", "free = small", "pro=huge", "nonsense"] } })).toEqual({ plus: "medium", free: "small" });
+  expect(planCaps(null)).toEqual({});
+});
