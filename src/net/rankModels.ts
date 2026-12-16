@@ -28,6 +28,7 @@ export interface Suggestion {
 
 export interface RankInput {
   tier: Size;
+  standardTier?: Size;
   effort: string | null;
   snapshot: Snapshot;
   modes: Record<string, ProviderMode>;   // key: provider kind; a missing kind counts as "normal"
@@ -85,19 +86,20 @@ export function rankModels(i: RankInput): Suggestion[] {
     const open = p.accounts.filter((a) => !a.stopped);
     if (!open.length) { reasons.push(`${name}: ${[...new Set(p.accounts.map((a) => a.stopped))].join("; ") || "no account"}`); continue; }
     const notes: string[] = [];
-    let want = i.tier;
+    const requested = p.routingPriority === "balance" ? i.standardTier ?? i.tier : i.tier;
+    let want = requested;
     if (mode === "eco") {
       eco ??= ecoTiers(readConfig()).builder;
-      if (SIZES.indexOf(want) > SIZES.indexOf(eco)) { want = eco; notes.push(`eco on ${name} caps ${i.tier} to ${eco}`); }
+      if (SIZES.indexOf(want) > SIZES.indexOf(eco)) { want = eco; notes.push(`eco on ${name} caps ${requested} to ${eco}`); }
     }
     const m = modelFor(p.models, want);
     if (!m) { reasons.push(`${name} has no model with a size`); continue; }
     if (m.size !== want) notes.push(`no ${want} model on ${name}, ${m.size} used`);
     for (const a of open) {
       const room = roomOf(a, lines);
-      out.push({ provider: p.kind, account: a.id, model: m.id, effort: clampEffort(i.effort, m.efforts), tier: i.tier,
+      out.push({ provider: p.kind, account: a.id, model: m.id, effort: clampEffort(i.effort, m.efforts), tier: requested,
         reason: [`${m.size} on ${name} (${mode}), account ${a.id}, room ${Math.round(room)}%`, ...notes].join("; "),
-        key: [distance(m.size, i.tier), MODE_RANK[mode], place(p.kind), -room, ...costKey(m)] });
+        key: [distance(m.size, requested), MODE_RANK[mode], place(p.kind), -room, ...costKey(m)] });
     }
   }
   if (!out.length) throw new RouteBlocked(`no provider can run a ${i.tier} job: ${reasons.join("; ")}`, reasons);
@@ -129,7 +131,7 @@ export async function providerModes(snapshot: Snapshot, now = snapshot.at): Prom
 }
 
 /** Reads snapshot, modes and order itself: the one call routes.ts makes. Same result and same throw as rankModels. */
-export async function suggest(tier: Size, effort: string | null, now = Date.now()): Promise<Suggestion[]> {
+export async function suggest(tier: Size, effort: string | null, now = Date.now(), standardTier?: Size): Promise<Suggestion[]> {
   const snapshot = providerSnapshot(now);
-  return rankModels({ tier, effort, snapshot, modes: await providerModes(snapshot, now), order: providerOrder(readConfig()) });
+  return rankModels({ tier, standardTier, effort, snapshot, modes: await providerModes(snapshot, now), order: providerOrder(readConfig()) });
 }

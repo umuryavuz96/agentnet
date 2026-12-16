@@ -13,7 +13,7 @@ afterAll(() => {
   for (const [k, v] of [["AGENTNET_ROUTING_FILE", keep.routing], ["AGENTNET_USAGE_LIMIT_FILE", keep.limit]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v;
 });
 
-const { rankModels, providerModes } = await import("./rankModels");
+const { rankModels, providerModes, tierModels } = await import("./rankModels");
 const { RouteBlocked } = await import("./autoroute");
 const { DEFAULT_PROVIDER } = await import("../runtime");
 const { providerSnapshot } = await import("./providerSnapshot");
@@ -36,6 +36,7 @@ test("unpriced models use family slot, and a known price beats an unknown price"
   const sol = { id: "gpt-6.2-sol", size: "big" as const, efforts: [], price: null, slot: 4 };
   const choose = (models: SnapshotProvider["models"]) => rankModels({ tier: "big", effort: null, snapshot: snap(prov(OTHER, { models })), modes: {} })[0]!.model;
   expect(choose([astra, sol])).toBe("gpt-6.2-sol");
+  expect(tierModels(snap(prov(OTHER, { models: [astra, sol] }))).big[0]!.model).toBe("gpt-6.2-sol");
   const priced = { ...astra, id: "priced", price: { in: 1, out: 10 } };
   expect(choose([sol, priced])).toBe("priced");
 });

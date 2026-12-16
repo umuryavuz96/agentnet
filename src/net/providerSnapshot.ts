@@ -9,7 +9,7 @@ import { guardOf, isConnected, windowLabel } from "./providerUsage";
 export interface SnapshotWindow { kind: string; hours: number; pct: number; resetsAt: number | null }
 export interface SnapshotAccount { id: string; plan: string | null; readAt: number | null; stopped: string | null; windows: SnapshotWindow[] }
 export interface SnapshotModel { id: string; size: Size; efforts: string[]; price: { in: number; out: number } | null; slot?: number }
-export interface SnapshotProvider { kind: string; connected: boolean; accounts: SnapshotAccount[]; models: SnapshotModel[] }
+export interface SnapshotProvider { kind: string; routingPriority?: "balance"; connected: boolean; accounts: SnapshotAccount[]; models: SnapshotModel[] }
 export interface Snapshot { at: number; providers: SnapshotProvider[] }
 
 const ms = (s: number | null): number | null => (s === null ? null : s * 1000);
@@ -39,6 +39,6 @@ function modelsOf(rt: Runtime): SnapshotModel[] {
 export function providerSnapshot(now = Date.now(), rts: Runtime[] = runtimes()): Snapshot {
   return { at: now, providers: rts.map((rt) => {
     const ids = listAccounts(rt.kind).map((a) => a.id);
-    return { kind: rt.kind, connected: isConnected(rt, now, undefined, true), accounts: (ids.length ? ids : [DEFAULT_ACCOUNT]).map((id) => accountOf(rt, id, now)), models: modelsOf(rt) };
+    return { kind: rt.kind, routingPriority: rt.routingPriority, connected: isConnected(rt, now, undefined, true), accounts: (ids.length ? ids : [DEFAULT_ACCOUNT]).map((id) => accountOf(rt, id, now)), models: modelsOf(rt) };
   }) };
 }

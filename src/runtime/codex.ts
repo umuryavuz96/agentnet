@@ -226,6 +226,7 @@ export const codexConnect: Connect = {
 export function codexRuntime(parts: CodexParts = codexParts): Runtime {
   const rt: Runtime = {
     kind: CODEX_KIND,
+    routingPriority: "balance",
     mark: CODEX_MARK,
     maker: "openai",
     dirs: { agent: "codex", home: "codex-config" },

@@ -184,6 +184,8 @@ export type LiveWire = Record<string, string>;
 export interface Runtime {
   /** The provider kind; the value of agents.provider. */
   readonly kind: string;
+  /** Use the standard job-size tier instead of the default provider's configured priority. */
+  readonly routingPriority?: "balance";
   /** The name the UI shows for the kind. Absent: the kind. */
   readonly label?: string;
   /** The mark of the maker of this kind's models. Absent: no mark is drawn. */

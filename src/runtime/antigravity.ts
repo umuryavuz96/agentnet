@@ -227,6 +227,7 @@ export function antigravityProtocolStart(argv: string[], env: Record<string, str
 export function antigravityRuntime(): Runtime {
   const rt: Runtime = {
     kind: ANTIGRAVITY_KIND,
+    routingPriority: "balance",
     label: "Antigravity",
     mark: ANTIGRAVITY_MARK,
     dirs: { agent: "antigravity", home: "antigravity-config" },

@@ -12,7 +12,7 @@ import { db } from "../core/db";
 import { ensureSchema } from "./store";
 
 export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; /** what done looks like: read with the job when there is no brief */ goal?: string; ask?: string; need?: string; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string; /** a lead of a type (or a standing agent with one) takes its type's model, not the size of its boot brief */ standing?: boolean; lead?: boolean; leadType?: string; /** an agent name: route a model other than that agent's, and no weaker pick where one step reaches higher (a verifier of its work) */ unlike?: string }
-export interface Routed { pickId?: string; model?: string; /** the tier the picker chose (its `tier=` field) */ tier?: Size; effort?: string; soul?: string; audit: string | null; warnings: string[] }
+export interface Routed { pickId?: string; model?: string; /** the tier the picker chose (its `tier=` field) */ tier?: Size; standardTier?: Size; effort?: string; soul?: string; audit: string | null; warnings: string[] }
 /** Reserve mode: the spawn is refused. `message` is the picker's own explanation; `reasons`: one per provider when rankModels found no candidate. */
 export class RouteBlocked extends Error { constructor(message: string, readonly reasons: string[] = []) { super(message); } }
 
@@ -73,7 +73,7 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
     m = await pick(role); picked = role;
     if (!(m.code === 1 && m.err.includes("unknown role"))) break;
   }
-  async function pick(role: string, wins: string | null = u, noLog = !!i.noLog) { return run("pick-model.sh", ["--role", role, "--risk", String(clamp(risk, 0, 3, 1)),
+  async function pick(role: string, wins: string | null = u, noLog = !!i.noLog, priority?: string) { return run("pick-model.sh", ["--role", role, "--risk", String(clamp(risk, 0, 3, 1)), ...(priority ? ["--priority", priority] : []),
     "--ask", ask ?? "", "--job", i.job ?? "", "--goal", i.goal ?? "", ...(bf ? ["--facts", bf.facts] : []), ...(readBrief(i.brief) ? ["--brief", i.brief!] : []), ...(wins === null ? [] : ["--windows", wins]), ...(noLog ? ["--no-log"] : []), ...(explicit ? ["--explicit", explicit] : []), ...(lead ? ["--lead-type", i.leadType!, "--lead-pick", lead] : [])], noLog ? undefined : res.pickId); }
   if (m.code === 2) throw new RouteBlocked(`usage reserve: ${m.err.split("\n").find((l) => l.startsWith("BLOCKED")) ?? m.out}`);
   if (m.code === 0 && m.out.startsWith("mode=")) {
@@ -85,6 +85,9 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
     const u0 = capped ? await pick(picked, "five_hour=0/5,seven_day=0/168", true) : null;
     const raw = (u0?.code === 0 ? field(u0.out, "tier") : undefined) as Size | undefined;
     res.tier = lead ? undefined : [raw, t].find((x) => x && TIERS.includes(x)); // a lead type's own model is fixed: the router does not move it
+    const standard = lead ? null : await pick(picked, "five_hour=0/5,seven_day=0/168", true, "balance");
+    const st = standard?.code === 0 ? field(standard.out, "tier") as Size | undefined : undefined;
+    res.standardTier = st && TIERS.includes(st) ? st : res.tier;
     res.warnings.push(...m.err.split("\n").filter(Boolean));
   } else if (m.err) res.warnings.push(`model not routed: ${m.err.split("\n")[0]}`);
   if (other) {

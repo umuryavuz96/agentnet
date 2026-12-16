@@ -168,6 +168,7 @@ p.add_argument("--lead-type", default=""); p.add_argument("--lead-pick", default
 p.add_argument("--windows", default="", help="five_hour=<pct>[/<hours left>],seven_day=<pct>[/<hours left>]: per-window usage and time left, each checked against its own stop line and pace")
 p.add_argument("--mode-json", action="store_true", help="print the usage mode and each window's pace ratio H as JSON, then exit")
 p.add_argument("--job", default=""); p.add_argument("--goal", default=""); p.add_argument("--no-log", action="store_true")
+p.add_argument("--priority", choices=("cost", "balance", "quality"), help="priority for this pick")
 p.add_argument("--brief", default="", help="the brief file: the reader estimates its steps (scripts/router-complexity.py). Without it the job and goal text are read as one piece")
 p.add_argument("--facts", default="", help="where risk and ask came from (the service's brief reading), shown in the reason")
 try: a = p.parse_args(sys.argv[1:])
@@ -235,7 +236,7 @@ eco = mode == "eco" or (mode == "reserve" and override)
 
 # The job's size picks the model. The reader gets the brief, or the job and goal text as one piece. A failed reader (2 tries inside
 # complexity.timeout_s), or a spawn with no text at all, takes complexity.default. Careful mode uses the limits of its own priority.
-prio = V(MO["careful"]["priority"]) if mode == "careful" else V(cfg["complexity"]["priority"])
+prio = a.priority or (V(MO["careful"]["priority"]) if mode == "careful" else V(cfg["complexity"]["priority"]))
 CX = complexity(cfg, prio)
 try: md = open(a.brief).read() if a.brief else ""
 except OSError: md = ""

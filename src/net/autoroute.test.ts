@@ -49,6 +49,29 @@ test("the hours change the pick; the risk sets a floor under it", async () => {
   expect([lo.model, hi.model, floor.model]).toEqual(["haiku", "opus", "opus"]); expect(floor.audit).toContain("floor:risk3>=opus");
 });
 
+test("quality priority routes a medium job to terra and a four-hour job to big", async () => {
+  const config = join(d, "routing.json");
+  writeFileSync(config, JSON.stringify({ complexity: { priority: { value: "quality" } } }));
+  process.env.MODEL_ROUTING_FILE = config;
+  try {
+    usage(85); reader(500);
+    const medium = await routeSpawn({ name: "backend-1", job: "medium job", risk: 1 });
+    expect(medium.audit).toContain("hours=1.52");
+    expect(medium.tier).toBe("big");
+    expect(medium.standardTier).toBe("medium");
+    const { rankModels } = await import("./rankModels");
+    const snapshot = { at: Date.now(), providers: [{ kind: "codex", routingPriority: "balance" as const, connected: true, accounts: [{ id: "main", plan: null, readAt: null, stopped: null, windows: [] }], models: [
+      { id: "gpt-6.1-terra", size: "medium" as const, efforts: ["medium"], price: null, slot: 1 },
+      { id: "gpt-6.2-sol", size: "big" as const, efforts: ["medium"], price: null, slot: 4 },
+    ] }] };
+    expect(rankModels({ tier: medium.tier!, standardTier: medium.standardTier, effort: medium.effort ?? null, snapshot, modes: {} })[0]!.model).toBe("gpt-6.1-terra");
+    reader(2150);
+    const big = await routeSpawn({ name: "backend-1", job: "larger job", risk: 2 });
+    expect(big.audit).toContain("hours=4");
+    expect(big.standardTier).toBe("big");
+  } finally { delete process.env.MODEL_ROUTING_FILE; }
+});
+
 test("the reader fails: the default tier runs and the audit line says so", async () => {
   usage(10);
   const r = await routeSpawn({ name: "backend-1", job: "check a typo" });

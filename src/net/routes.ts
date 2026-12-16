@@ -1311,7 +1311,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       let plan = kind === "agent" ? await planSpawn(planInput(b), { log: true }) : null;
       if (plan && !str(b.model) && plan.model && !modelFits(prt, plan.model)) plan = { ...plan, model: undefined, warnings: [...plan.warnings, `routed model ${plan.model} is not a ${prt.label ?? provider} model: its CLI default applies`] }; // the router knows one catalogue; the kind decides what it runs
       let ranked: Suggestion[] | RouteBlocked | null = null; // AGENT-1289: read before the last await below; the choice itself is made after the setup is known
-      if (plan?.tier && !str(b.model)) { try { ranked = await suggest(plan.tier, plan.effort ?? null); } catch (e) { if (e instanceof RouteBlocked) ranked = e; } }
+      if (plan?.tier && !str(b.model)) { try { ranked = await suggest(plan.tier, plan.effort ?? null, undefined, plan.standardTier); } catch (e) { if (e instanceof RouteBlocked) ranked = e; } }
       const reading = plan ? await spawnReading() : null; // the last await: from the limit check to createAgent nothing else runs
       if (plan && !str(b.name) && !cp) plan = freshName(plan);
       const sf0 = env ? startFields(env.def) : null; if (plan && sf0) plan = { ...plan, ...(sf0.context_window ? { compactWindow: sf0.context_window } : {}), ...(plan.brain ? { brain: { ...plan.brain, text: "" } } : {}) }; // a standing agent's file: its window; the identity text goes into its CLAUDE.md, not into the system prompt too
@@ -1334,7 +1334,7 @@ export function agentnetRoutes(api: Hono<Env>) {
           if (ranked instanceof RouteBlocked) { if (ch.providerFrom === "default" && !ranked.reasons.every((r) => /signed out$|: no reading$/.test(r))) return problem(c, 429, "Too Many Requests", ranked.message, { code: "PROVIDER_AT_LIMIT", reasons: ranked.reasons }); }
           else pick = ranked.find((s) => ch.providerFrom === "default" || s.provider === ch.provider) ?? null;
         }
-        if (pick) { ch.provider = pick.provider; ch.model = pick.model; ch.modelFrom = "router"; if (pick.effort && !str(b.effort)) plan = { ...plan, effort: pick.effort }; if (!str(b.account)) acct = pick.account; }
+        if (pick) { ch.provider = pick.provider; ch.model = pick.model; ch.modelFrom = "router"; plan = { ...plan, tier: pick.tier }; if (pick.effort && !str(b.effort)) plan = { ...plan, effort: pick.effort }; if (!str(b.account)) acct = pick.account; }
         if (ch.provider !== provider) { provider = ch.provider; prt = resolveRuntime({ provider }); } // AGENT-1262: the setup of the type stays for another provider: its adapter takes it as a SetupBundle (Runtime.applySetup)
         if (ch.model && ch.model !== plan.model) plan = { ...plan, model: ch.model, reasons: [...plan.reasons, `provider ${ch.provider}: ${ch.providerFrom}`, `model ${ch.model}: ${ch.modelFrom}`] };
       }
