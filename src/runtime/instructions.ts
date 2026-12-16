@@ -3,7 +3,7 @@
 import type { InstructionStyle } from "../core/instructions";
 
 export const INSTRUCTION_STYLES = {
-  /** Codex reads $CODEX_HOME/AGENTS.md and stops at 32 KiB. */
+  /** Codex takes the text as developer_instructions (codexInstructions.ts); an older conversation reads it from AGENTS.md, which stops at 32 KiB. */
   codex: { tool: (id: string) => `agentnet/${id}`, search: false, maxBytes: 32 * 1024 - 1024 },
 } satisfies Record<string, InstructionStyle>;
-export const INSTRUCTION_FILES = { codex: "AGENTS.md" } as const;
+export const INSTRUCTION_FILES = { codex: "agentnet-instructions.md" } as const;

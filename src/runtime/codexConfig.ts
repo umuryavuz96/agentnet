@@ -7,7 +7,10 @@ import { join } from "node:path";
 import { ROOT } from "../core/config";
 import { providerDir } from "../core/layout";
 import { ensureAgentHome } from "./agentHome";
-import { installCodexPlugin } from "./bridgeInstall";
+import { renderInstructions } from "../core/instructions";
+import { installCodexPlugin, setInstructionBlock } from "./bridgeInstall";
+import { setInstructions } from "./codexInstructions";
+import { INSTRUCTION_STYLES } from "./instructions";
 import { docMaxBytes, startFolderSkills } from "./codexSetup";
 import { startMode } from "./permissionModes";
 import type { ConfigSetup, Prepared } from "./types";
@@ -107,6 +110,7 @@ async function prepareOnce(dir: string, setup: ConfigSetup, deps: ConfigDeps): P
   linkLogin(dir, deps.accountHome ?? accountHome());
   const file = join(dir, "config.toml");
   writeFileSync(file, withManagedBlock(existsSync(file) ? readFileSync(file, "utf8") : "", { model: setup.model, effort: setup.effort, permissionMode: setup.permissionMode, project: setup.project, isolate: setup.setup ? { skills: startFolderSkills(setup.project), docMaxBytes: docMaxBytes(setup.setup.rules.text) } : undefined }), { mode: 0o600 });
-  if (deps.plugin !== false) await installCodexPlugin(dir, deps.repo, { codexBin: deps.bin ?? codexBinary() });
+  if (deps.plugin === false) setInstructions(dir, (old) => setInstructionBlock(old, renderInstructions(INSTRUCTION_STYLES.codex).text)); // the plugin's install writes the same block
+  else await installCodexPlugin(dir, deps.repo, { codexBin: deps.bin ?? codexBinary() });
   return { dir, own: true, account: setup.account ?? "default", kind: "codex", enabled: [], mcpServers: ["agentnet"] };
 }

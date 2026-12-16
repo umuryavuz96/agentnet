@@ -9,7 +9,8 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { basename, join, resolve } from "node:path";
 import { renderInstructions } from "../core/instructions";
 import { bridgeDir, pluginPackageDir } from "../core/layout";
-import { INSTRUCTION_FILES, INSTRUCTION_STYLES } from "./instructions";
+import { setInstructions } from "./codexInstructions";
+import { INSTRUCTION_STYLES } from "./instructions";
 
 export const CODEX_PLUGIN_ID = "agentnet@agentnet-local";
 const STAMP = "agentnet-bridge";
@@ -127,8 +128,6 @@ export async function installCodexPlugin(codexHome: string, repo: string = REPO,
   renderPackage(pluginPackageDir(repo, "codex"), dir, { bun: deps.bun ?? process.execPath, bridge: bridgeDir(repo) });
   await must(bin, ["plugin", "marketplace", "add", dir], env);
   await must(bin, ["plugin", "add", CODEX_PLUGIN_ID, "--json"], env);
-  const agents = join(codexHome, INSTRUCTION_FILES.codex), mine = renderInstructions(INSTRUCTION_STYLES.codex).text;
-  const prev = existsSync(agents) ? readFileSync(agents, "utf8") : "", nextAgents = setInstructionBlock(prev, mine);
-  if (nextAgents !== prev) writeFileSync(agents, nextAgents);
+  setInstructions(codexHome, (old) => setInstructionBlock(old, renderInstructions(INSTRUCTION_STYLES.codex).text));
   await trustPluginHooks(codexHome, bin, CODEX_PLUGIN_ID);
 }

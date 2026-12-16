@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { INSTRUCTIONS_FILE } from "./codexInstructions";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -96,18 +97,20 @@ describe("installCodexPlugin", () => {
 });
 
 describe("instruction files (B5)", () => {
-  test("codex: AGENTS.md in the codex home holds the rendered text with codex tool names; text around the block stays; a second run changes nothing", async () => {
+  test("codex: the instructions file and developer_instructions hold the rendered text with codex tool names; text around the block stays; a second run changes nothing", async () => {
     const d = fresh("agents"), home = join(d, "home"); mkdirSync(home);
-    writeFileSync(join(home, "AGENTS.md"), "Own rule.\n");
+    writeFileSync(join(home, INSTRUCTIONS_FILE), "Own rule.\n");
     const f = fake("codex", d);
     await installCodexPlugin(home, repo, { codexBin: f.bin, bun: "/bin/bun" });
-    const a = readFileSync(join(home, "AGENTS.md"), "utf8");
+    const a = readFileSync(join(home, INSTRUCTIONS_FILE), "utf8");
+    expect((Bun.TOML.parse(readFileSync(join(home, "config.toml"), "utf8")) as { developer_instructions: string }).developer_instructions).toStartWith("Own rule.");
+    expect(existsSync(join(home, "AGENTS.md"))).toBe(false);
     expect(a.startsWith("Own rule.\n")).toBe(true);
     expect(a).toContain(renderInstructions(INSTRUCTION_STYLES.codex).text.trim());
     expect(a).toContain(`\`${INSTRUCTION_STYLES.codex.tool("plan_set")}\``);
     expect(a).not.toContain("mcp__agentnet__");
     expect(Buffer.byteLength(a)).toBeLessThan(32 * 1024);
     await installCodexPlugin(home, repo, { codexBin: f.bin, bun: "/bin/bun" });
-    expect(readFileSync(join(home, "AGENTS.md"), "utf8")).toBe(a);
+    expect(readFileSync(join(home, INSTRUCTIONS_FILE), "utf8")).toBe(a);
   });
 });

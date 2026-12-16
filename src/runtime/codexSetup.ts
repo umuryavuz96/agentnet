@@ -1,6 +1,6 @@
 // AGENT-1262 B1: the Codex writer of a SetupBundle (design 3.3, 12.1). The agent's own CODEX_HOME holds only the bundle:
 //   - a generated plugin `agentnet-setup` (skills, MCP servers, hooks) in the marketplace the bridge install already makes;
-//   - rules/agentnet.rules (prefix_rule per Bash rule), an AGENTS.md block (the rule text) and the config.toml lines of setupToml.
+//   - rules/agentnet.rules (prefix_rule per Bash rule), the rule text in `developer_instructions` (codexInstructions.ts) and the config.toml lines of setupToml.
 // Sources outside the bundle are shut as 12.1 says (proof: PROBE-1262-Codex.md): ~/.codex by CODEX_HOME, ~/.agents/skills by the own HOME
 // (agentHome.ts), the start folder's .codex/config.toml by an untrusted project, its .agents/skills by [[skills.config]], bundled skills by
 // [skills.bundled]. What no switch shuts goes to SetupReport.visible. Nothing here reads a login or prints a secret value.
@@ -10,6 +10,7 @@ import { TABLES } from "../../plugin/bridge/hook";
 import { bridgeDir, providerDir } from "../core/layout";
 import { codexBinary, type ConfigDeps } from "./codexConfig";
 import { setInstructionBlock, trustPluginHooks } from "./bridgeInstall";
+import { setInstructions } from "./codexInstructions";
 import { emptyApplied, SETUP_PARTS, type McpEntry, type SetupBundle, type SetupHooks, type SetupReport } from "./setup";
 
 export const SETUP_PLUGIN = "agentnet-setup";
@@ -124,10 +125,9 @@ export async function applyCodexSetup(agent: string, bundle: SetupBundle, deps: 
   if (rules.count) { mkdirSync(dirname(rf), { recursive: true }); writeFileSync(rf, rules.text); files.push(rf); applied.permissions.push(`${rules.count} prefix rules`); }
   else rmSync(rf, { force: true });
   dropped.push(...rules.dropped);
-  // rules text: AGENTS.md block
-  const af = join(dir, "AGENTS.md"), prev = existsSync(af) ? readFileSync(af, "utf8") : "", text = bundle.rules.text.trim();
-  const next = text ? setInstructionBlock(prev, text, SETUP_PLUGIN) : prev.replace(/<!-- agentnet-setup:begin -->[\s\S]*?<!-- agentnet-setup:end -->\n?/, "");
-  if (next !== prev) writeFileSync(af, next);
+  // rules text: a block of the agent's system-level instructions (codexInstructions.ts)
+  const text = bundle.rules.text.trim();
+  const af = setInstructions(dir, (old) => (text ? setInstructionBlock(old, text, SETUP_PLUGIN) : old.replace(/<!-- agentnet-setup:begin -->[\s\S]*?<!-- agentnet-setup:end -->\n?/, "")));
   if (text) { files.push(af); applied.rules.push(...(bundle.rules.files.length ? bundle.rules.files : ["rules"])); }
 
   for (const p of SETUP_PARTS) applied[p] = [...new Set(applied[p])];

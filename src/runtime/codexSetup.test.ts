@@ -1,4 +1,5 @@
 // AGENT-1262 B1 (design 3.4 check 2): the Codex writer, on a fake codex and scratch folders. The real login is never read.
+import { INSTRUCTIONS_FILE } from "./codexInstructions";
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -78,7 +79,7 @@ describe("applyCodexSetup (design 3.4 check 2)", () => {
     const gone = r.dropped.filter((d) => d.part === "permissions").map((d) => d.item);
     expect(gone).toEqual(expect.arrayContaining(["allow Read(./docs/**)", "deny Read(./.env)", "deny mcp__x__y"]));
   });
-  test("config.toml: hook trust per setup hook, own project untrusted, bundled skills off, start-folder skills off; AGENTS.md holds the rules", async () => {
+  test("config.toml: hook trust per setup hook, own project untrusted, bundled skills off, start-folder skills off; developer_instructions holds the rules", async () => {
     const w = world("toml"), r = await run(w), toml = readFileSync(join(w.dir, "config.toml"), "utf8");
     expect(toml).toContain('[hooks.state."agentnet-setup@agentnet-local:');
     expect(toml).toContain('[hooks.state."agentnet@agentnet-local:');
@@ -88,7 +89,7 @@ describe("applyCodexSetup (design 3.4 check 2)", () => {
     for (const s of ["repo-skill"]) expect(toml).toContain(`path = ${JSON.stringify(join(w.project, ".agents/skills", s, "SKILL.md"))}`);
     expect(toml).not.toContain("sub-skill"); // below the start folder: codex does not scan it from here
     expect(toml).not.toContain("owner-skill");
-    const agents = readFileSync(join(w.dir, "AGENTS.md"), "utf8");
+    const agents = readFileSync(join(w.dir, INSTRUCTIONS_FILE), "utf8");
     expect(agents).toMatch(/<!-- agentnet-setup:begin -->\nRULE: always be kind\.\n<!-- agentnet-setup:end -->/);
     expect(agents).toContain("<!-- agentnet:begin -->");
     expect(r.visible.join("\n")).toMatch(/skills added after the start/);
@@ -103,10 +104,10 @@ describe("applyCodexSetup (design 3.4 check 2)", () => {
   });
   test("a second run keeps one copy of everything (same config.toml, one block each)", async () => {
     const w = world("twice"); await run(w);
-    const a = readFileSync(join(w.dir, "config.toml"), "utf8"), g = readFileSync(join(w.dir, "AGENTS.md"), "utf8");
+    const a = readFileSync(join(w.dir, "config.toml"), "utf8"), g = readFileSync(join(w.dir, INSTRUCTIONS_FILE), "utf8");
     await run(w);
     expect(readFileSync(join(w.dir, "config.toml"), "utf8")).toBe(a);
-    expect(readFileSync(join(w.dir, "AGENTS.md"), "utf8")).toBe(g);
+    expect(readFileSync(join(w.dir, INSTRUCTIONS_FILE), "utf8")).toBe(g);
     expect(g.match(/agentnet-setup:begin/g)?.length).toBe(1);
   });
   test("an agent with no bundle keeps today's config: trusted project, bundled skills on", async () => {
@@ -138,6 +139,6 @@ describe("applyCodexSetup (design 3.4 check 2)", () => {
     expect(r.applied.hooks).toEqual([]);
     expect(r.dropped.some((d) => d.part === "hooks")).toBe(true);
     expect(JSON.parse(readFileSync(join(w.dir, "agentnet-bridge", "codex", ".agents", "plugins", "marketplace.json"), "utf8")).plugins.map((x: { name: string }) => x.name)).toEqual(["agentnet-setup"]);
-    expect(readFileSync(join(w.dir, "AGENTS.md"), "utf8")).toContain("RULE: always be kind.");
+    expect(readFileSync(join(w.dir, INSTRUCTIONS_FILE), "utf8")).toContain("RULE: always be kind.");
   });
 });
