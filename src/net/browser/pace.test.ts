@@ -92,3 +92,27 @@ test("pictureResponse tells the tab a frame left only when the reader asks for m
   expect(taken).toBe(1);
   ab.abort();
 });
+
+/** A still page whose capture makes Chrome paint: the screencast gives the page in its own size after it. `paints: false`: a window Chrome does not paint. */
+function stillPage(paints: boolean) {
+  const got: string[] = [], b64 = (s: string) => Buffer.from(s).toString("base64");
+  let page = "page", tab!: TabWatch, shots = 0;
+  const cdp = { send: async (m: string) => {
+    if (m === "Page.startScreencast") setTimeout(() => tab.frame({ data: b64(`small ${page}`), sessionId: 1 }), 5);
+    if (m !== "Page.captureScreenshot") return {};
+    shots++; if (paints) setTimeout(() => tab.frame({ data: b64(`small ${page}`), sessionId: 1 }), 30);
+    return { data: b64(`big ${page}`) };
+  } } as unknown as Cdp;
+  tab = new TabWatch("b", `still-${paints}`, "agent", cdp, "S");
+  const stop = tab.watch((j) => got.push(Buffer.from(j).toString()), () => {});
+  return { got, stop, shots: () => shots, set: (p: string) => { page = p; } };
+}
+test("a still page is one picture: the backup capture and the frame it causes never take turns (the picture shook)", async () => {
+  const p = stillPage(true); await Bun.sleep(3300); p.stop();
+  expect(p.shots()).toBeGreaterThan(0); expect(p.shots()).toBeLessThan(5); // one a second, not ten
+  expect(p.got).toEqual(["small page"]);
+}, 10_000);
+test("a window Chrome does not paint still shows its changes, from the captures", async () => {
+  const p = stillPage(false); await Bun.sleep(2600); p.set("next"); await Bun.sleep(1300); p.stop();
+  expect(p.got).toEqual(["small page", "big page", "big next"]);
+}, 10_000);
