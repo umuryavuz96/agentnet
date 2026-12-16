@@ -184,6 +184,9 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
     return { ...last, missing: why, token: acc ? { env: ACCOUNT_ENV[acc.kind], file: acc.file } : null };
   };
   let d: ReturnType<typeof readDef>; try { d = withLinks(readDef(o.def), name); } catch (e) { return giveUp([(e as Error).message], e); }
+  // the account the spawn named wins over the type's default one: "--account work" runs on work, not on main (a setup that names its own account keeps it)
+  const spawned = (db().query("SELECT account FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(name) as { account: string | null } | null)?.account;
+  if (spawned && spawned !== DEFAULT_ACCOUNT && d.account === DEFAULT_ACCOUNT) d = { ...d, account: spawned };
   const own = d.account === "own", seat = d.chrome && !own, dir = seat ? chromeSeat() : ownConfigDir(name), root = seat ? ROOT : homesDir(), acc = own || seat ? null : accountFile(d.account);
   const { defaultMode: mode, ...rights } = d.permissions; // bypassPermissions is a flag with its own gate (agentStart.ts envOfBody), never a line in the folder
   const token = acc ? { env: ACCOUNT_ENV[acc.kind], file: acc.file } : null, work = o.work ?? o.project;
