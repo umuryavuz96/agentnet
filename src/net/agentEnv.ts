@@ -198,15 +198,18 @@ export function namedIn(def: Pick<Def, "browser">): { browser: string; service: 
 }
 /** The agent's MCP server of browser `name`: its tools are mcp__browser-<name>__*. */
 export const browserServer = (name: string) => `browser-${name}`;
+/** The agent's token file for a command of its folder, quoted for the shell: the path itself when the build knows it. The variable alone does
+ *  not do: Claude Code's env scrub (childEnvGuard) strips AGENTNET_TOKEN_FILE from the MCP servers and header helpers it starts. A path is no secret. */
+const tokenPath = (file?: string | null): string => (file ? `'${file.replaceAll("'", "'\\''")}'` : '"$AGENTNET_TOKEN_FILE"');
 /** The browser tool: the library's `playwright` server without `--isolated` (a new context is a new empty profile, which the gate refuses),
  *  else Playwright's own. It goes to the gate with the agent's own token, read from its file when the tool starts: the folder holds none.
  *  The token goes in the program's environment (Playwright MCP's PLAYWRIGHT_MCP_CDP_HEADERS), never on a command line: every program of
  *  the computer can read those. */
-export function browserEntry(name: string, catalog: Json): Json {
+export function browserEntry(name: string, catalog: Json, tokenFile?: string | null): Json {
   const lib = obj(catalog.playwright), own = typeof lib.command === "string" && (lib.type ?? "stdio") === "stdio";
   const program = own ? [lib.command as string, ...strings(lib.args).filter((a) => a !== "--isolated")] : ["npx", "@playwright/mcp@latest"];
   const env = obj(lib.env);
-  return { type: "stdio", command: "/bin/sh", args: ["-c", `PLAYWRIGHT_MCP_CDP_HEADERS="Authorization: Bearer $(cat "$AGENTNET_TOKEN_FILE")" || exit 1; export PLAYWRIGHT_MCP_CDP_HEADERS; exec "$0" "$@"`, ...program, "--cdp-endpoint", `ws://${HOST}:${PORT}/browsers/${name}/cdp`], ...(own && Object.keys(env).length ? { env } : {}) };
+  return { type: "stdio", command: "/bin/sh", args: ["-c", `PLAYWRIGHT_MCP_CDP_HEADERS="Authorization: Bearer $(cat ${tokenPath(tokenFile)})" || exit 1; export PLAYWRIGHT_MCP_CDP_HEADERS; exec "$0" "$@"`, ...program, "--cdp-endpoint", `ws://${HOST}:${PORT}/browsers/${name}/cdp`], ...(own && Object.keys(env).length ? { env } : {}) };
 }
 /** The lines of the agent's start text about its browsers: the name of each tool, the owner's label and purpose, and the rule for a task that
  *  names no account. Empty without a browser. */
@@ -237,6 +240,8 @@ export interface Where {
   project: string;
   /** the base to check against in place of base/setup.json: a change that is not written yet (standing.ts) */
   base?: Json;
+  /** the agent's token file, when the agent is known: its connections and browsers read it */
+  tokenFile?: string | null;
   /** the variables this start can give, by name */
   vars: Record<string, string | undefined>;
 }
@@ -280,9 +285,9 @@ export function namedBy(def: Def, add: { skills?: string[]; servers?: string[] }
 export const withLinks = (def: Def, agent: string): Def => ({ ...def, connections: { ...def.connections, ...linkedConnections(agent) } });
 
 /** How an agent reaches connection `name`: an MCP server at agentnet's address, with the agent's own token. No secret. */
-export const connectionEntry = (name: string) => ({
+export const connectionEntry = (name: string, tokenFile?: string | null) => ({
   type: "http", url: `http://${HOST}:${PORT}/connections/${name}/mcp`,
-  headersHelper: `printf '{"Authorization":"Bearer %s"}' "$(cat "$AGENTNET_TOKEN_FILE")"`,
+  headersHelper: `printf '{"Authorization":"Bearer %s"}' "$(cat ${tokenPath(tokenFile)})"`,
 });
 
 /** Find everything `def` names, plus what the base gives. Reads only. */
@@ -303,13 +308,13 @@ export function resolveDef(def: Def, o: Where): Resolved {
   // a server that reads a variable starts broken without it, so the library has to name it
   for (const [n, c] of Object.entries(mcpServers)) for (const v of uniq([...JSON.stringify(c).matchAll(/\$\{(\w+)\}/g)].map((x) => x[1]!))) if (!env.includes(v) && !BASIC_ENV.includes(v)) missing.push(`key ${v} (not in the keys of the server ${n})`);
   for (const n of Object.keys(def.connections)) { // the local address and the agent's own token; agentnet puts the service's key in (connections/gateway.ts)
-    if (n in mcpServers) missing.push(`connection ${n} (a server has the same name)`); else if (!getConnection(n)) missing.push(`connection ${n}`); else mcpServers[n] = connectionEntry(n);
+    if (n in mcpServers) missing.push(`connection ${n} (a server has the same name)`); else if (!getConnection(n)) missing.push(`connection ${n}`); else mcpServers[n] = connectionEntry(n, o.tokenFile);
   }
   for (const b of uniq(namedIn(def).map((x) => x.browser))) { // the gate's address; a service that is not signed in yet starts: the agent shows the need
     const rec = getBrowser(b), key = browserServer(b);
     if (b !== "main" && !rec) { missing.push(`browser ${b}`); continue; }
     for (const { service } of namedIn(def).filter((x) => x.browser === b)) if (!browserService(service)?.browser && !rec?.addresses?.[service]) missing.push(`browser ${b}/${service}`);
-    if (key in mcpServers) missing.push(`browser ${b} (a server has the same name)`); else mcpServers[key] = browserEntry(b, catalog);
+    if (key in mcpServers) missing.push(`browser ${b} (a server has the same name)`); else mcpServers[key] = browserEntry(b, catalog, o.tokenFile);
   }
   const common = join(dirname(baseFile()), "rules.md"), rules = [...(def.common && existsSync(common) ? [common] : []), ...ruleFilesOf(def)]; // base/rules.md only when it exists
   need(rules, "rule file", (f) => (existsSync(f) ? f : undefined));

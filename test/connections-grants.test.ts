@@ -55,7 +55,11 @@ test("a setup names connections with a grant each; a bad grant or name is a bad 
 test("the built folder holds the local address of each connection and no secret", () => {
   const a = agent({ connections: { mail: "read" }, servers: ["docs"] }), b = prepareEnv(row(a.id), project), d = cfg.ownConfigDir(a.name);
   const entry = json(join(d, ".claude.json")).mcpServers.mail;
-  expect(entry).toEqual({ type: "http", url: expect.stringMatching(/^http:\/\/[^/]+:\d+\/connections\/mail\/mcp$/), headersHelper: expect.stringContaining("$AGENTNET_TOKEN_FILE") });
+  expect(entry).toEqual({ type: "http", url: expect.stringMatching(/^http:\/\/[^/]+:\d+\/connections\/mail\/mcp$/), headersHelper: expect.stringContaining(`$(cat '`) });
+  // 16 Dec: Claude Code's env scrub strips AGENTNET_TOKEN_FILE, and each connection answered 403: the helper works with no variable at all
+  const file = (db().query("SELECT token_file FROM agents WHERE id = ?").get(a.id) as { token_file: string }).token_file;
+  const out = Bun.spawnSync(["/bin/sh", "-c", entry.headersHelper], { env: { PATH: process.env.PATH! } }).stdout.toString();
+  expect(JSON.parse(out)).toEqual({ Authorization: `Bearer ${readFileSync(file, "utf8").trim()}` });
   expect(b.mcpServers.sort()).toEqual(["docs", "mail"]);
   for (const f of files(d)) expect(readFileSync(f, "utf8")).not.toContain(SECRET);
   expect(readFileSync(join(d, ".claude.json"), "utf8")).not.toContain(s.connectionsDir()); // the address only, never the folder
