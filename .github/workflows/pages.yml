@@ -29,5 +29,6 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/site
+      - run: sleep 20 # GitHub lists a new artifact a moment late; deploy-pages looks once and fails
       - id: deployment
         uses: actions/deploy-pages@v4
