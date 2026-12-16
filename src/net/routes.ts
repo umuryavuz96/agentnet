@@ -568,11 +568,15 @@ export async function launchRoute(c: Context, b: Record<string, unknown>, a: Age
 }
 /** The map's Create button: the owner spawns through the same plan, limits and launcher as the spawn tool. The agent starts with no
  *  boss on the map (`orphan`); the router picks the model. */
+/** The folder a non-Claude agent works in when nobody named a project: agents/<name>/work under the agentnet home, made on the spot. */
+const agentWorkFolder = (name: string): string => { const d = join(ROOT, "agents", name, "work"); mkdirSync(d, { recursive: true }); return d; };
 export async function ownerSpawn(b: Record<string, unknown>): Promise<{ ok: true; name: string } | { ok: false; name?: string; status: 409 | 422 | 429 | 502; error: string }> {
-  const home = directorRow<AgentRow>()?.project ?? undefined, input = { ...b, ...(home ? { project: home } : {}), orphan: true };
+  // AGENT-1283: an agent whose hooks do not come from Claude settings (Codex) reads the project files of its cwd, so it never starts in the director's project (the owner's home): it gets its own work folder
+  const alien = typeof b.provider === "string" && !resolveRuntime({ provider: b.provider }).caps.settingsHooks, home = alien ? undefined : directorRow<AgentRow>()?.project ?? undefined, input = { ...b, ...(home ? { project: home } : {}), orphan: true };
+  const chosen = typeof b.project === "string" && b.project ? b.project : undefined; // a project the spawner chose stays; plan.project is not used: it can default to the server folder
   let plan; try { plan = await planSpawn(planInput(input)); } catch (e) { return { ok: false, status: e instanceof RouteBlocked ? 409 : 422, error: (e as Error).message }; }
   const lim = spawnLimit(ADMIN, await spawnReading()); if (lim) return { ok: false, status: 429, error: lim.error };
-  const r = await launchSpawn({ ...input, name: plan.name, role: plan.role, project: home ?? plan.project ?? ownFolder(ensureDirectorHome) }, launcher);
+  const r = await launchSpawn({ ...input, name: plan.name, role: plan.role, project: alien ? (chosen ?? agentWorkFolder(plan.name)) : home ?? plan.project ?? ownFolder(ensureDirectorHome) }, launcher);
   return r.ok ? { ok: true, name: plan.name } : { ok: false, name: plan.name, status: 502, error: r.output || "the launcher failed" };
 }
 /** job_open, and `goal assign` on a running lead: `a` opens a job on `b.agent` (the panel passes the owner as root). */

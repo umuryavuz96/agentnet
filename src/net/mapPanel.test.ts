@@ -1,6 +1,6 @@
 // The map's actions: spawn from the button, dock connections (hierarchy, notices, loop refusal), saved places, auto placement.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -127,6 +127,25 @@ describe("the runtime registry for the dialog", () => {
     expect(r.status).toBe(200);
     expect(argv[argv.indexOf("--provider") + 1]).toBe(rtmod.DEFAULT_PROVIDER); expect(argv[argv.indexOf("--model") + 1]).toBe("opus");
     rt._setLauncher();
+  });
+  test("a non-Claude agent from the panel works in its own folder, never the director's project (AGENT-1283)", async () => {
+    const owner = "/tmp/owner-home-1283";
+    db().run("UPDATE agents SET project = ? WHERE name = 'root'", [owner]);
+    let argv: string[] = []; rt._setLauncher(async (a) => { argv = a; return { ok: true, output: "" }; });
+    const r = await call("POST", "/agentnet-panel/map/spawn", { role: "web-dev", job: "j", goal: "hello is reported", provider: "codex" });
+    expect(r.status).toBe(200);
+    const proj = argv[argv.indexOf("--project") + 1]!, name = argv[0]!;
+    expect(proj).not.toBe(owner);
+    expect(proj).toBe(join(process.env.AGENTNET_HOME!, "agents", name, "work"));
+    expect(existsSync(proj)).toBe(true);
+    rt._setLauncher(); db().run("UPDATE agents SET project = NULL WHERE name = 'root'");
+  });
+  test("a Codex spawn with a chosen project keeps it (AGENT-1283)", async () => {
+    db().run("UPDATE agents SET project = '/tmp/owner-home-1283' WHERE name = 'root'");
+    let argv: string[] = []; rt._setLauncher(async (a) => { argv = a; return { ok: true, output: "" }; });
+    const r = await rt.ownerSpawn({ role: "web-dev", job: "j", goal: "hello is reported", provider: "codex", project: "/tmp/chosen-1283" });
+    expect(r.ok).toBe(true); expect(argv[argv.indexOf("--project") + 1]).toBe("/tmp/chosen-1283");
+    rt._setLauncher(); db().run("UPDATE agents SET project = NULL WHERE name = 'root'");
   });
   test("the effort goes to the launcher (AGENT-1260)", async () => {
     let argv: string[] = []; rt._setLauncher(async (a) => { argv = a; return { ok: true, output: "" }; });

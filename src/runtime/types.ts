@@ -40,6 +40,8 @@ export interface Caps {
   spawn?: boolean;
   /** The runtime is a protocol adapter (protocolAgent.ts): a process the server drives over stdio, no terminal. The core reads this field, never a name. Absent: not one. */
   protocol?: import("./protocolAgent").ProtocolKind;
+  /** The agent's hooks come from the owner's Claude settings (and the project's .claude folder), so a card may name them. Absent: they do not (AGENT-1283). */
+  settingsHooks?: boolean;
 }
 
 /** An agent's running session as the adapter knows it. */
