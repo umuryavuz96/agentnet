@@ -9,7 +9,7 @@ import type { AgentRow } from "./net";
 import { waitsToStart } from "./director";
 
 /** What the tree reads from a row. A change of anything else (state, doing, cost) never regroups. */
-export type TreeRow = Pick<AgentRow, "id" | "name" | "boss" | "life"> & Partial<Pick<AgentRow, "held" | "director" | "needs" | "project">>;
+export type TreeRow = Pick<AgentRow, "id" | "name" | "boss" | "life"> & Partial<Pick<AgentRow, "held" | "director" | "needs" | "project" | "startFailed">>;
 
 /** One level of a group: its key, title, goal number and icon (none: the default group icon). */
 export interface GroupLevel { key: string; title: string; num?: number; icon?: "folder" | "target" }
@@ -43,7 +43,7 @@ export type TreeNode = AgentNode | DirNode | GroupNode;
 export const DIRECTOR_KEY = "dir";
 
 /** On the board but not running: it sits in Closed. One that waits for a sign-in to start stays in place. */
-const isClosed = (r: Pick<TreeRow, "life" | "needs">) => (r.life === "gone" || r.life === "failed") && !waitsToStart(r);
+const isClosed = (r: Pick<TreeRow, "life" | "needs" | "startFailed">) => (r.life === "gone" || r.life === "failed") && !waitsToStart(r) && !r.startFailed;
 
 /** The grouping key: the fields the tree reads, per row. The page regroups only when this string changes. */
 export const treeKey = (rows: Record<string, TreeRow | undefined>): string =>
