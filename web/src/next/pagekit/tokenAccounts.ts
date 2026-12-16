@@ -28,5 +28,27 @@ export function useTokenAccounts(call: Call) {
     catch (e) { err.value = (e as Error).message; return false; }
     finally { removing.value = ""; }
   }
-  return { list, err, saving, removing, load, save, remove };
+  type Login = { state: "starting" | "waiting" | "done" | "failed" | "cancelled"; url: string | null; needsCode: boolean; reason: string | null };
+  const login = ref<Login | null>(null), signing = ref("");
+  const path = (id: string) => `${ACCOUNTS}/${encodeURIComponent(id)}/signin`;
+  async function start(id: string) {
+    if (!id.trim()) { err.value = "Name the account first."; return false; }
+    err.value = ""; signing.value = id.trim(); login.value = { state: "starting", url: null, needsCode: false, reason: null };
+    try { login.value = await call<Login>(path(signing.value), { method: "POST" }); return true; }
+    catch (e) { err.value = (e as Error).message; signing.value = ""; login.value = null; return false; }
+  }
+  async function refresh() {
+    if (!signing.value) return;
+    try { login.value = await call<Login>(path(signing.value)); if (login.value.state === "done") await load(); }
+    catch (e) { err.value = (e as Error).message; }
+  }
+  async function sendCode(code: string) {
+    try { login.value = await call<Login>(`${path(signing.value)}/code`, { method: "POST", body: { code } }); }
+    catch (e) { err.value = (e as Error).message; }
+  }
+  async function cancel() {
+    const id = signing.value; signing.value = ""; login.value = null;
+    if (id) { try { await call(path(id), { method: "DELETE" }); } catch { /* already ended */ } }
+  }
+  return { list, err, saving, removing, load, save, remove, login, signing, start, refresh, sendCode, cancel };
 }

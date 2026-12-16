@@ -15,6 +15,7 @@ import { logEvent } from "../core/logger";
 import { assertInHome } from "../core/paths";
 import { DEFAULT_PROVIDER, runtimes, type Runtime } from "../runtime";
 import { live } from "./store";
+import { startAccountSignin, accountSignin, accountSigninCode, cancelAccountSignin } from "./accountSignin";
 
 export const ACCOUNT_ID = /^[a-z0-9-]{1,32}$/;
 export { DEFAULT_ACCOUNT };
@@ -116,6 +117,10 @@ export function accountRoutes(api: Hono<Env>) {
     logEvent("warn", "account write failed", { error: (e as Error).name }); // the message may carry a path, never the secret; keep it out anyway
     return problem(c, 500, "Internal Server Error", "could not store the account");
   };
+  api.post("/accounts/:id/signin", rootOnly, async (c) => { try { return c.json(await startAccountSignin(c.req.param("id"))); } catch (e) { return fail(c, e); } });
+  api.get("/accounts/:id/signin", rootOnly, (c) => { try { return c.json(accountSignin(c.req.param("id"))); } catch (e) { return fail(c, e); } });
+  api.post("/accounts/:id/signin/code", rootOnly, async (c) => { try { const b = await c.req.json().catch(() => ({})); return c.json(accountSigninCode(c.req.param("id"), b.code)); } catch (e) { return fail(c, e); } });
+  api.delete("/accounts/:id/signin", rootOnly, (c) => { try { return c.json(cancelAccountSignin(c.req.param("id"))); } catch (e) { return fail(c, e); } });
   api.get("/accounts", rootOnly, async (c) => c.json({ accounts: await accountsWithUsage() }));
   api.post("/accounts", rootOnly, async (c) => {
     let b: Record<string, unknown> = {}; try { const j = await c.req.json(); if (j && typeof j === "object") b = j as Record<string, unknown>; } catch { /* empty */ }

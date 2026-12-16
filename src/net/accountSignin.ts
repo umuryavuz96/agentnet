@@ -1,0 +1,64 @@
+// A token-account sign-in runs in a private, disposable home. Terminal output is never logged or returned.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Terminal } from "@xterm/headless";
+import { DEFAULT_PROVIDER, resolveRuntime } from "../runtime";
+import { catchOpen } from "../runtime";
+import { AccountError, addAccount, accountFile, checkAccountId } from "./accounts";
+
+type State = "starting" | "waiting" | "done" | "failed" | "cancelled";
+interface View { state: State; url: string | null; needsCode: boolean; reason: string | null }
+interface Login { view: View; pid: number | null; tty: Bun.Terminal; dir: string; timer: ReturnType<typeof setTimeout>; settle: ReturnType<typeof setTimeout> | null; grab: ReturnType<typeof catchOpen>; screen: Terminal; codeSent: boolean }
+const running = new Map<string, Login>();
+const live = (v: View) => v.state === "starting" || v.state === "waiting";
+const config = () => resolveRuntime({ provider: DEFAULT_PROVIDER }).tokenAccounts?.signin;
+const view = (l: Login): View => ({ ...l.view });
+function end(l: Login, state: State, reason: string | null = null) {
+  if (!live(l.view)) return;
+  l.view = { ...l.view, state, reason, needsCode: false };
+  clearTimeout(l.timer); if (l.settle) clearTimeout(l.settle);
+  if (l.pid !== null) { try { process.kill(-l.pid, "SIGKILL"); } catch { try { process.kill(l.pid, "SIGKILL"); } catch {} } }
+  l.grab.remove();
+}
+function snapshot(t: Terminal): string {
+  const b = t.buffer.active, lines: string[] = [];
+  for (let i = 0; i < b.length; i++) { const line = b.getLine(i); if (!line) continue; const text = line.translateToString(true); if (line.isWrapped && lines.length) lines[lines.length - 1] += text; else lines.push(text); }
+  return lines.join("\n");
+}
+export async function startAccountSignin(id: string): Promise<View> {
+  checkAccountId(DEFAULT_PROVIDER, id);
+  if (accountFile(id)) throw new AccountError("account already exists", 409);
+  const existing = running.get(id); if (existing && live(existing.view)) return view(existing);
+  const adapter = config(); if (!adapter) throw new AccountError("sign-in is unavailable", 422);
+  const dir = mkdtempSync(join(tmpdir(), "agentnet-account-signin-")), grab = catchOpen();
+  const screen = new Terminal({ cols: 512, rows: 40, scrollback: 100, allowProposedApi: true });
+  let l!: Login;
+  const tty = new Bun.Terminal({ cols: 512, rows: 40, data: (_t, data) => {
+    screen.write(new Uint8Array(data), () => {
+      if (!live(l.view)) return;
+      if (l.settle) clearTimeout(l.settle);
+      l.settle = setTimeout(() => {
+        if (!live(l.view)) return;
+        const output = snapshot(screen), url = adapter.link(output);
+        if (url && l.view.state === "starting") { l.view.url = url; l.view.state = "waiting"; }
+        if (!l.codeSent && adapter.needsCode(output) && l.view.state === "waiting") l.view.needsCode = true;
+        const token = adapter.token(output);
+        if (token) { try { if (accountFile(id)) throw new Error(); addAccount(id, { token }); end(l, "done"); } catch { end(l, "failed", "could not store the account"); } }
+      }, 300);
+    });
+  } });
+  l = { view: { state: "starting", url: null, needsCode: false, reason: null }, pid: null, tty, dir, grab, screen, codeSent: false, settle: null, timer: setTimeout(() => end(l, "failed", "the sign-in took too long"), 600_000) };
+  running.set(id, l);
+  try {
+    const env = Object.fromEntries(["PATH", "LANG", "TERM", "FAKE_SIGNIN_INFO"].flatMap((key) => process.env[key] === undefined ? [] : [[key, process.env[key]!]])) as Record<string, string>;
+    Object.assign(env, adapter.env(dir), { PATH: grab.path(process.env.PATH), NO_COLOR: "1" });
+    const p = Bun.spawn(adapter.argv(process.env), { env, cwd: dir, terminal: tty, detached: true }); l.pid = p.pid;
+    void p.exited.then(async () => { await Bun.sleep(350); if (live(l.view)) end(l, "failed", "the sign-in ended without a token"); l.pid = null; try { tty.close(); } catch {} screen.dispose(); rmSync(dir, { recursive: true, force: true }); });
+  } catch { end(l, "failed", "could not start sign-in"); try { tty.close(); } catch {} screen.dispose(); rmSync(dir, { recursive: true, force: true }); }
+  for (let n = 0; n < 120 && l.view.state === "starting"; n++) await Bun.sleep(100);
+  return view(l);
+}
+export function accountSignin(id: string): View { const l = running.get(id); if (!l) throw new AccountError("no sign-in", 404); return view(l); }
+export function accountSigninCode(id: string, code: unknown): View { const l = running.get(id); if (!l) throw new AccountError("no sign-in", 404); if (!live(l.view) || !l.view.needsCode || typeof code !== "string" || !code.trim() || /[\r\n]/.test(code)) throw new AccountError("code is not expected", 422); l.view.needsCode = false; l.codeSent = true; l.tty.write(code.trim() + "\r"); return view(l); }
+export function cancelAccountSignin(id: string): View { const l = running.get(id); if (!l) throw new AccountError("no sign-in", 404); end(l, "cancelled"); return view(l); }

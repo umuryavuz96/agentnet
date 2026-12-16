@@ -122,7 +122,7 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
           </div>
         </div>
 
-        <TokenAccounts v-if="p.tokenAccounts && !p.install" :label="p.label" :setup-hint="p.tokenAccounts.setupHint" />
+        <TokenAccounts v-if="p.tokenAccounts && !p.install" :label="p.label" :setup-hint="p.tokenAccounts.setupHint" :signin-hint="p.tokenAccounts.hint" />
         <div v-if="p.install" class="sx-r pan" role="group" :aria-label="`Install ${p.label}`">
           <span>{{ p.label }} is not installed on this machine. Install it, then reload this page.</span>
           <div class="ins"><code class="cmd">{{ p.install.command }}</code>

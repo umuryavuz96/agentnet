@@ -241,7 +241,14 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
       if (p.mode) w.mode = p.mode; // a start mode of the list (the route checked it); setMode presses the keys
       return { ok: true, wire: w };
     },
-    tokenAccounts: { setupHint: "claude setup-token" },
+    tokenAccounts: { setupHint: "claude setup-token", signin: {
+      argv: (env) => [claudeBin(env), "setup-token"],
+      env: (dir) => ({ HOME: dir, [CONFIG_DIR_ENV]: dir, BROWSER: "/usr/bin/false" }),
+      link: (screen) => firstUrl(screen),
+      needsCode: (screen) => /paste\s+code\s+here/i.test(screen),
+      token: (screen) => /\bsk-ant-oat01-[A-Za-z0-9_-]+\b/.exec(screen)?.[0] ?? null,
+      hint: "Open it in a private window, or sign in there with the other account",
+    } },
     priceDoc: () => (PRICES as { _doc?: string })._doc ?? null,
     async refreshAccount(ids): Promise<void> { await Promise.all([...new Set(["main", ...(ids ?? [])])].map((account) => refreshUsage({ account }))); },
     account(now, id): AccountState { return readUsage(now, undefined, id); },

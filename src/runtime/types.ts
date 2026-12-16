@@ -264,7 +264,7 @@ export interface Runtime {
   /** The `_doc` text of the provider's price file: it names the source and the date the prices were read. Optional: no file, no note. */
   priceDoc?(): string | null;
   /** Set when the provider's accounts are a pasted token (GET /v1/accounts): the Connections row shows an account list under it. `setupHint` is the command that prints the token. */
-  tokenAccounts?: { setupHint: string };
+  tokenAccounts?: { setupHint: string; signin?: { argv(env: Record<string, string | undefined>): string[]; env(dir: string): Record<string, string>; link(screen: string): string | null; needsCode(screen: string): boolean; token(screen: string): string | null; hint: string } };
   /** The start modes this runtime really honors, the default first. Two modes with the same effect are listed once. Absent or empty: the dialog shows no Start mode field. */
   startModes?(): readonly PermissionModeView[];
   /** One line of the provider's transcript file in what agentnet reads: a feed item, price-math tokens, the model id, the account windows (and plan). Null for a line it does not read. Pure. Optional while the Claude side still reads its file in net/feed.ts. */

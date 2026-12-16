@@ -2,17 +2,24 @@
 // The accounts a pasted token signs in, under their provider on Connections (AGENT-1308): one row for each account with its name, plan,
 // windows (the Usage tab's gauge), how many agents use it and Remove with a confirm; and a form for a name and a token.
 // The token goes to the server once and the field is emptied before the call returns. Nothing here names a provider.
-import { onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api } from "../../ui/api";
 import UsageGauge from "../../components/UsageGauge.vue";
 import AnButton from "../ui/AnButton.vue";
 import Confirm from "./Confirm.vue";
+import Sheet from "./Sheet.vue";
 import { usedBy } from "./accountView";
 import { accountGauges, noReading, planWord, type TokenAccount } from "./tokenAccountView";
 import { useTokenAccounts } from "./tokenAccounts";
-const props = defineProps<{ label?: string; setupHint: string; accounts?: TokenAccount[] }>();
+const props = defineProps<{ label?: string; setupHint: string; signinHint?: string; accounts?: TokenAccount[] }>();
 const s = useTokenAccounts(api);
 const name = ref<HTMLInputElement | null>(null), token = ref<HTMLInputElement | null>(null);
+const paste = ref(false), code = ref("");
+let poll: ReturnType<typeof setInterval> | undefined;
+watch(() => [s.signing.value, s.login.value?.state] as const, ([id, state]) => { clearInterval(poll); if (id && (state === "starting" || state === "waiting")) poll = setInterval(() => void s.refresh(), 1500); });
+onBeforeUnmount(() => { clearInterval(poll); if (s.signing.value) void s.cancel(); });
+async function start() { if (name.value) await s.start(name.value.value); }
+async function sendCode() { const value = code.value.trim(); code.value = ""; if (value) await s.sendCode(value); }
 const asked = ref<{ id: string; at: HTMLElement } | null>(null);
 if (props.accounts) s.list.value = props.accounts; // a story or a test hands the list in
 onMounted(() => { if (!props.accounts) void s.load(); });
@@ -32,14 +39,34 @@ async function confirmed() { const id = asked.value!.id; asked.value = null; awa
         </div>
         <AnButton small kind="danger" :disabled="s.removing.value === a.id" :aria-label="`Remove account ${a.id}`" @click="asked = { id: a.id, at: $event.currentTarget as HTMLElement }">{{ s.removing.value === a.id ? "Removing…" : "Remove" }}</AnButton>
       </li>
-      <li v-if="!s.list.value.length" class="s">No account yet. Add one: run <code>{{ setupHint }}</code> in a terminal and paste the token.</li>
+      <li v-if="!s.list.value.length" class="s">No account yet. Add one below.</li>
     </ul>
-    <form class="add" autocomplete="off" @submit.prevent="submit">
+    <form class="add" autocomplete="off" @submit.prevent="start">
       <input ref="name" class="sx-in nm" type="text" name="account-name" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Account name" aria-label="Account name" />
-      <input ref="token" class="sx-in tk" type="password" name="account-token" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Paste the token the command prints" aria-label="Token" :aria-invalid="!!s.err.value" />
-      <AnButton type="submit" kind="primary" :disabled="s.saving.value">{{ s.saving.value ? "Saving…" : "Add account" }}</AnButton>
+      <AnButton type="submit" kind="primary">Add account</AnButton>
+      <button type="button" class="link" @click="paste = !paste">Paste a token instead</button>
     </form>
-    <p class="s">To add an account, sign in to it and run <code>{{ setupHint }}</code> in a terminal, then paste the token it prints. agentnet keeps the token in a private file and never shows it again.</p>
+    <form v-if="paste" class="add" autocomplete="off" @submit.prevent="submit">
+      <input ref="token" class="sx-in tk" type="password" name="account-token" autocomplete="off" placeholder="Paste the token the command prints" aria-label="Token" :aria-invalid="!!s.err.value" />
+      <AnButton type="submit" :disabled="s.saving.value">Save token</AnButton>
+    </form>
+    <p v-if="paste" class="s">Run <code>{{ setupHint }}</code> in a terminal, then paste the token.</p>
+    <Sheet :open="!!s.signing.value" :width="520" :height="500" label="Sign in" fit @close="s.cancel()">
+      <h2>Sign in to {{ s.signing.value }}</h2>
+      <p v-if="s.login.value?.state === 'starting'" role="status">Preparing sign-in…</p>
+      <template v-if="s.login.value?.state === 'waiting'">
+        <p>{{ signinHint }}</p>
+        <a v-if="s.login.value.url" :href="s.login.value.url" target="_blank" rel="noopener noreferrer">Open sign-in page</a>
+        <form v-if="s.login.value.needsCode" class="add" @submit.prevent="sendCode">
+          <input v-model="code" class="sx-in tk" aria-label="Sign-in code" autocomplete="off" placeholder="Paste sign-in code" />
+          <AnButton type="submit" kind="primary">Continue</AnButton>
+        </form>
+      </template>
+      <p v-if="s.login.value?.state === 'done'" role="status">Account added.</p>
+      <p v-if="s.login.value?.state === 'failed'" class="er" role="alert">{{ s.login.value.reason }}</p>
+      <p v-if="s.err.value" class="er" role="alert">{{ s.err.value }}</p>
+      <AnButton @click="s.cancel()">{{ s.login.value?.state === 'done' ? 'Close' : 'Cancel' }}</AnButton>
+    </Sheet>
     <p v-if="s.err.value" class="er" role="alert">{{ s.err.value }}</p>
     <Confirm :open="!!asked" :anchor="asked?.at" :title="`Remove account ${asked?.id ?? ''}?`" note="agentnet deletes the token of this account. An agent that uses it must be stopped first." action="Remove" danger @yes="confirmed" @close="asked = null" />
   </div>
@@ -54,8 +81,9 @@ async function confirmed() { const id = asked.value!.id; asked.value = null; awa
 .s{color:var(--an-sx-soft)}
 .gs{display:flex;flex-direction:column;gap:8px;min-width:0}
 .nr{font:var(--an-font-sx-v)}
-.add{display:flex;align-items:center;gap:8px;align-self:stretch;min-width:0}
+.add{display:flex;flex-wrap:wrap;align-items:center;gap:8px;align-self:stretch;min-width:0}
 .add .nm{flex:0 0 200px;height:36px;border-radius:var(--an-r-in)}
 .add .tk{flex:1 1 auto;min-width:0;height:36px;border-radius:var(--an-r-in)}
+.link{border:0;background:none;color:var(--an-sx-soft);text-decoration:underline;cursor:pointer}
 .er{margin:0;color:var(--an-bad)}
 </style>

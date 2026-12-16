@@ -39,7 +39,7 @@ describe("view words", () => {
     expect(noReading({ usage: null })).toBe("No reading yet");
     expect([planWord(two[0]!), planWord(two[1]!)]).toEqual(["Max plan", null]);
   });
-  test("the adapter of the accounts route names the setup command, so the page needs no provider name", () => { expect(resolveRuntime({ provider: DEFAULT_PROVIDER }).tokenAccounts).toEqual({ setupHint: "claude setup-token" }); });
+  test("the adapter of the accounts route names the setup command, so the page needs no provider name", () => { expect(resolveRuntime({ provider: DEFAULT_PROVIDER }).tokenAccounts).toMatchObject({ setupHint: "claude setup-token" }); });
 });
 
 describe("add, list, remove", () => {
@@ -84,9 +84,9 @@ describe("TokenAccounts", () => {
     expect(out.match(/class="ar"/g)?.length).toBe(2);
     for (const w of ["Max plan", "5-hour", "41%", "Weekly", "Used by 2 agents", "Plan not known", "no reading: unauthorized", "Not used by an agent", "Add account"]) expect(out).toContain(w);
     expect(out.match(/Remove/g)?.length).toBeGreaterThanOrEqual(2);
-    expect(out).toContain('type="password"'); expect(out).toContain('name="account-name"');
+    expect(out).toContain('Paste a token instead'); expect(out).toContain('name="account-name"');
   });
-  test("no account yet: the adapter's setup command", async () => { expect(await html({ accounts: [], setupHint: "get-token" })).toContain("get-token"); });
+  test("no account yet: prompt the owner to add one", async () => { expect(await html({ accounts: [], setupHint: "get-token" })).toContain("No account yet"); });
   test("the component names no provider", () => {
     const src = readFileSync(new URL("./TokenAccounts.vue", import.meta.url), "utf8") + readFileSync(new URL("./tokenAccounts.ts", import.meta.url), "utf8");
     expect(src).not.toMatch(/\b(claude|codex|gemini|antigravity|openai|anthropic)\b/i);
