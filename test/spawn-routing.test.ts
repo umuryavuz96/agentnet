@@ -20,7 +20,7 @@ test("spawn without model/soul routes, replies with the audit line and keeps it 
   const r = await call("/v1/admin/spawn", { name: "backend-9", job: "check a typo" });
   expect(r.status).toBe(201);
   const j = await r.json() as { model: string; effort: string; audit: string };
-  expect(j.model).toBeTruthy(); expect(j.audit).toContain(`model=${j.model}`);
+  expect(j.model).toBeTruthy(); expect(j.audit).toContain(`final=claude-code/${j.model}`);
   const a = await (await call("/v1/agent/agents/backend-9")).json() as { agent: { model: string; effort: string; audit: string } };
   expect(a.agent.model).toBe(j.model); expect(a.agent.effort).toBe(j.effort); expect(a.agent.audit).toBe(j.audit);
 });

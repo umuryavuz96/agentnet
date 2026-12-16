@@ -65,10 +65,10 @@ const askOnce = (c: Connect): Promise<ConnectStatus> => {
   return p;
 };
 export const SIGNIN_TTL_MS = 5 * 60_000;
-/** The last known sign-in of a provider (null: never asked, or the ask failed). An old or missing answer starts a new check in the background. */
-export function lastSignIn(kind: string, now = Date.now()): boolean | null {
+/** The last known sign-in of a provider (null: never asked, or the ask failed). An old or missing answer starts a new check in the background (`ask` false: no check, only the kept answer). */
+export function lastSignIn(kind: string, now = Date.now(), ask = true): boolean | null {
   const e = signedIn.get(kind), c = connectProviders().find((x) => x.kind === kind);
-  if (c && (!e || now - e.at > SIGNIN_TTL_MS) && !asking.has(kind)) { asking.add(kind); void statusOf(c).catch(() => null).finally(() => asking.delete(kind)); }
+  if (ask && c && (!e || now - e.at > SIGNIN_TTL_MS) && !asking.has(kind)) { asking.add(kind); void statusOf(c).catch(() => null).finally(() => asking.delete(kind)); }
   return e?.connected ?? null;
 }
 export const _resetSignIn = (): void => { signedIn.clear(); asking.clear(); lastStatus.clear(); pending.clear(); };

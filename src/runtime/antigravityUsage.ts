@@ -65,9 +65,9 @@ export async function readLimits(bin: string, timeoutMs = 20_000, env: Record<st
 export const REFRESH_S = 15 * 60, RETRY_S = 30;
 let kept: Limits | null = null, tried = 0, reading: Promise<unknown> | null = null;
 /** The kept reading when it is younger than REFRESH_S. An old or missing one starts one read in the background (a failure waits RETRY_S). */
-export function keptLimits(bin: string, now = Date.now() / 1000, env: Record<string, string> = {}): Limits | null {
+export function keptLimits(bin: string, now = Date.now() / 1000, env: Record<string, string> = {}, read = true): Limits | null {
   const fresh = kept && now - kept.at < REFRESH_S ? kept : null;
-  if (!fresh && !reading && now - tried >= RETRY_S) {
+  if (read && !fresh && !reading && now - tried >= RETRY_S) {
     tried = now;
     reading = readLimits(bin, 20_000, env).then((l) => { if (l) kept = l; }).finally(() => { reading = null; });
   }

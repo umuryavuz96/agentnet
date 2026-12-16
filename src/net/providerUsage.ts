@@ -54,9 +54,9 @@ export const windowLabel = (w: AccountWindow): string => {
 };
 const dayStart = (now: number) => Math.floor(now / 86_400_000) * 86_400_000;
 /** A provider's account windows now, or none (no reading, or the runtime has no windows). `now` in ms. */
-export function windowsOf(rt: Runtime, now: number): ProviderWindow[] {
+export function windowsOf(rt: Runtime, now: number, peek = false): ProviderWindow[] {
   if (!rt.caps.accountWindows || !rt.account) return [];
-  try { return rt.account(now / 1000).windows.map((w) => ({ key: w.key, label: windowLabel(w), pct: w.pct, resetsAt: w.resetsAt ? w.resetsAt * 1000 : null })); } catch { return []; }
+  try { return rt.account(now / 1000, undefined, peek).windows.map((w) => ({ key: w.key, label: windowLabel(w), pct: w.pct, resetsAt: w.resetsAt ? w.resetsAt * 1000 : null })); } catch { return []; }
 }
 const counterOf = (rt: Runtime, now: number): { today: number; cap: number } | null => {
   if (!rt.requestsToday) return null;
@@ -111,10 +111,10 @@ function measuredCost(since: number): Map<string, number> {
 }
 
 /** Is this provider connected? A reading, a request counter, a live agent or a sign-in with no reading yet all count. Pass what the caller read already. */
-export function isConnected(rt: Runtime, now: number, known?: { windows: unknown[]; requests: unknown; agents: number }): boolean {
-  const windows = known?.windows ?? windowsOf(rt, now), requests = known ? known.requests : counterOf(rt, now);
+export function isConnected(rt: Runtime, now: number, known?: { windows: unknown[]; requests: unknown; agents: number }, peek = false): boolean {
+  const windows = known?.windows ?? windowsOf(rt, now, peek), requests = known ? known.requests : counterOf(rt, now);
   const agents = known?.agents ?? live().filter((s) => providerOf(s.id) === rt.kind).length;
-  return windows.length > 0 || requests !== null || agents > 0 || lastSignIn(rt.kind, now) === true;
+  return windows.length > 0 || requests !== null || agents > 0 || lastSignIn(rt.kind, now, !peek) === true;
 }
 
 export function providerUsage(now = Date.now(), window: SpendWindow = "weekly"): { providers: ProviderUsage[]; total: UsageTotal } {

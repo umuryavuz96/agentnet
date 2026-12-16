@@ -54,9 +54,9 @@ export const REFRESH_S = 15 * 60, RETRY_S = 30;
 let kept: Limits | null = null, tried = 0, reading: Promise<unknown> | null = null;
 /** The kept reading when it is younger than REFRESH_S. An old one, or none, starts one read in the background (a failure waits RETRY_S).
  *  No account home, or no login file in it: no read (the CLI would only say it is signed out). */
-export function keptLimits(bin: string, home: string | null, now = Date.now() / 1000): Limits | null {
+export function keptLimits(bin: string, home: string | null, now = Date.now() / 1000, read = true): Limits | null {
   const fresh = kept && now - kept.at < REFRESH_S ? kept : null;
-  if (!fresh && !reading && home && existsSync(join(home, "auth.json")) && now - tried >= RETRY_S) {
+  if (read && !fresh && !reading && home && existsSync(join(home, "auth.json")) && now - tried >= RETRY_S) {
     tried = now;
     reading = readLimits(bin, home).then((l) => { if (l) kept = l; }).finally(() => { reading = null; });
   }

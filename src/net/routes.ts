@@ -58,6 +58,7 @@ import { trailSearch, trailInject, cassReady } from "./trailSearch";
 import { lineDetail, linesList } from "./linesView";
 import { approveProposal, lessonCaller, listProposals, proposeLesson, proposeRule, proposeSkill, rejectProposal } from "./proposals";
 import { RouteBlocked } from "./autoroute";
+import { suggest, type Suggestion } from "./rankModels";
 import { freshName, planSpawn, type PlanInput } from "./placement";
 import { fromBody as launchFromBody, saveLaunch, touchSession } from "./launchRecord";
 import { readBrief } from "./briefFacts";
@@ -1308,6 +1309,8 @@ export function agentnetRoutes(api: Hono<Env>) {
       // Agents (not members): name, boss, team, model, effort, persona and compact window come from the one placement plan for every field the caller left out.
       let plan = kind === "agent" ? await planSpawn(planInput(b), { log: true }) : null;
       if (plan && !str(b.model) && plan.model && !modelFits(prt, plan.model)) plan = { ...plan, model: undefined, warnings: [...plan.warnings, `routed model ${plan.model} is not a ${prt.label ?? provider} model: its CLI default applies`] }; // the router knows one catalogue; the kind decides what it runs
+      let ranked: Suggestion[] | RouteBlocked | null = null; // AGENT-1289: read before the last await below; the choice itself is made after the setup is known
+      if (plan?.tier && !str(b.model)) { try { ranked = await suggest(plan.tier, plan.effort ?? null); } catch (e) { if (e instanceof RouteBlocked) ranked = e; } }
       const reading = plan ? await spawnReading() : null; // the last await: from the limit check to createAgent nothing else runs
       if (plan && !str(b.name) && !cp) plan = freshName(plan);
       const sf0 = env ? startFields(env.def) : null; if (plan && sf0) plan = { ...plan, ...(sf0.context_window ? { compactWindow: sf0.context_window } : {}), ...(plan.brain ? { brain: { ...plan.brain, text: "" } } : {}) }; // a standing agent's file: its window; the identity text goes into its CLAUDE.md, not into the system prompt too
@@ -1317,17 +1320,24 @@ export function agentnetRoutes(api: Hono<Env>) {
       if (plan && b.lead === true && !plan.team) return problem(c, 422, "Can't do that", "a lead needs a team: no product team could be made or joined for this lead"); // G536: a lead and its team go both ways
       const name = plan?.name ?? String(b.name ?? "");
       const members = b.lead === true && str(b.lead_type) ? spawnableTypes(hierarchyConfig(), str(b.lead_type)!) : null; // AGENT-1165: the member types a lead may use
-      const acct = str(b.account) ?? DEFAULT_ACCOUNT;
+      let acct = str(b.account) ?? DEFAULT_ACCOUNT;
       if (!ACCOUNT_ID.test(acct)) return bad(c, "account must be 1-32 lowercase letters, digits or dashes");
       const type = env || sharedOf(b) || kind === "member" ? null : defaultDef(str(b.lead_type) ?? plan?.brain?.name, acct); if (type) env = { def: type, ...extrasOf(b) }; // its role says what it gets (agentEnv.ts)
       if (!env && Object.keys(extrasOf(b)).length) return problem(c, 422, "Setup", "--add-mcp and --add-skill come on top of the setup of a type: this agent has the shared one (name a file with --def)");
-      let providerFrom: string = argProvider ? "argument" : "default";
+      let providerFrom: string = argProvider ? "argument" : "default", chosenFrom = "router";
       if (kind === "agent" && plan) { // the definition's provider and model: argument, then definition, then the router's pick (defRuntime.ts)
         const ch = choose({ provider: argProvider, model: str(b.model) }, env ? readDef(env.def) : null);
-        providerFrom = ch.providerFrom;
+        providerFrom = ch.providerFrom; chosenFrom = ch.modelFrom === "router" || ch.modelFrom === "provider default" ? "router" : ch.modelFrom;
+        let pick: Suggestion | null = null; // AGENT-1289: the router's top suggestion fills what the spawn and the definition left open (a named provider keeps to its own suggestions)
+        if (ranked && (ch.modelFrom === "router" || ch.modelFrom === "provider default")) {
+          if (ranked instanceof RouteBlocked) { if (ch.providerFrom === "default" && !ranked.reasons.every((r) => /signed out$|: no reading$/.test(r))) return problem(c, 429, "Too Many Requests", ranked.message, { code: "PROVIDER_AT_LIMIT", reasons: ranked.reasons }); }
+          else pick = ranked.find((s) => ch.providerFrom === "default" || s.provider === ch.provider) ?? null;
+        }
+        if (pick) { ch.provider = pick.provider; ch.model = pick.model; ch.modelFrom = "router"; if (pick.effort && !str(b.effort)) plan = { ...plan, effort: pick.effort }; if (!str(b.account)) acct = pick.account; }
         if (ch.provider !== provider) { provider = ch.provider; prt = resolveRuntime({ provider }); } // AGENT-1262: the setup of the type stays for another provider: its adapter takes it as a SetupBundle (Runtime.applySetup)
         if (ch.model && ch.model !== plan.model) plan = { ...plan, model: ch.model, reasons: [...plan.reasons, `provider ${ch.provider}: ${ch.providerFrom}`, `model ${ch.model}: ${ch.modelFrom}`] };
       }
+      if (kind === "agent" && plan) { const t = plan.tier ?? "-", from = chosenFrom; plan = { ...plan, audit: [plan.audit, `final=${provider}/${plan.model ?? "default"} account=${acct} tier=${t} from=${from}`].filter(Boolean).join("\n") }; } // the real provider and model, once choose() and the router have spoken
       if (kind === "agent") { // AGENT-1260: the owner's effort must fit the model; the router's own pick is clamped to the model's levels
         const m = plan?.model ?? str(b.model), asked = str(b.effort);
         const bad422 = asked ? effortError(prt, m, asked) : null;

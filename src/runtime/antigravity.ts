@@ -269,10 +269,10 @@ export function antigravityRuntime(): Runtime {
     startModes: () => AGY_START_MODES,
     parseTranscript: parseAntigravityLine,
     /** The account windows of `agy usage --json`, kept 15 minutes (no model turn). */
-    account(now = Date.now() / 1000, id?: string): AccountState {
+    account(now = Date.now() / 1000, id?: string, peek = false): AccountState {
       onlyDefaultAccount(id);
       const base = { readAt: null as number | null, source: "agy usage", plan: null as string | null, noSessionLimit: false };
-      const found = keptLimits(bin(process.env), now, { ...ANTIGRAVITY_ENV, HOME: accountHome() });
+      const found = keptLimits(bin(process.env), now, { ...ANTIGRAVITY_ENV, HOME: accountHome() }, !peek);
       if (!found) return { ...base, windows: [], reason: "No Antigravity usage reading yet. It arrives within a minute." };
       const live = found.windows.filter((w) => !(w.resetsAt && w.resetsAt < now));
       return { ...base, readAt: found.at, plan: found.plan, windows: live, reason: live.length ? null : "The usage window reset after the last reading." };

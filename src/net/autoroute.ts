@@ -3,6 +3,7 @@
 // the soul catalog picker (pick-soul.sh) is switched off.
 import { join } from "node:path";
 import { MODELS, OLD_TIER, SCRIPTS, TIERS, usageModeLater } from "./routing";
+import type { Size } from "../runtime/types";
 import { brainRole, isDefaultBrain } from "./brains";
 import { briefFacts, readBrief } from "./briefFacts";
 import { leadPick } from "./hierarchy";
@@ -11,7 +12,7 @@ import { db } from "../core/db";
 import { ensureSchema } from "./store";
 
 export interface RouteInput { name: string; /** the brain picked for this spawn: a routing role when the name is not one */ brainName?: string; job?: string; /** what done looks like: read with the job when there is no brief */ goal?: string; ask?: string; need?: string; risk?: number; model?: string; effort?: string; soul?: string; noLog?: boolean; /** the brief file: gives scope/novelty/risk/ask that were not passed */ brief?: string; /** a lead of a type (or a standing agent with one) takes its type's model, not the size of its boot brief */ standing?: boolean; lead?: boolean; leadType?: string; /** an agent name: route a model other than that agent's, and no weaker pick where one step reaches higher (a verifier of its work) */ unlike?: string }
-export interface Routed { model?: string; effort?: string; soul?: string; audit: string | null; warnings: string[] }
+export interface Routed { model?: string; /** the tier the picker chose (its `tier=` field) */ tier?: Size; effort?: string; soul?: string; audit: string | null; warnings: string[] }
 /** Reserve mode: the spawn is refused. `message` is the picker's own explanation; `reasons`: one per provider when rankModels found no candidate. */
 export class RouteBlocked extends Error { constructor(message: string, readonly reasons: string[] = []) { super(message); } }
 
@@ -67,17 +68,23 @@ export async function routeSpawn(i: RouteInput): Promise<Routed> {
   // Per window with the hours left, so each one meets its own stop line and its own pace in the picker.
   const u = await (async () => { try { const m = await usageModeLater(); return m.paces.length ? m.paces.map((w) => `${w.key}=${w.pct}${w.hoursLeft == null ? "" : `/${w.hoursLeft}`}`).join(",") : null; } catch { return null; } })();
   // The name is tried as the role first; an unknown one falls back to roleCandidates (pick-model.sh exits 1 "unknown role" before it logs).
-  let m = { code: 1, out: "", err: "" };
+  let m = { code: 1, out: "", err: "" }, picked = "";
   for (const role of roleCandidates(i.name, i.brainName, i.job)) {
-    m = await pick(role);
+    m = await pick(role); picked = role;
     if (!(m.code === 1 && m.err.includes("unknown role"))) break;
   }
-  async function pick(role: string) { return run("pick-model.sh", ["--role", role, "--risk", String(clamp(risk, 0, 3, 1)),
-    "--ask", ask ?? "", "--job", i.job ?? "", "--goal", i.goal ?? "", ...(bf ? ["--facts", bf.facts] : []), ...(readBrief(i.brief) ? ["--brief", i.brief!] : []), ...(u === null ? [] : ["--windows", u]), ...(i.noLog ? ["--no-log"] : []), ...(explicit ? ["--explicit", explicit] : []), ...(lead ? ["--lead-type", i.leadType!, "--lead-pick", lead] : [])]); }
+  async function pick(role: string, wins: string | null = u, noLog = !!i.noLog) { return run("pick-model.sh", ["--role", role, "--risk", String(clamp(risk, 0, 3, 1)),
+    "--ask", ask ?? "", "--job", i.job ?? "", "--goal", i.goal ?? "", ...(bf ? ["--facts", bf.facts] : []), ...(readBrief(i.brief) ? ["--brief", i.brief!] : []), ...(wins === null ? [] : ["--windows", wins]), ...(noLog ? ["--no-log"] : []), ...(explicit ? ["--explicit", explicit] : []), ...(lead ? ["--lead-type", i.leadType!, "--lead-pick", lead] : [])]); }
   if (m.code === 2) throw new RouteBlocked(`usage reserve: ${m.err.split("\n").find((l) => l.startsWith("BLOCKED")) ?? m.out}`);
   if (m.code === 0 && m.out.startsWith("mode=")) {
     lines.push(m.out);
     res.model ??= field(m.out, "model"); res.effort ??= field(m.out, "effort");
+    // The tier for rankModels is the UNCAPPED one: the picker's mode comes from the default provider's windows, so its tier= is eco-capped,
+    // and rankModels caps each provider by its own mode. In eco, ask the picker again on idle windows (no log, no risk of a block).
+    const t = field(m.out, "tier") as Size | undefined, capped = m.out.startsWith("mode=eco");
+    const u0 = capped ? await pick(picked, "five_hour=0/5,seven_day=0/168", true) : null;
+    const raw = (u0?.code === 0 ? field(u0.out, "tier") : undefined) as Size | undefined;
+    res.tier = lead ? undefined : [raw, t].find((x) => x && TIERS.includes(x)); // a lead type's own model is fixed: the router does not move it
     res.warnings.push(...m.err.split("\n").filter(Boolean));
   } else if (m.err) res.warnings.push(`model not routed: ${m.err.split("\n")[0]}`);
   if (other) {

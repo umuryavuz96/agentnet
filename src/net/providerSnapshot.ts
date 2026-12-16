@@ -17,7 +17,7 @@ const ms = (s: number | null): number | null => (s === null ? null : s * 1000);
 function accountOf(rt: Runtime, id: string, now: number): SnapshotAccount {
   if (!rt.caps.accountWindows || !rt.account) return { id, plan: null, readAt: null, stopped: guardOf(rt, [], now).reason, windows: [] };
   try {
-    const a = rt.account(now / 1000, id);
+    const a = rt.account(now / 1000, id, true);
     return { id, plan: a.plan, readAt: ms(a.readAt), stopped: guardOf(rt, a.windows, now).reason,
       windows: a.windows.map((w) => ({ kind: windowLabel(w), hours: w.hours, pct: w.pct, resetsAt: w.resetsAt ? w.resetsAt * 1000 : null })) };
   } catch { return { id, plan: null, readAt: null, stopped: "no reading", windows: [] }; }
@@ -39,6 +39,6 @@ function modelsOf(rt: Runtime): SnapshotModel[] {
 export function providerSnapshot(now = Date.now(), rts: Runtime[] = runtimes()): Snapshot {
   return { at: now, providers: rts.map((rt) => {
     const ids = listAccounts(rt.kind).map((a) => a.id);
-    return { kind: rt.kind, connected: isConnected(rt, now), accounts: (ids.length ? ids : [DEFAULT_ACCOUNT]).map((id) => accountOf(rt, id, now)), models: modelsOf(rt) };
+    return { kind: rt.kind, connected: isConnected(rt, now, undefined, true), accounts: (ids.length ? ids : [DEFAULT_ACCOUNT]).map((id) => accountOf(rt, id, now)), models: modelsOf(rt) };
   }) };
 }
