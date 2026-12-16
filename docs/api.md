@@ -759,3 +759,15 @@ Admin (root agent token, scan phase only): `GET /v1/admin/adopt/facts`, `POST /v
 First-run checklist (panel, this machine only, owner only): `GET /v1/panel/setup` answers `{platform, home, firstRun, rows, ready, busy}` from read-only checks (`xcode-select -p`, the search path, `claude auth status`). `POST /v1/panel/setup/install {id}` runs the one fixed command of a row (`clt`, `brew`, `tmux`, `claude`, `signin`); any other id is 400 and no text of the request reaches a shell. One install runs at a time and rows go in order (409). Output is read as it comes; `GET` carries each row's last lines, so the page polls it. Homebrew (it asks for the Mac password) and the sign-in open a Terminal window.
 
 Director launch (panel): `GET /v1/panel/director` and `GET /v1/panel/adopt` carry `launch {state: idle|starting|waiting|connected|failed, startedAt, deadlineAt, stage: session|claude|trust|hello, error?, sessionName, attach, pane?, dialog?}`. `connected` only for a root hello after `startedAt`; the deadline is 300 s. `dialog {kind: trust|mcp, title, options[{id,label,selected}]}` is set while Claude Code waits at a trust or MCP-approval dialog; `POST /v1/panel/director/answer {option}` (root only) moves the cursor to that option and presses Enter, only when the pane shows exactly that dialog (409 otherwise). Option ids: trust `yes|no`, mcp `use|all|skip`. Retry a failed start with `POST /v1/panel/director/start {dir, restart:true}`. Sign-in: `GET /v1/panel/director` carries `auth {signedIn, authMethod, loginExpiresAt, error}`, the answer of `claude auth status` for the director's config folder (`null` before the first check; `signedIn: null` = could not check, which blocks nothing). `?check=1` asks again; without it the answer is the cached one (checked at server start, before each director start, and every 60 s while not signed in). While `signedIn` is `false` a start answers 422 `not-signed-in` and opens no terminal. `root` is false for a director that is only starting while its launch failed. The adopt view also adds `report.findings[].change {before, after}` and `report.after {director, agents, stay, off, messaging}`.
+
+## Bring your own setup (after an update)
+
+An install that used `~/.claude` for its agents can copy that setup into `~/.agents`, so new agents get it. Copy only: nothing in `~/.claude` changes. Owner only.
+
+| Route | What it does |
+| --- | --- |
+| `GET /v1/panel/setup-move/offer` | The offer the page shows after the Claude sign-in, or none |
+| `GET /v1/panel/setup-move/preview` | `{id, items: [{id, kind, name, canMove, why?, keys?}], undo}`. Key names only, never a value |
+| `POST /v1/panel/setup-move/apply {id, items}` | Copies the items. Key values go to `config/agent-keys.env` (0600) in the data folder. 409 when the setup changed since the preview |
+| `POST /v1/panel/setup-move/undo` | Takes the last copy back. `kept` names the files that were changed since and stay |
+| `POST /v1/panel/setup-move/dismiss` | Hides the offer. Settings, Agent setup opens the list again |

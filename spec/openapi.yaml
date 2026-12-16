@@ -350,6 +350,50 @@ paths:
           description: OK
         "404":
           description: no such work
+  /v1/panel/setup-move/apply:
+    post:
+      summary: "panel copy the chosen items of the user's own setup into the setup of new agents (body {id, items}: the id of the preview)"
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+        "409":
+          description: "The setup changed since the preview, or there is nothing to do"
+  /v1/panel/setup-move/dismiss:
+    post:
+      summary: "panel hide the offer to bring the user's own setup over"
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+  /v1/panel/setup-move/offer:
+    get:
+      summary: "panel the offer to bring the user's own setup over, or none"
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+  /v1/panel/setup-move/preview:
+    get:
+      summary: "panel what can be brought over from the user's own setup, with the reason for each item that cannot; key names only, never a value"
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+  /v1/panel/setup-move/undo:
+    post:
+      summary: "panel take the last copy back; a file changed since is kept and named"
+      responses:
+        "200":
+          description: OK
+        "403":
+          description: Forbidden (root only)
+        "409":
+          description: "The setup changed since the preview, or there is nothing to do"
   /v1/panel/works/drafts:
     get:
       summary: 'open drafts {drafts: DraftState[]}'
