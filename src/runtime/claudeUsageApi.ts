@@ -4,12 +4,13 @@
 // Claude Code login on this Mac (config folder file, then the macOS keychain item), read at run time.
 // It goes to the one usage URL and nowhere else. It is never logged, stored or returned. A failure gives a kind, never the token.
 // readUsage (claudeUsage.ts) takes the kept reading as one more source; the status line files stay the fallback.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_ACCOUNT } from "../core/layout";
 import { accountStore } from "./accountStore";
-import { isLoginAccount, loginAccessToken } from "./claudeLogin";
+import { isLoginAccount, loginDir } from "./claudeLogin";
 import type { UsageWindow } from "./claudeUsage";
 
 export const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
@@ -32,6 +33,22 @@ export function parseOAuthUsage(j: Json | null | undefined): UsageWindow[] {
     out.push({ key, pct: Math.min(100, Math.max(0, used)), resetsAt: resetSeconds(w?.resets_at), hours });
   }
   return out;
+}
+
+/** The keychain item Claude Code keeps the login of a config folder in (a folder other than ~/.claude). */
+export const keychainItem = (dir: string): string => `Claude Code-credentials-${createHash("sha256").update(dir).digest("hex").slice(0, 8)}`;
+/** The access token of a normal sign-in, for the usage endpoint only: the folder's .credentials.json, else its keychain item. */
+async function loginAccessToken(id: string): Promise<string | null> {
+  if (process.env.NODE_ENV === "test") return null;
+  const dir = loginDir(id);
+  const fromJson = (raw: string): string | null => { try { const t = JSON.parse(raw)?.claudeAiOauth?.accessToken; return typeof t === "string" && t ? t : null; } catch { return null; } };
+  try { const t = fromJson(readFileSync(join(dir, ".credentials.json"), "utf8")); if (t) return t; } catch { /* no file */ }
+  if (process.platform !== "darwin") return null;
+  try {
+    const p = Bun.spawn(["/usr/bin/security", "find-generic-password", "-s", keychainItem(dir), "-w"], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+    const text = await new Response(p.stdout as ReadableStream).text();
+    return (await p.exited) === 0 ? fromJson(text) : null;
+  } catch { return null; }
 }
 
 /** The access token: main = the Mac's Claude Code login (<config dir>/.credentials.json, else the macOS keychain item), else agentnet's stored token; another account = its stored token only. */

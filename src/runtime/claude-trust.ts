@@ -108,3 +108,7 @@ export function preAnswerProject(dir: string, o: { enable?: string[]; file?: str
     return { ...none, error: (e as Error).message };
   }
 }
+
+/** The answers Claude Code asks for at a start, given before it asks: without them a start waits at "make auto mode your default?" and at
+ *  "use your Chrome browser?" (an agent with the Chrome seat answers the second one itself). */
+export const startAnswers = (chromeSeat: boolean): Record<string, boolean> => ({ hasSeenAutoDefaultNudge: true, ...(chromeSeat ? {} : { claudeInChromeDefaultEnabled: false }) });

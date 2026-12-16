@@ -11,10 +11,10 @@ import { agentRecordsDir, claudeStateFile, providerDir, transcriptsDir, type Pro
 import { assertInHome } from "../core/paths";
 import { agentHome, homeNames, homesDir, makeHome, DefError } from "./agentHome";
 import { accountToken, ACCOUNT_ENV, DEFAULT_ACCOUNT, type AccountTokenRef } from "./accounts";
-import { isLoginAccount, loginDir } from "../runtime/claudeLogin";
+import { isLoginAccount, loginDir } from "../runtime/accountLogin";
 import { baseFile, browserText, namedBy, namesIn, readDef, resolveDef, withLinks, type Named } from "./agentEnv";
 import type { Prepared } from "../runtime/types";
-import { mcpJsonServers, preAnswerProject } from "../runtime/claude-trust";
+import { mcpJsonServers, preAnswerProject, startAnswers } from "../runtime/claude-trust";
 import { claudeHome } from "./feed";
 import { showThinking, THINKING_KEY } from "../runtime/thinking";
 import { agentTextOf } from "./standing";
@@ -217,7 +217,7 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
   };
   writeJson(join(dir, "settings.json"), settings, root);
   const cf = claudeStateFile(dir), { mcpServers: _, ...c } = readJson(cf);
-  writeJson(cf, { ...c, mcpServers: r.mcpServers, projects: { ...(c.projects as Record<string, unknown> | undefined), ...Object.fromEntries([work, realPath(work), projectOf(work)].map((p) => [p, { hasTrustDialogAccepted: true }])) }, hasCompletedOnboarding: true, autoUpdates: false, ...(seat ? {} : { claudeInChromeDefaultEnabled: false }) }, root); // without that answer the start waits at "use your Chrome browser?"
+  writeJson(cf, { ...c, mcpServers: r.mcpServers, projects: { ...(c.projects as Record<string, unknown> | undefined), ...Object.fromEntries([work, realPath(work), projectOf(work)].map((p) => [p, { hasTrustDialogAccepted: true }])) }, hasCompletedOnboarding: true, autoUpdates: false, ...startAnswers(seat) }, root);
   // the same list with its sources: what agentnet adds is all that stands in the folder and in no setup
   const add = { servers: (o.addServers ?? []).filter((n) => !d.servers.includes(n)), skills: (o.addSkills ?? []).filter((n) => !d.skills.includes(n)) }, names = namedBy(d, add, work), has = new Set(names.map((n) => `${n.kind} ${n.name}`));
   const named: Named[] = [...names.map((n) => (n.kind === "memory" ? { ...n, name: String(settings.autoMemoryDirectory) } : n)),

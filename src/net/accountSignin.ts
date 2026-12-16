@@ -6,8 +6,7 @@ import { Terminal } from "@xterm/headless";
 import { DEFAULT_PROVIDER, resolveRuntime } from "../runtime";
 import { catchOpen } from "../runtime";
 import { AccountError, addAccount, accountToken, checkAccountId } from "./accounts";
-import { bin as claudeBin } from "../runtime/claudeStart";
-import { isLoginAccount, loginDir, loginEnv, loginStatus, markLogin } from "../runtime/claudeLogin";
+import { isLoginAccount, loginArgv, loginDir, loginEnv, loginStatus, markLogin } from "../runtime/accountLogin";
 import { accountDir } from "../core/layout";
 import { accountStore } from "../runtime/accountStore";
 
@@ -30,8 +29,8 @@ function snapshot(t: Terminal): string {
   for (let i = 0; i < b.length; i++) { const line = b.getLine(i); if (!line) continue; const text = line.translateToString(true); if (line.isWrapped && lines.length) lines[lines.length - 1] += text; else lines.push(text); }
   return lines.join("\n");
 }
-/** `type` "normal": `claude auth login --claudeai` into the account's own folder (a new account, or the same one signed in again); Claude Code
- *  keeps the login. "token": `claude setup-token` in a throwaway home; agentnet stores the token it prints. */
+/** `type` "normal": the CLI's own sign-in (loginArgv) into the account's own folder (a new account, or the same one signed in again); the CLI
+ *  keeps the login. "token": the CLI's token command in a throwaway home; agentnet stores the token it prints. */
 export async function startAccountSignin(id: string, type: "normal" | "token" = "normal"): Promise<View> {
   checkAccountId(DEFAULT_PROVIDER, id);
   // a token account whose token is gone (removed from the store, say) signs in normally in its place; one with a token stays as it is
@@ -67,14 +66,14 @@ export async function startAccountSignin(id: string, type: "normal" | "token" = 
     const env = Object.fromEntries(["PATH", "LANG", "TERM", "FAKE_SIGNIN_INFO"].flatMap((key) => process.env[key] === undefined ? [] : [[key, process.env[key]!]])) as Record<string, string>;
     // normal: the real HOME (the login keychain is found through it) and the account's folder; no token of agentnet's own goes along
     Object.assign(env, normal ? { ...loginEnv(dir), BROWSER: "/usr/bin/false" } : adapter.env(dir), { PATH: grab.path(process.env.PATH), NO_COLOR: "1" });
-    const argv = normal ? [claudeBin(process.env), "auth", "login", "--claudeai"] : adapter.argv(process.env);
+    const argv = normal ? loginArgv() : adapter.argv(process.env);
     const p = Bun.spawn(argv, { env, cwd: dir, terminal: tty, detached: true }); l.pid = p.pid;
     const cleanup = () => { try { tty.close(); } catch {} screen.dispose(); if (!normal) rmSync(dir, { recursive: true, force: true }); else if (fresh && !isLoginAccount(id)) rmSync(accountDir(DEFAULT_PROVIDER, id), { recursive: true, force: true }); };
     void p.exited.then(async (code) => {
       await Bun.sleep(350);
-      if (normal && live(l.view)) {
-        const st = code === 0 ? await loginStatus(id, { force: true }).catch(() => null) : null;
-        if (st?.signedIn) { markLogin(id); end(l, "done"); } else end(l, "failed", code === 0 ? "Claude Code did not report a sign-in for this account" : "the sign-in did not finish");
+      if (normal && live(l.view)) { // the folder goes along: a renamed account signs in where its login always was
+        const st = code === 0 ? await loginStatus(id, { force: true, bin: argv[0] }).catch(() => null) : null;
+        if (st?.signedIn) { markLogin(id, undefined, dir); end(l, "done"); } else end(l, "failed", code === 0 ? "The CLI did not report a sign-in for this account" : "the sign-in did not finish");
       }
       if (live(l.view)) end(l, "failed", "the sign-in ended without a token");
       l.pid = null; cleanup();

@@ -1,7 +1,7 @@
 // One door for light model calls (docs/plans/sidekick-plan.md 1.5, 1.6): `claude -p` on the subscription with the routing
 // config's light model, no tools unless a picture must be read, a scratch cwd. Every call, ok or not, writes one row of the
 // token ledger `light_usage`. No cap in v1 (owner answer Q5): the footer only shows today's tokens.
-import { serviceEnv } from "../runtime/claudeLogin";
+import { serviceEnv } from "../runtime/accountLogin";
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 import { db, schema } from "../core/db";

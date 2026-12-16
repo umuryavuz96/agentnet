@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-build-"));
 const { ROOT } = await import("../src/core/config");
+const { Database } = await import("bun:sqlite"), { useDatabase } = await import("../src/core/db"), store = await import("../src/net/store");
 const cfg = await import("../src/net/agent-config");
 
 const keep = Object.fromEntries(["AGENTNET_CLAUDE_HOME", "AGENTNET_AGENTS_DIR", "AGENTNET_HOMES"].map((k) => [k, process.env[k]]));
@@ -17,6 +18,7 @@ const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("
 let t = "", homes = "", shared = "", lib = "", project = "", guard = "", base = "", def = "";
 const build = (o: Partial<Parameters<typeof cfg.buildEnv>[1]> = {}, name = "env-1") => cfg.buildEnv(name, { def, project, vars: { KEY: "v" }, ...o });
 beforeEach(() => {
+  useDatabase(new Database(":memory:")); store._reset(); store.ensureSchema(); // a build reads the agent's row
   t = mkdtempSync(join(tmpdir(), "an-build-m-")); shared = join(t, ".claude"); project = join(t, "app"); lib = join(t, "agents", "library"); guard = put(join(lib, "hooks", "guard.py"), "x");
   process.env.AGENTNET_CLAUDE_HOME = shared; process.env.AGENTNET_AGENTS_DIR = join(t, "agents"); process.env.AGENTNET_HOMES = homes = join(mkdtempSync(join(tmpdir(), "an-homes-")), "agents"); // not beside the .claude of the owner
   rmSync(cfg.chromeSeat(), { recursive: true, force: true });
@@ -47,7 +49,7 @@ test("the folder holds only what the setup names, and the launch says so", () =>
   expect(s.hooks.PreToolUse[0].hooks[0].command).toBe(guard); expect(s.permissions.deny).toEqual(expect.arrayContaining(["Bash(sudo rm:*)", ...cfg.denyRules(), `Edit(/${join(d, "projects/**")})`]));
   expect(s).toMatchObject({ skipAutoPermissionPrompt: true, enableAllProjectMcpServers: true, env: { DISABLE_AUTOUPDATER: "1" } });
   expect(Object.keys(s.hooks)).toEqual(["PreToolUse"]); expect(s.model).toBeUndefined(); expect(s.env.SECRET).toBeUndefined();
-  expect(json(join(d, ".claude.json"))).toEqual({ mcpServers: { house: { command: "h" } }, projects: { [project]: { hasTrustDialogAccepted: true }, [cfg.realPath(project)]: { hasTrustDialogAccepted: true } }, hasCompletedOnboarding: true, autoUpdates: false });
+  expect(json(join(d, ".claude.json"))).toEqual({ mcpServers: { house: { command: "h" } }, projects: { [project]: { hasTrustDialogAccepted: true }, [cfg.realPath(project)]: { hasTrustDialogAccepted: true } }, hasCompletedOnboarding: true, autoUpdates: false, hasSeenAutoDefaultNudge: true, claudeInChromeDefaultEnabled: false });
 });
 
 test("a second build drops what was added by hand and keeps the sessions and the sign-in; the shared setup is untouched", () => {

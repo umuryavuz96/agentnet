@@ -70,7 +70,7 @@ def split(md):
 
 # ---------- the reader: one model call ----------
 def login_env(home=AGH, env=os.environ):
-    """The sign-in of the call: the default account's own folder (src/runtime/claudeLogin.ts loginDir), never ~/.claude. {} when the
+    """The sign-in of the call: the default account's own folder (serviceLogin in src/runtime), never the owner's. {} when the
     caller is an agent (its env names the sign-in) or the account has no normal sign-in."""
     if env.get("CLAUDE_SECURESTORAGE_CONFIG_DIR"): return {}
     acc = os.path.join(home, "accounts"); own = os.path.join(acc, "main", "claude")

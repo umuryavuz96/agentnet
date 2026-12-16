@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import "../src/runtime/index";
-import { keychainItem, loginEnv, parseAuthStatus } from "../src/runtime/claudeLogin";
+import { loginEnv, parseAuthStatus } from "../src/runtime/claudeLogin";
+import { keychainItem } from "../src/runtime/claudeUsageApi";
 
 test("parseAuthStatus: signed in with an end date (ISO or epoch), signed out, and output that is not its JSON", () => {
   expect(parseAuthStatus('{"loggedIn": true, "authMethod": "claude.ai", "loginExpiresAt": "2026-12-23T10:00:00Z"}', 5)).toEqual({ signedIn: true, until: Date.parse("2026-12-23T10:00:00Z"), at: 5 });

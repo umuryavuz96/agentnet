@@ -21,7 +21,7 @@ import { markSession } from "./sweep";
 import { audit, logEvent } from "../core/logger";
 import { directorConfig, directorFromDef, type Remade } from "./agentStart";
 import { readDef } from "./agentEnv";
-import { isLoginAccount, loginDir } from "../runtime/claudeLogin";
+import { isLoginAccount, loginDir } from "../runtime/accountLogin";
 import { directorLauncher, launcherCommand, scriptCommand, tellLastGood } from "./agentStart";
 import { freshRestart, freshState, type FreshInfo, type FreshState } from "./agentFresh";
 import { all, flush, forgetByName, get, live } from "./store";

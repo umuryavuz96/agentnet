@@ -2,7 +2,7 @@
 // and the side panel show it instead of the raw command. It is made by Claude Code itself (`claude -p --model haiku`),
 // so it uses the subscription and never an API key. The command is redacted first: anything that looks like a secret
 // never leaves this process. The raw command stays on the row as the fallback and the tooltip. Opt-in: AGENTNET_BG_SUMMARY=1.
-import { serviceEnv } from "../runtime/claudeLogin";
+import { serviceEnv } from "../runtime/accountLogin";
 import { tmpdir } from "node:os";
 import { lightModel } from "./routing";
 

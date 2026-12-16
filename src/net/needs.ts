@@ -9,7 +9,7 @@ import { API_KIND } from "../runtime/api";
 import { labelOf } from "../runtime/providerMeta";
 import { accountToken, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
 import { accountStore } from "../runtime/accountStore";
-import { isLoginAccount, LOGIN_MARKER, loginDir } from "../runtime/claudeLogin";
+import { isLoginAccount, LOGIN_MARKER, loginDir, loginStatusCommand } from "../runtime/accountLogin";
 import { agentsDir, BROWSER_ITEM, isAgentFile, namedIn, readDef, standingDir, typeDir } from "./agentEnv";
 import { configDirOf, usesOwnDir } from "./agent-config";
 import { tailLines } from "./bgjobs";
@@ -51,7 +51,7 @@ function signInOf(a: Row): { what: string; todo: Todo; account: string | null; c
   if (env) try { const d = readDef(env.def); account = d.account === "own" ? null : d.account; seat = d.chrome; } catch { /* the start says what is wrong with it */ }
   // a normal sign-in (claudeLogin.ts): one question per account, about its own folder; the owner signs in again on Connections
   if (account && !seat && isLoginAccount(account)) {
-    const command = `${CONFIG_DIR_ENV}='${loginDir(account).replaceAll("'", "'\\''")}' claude auth status`;
+    const command = loginStatusCommand(account);
     return { what: account, account, command, shared: command, todo: { action: `Sign in to account ${account} again: Connections, Sign in again.`, button: "open-connections" } };
   }
   const dir = env?.dir ?? configDirOf(a), acc = account && !seat && (env || usesOwnDir(a)) ? accountToken(account) : null, token = !!env && !!account && !seat;

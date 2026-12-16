@@ -3,7 +3,7 @@
 // verified proof, a goal when all its items are closed. A one-minute tick links, syncs, pings root about unlinked goals and runs the stall
 // ladder (agent 45 min, root 90, owner 135). Off unless AGENTNET_OWNER_ASKS=1 and the config file exists. The only model calls are the
 // classify call per owner message and one coverage call per goal (claude -p --model haiku on the subscription, redacted, capped per day).
-import { serviceEnv } from "../runtime/claudeLogin";
+import { serviceEnv } from "../runtime/accountLogin";
 import { held } from "../core/slowLog";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, openSync, readSync, closeSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";

@@ -46,8 +46,8 @@
    "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
   },
   "scripts/router-complexity.py": {
-   "count": 5,
-   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
+   "count": 9,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter; its one CLI call also names the sign-in folder of the account connected in agentnet"
   },
   "scripts/spawn-agent.sh": {
    "count": 14,

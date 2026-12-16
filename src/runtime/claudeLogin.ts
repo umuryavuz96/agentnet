@@ -1,9 +1,8 @@
 // A Claude account with a normal sign-in (`claude auth login --claudeai`): its own Claude Code config folder inside agentnet,
 // <home>/accounts/<id>/claude, and the marker file accounts/<id>/login (not a secret). Claude Code keeps the login itself, in the
-// macOS keychain item "Claude Code-credentials-<first 8 hex of sha256(folder)>" (a file .credentials.json elsewhere), and renews it.
+// macOS keychain (a file .credentials.json elsewhere), and renews it. Only claudeUsageApi.ts reads it.
 // agentnet stores no token for such an account. It asks Claude Code whether the folder is signed in and until when (`claude auth status`),
 // and reads the access token only to ask Anthropic's usage endpoint (claudeUsageApi.ts). Nothing here logs or returns a token.
-import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "../core/config";
@@ -24,8 +23,6 @@ export function loginDir(id: string, root: string = ROOT): string {
 export const isLoginAccount = (id: string | null | undefined, root: string = ROOT): boolean => !!id && ID.test(id) && existsSync(join(accountDir(CLAUDE_KIND, id, root), LOGIN_MARKER));
 /** Mark the account as a normal sign-in, after Claude Code said the folder is signed in. */
 export const markLogin = (id: string, root: string = ROOT, dir?: string): void => writeFileSync(join(accountDir(CLAUDE_KIND, id, root), LOGIN_MARKER), `${dir ?? "claude auth login"}\n`, { mode: 0o600 });
-/** The keychain item Claude Code keeps the login of a config folder in (a folder other than ~/.claude). */
-export const keychainItem = (dir: string): string => `Claude Code-credentials-${createHash("sha256").update(dir).digest("hex").slice(0, 8)}`;
 
 /** Only what a `claude` child needs: never a token of agentnet's own and never the caller's config folder. */
 export function loginEnv(dir: string, env: Record<string, string | undefined> = process.env): Record<string, string> {
@@ -71,20 +68,6 @@ export async function loginStatus(id: string, o: { force?: boolean; bin?: string
 /** The kept status, without asking (the router's hot path). */
 export const keptLoginStatus = (id: string): LoginStatus | null => kept.get(id) ?? null;
 export const forgetLoginStatus = (id?: string): void => { if (id) kept.delete(id); else kept.clear(); };
-
-/** The access token of a normal sign-in, for the usage endpoint only: the folder's .credentials.json, else its keychain item. */
-export async function loginAccessToken(id: string, root: string = ROOT): Promise<string | null> {
-  if (process.env.NODE_ENV === "test") return null;
-  const dir = loginDir(id, root);
-  const fromJson = (raw: string): string | null => { try { const t = JSON.parse(raw)?.claudeAiOauth?.accessToken; return typeof t === "string" && t ? t : null; } catch { return null; } };
-  try { const t = fromJson(readFileSync(join(dir, ".credentials.json"), "utf8")); if (t) return t; } catch { /* no file */ }
-  if (process.platform !== "darwin") return null;
-  try {
-    const p = Bun.spawn(["/usr/bin/security", "find-generic-password", "-s", keychainItem(dir), "-w"], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
-    const text = await new Response(p.stdout as ReadableStream).text();
-    return (await p.exited) === 0 ? fromJson(text) : null;
-  } catch { return null; }
-}
 
 /** Sign the folder out (`claude auth logout`): Claude Code removes its own keychain item. Before the folder is deleted. */
 export async function logout(id: string, bin = "claude", root: string = ROOT): Promise<void> {

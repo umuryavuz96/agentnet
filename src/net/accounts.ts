@@ -18,7 +18,7 @@ import { DEFAULT_PROVIDER, runtimes, type Runtime } from "../runtime";
 import { accountStore, moveTokenFiles, type AccountStore, type MoveResult } from "../runtime/accountStore";
 import { live } from "./store";
 import { startAccountSignin, accountSignin, accountSigninCode, cancelAccountSignin } from "./accountSignin";
-import { forgetLoginStatus, isLoginAccount, LOGIN_MARKER, loginDir, loginStatus, logout, markLogin } from "../runtime/claudeLogin";
+import { forgetLoginStatus, isLoginAccount, LOGIN_MARKER, loginDir, loginStatus, logout, markLogin } from "../runtime/accountLogin";
 
 export const ACCOUNT_ID = /^[a-z0-9-]{1,32}$/;
 export { DEFAULT_ACCOUNT };
