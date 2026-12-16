@@ -39,7 +39,7 @@ async function confirmed() { const id = asked.value!.id; asked.value = null; awa
       <input ref="token" class="sx-in tk" type="password" name="account-token" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Paste the token the command prints" aria-label="Token" :aria-invalid="!!s.err.value" />
       <AnButton type="submit" kind="primary" :disabled="s.saving.value">{{ s.saving.value ? "Saving…" : "Add account" }}</AnButton>
     </form>
-    <p class="s">agentnet keeps the token in a private file and never shows it again.</p>
+    <p class="s">To add an account, sign in to it and run <code>{{ setupHint }}</code> in a terminal, then paste the token it prints. agentnet keeps the token in a private file and never shows it again.</p>
     <p v-if="s.err.value" class="er" role="alert">{{ s.err.value }}</p>
     <Confirm :open="!!asked" :anchor="asked?.at" :title="`Remove account ${asked?.id ?? ''}?`" note="agentnet deletes the token of this account. An agent that uses it must be stopped first." action="Remove" danger @yes="confirmed" @close="asked = null" />
   </div>
