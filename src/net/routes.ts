@@ -75,7 +75,7 @@ import { gitPass } from "./artifacts/kinds";
 import { EVIDENCE_HELP, parseEvidence, verifyEvidence } from "./evidence";
 import { jobProofGate, parseProof, proofOf, proofText, setAgentProof, stepProofGate } from "./proofSetting";
 import { disciplineConfig, gateReason } from "./discipline";
-import { createCheck, listChecks } from "./checks";
+import { askerGone, closeChecks, createCheck, listChecks } from "./checks";
 import { likedSection } from "./ownerLearn";
 import { clipDeep, intParam, numKey, oneLine, pageOf } from "./paging";
 import { epicTeamName, isLeadTeamId, leadTeamName } from "./teamNames";
@@ -368,6 +368,7 @@ export function retireAgent(a: AgentRow, reason: string, now = Date.now(), kill:
   if (ours) recordOwned(a, s?.session ?? null, gitRun, now); // its worktree and scratchpad: owned.ts removes them when safe
   if (reason === "despawn" && ours) kill(s?.pid ?? null, a.placement ?? null, a.name);
   emit({ agent: a.id, type: "AgentGone", data: { reason }, source: "service", ts: now, dedup: reason === "despawn" ? `despawn:${a.id}` : goneKey(s ?? null, a.id) });
+  if (reason === "despawn" || reason === "exit") closeChecks({ agent: a.name }, askerGone(a.name), now); // its owner checks cannot be answered to anyone: they close with the reason (checks.ts)
   const closed = reason === "despawn" ? leaveTeams(a.name, (n) => isDirector(resolveTo(n))) : [];
   flush();
   if (reason === "despawn") { scoreJob(a); handUpReports(a, now); } // the despawn closed the open job (jobs.ts): nothing stays open on a gone agent; its reports move up
@@ -1165,7 +1166,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     return c.json({ check: out.check, created: out.created }, out.created ? 201 : 200);
   });
   r.get("/checks", (c: Ctx) => {
-    const a = c.get("agent"), st = c.req.query("state"), state = st === "pending" || st === "answered" ? st : undefined;
+    const a = c.get("agent"), st = c.req.query("state"), state = st === "pending" || st === "answered" || st === "closed" ? st : undefined;
     const list = listChecks(state).filter((k) => isDirector(a) || k.agent === a.name);
     if (!c.req.query("compact")) return c.json({ checks: list });
     const p = pageOf(list, (k) => numKey(k.id), intParam(c.req.query("limit"), 25, 1, 100), c.req.query("cursor") || undefined); // newest first, long text cut
