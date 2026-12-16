@@ -17,6 +17,7 @@ import { press, sessionTarget, typeText } from "./terminal";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Runtime, Usage } from "./types";
 import { CODEX_SETUP } from "./setup";
 import { applyCodexSetup, type SetupDeps } from "./codexSetup";
+import { codexGenerateImage } from "./codexImage";
 import { codexAppServer, spawnTransport } from "./codexAppServer";
 import type { ProtocolStart } from "./protocolRun";
 
@@ -232,6 +233,7 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     cmd: codexCommand,
     connect: codexConnect,
     launch,
+    generateImage: codexGenerateImage,
     prepareConfig: (agent, setup) => prepareCodexConfig(agent, setup, { plugin: false }), // the runner reports turns itself: hooks would poll too
     protocolStart: (argv, env) => codexProtocolStart(argv, env),
     liveSettings: { mode: true, model: true, effort: true },

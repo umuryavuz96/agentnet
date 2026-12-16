@@ -43,12 +43,14 @@ const NOTE = "Messages from other agents arrive as one line each: `#id [kind] fr
 const toolOf = (name: string): ToolSpec => ({ name, description: descriptionOf(name).replace("{{kinds}}", () => Object.entries(WORK_KINDS).map(([k, v]) => `${k} ${v}`).join("; ")), isDeferred: isDeferredOf(name), inputSchema: SCHEMAS[name]! });
 const WORKER_TOOLS: ToolSpec[] = ["capabilities", "send", "inbox", "report", "plan_set", "step_done", "step_add", "step_drop", "job_open", "task_add", "task_start", "task_done", "team_send", "team_tasks", "trail_search", "session_list", "session_search", "session_read", "ask_owner_check", "agentnet_chat_guide", "work_draft", "set_status", "keep", "work_plan"].map(toolOf);
 const LINE_TOOLS: ToolSpec[] = ["propose_skill", "propose_rule"].map(toolOf);
+/** Tools of the registry with `needs: "grant"`: registered only for an agent whose setup lists them (hello answers `grants`). */
+const GRANT_TOOLS: ToolSpec[] = ["generate_image"].map(toolOf);
 const ROOT_TOOLS: ToolSpec[] = ["owner_goals", "owner_goal_link", "owner_goal_drop", "ticket_split", "goal_switch", "owner_item_link", "owner_item_done", "list_checks", "list_agents", "get_status", "spawn", "plan_spawn", "grade", "ask_close", "review_list", "confirm", "despawn", "propose_lesson"].map(toolOf);
 const SCAN_TOOLS: ToolSpec[] = ["adopt_facts", "adopt_report", "adopt_apply"].map(toolOf);
 /** A lead row (lead-layer spec 2): spawn, get_status and grade, scoped by the server to the members of its own work. */
 const LEAD_TOOLS: ToolSpec[] = ["spawn", "get_status", "grade", "ticket_split", "goal_switch"].map(toolOf);
 /** The four tool lists, for the registry test. */
-export const TOOL_LISTS = { worker: WORKER_TOOLS, line: LINE_TOOLS, root: ROOT_TOOLS, scan: SCAN_TOOLS, lead: LEAD_TOOLS };
+export const TOOL_LISTS = { worker: WORKER_TOOLS, line: LINE_TOOLS, root: ROOT_TOOLS, scan: SCAN_TOOLS, lead: LEAD_TOOLS, grant: GRANT_TOOLS };
 /** Tools the work gate never asks about: they only read. */
 const GATE_FREE = new Set(["ToolSearch", "Read", "Grep", "Glob"]);
 /** Secrets typed in a command must not reach the event log: blank values after token/key/secret/password/authorization words and long hex or base64 runs. */
@@ -504,7 +506,7 @@ async function hello($: $): Promise<boolean> {
   if (!h.ok) { status($, `agentnet: hello failed (${h.status || "no service"})`); return false; }
   LINES.on = h.json?.lines === true;
   S.main = typeof h.json?.main_checkout === "string" ? h.json.main_checkout : "";
-  if (!S.registered) { S.registered = true; const root = h.json?.root === true, scan = h.json?.scan === true, lead = !root && h.json?.lead === true; S.role = root ? "director" : scan ? "scan" : lead ? "lead" : "worker"; await Promise.all([...WORKER_TOOLS, ...(root ? ROOT_TOOLS : []), ...(scan ? SCAN_TOOLS : []), ...(lead ? LEAD_TOOLS : []), ...(LINES.on ? LINE_TOOLS : [])].map((t) => $.tool.register(t))); }
+  if (!S.registered) { S.registered = true; const root = h.json?.root === true, scan = h.json?.scan === true, lead = !root && h.json?.lead === true, grants: string[] = Array.isArray(h.json?.grants) ? h.json.grants : []; S.role = root ? "director" : scan ? "scan" : lead ? "lead" : "worker"; await Promise.all([...WORKER_TOOLS, ...(root ? ROOT_TOOLS : []), ...(scan ? SCAN_TOOLS : []), ...(lead ? LEAD_TOOLS : []), ...(LINES.on ? LINE_TOOLS : []), ...GRANT_TOOLS.filter((t) => grants.includes(t.name))].map((t) => $.tool.register(t))); }
   await applyToolsets($, h.json?.toolsets).catch(() => {}); // the built-in sets of this agent (toolsets.ts)
   status($, undefined);
   if (typeof h.json?.chat === "string") S.chat = h.json.chat;

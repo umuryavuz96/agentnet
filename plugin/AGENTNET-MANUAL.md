@@ -306,6 +306,28 @@ Keep a process running after you finish, by pid or port, with the reason it must
 
 Example: `{"port":4100,"reason":"the preview server stays up for review"}`
 
+#### Chat
+
+### `generate_image` (deferred: load it with ToolSearch)
+
+Make one image from a prompt and save it at a path inside your own agent folder; the answer is the full path.
+
+**Use it when:** The owner or your job asks for a picture. One image at a time. Only an agent whose setup lists this tool has it.
+
+**Do not:** Do not call it for a screenshot or a chart: draw those with code.
+
+A relative path starts in your agent folder. A path outside it is refused. A refusal says why: quota reached, no image tool, timeout or path outside your folder.
+
+Example: `{"prompt":"a red kite over a green field","path":"images/kite.png"}`
+
+### `agentnet_chat_guide`
+
+How your replies show in the agentnet chat: every `ui` block, `ui-html`, text markers, link rules.
+
+**Use it when:** Once, before your first rich reply to the owner.
+
+Example: `{}`
+
 #### Past work
 
 ### `trail_search`
@@ -361,16 +383,6 @@ Ask the owner to check something only they can see, with 2-4 answer buttons, the
 Write `question` as a plain question. Without options the buttons are Works / Not yet. The answer reaches root.
 
 Example: `{"question":"Do you see a Voice button in the bot header?","options":[{"label":"Yes, it's there","tone":"good"},{"label":"No button","tone":"bad"}]}`
-
-#### Chat
-
-### `agentnet_chat_guide`
-
-How your replies show in the agentnet chat: every `ui` block, `ui-html`, text markers, link rules.
-
-**Use it when:** Once, before your first rich reply to the owner.
-
-Example: `{}`
 
 #### Sidekick
 

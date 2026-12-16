@@ -71,7 +71,7 @@ const ownHooks = (def: Def, pk: ReturnType<typeof packOf>): Hooks => (pk && !pk.
 export interface Def {
   file: string; /** the name of its folder: the type, or the bot */ name: string;
   skills: string[]; servers: string[]; plugins: string[]; keys: string[];
-  hooks: Hooks; permissions: Json; /** Claude Code's own settings; they win over those of the base */ settings: Json; tools?: string[]; chrome: boolean;
+  hooks: Hooks; permissions: Json; /** Claude Code's own settings; they win over those of the base */ settings: Json; tools?: string[]; /** agentnet tools of the registry with `needs: "grant"` that this setup allows (grants.ts) */ agentnet_tools?: string[]; chrome: boolean;
   /** false: without base/rules.md */
   common: boolean;
   /** the account it logs in with; "own" = its own sign-in, kept in its folder */
@@ -100,7 +100,7 @@ const isConnections = (x: unknown) => isObj(x) && Object.entries(x).every(([n, g
 const isHooks = (x: unknown) => isObj(x) && Object.values(x).every((l) => Array.isArray(l) && l.every((g) => isObj(g) && Array.isArray(g.hooks) && g.hooks.every((h) => isObj(h) && typeof h.type === "string")));
 /** Every field, with its check. */
 const FIELDS: Record<string, (x: unknown) => boolean> = {
-  description: (x) => typeof x === "string", skills: list(plain), plugins: list(plain), tools: list(Boolean), keys: isKeys, servers: list(plain), hooks: isHooks, permissions: isObj, settings: isObj,
+  description: (x) => typeof x === "string", skills: list(plain), plugins: list(plain), tools: list(Boolean), agentnet_tools: list((s) => /^[a-z][a-z0-9_]*$/.test(s)), keys: isKeys, servers: list(plain), hooks: isHooks, permissions: isObj, settings: isObj,
   chrome: (x) => typeof x === "boolean", common: (x) => typeof x === "boolean", account: (x) => typeof x === "string" && plain(x), connections: isConnections, browser: list((s) => BROWSER_ITEM.test(s)),
   events: isRules, // which events wake it (eventRules.ts); a type's list is the default of its agents
   proof: (x) => isProof(x), // the proof it delivers (proofSetting.ts)
@@ -140,7 +140,7 @@ export function readDef(file: string, raw?: string): Def {
   const why = runtimeProblem(fm.provider, fm.model); if (why) throw new DefError(`the setup ${file} has bad fields: ${why}`);
   return {
     file, name, ...pick(fm.provider, fm.model), skills: strings(fm.skills), plugins: strings(fm.plugins), keys: strings(fm.keys), servers: strings(fm.servers),
-    hooks: (fm.hooks ?? {}) as Hooks, permissions: obj(fm.permissions), settings: obj(fm.settings), ...(fm.tools ? { tools: strings(fm.tools) } : {}),
+    hooks: (fm.hooks ?? {}) as Hooks, permissions: obj(fm.permissions), settings: obj(fm.settings), ...(fm.tools ? { tools: strings(fm.tools) } : {}), ...(fm.agentnet_tools ? { agentnet_tools: strings(fm.agentnet_tools) } : {}),
     chrome: fm.chrome === true, common: fm.common !== false, account: typeof fm.account === "string" ? fm.account : DEFAULT_ACCOUNT,
     connections: isObj(fm.connections) ? fm.connections as Record<string, Grant> : {}, browser: strings(fm.browser),
   };
@@ -177,13 +177,13 @@ export function mergeOwn(file: string, name: string, fm: Json, I: Def): Def {
   const settings: Json = { ...I.settings, ...obj(fm.settings) };
   if (fm.memory === "project") settings.autoMemoryDirectory = "$PROJECT_MEMORY"; else if (fm.memory === "own") delete settings.autoMemoryDirectory;
   const conns = { ...I.connections, ...(isObj(fm.connections) ? fm.connections as Record<string, Grant> : {}) }, gone = strings(off.connections);
-  const tools = fm.tools ? strings(fm.tools) : I.tools;
+  const tools = fm.tools ? strings(fm.tools) : I.tools, agentnetTools = uniq([...(I.agentnet_tools ?? []), ...strings(fm.agentnet_tools)]);
   // its own provider counts; an identity's model does not carry over to another provider (a model of another kind never starts)
   const provider = typeof fm.provider === "string" ? fm.provider : I.provider, model = typeof fm.model === "string" ? fm.model : typeof fm.provider === "string" && fm.provider !== I.provider ? undefined : I.model;
   const why = runtimeProblem(provider, model); if (why) throw new DefError(`the setup ${file} has bad fields: ${why}`);
   return {
     file, name, identity: id, ...pick(provider, model), skills: add("skills"), servers: add("servers"), plugins: add("plugins"), keys: add("keys"), browser: add("browser"), hooks,
-    permissions: ownPermissions(I.permissions, obj(fm.permissions)), settings, ...(tools ? { tools } : {}),
+    permissions: ownPermissions(I.permissions, obj(fm.permissions)), settings, ...(tools ? { tools } : {}), ...(agentnetTools.length ? { agentnet_tools: agentnetTools } : {}),
     chrome: typeof fm.chrome === "boolean" ? fm.chrome : I.chrome, common: typeof fm.common === "boolean" ? fm.common : I.common,
     account: typeof fm.account === "string" ? fm.account : I.account, connections: Object.fromEntries(Object.entries(conns).filter(([n]) => !gone.includes(n))),
     ruleFiles: [join(typeDir(id), "rules.md"), join(dirname(file), "rules.md")].filter((f) => existsSync(f)),

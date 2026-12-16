@@ -3,7 +3,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prepareCodexConfig } from "./codexConfig";
+import { prepareCodexConfig, withManagedBlock } from "./codexConfig";
 
 const FAKE = join(import.meta.dir, "..", "..", "test", "fixtures", "codex", "fake-codex.ts");
 const base = mkdtempSync(join(tmpdir(), "codex-cfg-"));
@@ -94,4 +94,15 @@ test("launch-plan --info says which adapter boots itself", async () => {
   const run = (...a: string[]) => Bun.spawnSync(["bun", "src/cli.ts", "launch-plan", ...a], { cwd: join(import.meta.dir, "..", "..") }).stdout.toString().trim();
   expect(JSON.parse(run("--provider", "codex", "--info"))).toEqual({ ownBoot: false }); // the app-server runner is started by the service
   expect(JSON.parse(run("--info"))).toEqual({ ownBoot: false });
+});
+
+describe("built-in image tool", () => {
+  test("the written config turns image_generation off, before any table, once, with and without setup", () => {
+    for (const isolate of [undefined, { skills: [], docMaxBytes: null }]) {
+      const t = withManagedBlock("", { project: "/p", isolate }), again = withManagedBlock(t, { project: "/p", isolate });
+      expect(t).toContain("features.image_generation = false");
+      expect(t.indexOf("features.image_generation")).toBeLessThan(t.indexOf("["));
+      expect(again).toBe(t);
+    }
+  });
 });

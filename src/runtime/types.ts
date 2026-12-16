@@ -93,6 +93,10 @@ export type RestartResult = { ok: true; session: string; done: Promise<StartResu
 
 /** `queued`: the text is in the agentnet queue already (an adapter whose hooks deliver it only tells the terminal that mail waits). */
 export interface Inbound { text: string; queued?: boolean }
+/** One image from a prompt (Runtime.generateImage). `timeoutMs`: the run ends and answers `timeout` after it. */
+export interface ImageRequest { prompt: string; timeoutMs: number }
+/** The image bytes, or why there is none: a plain-words `reason` for the agent, and a short `code`. */
+export type ImageResult = { ok: true; bytes: Uint8Array; ext: string } | { ok: false; code: "quota" | "no-tool" | "timeout" | "failed"; reason: string };
 export type SendResult = { ok: true; session: string } | Refused;
 export type AnswerResult = { ok: true; kind: string } | { ok: false; reason: string };
 
@@ -200,6 +204,8 @@ export interface Runtime {
   launch(plan: LaunchPlan): LaunchOut;
   /** Only when caps.protocol: the agent of the start command `argv` (what cmd.resumeArgv made), run by protocolRun.ts under agentd. */
   protocolStart?(argv: string[], env: Record<string, string>): import("./protocolRun").ProtocolStart;
+  /** Only a kind that can make a picture: one image from a prompt, through its own CLI and the account the agents of the kind share. Never throws. The server picks the first registered kind that has it (net/imageGen.ts). */
+  generateImage?(req: ImageRequest, deps?: unknown): Promise<ImageResult>;
   /** Make or refresh the agent's config folder (settings, trust, links). Throws for a kind without one. */
   prepareConfig(agent: string, setup: ConfigSetup): Prepared | Promise<Prepared>;
   /** Steps before a process starts: answer the questions the provider asks on a first run in a folder. `error` says why one failed (a warning, never a stop). */

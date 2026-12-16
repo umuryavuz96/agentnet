@@ -31,8 +31,8 @@ export interface Capability {
   since: string;
   /** The retired name this one replaces. */
   replaces?: string;
-  /** Registered only when the agent has a line (hello says `lines`). */
-  needs?: "line";
+  /** `line`: registered only when the agent has a line (hello says `lines`). `grant`: registered only when the agent's setup lists the tool (hello says `grants`). */
+  needs?: "line" | "grant";
   /** Where it exists: the tool name, the chat kind id or the route. */
   surface: string;
 }
@@ -80,6 +80,9 @@ export const CAPABILITIES: Capability[] = [
   t({ id: "task_done", group: "plan", summary: "Old name, kept for running agents: use step_done, which takes the proof.", when: "Never in new work.", replaces: "step_done", example: { call: { id: 1 } } }),
   t({ id: "keep", group: "plan", summary: "Keep a process running after you finish, by pid or port, with the reason it must stay up.",
     when: "You started a server or watcher that must outlive your done report (a verifier: also its failed report), which stops your processes and background jobs.", example: { call: { port: 4100, reason: "the preview server stays up for review" } } }),
+  t({ id: "generate_image", group: "chat", needs: "grant", summary: "Make one image from a prompt and save it at a path inside your own agent folder; the answer is the full path.",
+    when: "The owner or your job asks for a picture. One image at a time. Only an agent whose setup lists this tool has it.", not_when: "Do not call it for a screenshot or a chart: draw those with code.", detail: "A relative path starts in your agent folder. A path outside it is refused. A refusal says why: quota reached, no image tool, timeout or path outside your folder.",
+    example: { call: { prompt: "a red kite over a green field", path: "images/kite.png" } } }),
   // ---- trail, owner, chat, sidekick
   t({ id: "trail_search", group: "trail", load: "start", reason: "past decisions save re-exploring code", summary: "Search past work: agent decision notes, checkpoints, past agent sessions. At most 3 compact hits.",
     when: "Call before your first Read, Grep or Bash on code, with what you are about to do in a few words.", not_when: "Hits may be stale: verify them.", example: { call: { query: "capability registry tool descriptions" } } }),
@@ -185,18 +188,20 @@ export function descriptionOf(id: string): string {
   return [c.summary, c.when.startsWith("Use ") || /^[A-Z]/.test(c.when) ? `Use when: ${c.when}` : `Use when ${c.when}`, c.not_when ? `Not: ${c.not_when}` : "", c.detail ?? "", c.example ? `Example: ${JSON.stringify(c.example.call)}` : ""].filter(Boolean).join(" ");
 }
 export const isDeferredOf = (id: string): boolean => capabilityOf(id).load === "deferred";
+/** A tool that needs a grant shows only for an agent whose setup lists it. */
+const allowed = (c: Capability, grants: readonly string[]): boolean => c.needs !== "grant" || grants.includes(c.id);
 /** The tools a role gets (lines: only for an agent that has a line). */
-export const toolsFor = (role: CapRole, line = true): Capability[] => ALL_CAPABILITIES.filter((c) => c.kind === "tool" && c.roles.includes(role) && (line || !c.needs));
+export const toolsFor = (role: CapRole, line = true, grants: readonly string[] = []): Capability[] => ALL_CAPABILITIES.filter((c) => c.kind === "tool" && c.roles.includes(role) && (line || c.needs !== "line") && allowed(c, grants));
 const roleOfTools = (role: CapRole) => (role === "director" || role === "lead" ? ["worker", role] : [role]) as CapRole[];
 /** What a caller sees: its own role's capabilities. A director holds the worker set too. */
-export const visibleTo = (role: CapRole): Capability[] => { const rs = roleOfTools(role); return ALL_CAPABILITIES.filter((c) => c.roles.some((r) => rs.includes(r)) && c.kind !== "route"); };
+export const visibleTo = (role: CapRole, grants: readonly string[] = []): Capability[] => { const rs = roleOfTools(role); return ALL_CAPABILITIES.filter((c) => c.roles.some((r) => rs.includes(r)) && c.kind !== "route" && allowed(c, grants)); };
 
 export interface CapQuery { query?: string; group?: string; id?: string; cursor?: string }
 export const CAP_PAGE = 12;
 const row = (c: Capability) => ({ id: c.id, group: c.group, summary: c.summary, when: c.when, ...(c.not_when ? { not_when: c.not_when } : {}), ...(c.example ? { example: c.example.call } : {}), load: c.load, since: c.since, ...(c.replaces ? { replaces: c.replaces } : {}) });
 /** The `capabilities` answer for a role: the group map with no input, one whole entry for an id, else up to CAP_PAGE matching rows and a next_cursor. */
-export function answerCapabilities(role: CapRole, q: CapQuery = {}): Record<string, unknown> {
-  const list = visibleTo(role);
+export function answerCapabilities(role: CapRole, q: CapQuery = {}, grants: readonly string[] = []): Record<string, unknown> {
+  const list = visibleTo(role, grants);
   if (q.id) { const c = list.find((x) => x.id === q.id); return c ? { capability: { ...row(c), ...(c.detail ? { detail: c.detail } : {}), surface: c.surface } } : { error: `no capability ${q.id} for your role`, hint: "call capabilities with no input for the groups" }; }
   const qu = (q.query ?? "").trim().toLowerCase(), g = (q.group ?? "").trim().toLowerCase();
   if (!qu && !g) {

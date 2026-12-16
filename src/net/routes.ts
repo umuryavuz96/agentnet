@@ -7,6 +7,8 @@ import { channelProblem, channelVars, type Channel } from "./channels";
 import { slashOf, withChatOrigin } from "./chatOrigin";
 import { chatBrief } from "../core/chatKinds";
 import { answerCapabilities } from "../core/capabilities";
+import { grantsOf } from "./grants";
+import { generateImage } from "./imageGen";
 import { manualFile, ownFolder } from "../runtime/pluginDir";
 import { ensureDirectorHome } from "./director";
 import { PERMISSION_MODES } from "../runtime/permissionModes";
@@ -148,7 +150,7 @@ export const byName = (n: string) => (ensureSchema(), db().query("SELECT * FROM 
 
 /** The agent endpoints, listed explicitly: the panel's requireAuth lets only these through to this module's own bearer
  *  check (unknown token = 401 here). snapshot and stream are not listed: they stay behind panel auth. */
-export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|toolsets\/call|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|standing|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|sessions\/(list|read|search)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|review|pick|propose-(skill|rule|lesson)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|reopen|relate|split|assign|focus|parent|project))?|projects\/G?\d+\/(folders|archive|epics)|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|proof|asks\/\d+\/close))?)?)$/.test(p);
+export const agentPath = (p: string) => /^(?:\/api\/v1)?\/agentnet\/(hello|bye|poll|ack|owner-drop|mcp|toolsets\/call|links|tool-image|artifacts|send|inbox|report|status|events|bg|activity|checks|gate|chat-guide|capabilities|plan|steps(\/done|\/\d+\/drop)?|jobs|spawn|plan-spawn|despawn|standing|permission(\/[0-9a-f-]{36}(\/clear)?)?|teams(\/[a-z0-9-]+(\/(archive|members|messages|tasks(\/\d+\/(start|done|claim))?))?)?|tasks(\/\d+\/(start|done))?|trail\/(search|inject)|sessions\/(list|read|search)|adopt\/(facts|report|apply)|refs\/[A-Za-z0-9]{12}|works\/(capture|graph|draft)|source-read|keep|images\/generate|review|pick|propose-(skill|rule|lesson)|agent-lines(\/proposals\/[a-z0-9]+\/(approve|reject)|\/[a-z0-9-]+(\/(retire|fork|activate))?)?|context(\/add)?|goals(\/G?\d+\/(title|msgs|done|drop|reopen|relate|split|assign|focus|parent|project))?|projects\/G?\d+\/(folders|archive|epics)|owner-goals(\/\d+\/(link|drop))?|owner-items\/\d+\/(link|done)|agents(\/[a-z0-9-]+(\/(placement|launch|grade|confirm|prepare-config|handover|proof|asks\/\d+\/close))?)?)$/.test(p);
 
 // ---------- the one hierarchy check: boss, own reports, teammates under the same boss; the director's outbound exempt ----------
 /** Why `from` may not reach `to`, or null. The lead gate binds everyone except root: root (the director) may always send, and a team whose lead is gone is not gated.
@@ -678,7 +680,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     const snap = get(a.id); // null for the root pseudo-row (root.token): it has no card
     const sets = toolsetsOn() ? { toolsets: toolsetsOf(a) } : {};
     if (sets.toolsets) sentToolsets(a.id, sets.toolsets); // hello carries the sets now: a mark from before is spent
-    return c.json({ ...sets, agent: snap ? viewOf(snap) : null, root: isDirector(a), scan: isScan(a), lead: isLead(a), main_checkout: isDirector(a) || a.origin === "terminal" ? null : (mainCheckout ??= repoOf(import.meta.dir)), lines: eligible(whoOf(a)), poll_max_s: POLL_MAX_S, chat: [chatBrief(), isDirector(a) ? takeTrustNote() : null].filter(Boolean).join("\n\n") });
+    return c.json({ ...sets, agent: snap ? viewOf(snap) : null, root: isDirector(a), scan: isScan(a), lead: isLead(a), main_checkout: isDirector(a) || a.origin === "terminal" ? null : (mainCheckout ??= repoOf(import.meta.dir)), lines: eligible(whoOf(a)), grants: grantsOf(byName(a.name)), poll_max_s: POLL_MAX_S, chat: [chatBrief(), isDirector(a) ? takeTrustNote() : null].filter(Boolean).join("\n\n") });
   });
   r.post("/bye", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
@@ -1098,7 +1100,7 @@ export function agentnetRoutes(api: Hono<Env>) {
   });
   r.get("/chat-guide", (c: Ctx) => c.json({ guide: chatGuide() })); // the agentnet_chat_guide tool
   // The capabilities tool: the registry rows of the caller's role (src/core/capabilities.ts), read-only.
-  r.get("/capabilities", (c: Ctx) => { const a = c.get("agent"); return c.json(answerCapabilities(isDirector(a) ? "director" : isScan(a) ? "scan" : "worker", { query: c.req.query("query"), group: c.req.query("group"), id: c.req.query("id"), cursor: c.req.query("cursor") })); });
+  r.get("/capabilities", (c: Ctx) => { const a = c.get("agent"); return c.json(answerCapabilities(isDirector(a) ? "director" : isScan(a) ? "scan" : "worker", { query: c.req.query("query"), group: c.req.query("group"), id: c.req.query("id"), cursor: c.req.query("cursor") }, grantsOf(byName(a.name)))); });
   r.post("/status", async (c: Ctx) => { // set_status
     const a = c.get("agent"), b = await body(c);
     emit({ agent: a.id, type: "StatusReported", data: { doing: typeof b.doing === "string" ? b.doing.slice(0, 120) : null, progress: b.progress == null ? null : Math.max(0, Math.min(100, Number(b.progress))), phase: typeof b.phase === "string" ? b.phase.slice(0, 40) : null, blockedOn: typeof b.blocked_on === "string" ? b.blocked_on.slice(0, 120) : null }, source: "mcp" }); flush();
@@ -1443,6 +1445,12 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (!isDirector(c.get("agent"))) return problem(c, 403, "Forbidden", "root only");
     const d = lineDetail(c.req.param("line") ?? "", true); if (!d) return problem(c, 404, "Not found", `agentnet: no line ${c.req.param("line")}`);
     return c.json(d);
+  });
+  r.post("/images/generate", async (c: Ctx) => { // generate_image tool (imageGen.ts): only an agent whose setup lists it
+    const a = c.get("agent"), row = byName(a.name);
+    if (!grantsOf(row).includes("generate_image")) return problem(c, 403, "Forbidden", "agentnet: generate_image is not in your setup, so you may not use it.");
+    const out = await generateImage(a, await body(c));
+    return out.ok ? c.json({ path: out.path, ms: out.ms }) : problem(c, out.status, "Can't do that", out.error);
   });
   r.post("/keep", async (c: Ctx) => { // keep tool: a process (pid or listening port) the finish must not stop
     const a = c.get("agent"); if (a.id === ADMIN.id) return bad(c, "keep is for an agent's own processes");
