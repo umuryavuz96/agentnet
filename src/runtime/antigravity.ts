@@ -201,7 +201,7 @@ export async function stop(h: Handle, deps: unknown, parts: AgyParts = agyParts)
   return stopped;
 }
 /** Google's Gemini models of the CLI, from `agy models` (the list has no prices: the cost shows unknown). The effort is part of the id, so a model declares no `efforts` and the picker hides the control. */
-export const antigravityModels = (): ModelInfo[] => ["high", "xhigh", "medium", "low"].map((e, i) => ({ match: `gemini-4-hydrogen-${e}`, id: `gemini-4-hydrogen-${e}`, label: `Gemini 4 Hydrogen (${e === "xhigh" ? "XHigh" : e[0]!.toUpperCase() + e.slice(1)})`, family: "hydrogen", vendor: "google", slot: i }));
+export const antigravityModels = (): ModelInfo[] => ["high", "xhigh", "medium", "low"].map((e, i) => ({ match: `gemini-4-hydrogen-${e}`, id: `gemini-4-hydrogen-${e}`, label: `Gemini 4 Hydrogen (${e === "xhigh" ? "XHigh" : e[0]!.toUpperCase() + e.slice(1)})`, family: "hydrogen", vendor: "google", size: "small", slot: i }));
 
 /** The agent of a start command as resumeArgv makes it (`agy [--conversation <id>] <flags> [-i <prompt>]`), run as `agy acp`.
  *  follows orca main/antigravity/antigravity-acp-launch-spec.ts: the same command (`agy acp`), its own home, the skip flag only for full access.

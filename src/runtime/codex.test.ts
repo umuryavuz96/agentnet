@@ -240,3 +240,11 @@ test("account: the rate_limits of an agent's own home count; every agent home is
     expect(newestLimits([join(root, "accounts", "codex-main")])).toBeNull();
   } finally { for (const [k, v] of [["AGENTNET_CODEX_HOME", old[0]], ["AGENTNET_CODEX_ACCOUNT_HOME", old[1]]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } rmSync(root, { recursive: true, force: true }); }
 });
+
+test("models: size comes from the family, an unknown id has none (AGENT-1292)", () => withHome(false, () => {
+  const slugs = ["gpt-6.3-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-9-new"];
+  writeFileSync(join(process.env.AGENTNET_CODEX_HOME!, "models_cache.json"), JSON.stringify({ models: slugs.map((slug, i) => ({ slug, display_name: slug, visibility: "list", priority: i })) }));
+  const m = rt.models();
+  expect(slugs.map((s) => m.find((r) => r.id === s)!.size)).toEqual(["big", "big", "medium", undefined]);
+  expect(m.find((r) => r.id === "gpt-6.1-terra")!.in).toBeUndefined(); // a size-only row adds no price
+}));
