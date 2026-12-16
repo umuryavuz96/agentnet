@@ -84,6 +84,7 @@ import { directorRoutes, startAuthWatch } from "./net/director";
 import { setupRoutes } from "./net/setup";
 import { importRoutes, restartStanding } from "./net/agent-import";
 import { repoRoutes } from "./net/repos";
+import { setupMoveRoutes } from "./net/setupMoveRoutes";
 import { postUpdateRoutes, runPostUpdate } from "./net/postUpdate";
 import { upgradeLayout } from "./net/layoutUpgrade";
 import { upgradeAccountTokens } from "./net/accounts";
@@ -114,7 +115,7 @@ export function buildApp(): Hono<Env> {
   // Page routes before agentnetRoutes, as in the original server.
   agentnetStreamRoutes(api); worksRoutes(api); agentnetUsageRoutes(api); providerUsageRoutes(api); agentnetPanelSendRoute(api); standingRoutes(api); agentnetTeamPanelRoutes(api); // standingRoutes first: its POST /standing hands {on} on to the switch
   trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); commitRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); scheduleRoutes(api); eventRoutes(api); proofPanelRoutes(api); matchRoutes(api); packRoutes(api); flowRoutes(api); checksPanelRoutes(api); mapPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api); workMetricsRoutes(api); planeCommentRoutes(api);
-  summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); repoRoutes(api); postUpdateRoutes(api);
+  summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); repoRoutes(api); postUpdateRoutes(api); setupMoveRoutes(api);
   // Adopt and import are off (G901): the director always runs in its own folder and nothing of ~/.claude is copied. The code stays behind a hidden switch.
   if (process.env.AGENTNET_ADOPT === "on") { adoptRoutes(api); importRoutes(api); }
   loginApiRoutes(api); accountRoutes(api); connectionRoutes(api, setupGrants); catalogRoutes(api); browserRoutes(api); joinRoutes(api); pairPanelRoutes(api);

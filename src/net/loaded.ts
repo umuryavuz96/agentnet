@@ -103,6 +103,7 @@ const mainOf = (work: string) => mains.get(work) ?? mains.set(work, projectOf(wo
 export function loadedOf(name: string, project: string, report?: Report) {
   const b = builtOf(name), config = configDirOf(name), work = workDirOf(name) ?? project, mine = b && b.dir === config ? b : null, main = work ? mainOf(work) : "";
   const when = (n: Named) => {
+    if (n.from === "base" && mine?.warnings?.includes(`${n.kind} ${n.name} is unavailable`)) return "not loaded: the shared item is unavailable";
     if (n.kind === "rule" && says(n.name, /^paths:/m)) return "when a file it is for is read";
     const f = [join(config, "skills", n.name, "SKILL.md"), projectClaudeDir(work, "skills", n.name, "SKILL.md"), projectClaudeDir(work, "commands", `${n.name}.md`)].find((x) => existsSync(x));
     return n.kind === "skill" && f && says(f, /^disable-model-invocation:\s*true/m) ? "only when a person asks for it" : undefined;

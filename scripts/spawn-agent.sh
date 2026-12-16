@@ -372,6 +372,7 @@ elif [ "$OWN_BOOT" = 1 ]; then   # an adapter that boots itself always has a fol
   PBODY="$(/usr/bin/python3 -c 'import json,sys; print(json.dumps({"project":sys.argv[1]}))' "$PROJECT")"
   PRESP="$(curl -s -m 120 ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/agents/$NAME/prepare-config" -d "$PBODY" || true)"
   CFG_DIR="$(printf '%s' "$PRESP" | /usr/bin/python3 -c 'import json,sys; r=json.load(sys.stdin); print(r.get("dir") or "") if r.get("own") else print("")' 2>/dev/null || true)"
+  DEF_VARS="$(printf '%s' "$PRESP" | /usr/bin/python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin).get("vars") or []))' 2>/dev/null || true)"
   [ -n "$CFG_DIR" ] || die "could not prepare the $PROVIDER folder of '$NAME': $PRESP"
   echo "spawn-agent: $PROVIDER folder $CFG_DIR" >&2
 elif [ -n "$OWN_CONFIG" ]; then
@@ -412,7 +413,9 @@ BOOT="$(mktemp "$BOOT_DIR/boot-XXXXXX")"
   if [ -n "$CHANNEL$DEF" ]; then   # nothing of the caller's environment, then its own env file, without a token or folder of another bot (as startSession does later)
     echo 'for v in $(compgen -e); do case "$v" in HOME|USER|LOGNAME|SHELL|TERM|TMPDIR|LANG|PATH|SSH_AUTH_SOCK|TMUX|TMUX_PANE) ;; *) unset "$v" 2>/dev/null ;; esac; done'
     if [ -n "$DEF" ]; then   # of its env file only what the setup names, then what agentnet sets for its channel
-      [ -z "$ENV_FILE" ] || [ -z "$DEF_VARS" ] || printf 'V="$(. %q >/dev/null; for n in %s; do [ -z "${!n+x}" ] || printf "export %%s=%%q\\n" "$n" "${!n}"; done)"; eval "$V"; unset V\n' "$ENV_FILE" "$DEF_VARS"
+      if [ -n "$DEF_VARS" ]; then
+        printf 'V="$( [ ! -f %q ] || . %q >/dev/null; [ ! -f %q ] || . %q >/dev/null; for n in %s; do [ -z "${!n+x}" ] || printf "export %%s=%%q\\n" "$n" "${!n}"; done)"; eval "$V"; unset V\n' "$AN_HOME/config/agent-keys.env" "$AN_HOME/config/agent-keys.env" "$ENV_FILE" "$ENV_FILE" "$DEF_VARS"
+      fi
       printf '%s' "$DEF_FIXED"
     elif [ -n "$ENV_FILE" ]; then printf 'set -a; . %q; set +a\n' "$ENV_FILE"; fi
     [ -n "$DEF" ] || echo "unset $(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin).get("channel_vars") or []))')"

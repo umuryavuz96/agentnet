@@ -7,15 +7,15 @@
  *  The run comes from the stream (src/net/agentFresh.ts), so the banner ends with the run and never waits on a poll of this window. */
 export const restartOn = (row: { life?: string; fresh?: { state: string } | null } | undefined): boolean => (!!row?.fresh && row.fresh.state !== "asking") || ["stopping", "starting"].includes(row?.life ?? "");
 
-export type BannerKind = "connection" | "restart" | "plugin" | "update" | "setup";
+export type BannerKind = "connection" | "restart" | "plugin" | "update" | "setup" | "setup-move";
 export type BannerTone = "warn" | "info" | "ok";
-export type BannerAction = "retry" | "reload" | "restart-app" | "move-director";
+export type BannerAction = "retry" | "reload" | "restart-app" | "move-director" | "preview-setup-move";
 
 export interface Banner {
   kind: BannerKind;
   /** changes when the banner means something new, so a dismissed one comes back (e.g. the next update version) */
   key: string;
-  tone: BannerTone;
+  tone: BannerTone; icon?: "info";
   title: string;
   text?: string;
   /** the rows behind a count, shown on a click on the title */
@@ -23,7 +23,7 @@ export interface Banner {
   action?: { id: BannerAction; label: string; busy?: boolean };
   dismissible: boolean;
   /** a dismiss also tells the server, so the banner stays gone after a reload */
-  dismissUrl?: string;
+  dismissUrl?: string; dismissLabel?: string;
 }
 /** What the one-time step after the update changed (GET v1/panel/post-update). */
 export interface PostUpdateNotice { changes: string[]; director: { dir: string; text: string; button: string } | null }
@@ -44,7 +44,7 @@ export interface BannerInputs {
   /** the desktop app's new version, once it is ready to install; null otherwise */
   appUpdate: { version: string } | null;
   /** the notice of the step after the update; null when there is none */
-  postUpdate?: PostUpdateNotice | null;
+  postUpdate?: PostUpdateNotice | null; setupMove?: { title: string; text: string } | null;
   /** banner keys the owner closed */
   dismissed: ReadonlySet<string>;
   /** kinds a surface covers itself right now (the page's full "agentnet is not answering" state) */
@@ -85,6 +85,7 @@ export function bannerList(i: BannerInputs): Banner[] {
       title: n.changes.length ? "agentnet moved your setup to the new brains" : "The director runs outside its own folder", ...(n.director ? { text: n.director.text } : {}), ...(n.changes.length ? { details: n.changes } : {}),
       ...(n.director ? { action: { id: "move-director" as const, label: n.director.button } } : {}) });
   }
+  if (i.setupMove) out.push({ kind: "setup-move", key: "setup-move", tone: "info", icon: "info", dismissible: true, dismissLabel: "Not now", dismissUrl: "v1/panel/setup-move/dismiss", title: i.setupMove.title, text: i.setupMove.text, action: { id: "preview-setup-move", label: "Review" } });
   return out.filter((b) => !(b.dismissible && i.dismissed.has(b.key)) && !i.hide?.includes(b.kind));
 }
 

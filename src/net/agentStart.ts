@@ -1,6 +1,7 @@
 // AGENT-1083: the one way an agent with a setup of its own starts. Spawn (the launcher asks POST /agents/:name/prepare-config), restart,
 // wake and reboot (startSession) all come here: the folder is built again from its setup (agent-config.ts), and the start
 // gets the folder's flags and named variables only. An agent without one never comes here.
+import { varsWithShared } from "./sharedKeys";
 import { accountExists, tokenOf, type AccountTokenRef } from "./accounts";
 import { buildEnv, builtOf, chromeSeat, ownConfigDir, swapEnvArgs, type Built } from "./agent-config";
 import { BASIC_ENV, readDef, resolveDef, startFields, withLinks } from "./agentEnv";
@@ -28,7 +29,7 @@ export interface EnvDef { def: string; env_file?: string; add_servers?: string[]
 export interface Row { id: string; name: string; env_def?: string | null; channel?: string | null }
 export const envDefOf = (raw: string | null | undefined): EnvDef | null => { try { const e = raw ? JSON.parse(raw) as EnvDef : null; return e?.def ? e : null; } catch { return null; } };
 
-const varsOf = (e: EnvDef) => { try { return e.env_file ? readEnvFile(e.env_file) : {}; } catch { return {}; } };
+const varsOf = (e: EnvDef) => { try { return varsWithShared(e.env_file); } catch { return {}; } };
 const envBody = (b: Record<string, unknown>) => (b.env && typeof b.env === "object" ? b.env : {}) as Record<string, unknown>;
 const names = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string" && !!s) : []);
 /** The setup a spawn body asks for, or null. It sets in the body what the rest of the spawn decides from: the brain of the
@@ -80,7 +81,7 @@ export function prepareEnv(a: Row, project: string, o: { again?: boolean; place?
   if (seat) seatFree(a.name);
   signInFirst(a);
   const work = o.place?.work ?? e.work ?? project, from = o.place ? project : e.from ?? project; inUse(work);
-  const b = buildEnv(a.name, { def: e.def, project: from, work, vars: o.vars ?? varsOf(e), addSkills: e.add_skills, addServers: e.add_servers, again: o.again });
+  const b = buildEnv(a.name, { def: e.def, project: from, work, vars: { ...varsOf(e), ...o.vars }, addSkills: e.add_skills, addServers: e.add_servers, again: o.again });
   db().run("UPDATE agents SET env_def = ? WHERE id = ?", [JSON.stringify({ ...e, type: e.type ?? typeOfAgent(a.name, a), temporary: e.temporary ?? isTemporary(a.name, a), dir: b.dir, work, from }), a.id]);
   connectionNeeds(a); browserNeeds(a);
   const not = channel ? channelVars(channel.spec) : [];
@@ -97,8 +98,10 @@ export function startFromDef<L extends { argv: string[]; env: Record<string, str
     return { launch: { ...l, env: own.env, cwd: own.work, argv: swapEnvArgs(l.argv, cmd.argvHead(l.argv), own.last, own.args) }, missing: own.missing, args: own.args };
   }
   if (!a || !envDefOf(a.env_def)) return null;
-  if (providerOf(a.id) !== DEFAULT_PROVIDER) { // another kind: no flags (they are Claude's), and its folders are the adapter's. It gets the setup as a bundle.
-    const e = envDefOf(a.env_def)!; return { launch: l, missing: [], args: [], setup: bundleOf(a, e.from ?? l.cwd, { kind: providerOf(a.id) })! };
+  if (providerOf(a.id) !== DEFAULT_PROVIDER) { // another kind gets the same named keys as the bundle.
+    const e = envDefOf(a.env_def)!, setup = bundleOf(a, e.from ?? l.cwd, { kind: providerOf(a.id) })!, vars = varsOf(e);
+    const env = { ...l.env, ...Object.fromEntries(setup.keys.flatMap((k) => vars[k] === undefined ? [] : [[k, vars[k]]])) };
+    return { launch: { ...l, env }, missing: [], args: [], setup };
   }
   const cmd = runtimeOfName(a.name).cmd, b = remake(a, l.cwd, l.env), argv = swapEnvArgs(l.argv, cmd.argvHead(l.argv), b.last, b.args), f = startFields(envDefOf(a.env_def)!.def);
   if (!f) return { launch: { ...l, env: b.env, argv }, missing: b.missing, args: b.args };

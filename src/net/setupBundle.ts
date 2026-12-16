@@ -5,7 +5,7 @@ import { relative } from "node:path";
 import { agentHome, DefError, homesDir } from "./agentHome";
 import { browserText, readDef, resolveDef, withLinks } from "./agentEnv";
 import { denyRules, ownTranscriptDeny } from "./agent-config";
-import { readEnvFile } from "./channels";
+import { varsWithShared } from "./sharedKeys";
 import { roleText } from "./roleText";
 import { agentTextOf } from "./standing";
 import { DEFAULT_PROVIDER, providerOf } from "../runtime";
@@ -17,7 +17,7 @@ export function bundleOf(row: { id: string; name: string; env_def?: string | nul
   const e = (() => { try { const x = row.env_def ? JSON.parse(row.env_def) as { def?: string; env_file?: string; add_skills?: string[]; add_servers?: string[]; work?: string; from?: string } : null; return x?.def ? x : null; } catch { return null; } })();
   if (!e) return null;
   const d = withLinks(readDef(e.def!), row.name), { defaultMode: mode, ...rights } = d.permissions, work = e.work ?? project, from = e.from ?? project;
-  const vars = e.env_file ? readEnvFile(e.env_file) : {};
+  const vars = varsWithShared(e.env_file);
   const r = resolveDef({ ...d, permissions: mode === "bypassPermissions" ? { ...rights, defaultMode: undefined } : d.permissions, skills: [...d.skills, ...(e.add_skills ?? [])], servers: [...d.servers, ...(e.add_servers ?? [])] }, { project: work, vars });
   if (r.missing.length) throw new DefError(`${row.name} cannot start from ${e.def}, missing: ${r.missing.join(", ")}`);
   const kind = o.kind ?? (() => { try { return providerOf(row.id); } catch { return DEFAULT_PROVIDER; } })();
@@ -31,6 +31,6 @@ export function bundleOf(row: { id: string; name: string; env_def?: string | nul
     lifted: { skills: {}, mcpServers: {}, hooks: {} },
     rules: { text: texts.join("\n\n") + browserText(d), files: r.rules },
     permissions: { allow: list("allow"), ask: list("ask"), deny: [...new Set([...list("deny"), ...denyRules(), ...ownTranscriptDeny(row.name, kind, relative(root, dir), root)])], ...(typeof r.permissions.defaultMode === "string" && mode !== "bypassPermissions" ? { defaultMode: r.permissions.defaultMode } : {}) },
-    hooks, droppedAtBuild: [...Object.keys(r.plugins).map((p) => `plugin ${p}`), ...odd],
+    hooks, droppedAtBuild: [...Object.keys(r.plugins).map((p) => `plugin ${p}`), ...r.warnings, ...odd],
   };
 }

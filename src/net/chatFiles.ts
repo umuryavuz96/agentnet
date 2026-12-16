@@ -25,7 +25,7 @@ import { resolveChatFile, workFolders } from "./workFolders";
 export const TEXT_MAX = 200 * 1024;
 const TEXT_EXT = new Set("ts tsx js jsx mjs cjs vue json jsonl md mdx txt css scss html yaml yml toml sh zsh py rs go swift kt java rb sql ini lock csv log conf plist svg".split(" "));
 const IMG_TYPE: Record<string, string> = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
-const SECRET = /^(\.env.*|\.git|\.ssh|\.aws|\.gnupg|\.netrc|\.config|\.claude|\.local|Library|.*\.(pem|key|p12|pfx|crt|sqlite3?|db|db-wal|db-shm)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?)$/i;
+const SECRET = /^(agent-keys\.env|\.env.*|\.git|\.ssh|\.aws|\.gnupg|\.netrc|\.config|\.claude|\.local|Library|.*\.(pem|key|p12|pfx|crt|sqlite3?|db|db-wal|db-shm)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?)$/i;
 /** The part of an absolute path that the secret check reads. The folders agentnet gives the director and an agent to work in are inside its
  *  data folder, by default ~/.local/share/agentnet: there the check starts below that folder, else `.local` refuses every file they make.
  *  The rest of the data folder (tokens, accounts, databases) stays refused. */

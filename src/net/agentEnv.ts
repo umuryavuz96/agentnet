@@ -86,13 +86,14 @@ export interface Def {
   provider?: string; model?: string;
   /** the rule files after base/rules.md; without it, rules.md beside the file when there is one */
   ruleFiles?: string[];
+  off?: Record<string, string[]>;
 }
 
 /** A variable that agentnet sets itself, so a setup may not name it. */
 const OURS = /^(AGENTNET_|ANTHROPIC_|CLAUDE_CONFIG_DIR$|CLAUDE_SECURESTORAGE_CONFIG_DIR$|CLAUDE_CODE_OAUTH_TOKEN$)/;
 const list = (ok: (s: string) => boolean) => (x: unknown) => Array.isArray(x) && x.every((s) => typeof s === "string" && ok(s));
 const plain = (s: string) => /^[A-Za-z0-9][\w.@-]*$/.test(s); // a name, never a path
-const isKeys = list((s) => /^[A-Za-z_]\w*$/.test(s) && !OURS.test(s));
+export const isKeys = list((s) => /^[A-Za-z_]\w*$/.test(s) && !OURS.test(s));
 const isGrant = (x: unknown) => x === "read" || x === "all" || list(Boolean)(x);
 /** An item of `browser`: "<service>" (in main) or "<browser>/<service>". A service is a library id or a typed site's host. */
 export const BROWSER_ITEM = /^(?:([a-z0-9][a-z0-9-]{0,31})\/)?([A-Za-z0-9][A-Za-z0-9._-]{0,252})$/;
@@ -108,7 +109,7 @@ const FIELDS: Record<string, (x: unknown) => boolean> = {
 };
 
 /** The fields of a standing agent's file on top of those of a type (docs/api.md, Standing agents and identities). */
-const OFF = ["skills", "servers", "connections", "browser"];
+const OFF = ["skills", "servers", "plugins", "connections", "browser"];
 const isPath = (x: unknown) => typeof x === "string" && x.startsWith("/");
 export const AGENT_FIELDS: typeof FIELDS = {
   ...FIELDS, identity: (x) => typeof x === "string" && plain(x), label: (x) => typeof x === "string" && x.length <= 60,
@@ -119,7 +120,7 @@ export const AGENT_FIELDS: typeof FIELDS = {
   boss: (x) => typeof x === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(x), project: isPath, env_file: isPath,
   channel: (x) => isObj(x) && typeof x.spec === "string" && typeof x.state === "string" && (x.env_file === undefined || isPath(x.env_file)) && Object.keys(x).every((k) => ["spec", "state", "env_file"].includes(k)),
 };
-export const BASE_FIELDS: typeof FIELDS = { description: FIELDS.description!, skills: FIELDS.skills!, hooks: isHooks, permissions: isObj, settings: isObj, default: (x) => typeof x === "boolean", builtin_toolsets: (x) => typeof x === "boolean" || (Array.isArray(x) && x.every((v) => typeof v === "string")), proof: (x) => isProof(x) };
+export const BASE_FIELDS: typeof FIELDS = { description: FIELDS.description!, skills: FIELDS.skills!, servers: FIELDS.servers!, plugins: FIELDS.plugins!, hooks: isHooks, permissions: isObj, settings: isObj, default: (x) => typeof x === "boolean", builtin_toolsets: (x) => typeof x === "boolean" || (Array.isArray(x) && x.every((v) => typeof v === "string")), proof: (x) => isProof(x) };
 /** The skills that the base gives every agent. */
 export const baseSkills = () => strings(baseSetup().skills);
 const badFields = (j: Json, fields: typeof FIELDS) => Object.keys(j).filter((k) => !fields[k]?.(j[k]));
@@ -182,7 +183,7 @@ export function mergeOwn(file: string, name: string, fm: Json, I: Def): Def {
   const provider = typeof fm.provider === "string" ? fm.provider : I.provider, model = typeof fm.model === "string" ? fm.model : typeof fm.provider === "string" && fm.provider !== I.provider ? undefined : I.model;
   const why = runtimeProblem(provider, model); if (why) throw new DefError(`the setup ${file} has bad fields: ${why}`);
   return {
-    file, name, identity: id, ...pick(provider, model), skills: add("skills"), servers: add("servers"), plugins: add("plugins"), keys: add("keys"), browser: add("browser"), hooks,
+    file, name, identity: id, off: Object.fromEntries(Object.entries(off).map(([k, v]) => [k, strings(v)])), ...pick(provider, model), skills: add("skills"), servers: add("servers"), plugins: add("plugins"), keys: add("keys"), browser: add("browser"), hooks,
     permissions: ownPermissions(I.permissions, obj(fm.permissions)), settings, ...(tools ? { tools } : {}), ...(agentnetTools.length ? { agentnet_tools: agentnetTools } : {}),
     chrome: typeof fm.chrome === "boolean" ? fm.chrome : I.chrome, common: typeof fm.common === "boolean" ? fm.common : I.common,
     account: typeof fm.account === "string" ? fm.account : I.account, connections: Object.fromEntries(Object.entries(conns).filter(([n]) => !gone.includes(n))),
@@ -247,7 +248,7 @@ export interface Where {
 }
 export interface Resolved {
   /** each named thing that is not there */
-  missing: string[];
+  missing: string[]; warnings: string[];
   skills: Record<string, string>; mcpServers: Json; plugins: Record<string, string>; rules: string[];
   /** names of the variables it gets: its own keys and those of its servers */
   env: string[];
@@ -278,7 +279,9 @@ export function namesIn(j: { hooks?: unknown; permissions?: unknown; plugins?: u
 export function namedBy(def: Def, add: { skills?: string[]; servers?: string[] }, project: string): Named[] {
   const b = baseSetup(), common = join(dirname(baseFile()), "rules.md"), part = (j: Json, set: Json) => ({ hooks: here(obj(j.hooks)), permissions: j.permissions, plugins: set.enabledPlugins, memory: set.autoMemoryDirectory });
   const type = namesIn({ ...part(def as unknown as Json, def.settings), hooks: ownHooks(def, packOf(def.file)), plugins: { ...obj(def.settings.enabledPlugins), ...Object.fromEntries(def.plugins.map((p) => [p, true])) }, servers: [...def.servers, ...Object.keys(def.connections), ...uniq(namedIn(def).map((x) => browserServer(x.browser)))], skills: def.skills, rules: ruleFilesOf(def) }, "type", project);
-  return [...namesIn({ ...part(b, obj(b.settings)), ...(def.settings.enabledPlugins ? { plugins: {} } : {}), ...(def.settings.autoMemoryDirectory ? { memory: null } : {}), rules: def.common ? [common] : [], skills: strings(b.skills) }, "base", project), ...type, ...namesIn(add, "job", project)];
+  const keepBase = (k: string) => strings(b[k]).filter((n) => !strings(def.off?.[k]).map(normItem).includes(normItem(n)));
+  const plugins = { ...(def.settings.enabledPlugins ? {} : obj(obj(b.settings).enabledPlugins)), ...Object.fromEntries(keepBase("plugins").map((n) => [n, true])) };
+  return [...namesIn({ ...part(b, obj(b.settings)), plugins, ...(def.settings.autoMemoryDirectory ? { memory: null } : {}), rules: def.common ? [common] : [], skills: keepBase("skills"), servers: keepBase("servers") }, "base", project), ...type, ...namesIn(add, "job", project)];
 }
 
 /** `def` with the built-in connections that name agent `agent` (connections/store.ts): a link is on the connection, not in the setup. */
@@ -300,12 +303,29 @@ export function resolveDef(def: Def, o: Where): Resolved {
   if (pk?.changed) missing.push(`the accepted files of the pack ${pk.name}: they changed after the install, or it is not installed. Install it again`);
   const kept = (dir: string, holds: string) => (n: string) => libs.map((l) => join(l, dir, n)).find((d) => existsSync(join(d, holds)));
 
-  const skills = need(uniq([...strings(all.skills), ...def.skills]), "skill", kept("skills", "SKILL.md")), plugins = need(def.plugins, "plugin", kept("plugins", ".claude-plugin"));
-  const catalog: Json = Object.assign({}, ...libs.toReversed().map((l) => here(readJson(join(l, "servers.json")) ?? {}, l))), named = need(def.servers, "server", (n) => (isObj(catalog[n]) ? catalog[n] : undefined)), theirs = Object.values(named).flatMap((c) => strings(c.keys));
+  const warnings: string[] = [];
+  const baseNames = (k: string) => strings(all[k]).filter((n) => !strings(def.off?.[k]).map(normItem).includes(normItem(n)));
+  const items = (k: "skills" | "plugins", what: string, find: (n: string) => string | undefined) => {
+    const strict = need(uniq([...(o.base ? baseNames(k) : []), ...def[k]]), what, find);
+    if (!o.base) for (const n of baseNames(k)) if (!def[k].includes(n)) { const v = find(n); if (v) strict[n] = v; else warnings.push(`${what} ${n} is unavailable`); }
+    return strict;
+  };
+  const skills = items("skills", "skill", kept("skills", "SKILL.md")), plugins = items("plugins", "plugin", kept("plugins", ".claude-plugin"));
+  const catalog: Json = Object.assign({}, ...libs.toReversed().map((l) => here(readJson(join(l, "servers.json")) ?? {}, l)));
+  const named = need(def.servers, "server", (n) => (isObj(catalog[n]) ? catalog[n] : undefined));
+  for (const n of baseNames("servers")) {
+    if (def.servers.includes(n)) continue;
+    const c = obj(catalog[n]), keys = strings(c.keys), command = typeof c.command === "string" ? c.command : "";
+    const refs = [...JSON.stringify(c).matchAll(/\$\{(\w+)\}/g)].map((x) => x[1]!);
+    const program = !command || (command.startsWith("/") ? existsSync(command) : !!Bun.which(command));
+    const cwd = typeof c.cwd !== "string" || existsSync(c.cwd);
+    if (!isObj(catalog[n]) || !isKeys(keys) || keys.some((k) => o.vars[k] === undefined) || refs.some((k) => !keys.includes(k) && !BASIC_ENV.includes(k)) || !program || !cwd) { warnings.push(`server ${n} is unavailable`); continue; }
+    named[n] = c;
+  }
+  const theirs = Object.values(named).flatMap((c) => strings(c.keys));
   const mcpServers: Json = Object.fromEntries(Object.entries(named).map(([n, c]) => [n, claudeEntry(c)])), env = uniq([...def.keys, ...theirs]);
   if (!isKeys(env)) missing.push("a server with a bad name in its keys");
   need(env, "key", (n) => o.vars[n]);
-  // a server that reads a variable starts broken without it, so the library has to name it
   for (const [n, c] of Object.entries(mcpServers)) for (const v of uniq([...JSON.stringify(c).matchAll(/\$\{(\w+)\}/g)].map((x) => x[1]!))) if (!env.includes(v) && !BASIC_ENV.includes(v)) missing.push(`key ${v} (not in the keys of the server ${n})`);
   for (const n of Object.keys(def.connections)) { // the local address and the agent's own token; agentnet puts the service's key in (connections/gateway.ts)
     if (n in mcpServers) missing.push(`connection ${n} (a server has the same name)`); else if (!getConnection(n)) missing.push(`connection ${n}`); else mcpServers[n] = connectionEntry(n, o.tokenFile);
@@ -326,5 +346,5 @@ export function resolveDef(def: Def, o: Where): Resolved {
 
   const base = obj(all.permissions), mine = def.permissions, both = (k: string) => uniq([...strings(base[k]), ...strings(mine[k])]);
   const permissions = { ...base, ...mine, allow: both("allow"), deny: both("deny") } as Permissions;
-  return { missing, skills, mcpServers, plugins, rules, env, hooks, hookFiles: files, permissions, settings: here({ ...obj(all.settings), ...def.settings }) };
+  return { missing, warnings, skills, mcpServers, plugins, rules, env, hooks, hookFiles: files, permissions, settings: here({ ...obj(all.settings), ...def.settings }) };
 }

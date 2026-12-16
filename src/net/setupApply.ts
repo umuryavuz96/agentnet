@@ -7,7 +7,7 @@ import { logEvent } from "../core/logger";
 import { db } from "../core/db";
 import { bundleOf } from "./setupBundle";
 
-export interface SetupOut { report: SetupReport; caps: SetupCaps }
+export interface SetupOut { report: SetupReport; caps: SetupCaps; keys: string[] }
 const last = new Map<string, SetupOut>();
 /** What the last start of this agent did with its setup, for the spawn answer. Undefined: it had none. */
 export const setupReportOf = (name: string): SetupOut | undefined => last.get(name);
@@ -16,7 +16,7 @@ export const setupReportOf = (name: string): SetupOut | undefined => last.get(na
 export async function prepareWithSetup(row: { id: string; name: string; env_def?: string | null }, project: string, rt: Runtime, setup: ConfigSetup): Promise<{ p: Prepared; setup?: SetupOut }> {
   if (!row.env_def || providerOf(row.id) === DEFAULT_PROVIDER) return { p: await rt.prepareConfig(row.name, setup) };
   const bundle = bundleOf(row, project, { kind: rt.kind }); if (!bundle) return { p: await rt.prepareConfig(row.name, setup) };
-  const p = await rt.prepareConfig(row.name, { ...setup, setup: bundle }), report = await rt.applySetup(row.name, bundle), out = { report, caps: rt.setup };
+  const p = await rt.prepareConfig(row.name, { ...setup, setup: bundle }), report = await rt.applySetup(row.name, bundle), out = { report, caps: rt.setup, keys: bundle.keys };
   last.set(row.name, out);
   logEvent("info", "agentnet: setup applied", { agent: row.name, kind: rt.kind, dropped: report.dropped.length, files: report.files.length });
   return { p, setup: out };

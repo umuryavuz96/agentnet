@@ -41,6 +41,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/(bgjobs(?:\/[A-Za-z0-9._-]+(?:\/file)?)?)$/, (m) => "/api/v1/" + m[1]],
   [/^\/v1\/panel\/(arsenal(?:\/(?:agent|roles))?)$/, (m) => "/api/v1/" + m[1]],
   [/^\/v1\/panel\/brains(\/import|\/scan|\/accept|\/location|\/location\/remove)?$/, (m) => "/api/v1/brains" + (m[1] ?? "")],
+  [/^\/v1\/panel\/setup-move\/(preview|offer|dismiss|apply|undo)$/, (m) => "/api/v1/setup-move/" + m[1]],
   [/^\/v1\/panel\/post-update(\/(?:dismiss|move-director))?$/, (m) => "/api/v1/post-update" + (m[1] ?? "")],
   [/^\/v1\/panel\/library((?:\/prompts(?:\/\d{1,9}(?:\/use)?)?|\/sources)?)$/, (m) => "/api/v1/library" + m[1]],
   [/^\/v1\/panel\/evals$/, () => "/api/v1/evals/summary"],
@@ -114,6 +115,7 @@ export const V1_PATHS: string[] = [
   "/v1/panel/update", "/v1/panel/update/check", "/v1/panel/update/run", "/v1/panel/update/stream",
   "/v1/panel/adopt", "/v1/panel/adopt/scan", "/v1/panel/adopt/cancel", "/v1/panel/adopt/plan", "/v1/panel/adopt/apply", "/v1/panel/adopt/rollback", "/v1/panel/adopt/clean",
   "/v1/panel/director", "/v1/panel/director/start", "/v1/panel/director/move", "/v1/panel/director/restart", "/v1/panel/director/pick-folder", "/v1/panel/director/reset", "/v1/panel/director/answer",
+  ...["preview", "offer", "dismiss", "apply", "undo"].map((x) => `/v1/panel/setup-move/${x}`),
   "/v1/panel/setup", "/v1/panel/setup/install", "/v1/panel/repos",
   "/v1/panel/agent-import", ...["proposal", "scan", "cancel", "decide", "preview", "apply", "rollback", "stream"].map((x) => `/v1/panel/agent-import/${x}`),
   "/v1/panel/accounts", "/v1/panel/accounts/{id}",
@@ -135,4 +137,4 @@ export const isPanelWrite = (method: string, path: string): boolean =>
   (method === "POST" || method === "PUT" || method === "PATCH") && (
     AGENT_WRITE_RE.test(path) ||
     path.startsWith("/api/v1/agentnet-panel/") ||
-    path === "/api/v1/arsenal/roles" || path === "/api/v1/brains/import" || path === "/api/v1/brains/accept" || path.startsWith("/api/v1/brains/location") || path.startsWith("/api/v1/post-update/") || path.startsWith("/api/v1/library/") || path === "/api/v1/agent-routing" || path === "/api/v1/usage/stop-lines" || path === "/api/v1/agent-compact" || path === "/api/v1/agent-thinking" || path.startsWith("/api/v1/agent-hooks/") || path.startsWith("/api/v1/agent-update/") || path === "/api/v1/agent-director/start" || path === "/api/v1/agent-director/move" || path === "/api/v1/agent-director/restart" || path === "/api/v1/agent-director/pick-folder" || path === "/api/v1/agent-director/reset" || path === "/api/v1/agent-director/answer" || path === "/api/v1/agent-setup/install" || path === "/api/v1/agent-repos" || path.startsWith("/api/v1/agent-adopt/") || path.startsWith("/api/v1/agent-import/"));
+    path === "/api/v1/arsenal/roles" || path === "/api/v1/brains/import" || path === "/api/v1/brains/accept" || path.startsWith("/api/v1/brains/location") || path.startsWith("/api/v1/setup-move/") || path.startsWith("/api/v1/post-update/") || path.startsWith("/api/v1/library/") || path === "/api/v1/agent-routing" || path === "/api/v1/usage/stop-lines" || path === "/api/v1/agent-compact" || path === "/api/v1/agent-thinking" || path.startsWith("/api/v1/agent-hooks/") || path.startsWith("/api/v1/agent-update/") || path === "/api/v1/agent-director/start" || path === "/api/v1/agent-director/move" || path === "/api/v1/agent-director/restart" || path === "/api/v1/agent-director/pick-folder" || path === "/api/v1/agent-director/reset" || path === "/api/v1/agent-director/answer" || path === "/api/v1/agent-setup/install" || path === "/api/v1/agent-repos" || path.startsWith("/api/v1/agent-adopt/") || path.startsWith("/api/v1/agent-import/"));

@@ -142,3 +142,30 @@ describe("applyCodexSetup (design 3.4 check 2)", () => {
     expect(readFileSync(join(w.dir, INSTRUCTIONS_FILE), "utf8")).toContain("RULE: always be kind.");
   });
 });
+
+test("a server receives an environment key whose shared name differs", async () => {
+  const w = world("alias"); w.bundle.mcpServers = { shop: { command: "/usr/bin/env", env: { TOKEN: "${SHOP_TOKEN}" } } }; w.bundle.keys = ["SHOP_TOKEN"];
+  await run(w);
+  const m = JSON.parse(readFileSync(join(pkg(w.dir), ".mcp.json"), "utf8")).mcpServers.shop;
+  expect(m.env_vars).toContain("SHOP_TOKEN");
+  const p = Bun.spawnSync([m.command, ...m.args], { env: { SHOP_TOKEN: "fixture" }, stdout: "pipe" });
+  expect(p.success).toBe(true); expect(p.stdout.toString()).toContain("TOKEN=fixture");
+  expect(m.args.join(" ")).not.toContain("fixture");
+});
+
+test("HTTP header references use the runtime's private environment fields", async () => {
+  const w = world("headers");
+  w.bundle.mcpServers = { remote: { type: "http", url: "https://example.test/mcp", headers: { Authorization: "Bearer ${AUTH_KEY}", "X-Api-Key": "${API_KEY}" } } };
+  w.bundle.keys = ["AUTH_KEY", "API_KEY"];
+  await run(w);
+  const entry = JSON.parse(readFileSync(join(pkg(w.dir), ".mcp.json"), "utf8")).mcpServers.remote;
+  expect(entry.bearer_token_env_var).toBe("AUTH_KEY"); expect(entry.env_http_headers).toEqual({ "X-Api-Key": "API_KEY" });
+});
+
+test("an unsupported bearer header is dropped with a reason", async () => {
+  const w = world("unsupported-header");
+  w.bundle.mcpServers = { remote: { type: "http", url: "https://example.test/mcp", headers: { "X-Auth": "Bearer ${AUTH_KEY}" } } }; w.bundle.keys = ["AUTH_KEY"];
+  const result = await run(w);
+  expect(result.dropped.find((d) => d.item.includes("remote"))?.why).toContain("prefix");
+  expect(JSON.parse(readFileSync(join(pkg(w.dir), ".mcp.json"), "utf8")).mcpServers.remote).toBeUndefined();
+});

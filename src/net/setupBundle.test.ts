@@ -66,3 +66,14 @@ test("another kind gets its role in the bundle, before the rules; the default ki
     expect(bundleOf(r, project)!.rules.text).not.toContain("You make things.");
   } finally { if (keepBrains === undefined) delete process.env.AGENTNET_BRAINS_DIR; else process.env.AGENTNET_BRAINS_DIR = keepBrains; }
 });
+
+test("other runtimes receive shared base items and key names", () => {
+  put(join(ROOT, "config", "agent-keys.env"), "KEY='shared'\n");
+  put(join(lib, "servers.json"), { shop: { command: "/bin/sh", env: { KEY: "${KEY}" }, keys: ["KEY"] } });
+  put(join(t, "agents", "base", "setup.json"), { skills: ["brand"], servers: ["shop"] });
+  put(def, {});
+  for (const kind of ["codex", "antigravity"]) {
+    const b = bundleOf({ id: "env-1#1", name: "env-1", env_def: JSON.stringify({ def }) }, project, { kind })!;
+    expect(Object.keys(b.skills)).toEqual(["brand"]); expect(Object.keys(b.mcpServers)).toEqual(["shop"]); expect(b.keys).toEqual(["KEY"]);
+  }
+});

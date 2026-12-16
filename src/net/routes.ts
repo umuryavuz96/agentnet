@@ -1519,7 +1519,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       }
     }
     if (!usesOwnDir(row) && providerOf(row.id) === DEFAULT_PROVIDER) return c.json({ own: false, dir: null }); // no account secret or no complete base: ~/.claude as before
-    try { const { p, setup } = await prepareWithSetup(row, project, runtimeFor(row.id), { project, mcp, account: row.account, model: row.model, effort: row.effort, permissionMode: row.permission_mode }); return c.json({ own: p.own, dir: p.dir, env: p.env ?? null, read: p.read ?? null, enabled: p.enabled, mcp_servers: p.mcpServers, ...(setup ? { setup_report: setup.report, setup_caps: setup.caps } : {}) }); } // AGENT-1262: another provider with a setup of its own gets it as a bundle
+    try { const { p, setup } = await prepareWithSetup(row, project, runtimeFor(row.id), { project, mcp, account: row.account, model: row.model, effort: row.effort, permissionMode: row.permission_mode }); return c.json({ own: p.own, dir: p.dir, env: p.env ?? null, read: p.read ?? null, enabled: p.enabled, mcp_servers: p.mcpServers, ...(setup ? { setup_report: setup.report, setup_caps: setup.caps, vars: setup.keys } : {}) }); } // AGENT-1262: another provider with a setup of its own gets it as a bundle
     catch (e) { return bad(c, (e as Error).message); }
   });
   r.get("/review", (c: Ctx) => { // root: the auto grades waiting for review (finish.ts)

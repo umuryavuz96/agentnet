@@ -52,13 +52,30 @@ export function rulesOf(p: SetupBundle["permissions"]): { text: string; count: n
 function mcpEntry(e: McpEntry, keys: Set<string>): { entry?: Record<string, unknown>; why?: string } {
   if (e.headersHelper) return { why: "needs the token relay of the bridge (B5): the server is not written" };
   if (e.type === "http" || e.url) {
-    const headers = Object.entries(e.headers ?? {});
-    if (headers.some(([, v]) => /\$\{|\$[A-Z_]/.test(v))) return { why: "its headers read a variable: needs the token relay of the bridge (B5)" };
-    return { entry: { url: e.url, ...(headers.length ? { http_headers: Object.fromEntries(headers) } : {}) } };
+    const headers: Record<string, string> = {}, envHeaders: Record<string, string> = {}; let bearer: string | undefined;
+    for (const [name, value] of Object.entries(e.headers ?? {})) {
+      const ref = /^(Bearer )?\$\{([A-Za-z_]\w*)\}$/i.exec(value);
+      if (ref) {
+        if (!keys.has(ref[2]!)) return { why: "a header key is not available" };
+        if (ref[1]) { if (name.toLowerCase() !== "authorization" || bearer) return { why: "this header prefix is not supported" }; bearer = ref[2]; }
+        else envHeaders[name] = ref[2]!;
+      } else if (/\$\{|\$[A-Z_]/.test(value)) return { why: "this header needs unsupported expansion" };
+      else headers[name] = value;
+    }
+    return { entry: { url: e.url, ...(Object.keys(headers).length ? { http_headers: headers } : {}), ...(Object.keys(envHeaders).length ? { env_http_headers: envHeaders } : {}), ...(bearer ? { bearer_token_env_var: bearer } : {}) } };
   }
-  const vars: string[] = [], env: Record<string, string> = {};
-  for (const [n, v] of Object.entries(e.env ?? {})) { if (keys.has(n) || /\$\{|\$[A-Z_]/.test(v)) vars.push(n); else env[n] = v; }
-  return { entry: { command: e.command, ...(e.args?.length ? { args: e.args } : {}), ...(vars.length ? { env_vars: vars } : {}), ...(Object.keys(env).length ? { env } : {}) } };
+  const vars: string[] = [], env: Record<string, string> = {}, aliases: string[] = [];
+  for (const [n, v] of Object.entries(e.env ?? {})) {
+    const ref = /^\$\{([A-Za-z_]\w*)\}$/.exec(v);
+    if (ref) {
+      if (!/^[A-Za-z_]\w*$/.test(n) || !keys.has(ref[1]!)) return { why: "its environment key is not available" };
+      vars.push(ref[1]!); if (n !== ref[1]) aliases.push(`export ${n}="$${ref[1]}"`);
+    } else if (keys.has(n)) vars.push(n);
+    else if (/\$\{|\$[A-Z_]/.test(v)) return { why: "its environment value needs expansion" };
+    else env[n] = v;
+  }
+  if (aliases.length && !e.command) return { why: "a server with no command" };
+  return { entry: { command: aliases.length ? "sh" : e.command, ...(aliases.length ? { args: ["-c", `${aliases.join("; ")}; exec "$@"`, "--", e.command, ...(e.args ?? [])] } : e.args?.length ? { args: e.args } : {}), ...(vars.length ? { env_vars: [...new Set(vars)] } : {}), ...(Object.keys(env).length ? { env } : {}) } };
 }
 
 export interface SetupDeps extends ConfigDeps { bun?: string }

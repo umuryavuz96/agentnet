@@ -3,7 +3,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { readDef, resolveDef, type Where } from "./agentEnv";
+import { mergeOwn, readDef, resolveDef, type Where } from "./agentEnv";
 
 const was = process.env.AGENTNET_AGENTS_DIR; afterAll(() => { if (was === undefined) delete process.env.AGENTNET_AGENTS_DIR; else process.env.AGENTNET_AGENTS_DIR = was; });
 const put = (f: string, x: unknown) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, typeof x === "string" ? x : JSON.stringify(x)); return f; };
@@ -73,4 +73,57 @@ describe("resolveDef", () => {
     for (const x of ["{", "[]"]) { put(m.base, x); expect(resolveDef(d, m.where).missing).toEqual([`file ${m.base}`]); } rmSync(m.base); expect(resolveDef(d, m.where).missing).toEqual([]); // no file: the base that ships with agentnet
     put(m.base, {}); expect(resolveDef(d, m.where)).toMatchObject({ missing: [], hooks: {}, permissions: { allow: [], deny: [] } }); // no opinion of its own: an empty base is a base
   });
+});
+
+test("shared servers and plugins reach every type", () => {
+  const m = machine();
+  put(join(m.lib, "h"), "program");
+  put(m.base, { servers: ["house"], plugins: ["lsp"] });
+  const r = resolveDef(m.def(), m.where);
+  expect(r.missing).toEqual([]);
+  expect(r.mcpServers).toEqual({ house: { command: join(m.lib, "h") } });
+  expect(r.plugins).toEqual({ lsp: join(m.lib, "plugins", "lsp") });
+});
+
+test("standing off removes items from the base", () => {
+  const m = machine();
+  put(m.base, { skills: ["tdd"], servers: ["house"], plugins: ["lsp"] });
+  const identity = m.def();
+  const agent = mergeOwn(join(m.agents, "agents", "one", "setup.json"), "one", { off: { skills: ["tdd"], servers: ["house"], plugins: ["lsp"] } }, identity);
+  const r = resolveDef(agent, m.where);
+  expect(r.skills).toEqual({}); expect(r.mcpServers).toEqual({}); expect(r.plugins).toEqual({});
+});
+
+test("unavailable base entries warn without blocking a start", () => {
+  const m = machine();
+  put(m.base, { skills: ["gone"], servers: ["keyed", "absent"], plugins: ["gone"] });
+  const r = resolveDef(m.def(), { ...m.where, vars: {} });
+  expect(r.missing).toEqual([]); expect(r.mcpServers).toEqual({});
+  expect(r.warnings.length).toBeGreaterThan(0);
+  expect(resolveDef(m.def("servers: [keyed]"), { ...m.where, vars: {} }).missing).toContain("key SHOP_KEY");
+});
+
+test("a standing setup accepts off for shared plugins", () => {
+  const m = machine(); m.def();
+  put(m.base, { plugins: ["lsp"] });
+  const file = put(join(m.agents, "agents", "one", "setup.json"), { identity: "builder", off: { plugins: ["lsp"] } });
+  expect(resolveDef(readDef(file), m.where).plugins).toEqual({});
+});
+
+test("base server with a missing program or folder is omitted with a warning", () => {
+  const m = machine();
+  put(join(m.lib, "servers.json"), { noProgram: { command: join(m.t, "absent") }, noFolder: { command: "/bin/sh", cwd: join(m.t, "absent") } });
+  put(m.base, { servers: ["noProgram", "noFolder"] });
+  const r = resolveDef(m.def(), m.where);
+  expect(r.missing).toEqual([]); expect(r.mcpServers).toEqual({});
+  expect(r.warnings).toEqual(["server noProgram is unavailable", "server noFolder is unavailable"]);
+});
+
+test("HTTP header references reach the default runtime without key values", () => {
+  const m = machine();
+  put(join(m.lib, "servers.json"), { remote: { type: "http", url: "https://example.test/mcp", headers: { Authorization: "Bearer ${REMOTE_KEY}" }, keys: ["REMOTE_KEY"] } });
+  put(m.base, { servers: ["remote"] });
+  const r = resolveDef(m.def(), { ...m.where, vars: { REMOTE_KEY: "fixture-secret" } });
+  expect(r.missing).toEqual([]); expect(r.mcpServers.remote).toEqual({ type: "http", url: "https://example.test/mcp", headers: { Authorization: "Bearer ${REMOTE_KEY}" } });
+  expect(JSON.stringify(r)).not.toContain("fixture-secret");
 });
