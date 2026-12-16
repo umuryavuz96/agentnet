@@ -247,7 +247,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
       link: (screen) => firstUrl(screen),
       needsCode: (screen) => /paste\s+code\s+here/i.test(screen),
       token: (screen) => /\bsk-ant-oat01-[A-Za-z0-9_-]+\b/.exec(screen)?.[0] ?? null,
-      hint: "Open it in a private window, or sign in there with the other account",
+      hint: "Sign in with the account you want here. If this browser is signed in to another account, open the link in a private window.",
     } },
     priceDoc: () => (PRICES as { _doc?: string })._doc ?? null,
     async refreshAccount(ids): Promise<void> { await Promise.all([...new Set(["main", ...(ids ?? [])])].map((account) => refreshUsage({ account }))); },
