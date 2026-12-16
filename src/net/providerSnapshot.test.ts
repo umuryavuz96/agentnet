@@ -74,8 +74,8 @@ test("an account at its stop line is stopped with the reason; the other account 
   expect(p!.accounts[0]!.stopped).toContain("5-hour window is at 100%");
 });
 
-test("an adapter that reads one account gives no reading for another id, not a copy of its own", async () => {
-  const { onlyDefaultAccount } = await import("../runtime/oneAccount");
+test("an adapter that reads one account gives no reading for another id, not a copy of its own", () => {
+  const onlyDefaultAccount = (id: string | undefined) => { if (id !== undefined && id !== "main") throw new Error("no reading"); };
   const one: Runtime = { ...A, account: (_n, id) => { onlyDefaultAccount(id); return state({ readAt: S, plan: "pro", windows: [{ key: "primary", pct: 7, resetsAt: null, hours: 5 }] }); } };
   const [p] = providerSnapshot(NOW, [one]).providers;
   expect(p!.accounts.map((a) => [a.id, a.stopped, a.windows.length])).toEqual([["a1", "no reading", 0], ["a2", "no reading", 0]]);
@@ -101,4 +101,9 @@ test("two accounts of the Claude reader: each has its own windows; the one with 
   api._resetApi();
   expect(p!.accounts.map((a) => [a.id, a.windows.map((w) => w.pct), a.stopped === null])).toEqual([["c1", [33], true], ["c2", [], true]]);
   expect(p!.accounts[1]!.unread).toBe("no reading: unauthorized");
+});
+
+test("a provider remains connected when only its second account has a reading", () => {
+  const per: Runtime = { ...A, account: (_n, id) => id === "a2" ? state({ readAt: S, windows: [{ key: "primary", pct: 10, resetsAt: null, hours: 5 }] }) : state({ readAt: null, windows: [] }) };
+  expect(providerSnapshot(NOW, [per]).providers[0]?.connected).toBe(true);
 });

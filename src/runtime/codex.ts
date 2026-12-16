@@ -1,15 +1,14 @@
 // The Codex adapter (X1+X4 of docs/plans/codex-gemini-adapters.md §4.1): the command line, the launch record, the rollout file
 // (history, tokens, price rows) and the account window. X2 (config folder) is codexConfig.ts. X3: start, stop and restart are the shared
 // ones of net/agentRestart.ts (the same script and session as Claude, through agentd words); send, nudge and interrupt are here.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { ROOT } from "../core/config";
 import { accountDir, providerDir } from "../core/layout";
 import { codexAccount, codexDeviceScreen, type Connect } from "./connect";
 import MODELS from "./codexModels.json";
 import type { AgentDeps } from "../net/agentRestart";
-import { onlyDefaultAccount } from "./oneAccount";
 import { CODEX_START_MODES, codexBinary, configuredAccountHome, policyOf, prepareCodexConfig, rememberCodexMachine } from "./codexConfig";
 import { freshLimits, keptLimits } from "./codexLimits";
 import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
@@ -91,7 +90,9 @@ export function codexProtocolStart(argv: string[], env: Record<string, string>, 
     if (a === "-m" || a === "--model") model = v; else if (a === "-c" || a === "--config") root.push("-c", v);
   }
   const b = argv[0] || bin(env), cwd = env.PWD || process.cwd();
-  return { resume, prompt, model, agent: make({ transport: () => spawnTransport(b, cwd, env, root), model }) };
+  let accountHome: string | null = null;
+  try { accountHome = dirname(readlinkSync(join(env.CODEX_HOME!, "auth.json"))); } catch { /* an unlinked home has no shared account */ }
+  return { resume, prompt, model, agent: make({ transport: () => spawnTransport(b, cwd, env, root), model, accountHome }) };
 }
 export function setFlag(x: string[], flag: string, v?: string): string[] {
   if (!v) return x;
@@ -211,9 +212,10 @@ export const CODEX_MARK: Mark = { viewBox: "0 0 24 24", paths: [{ d: "M22.2819 9
 export const codexConnect: Connect = {
   kind: CODEX_KIND,
   label: "Codex",
+  multiAccount: true,
   method: { kind: "device-code", label: "Sign in with ChatGPT", hint: "Open the link on any device and enter the code. No key is typed here." },
-  home: () => configuredAccountHome() ?? accountDir(CODEX_KIND, "main"),
-  remember: (home) => rememberCodexMachine(home, process.env.AGENTNET_CODEX_BIN || Bun.which("codex")),
+  home: (id = "main") => id === "main" ? configuredAccountHome() ?? accountDir(CODEX_KIND, id) : accountDir(CODEX_KIND, id),
+  remember: (home, id) => { if (!id || id === "main") rememberCodexMachine(home, process.env.AGENTNET_CODEX_BIN || Bun.which("codex")); },
   env: (dir) => ({ CODEX_HOME: dir }),
   status: {
     argv: (env) => [bin(env), "login", "status"],
@@ -236,7 +238,7 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     connect: codexConnect,
     launch,
     generateImage: codexGenerateImage,
-    prepareConfig: (agent, setup) => prepareCodexConfig(agent, setup, { plugin: false }), // the runner reports turns itself: hooks would poll too
+    prepareConfig: (agent, setup) => prepareCodexConfig(agent, setup, { plugin: false, accountHome: codexConnect.home(setup.account || undefined) }), // the runner reports turns itself: hooks would poll too
     protocolStart: (argv, env) => codexProtocolStart(argv, env),
     liveSettings: { mode: true, model: true, effort: true },
     liveWire(p) {
@@ -293,12 +295,12 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     priceDoc: () => (MODELS as { _doc?: string })._doc ?? null,
     defaultModel: codexDefaultModel,
     parseTranscript: parseRolloutLine,
-    async refreshAccount(): Promise<void> { await freshLimits(bin(process.env), configuredAccountHome()); },
+    async refreshAccount(ids = ["main"]): Promise<void> { await Promise.all(ids.map((id) => freshLimits(bin(process.env), codexConnect.home(id)))); },
     account(now = Date.now() / 1000, id?: string, peek = false): AccountState {
-      onlyDefaultAccount(id);
       const base = { readAt: null as number | null, source: "rollout", plan: null as string | null, noSessionLimit: false };
       // first the CLI's own answer (app-server account/rateLimits/read, kept 15 min), else the rollout lines of every home
-      const asked = keptLimits(bin(process.env), configuredAccountHome(), now, !peek), lines = newestLimits(allCodexHomes());
+      const home = codexConnect.home(id), homes = allCodexHomes().filter((dir) => { if (dir === home || ((!id || id === "main") && dir === process.env.AGENTNET_CODEX_HOME)) return true; try { return readlinkSync(join(dir, "auth.json")) === join(home, "auth.json"); } catch { return false; } });
+      const asked = keptLimits(bin(process.env), home, now, !peek), lines = newestLimits(homes);
       const found = asked && (!lines || asked.at >= lines.at) ? asked : lines;
       if (found === asked && asked) base.source = asked.source ?? "app-server";
       if (!found) return { ...base, windows: [], reason: "No Codex usage reading yet. The numbers arrive with the first reply of a Codex session." };

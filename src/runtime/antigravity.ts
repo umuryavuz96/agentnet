@@ -2,8 +2,7 @@
 // The login is a file store in the agentnet account folder (AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1, HOME=accounts/antigravity-main); an agent's own home links it (antigravityConfig.ts linkLogin). A start runs the interactive TUI in
 // agentd (`agy -i <prompt>`); mail reaches the model through the PreInvocation hook (plugin/bridge/hook.ts). NOT run live: the interactive start, the
 // idle nudge text, the token file name and the args of `call_mcp_tool`.
-import { onlyDefaultAccount } from "./oneAccount";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { startMode } from "./permissionModes";
@@ -11,7 +10,7 @@ import { EFFORTS } from "../core/efforts";
 import { useAgentd } from "../agentd/host";
 import { ROOT } from "../core/config";
 import { accountDir, bridgeDir, providerDir } from "../core/layout";
-import { linkLogin, markAccount, markOnboarded, syncLogin, writeConfig } from "./antigravityConfig";
+import { linkLogin, LOGIN_FILES, MARKER, markAccount, markOnboarded, syncLogin, writeConfig } from "./antigravityConfig";
 import { acpArgv, createAcpAgent } from "./antigravityAcp";
 import type { ProtocolStart } from "./protocolRun";
 import { parseAntigravityLine, readRecords } from "./antigravityTranscript";
@@ -32,7 +31,8 @@ export const bin = (env: Record<string, string | undefined>): string => env.AGEN
 export const ANTIGRAVITY_ENV = { AGY_CLI_DISABLE_AUTO_UPDATE: "true", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" } as const;
 /** The account folder of the login: the HOME of `agy login` and of the status check. Agent homes link into it. */
 export const ACCOUNT = "antigravity-main";
-export const accountHome = (): string => process.env.AGENTNET_ANTIGRAVITY_ACCOUNT_HOME || accountDir(ACCOUNT);
+export const accountHome = (id = "main"): string => id === "main" ? process.env.AGENTNET_ANTIGRAVITY_ACCOUNT_HOME || accountDir(ACCOUNT) : accountDir(ANTIGRAVITY_KIND, id);
+const accountOfHome = (home: string): string => { try { const id = readFileSync(join(home, ".agentnet-account"), "utf8").trim(); return /^[a-z0-9-]{1,32}$/.test(id) ? id : "main"; } catch { return "main"; } };
 
 /** `agy login --status`: exit 0 and `Signed in as <account> (Google OAuth).`; exit 1 and `Error: not signed in` otherwise. The account name is an e-mail: never kept, the badge says the method. */
 export const antigravityAccount = (out: string): string | null => (/Signed in as/i.test(out) ? (/google/i.test(out) ? "Google login" : "Signed in") : null);
@@ -53,6 +53,7 @@ const AGY_PROMPTS: PastePrompts = {
 export const antigravityConnect: Connect = {
   kind: ANTIGRAVITY_KIND,
   label: "Antigravity",
+  multiAccount: true,
   program: ANTIGRAVITY_BIN,
   install: { command: "brew install --cask antigravity-cli", url: "https://antigravity.google/docs/getting-started" },
   method: { kind: "paste-code", label: "Sign in with Google", hint: "A sign-in page opens in your browser. Copy the code it shows and paste it here. The login stays in an agentnet folder, not in your Keychain." },
@@ -64,6 +65,7 @@ export const antigravityConnect: Connect = {
     parse: (out, exit) => (exit === 0 ? { connected: true, account: antigravityAccount(out) ?? "Signed in" } : exit === 1 ? { connected: false, account: null } : { connected: null, account: null }),
   },
   paste: { argv: (env) => [bin(env), "login", "--no-browser"], localBrowser: { argv: (env) => [bin(env), "login"], hint: "A sign-in page opens in a browser on this Mac. Sign in there.", parse: (screen) => (/visit:/i.test(plain(screen)) ? firstUrl(plain(screen).slice(plain(screen).search(/visit:/i))) : null) }, parse: (screen) => { const s = plain(screen), at = s.search(/sign in with Google:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: AGY_PROMPTS }, // "Open this URL in a browser to sign in with Google:" then the link
+  logout: { files: [...LOGIN_FILES, MARKER] },
   disconnect: false,
 };
 
@@ -166,7 +168,8 @@ export function launch(p: LaunchPlan): LaunchOut {
 export function prepareConfig(agent: string, setup: { account?: string | null; project?: string | null }, o: { home?: string; account?: string; bun?: string; repo?: string; bridgeMcp?: boolean } = {}): Prepared {
   const home = o.home ?? homeOf(agent);
   ensureAgentHome(home); // the agent's own HOME: owner-level skills, MCP and plugins under the real HOME are not read (design 12.1)
-  linkLogin(home, o.account ?? accountHome());
+  writeFileSync(join(home, ".agentnet-account"), setup.account || "main", { mode: 0o600 });
+  linkLogin(home, o.account ?? accountHome(setup.account || undefined));
   writeConfig(home, { bun: o.bun ?? process.execPath, bridge: bridgeDir(o.repo ?? REPO) }, setup.project, o.bridgeMcp ?? true);
   return { dir: home, own: true, account: setup.account || "main", enabled: [], mcpServers: ["agentnet"] };
 }
@@ -199,7 +202,7 @@ export async function stop(h: Handle, deps: unknown, parts: AgyParts = agyParts)
   if (!h.pid) return false;
   const m = await parts.agentRestart();
   const stopped = await m.stopSession(h.session, h.pid, (deps as typeof m.realDeps | undefined) ?? m.realDeps);
-  if (stopped) await syncLogin(homeOf(h.agent), accountHome());
+  if (stopped) { const home = homeOf(h.agent); await syncLogin(home, accountHome(accountOfHome(home))); }
   return stopped;
 }
 /** Google's Gemini models of the CLI, from `agy models` (the list has no prices: the cost shows unknown). ACP validates the selected effort against each session's thought-level option. */
@@ -220,7 +223,7 @@ export function antigravityProtocolStart(argv: string[], env: Record<string, str
     else if (ONE.has(a)) i++;
   }
   const home = dir ? dirname(dir) : env.HOME ?? "";
-  const sync = home && existsSync(home) ? () => syncLogin(home, accountHome()) : undefined;
+  const sync = home && existsSync(home) ? () => syncLogin(home, accountHome(accountOfHome(home))) : undefined;
   return { resume, prompt, model, agent: make({ argv: acpArgv({ bin: argv[0] || bin(env), geminiDir: dir, skipPermissions: skip }), model }), ...(sync ? { onTurnEnd: sync, onStop: sync } : {}) };
 }
 
@@ -279,11 +282,10 @@ export function antigravityRuntime(): Runtime {
     startModes: () => AGY_START_MODES,
     parseTranscript: parseAntigravityLine,
     /** The account windows of `agy usage --json`, kept 15 minutes (no model turn). */
-    async refreshAccount(): Promise<void> { await freshLimits(bin(process.env), { ...ANTIGRAVITY_ENV, HOME: accountHome() }); },
+    async refreshAccount(ids = ["main"]): Promise<void> { await Promise.all(ids.map((id) => freshLimits(bin(process.env), { ...ANTIGRAVITY_ENV, HOME: accountHome(id) }))); },
     account(now = Date.now() / 1000, id?: string, peek = false): AccountState {
-      onlyDefaultAccount(id);
       const base = { readAt: null as number | null, source: "agy usage", plan: null as string | null, noSessionLimit: false };
-      const found = keptLimits(bin(process.env), now, { ...ANTIGRAVITY_ENV, HOME: accountHome() }, !peek);
+      const found = keptLimits(bin(process.env), now, { ...ANTIGRAVITY_ENV, HOME: accountHome(id) }, !peek);
       if (!found) return { ...base, windows: [], reason: "No Antigravity usage reading yet. It arrives within a minute." };
       const live = found.windows.filter((w) => !(w.resetsAt && w.resetsAt < now));
       return { ...base, readAt: found.at, plan: found.plan, windows: live, reason: live.length ? null : "The usage window reset after the last reading." };

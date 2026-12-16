@@ -63,23 +63,26 @@ export async function readLimits(bin: string, timeoutMs = 20_000, env: Record<st
 }
 
 export const REFRESH_S = 5 * 60, RETRY_S = 30;
-let kept: Limits | null = null, tried = 0, reading: Promise<unknown> | null = null;
+type Cache = { kept: Limits | null; tried: number; reading: Promise<unknown> | null };
+const caches = new Map<string, Cache>();
+const cache = (env: Record<string, string>): Cache => { const key = env.HOME ?? ""; let c = caches.get(key); if (!c) { c = { kept: null, tried: 0, reading: null }; caches.set(key, c); } return c; };
 /** The kept reading when it is younger than REFRESH_S. An old or missing one starts one read in the background (a failure waits RETRY_S). */
 export function keptLimits(bin: string, now = Date.now() / 1000, env: Record<string, string> = {}, read = true): Limits | null {
-  const fresh = kept && now - kept.at < REFRESH_S ? kept : null;
-  if (read && !fresh && !reading && now - tried >= RETRY_S) {
-    tried = now;
-    reading = readLimits(bin, 20_000, env).then((l) => { if (l) kept = l; }).finally(() => { reading = null; });
+  const c = cache(env), fresh = c.kept && now - c.kept.at < REFRESH_S ? c.kept : null;
+  if (read && !fresh && !c.reading && now - c.tried >= RETRY_S) {
+    c.tried = now;
+    c.reading = readLimits(bin, 20_000, env).then((l) => { if (l) c.kept = l; }).finally(() => { c.reading = null; });
   }
-  return fresh ?? kept;
+  return fresh ?? c.kept;
 }
 /** Read now, whatever the age of the kept reading (the router asks before each pick). Keeps and returns the new one; null when the read fails. */
 export async function freshLimits(bin: string, env: Record<string, string> = {}): Promise<Limits | null> {
-  if (reading) await reading.catch(() => {});
+  const c = cache(env);
+  if (c.reading) await c.reading.catch(() => {});
   const l = await readLimits(bin, 10_000, env).catch(() => null);
-  if (l) kept = l;
+  if (l) c.kept = l;
   return l;
 }
 /** Tests: wait for the read in flight, and forget the kept reading. */
-export const _waitLimits = async (): Promise<void> => { await reading; };
-export const _resetLimits = (): void => { kept = null; tried = 0; reading = null; };
+export const _waitLimits = async (): Promise<void> => { await Promise.all([...caches.values()].map((c) => c.reading)); };
+export const _resetLimits = (): void => { caches.clear(); };

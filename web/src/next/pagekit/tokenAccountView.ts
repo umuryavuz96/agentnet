@@ -5,7 +5,8 @@ import { gaugesOf, type Gauge } from "./providerUsage";
 export interface TokenAccountUsage { plan: string | null; readAt: number | null; stopped: string | null; /** no reading yet: why; the account still takes small jobs */ unread?: string; windows: { kind: string; hours: number; pct: number; resetsAt: number | null }[] }
 export interface TokenAccount { id: string; added: number; agents: number; usage: TokenAccountUsage | null;
   /** "normal": a sign-in Claude Code keeps and renews; "token": a stored setup-token */ login?: "normal" | "token";
-  /** a normal sign-in: signed in now (null: not known yet), and when it ends (ms) */ signedIn?: boolean | null; until?: number | null }
+  /** a normal sign-in: signed in now (null: not known yet), and when it ends (ms) */ signedIn?: boolean | null; until?: number | null;
+  /** false: the sign-in all agents of the provider use; the row has no Remove */ removable?: boolean }
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 /** The sign-in line of a row: its type, and how long it holds. A setup-token holds one year from when it was added. */
 export function loginLine(a: Pick<TokenAccount, "login" | "signedIn" | "until" | "added">, now = Date.now()): { text: string; out: boolean } {

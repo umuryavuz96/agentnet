@@ -1,6 +1,6 @@
 // /v1/* paths are a URL rewrite in front of the existing handlers: one store, one waiters map, one auth rule.
 /** The actions of a provider sign-in on the panel. ONE list: the route regex and V1_PATHS both read it, so a new action cannot miss one. */
-export const PROVIDER_ACTIONS = ["start", "finish", "disconnect", "code", "choice"] as const;
+export const PROVIDER_ACTIONS = ["start", "finish", "disconnect", "cancel", "code", "choice"] as const;
 /** The per-agent panel actions that change state. ONE list: the route regex, V1_PATHS and isPanelWrite (root only) all read it, so a new write cannot be routed and left open to a non-root caller. */
 export const AGENT_WRITE_ACTIONS = ["message", "open", "close", "stop", "resume", "despawn", "run-schedule", "prompt", "send-now", "cancel", "image", "mcp", "permission", "answer", "reload", "restart", "desired", "live-settings"] as const;
 /** The per-agent panel actions that only read or have their own rule (never in isPanelWrite). */
@@ -62,6 +62,7 @@ const RULES: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/v1\/panel\/agent-import(\/(?:proposal|scan|cancel|decide|preview|apply|rollback|stream))?$/, (m) => "/api/v1/agent-import" + (m[1] ?? "")],
   [/^\/v1\/panel\/accounts(\/[a-z0-9-]{1,32})?$/, (m) => "/api/v1/accounts" + (m[1] ?? "")],
   [/^\/v1\/panel\/catalog\/(site-icons\/[a-z0-9.-]{4,100}|[a-z]{1,20}(?:\/refresh|\/logos\/[a-z0-9-]{1,28}\.svg|\/icons\/[a-z0-9-]{1,28}\.(?:svg|png)|\/[a-z0-9-]{1,28}\/(?:text|add))?)$/, (m) => "/api/v1/catalog/" + m[1]], // the public catalog (src/net/catalog)
+  [/^\/v1\/panel\/connections\/(providers\/[a-z0-9-]{1,32}\/accounts(?:\/[a-z0-9-]{1,32})?)$/, (m) => "/api/v1/connections/" + m[1]],
   [new RegExp(`^\\/v1\\/panel\\/connections(\\/[a-z0-9-]{1,32}(?:\\/sign-in|\\/key)?|\\/return\\/probe|\\/providers\\/[a-z0-9-]{1,32}\\/(?:${PROVIDER_ACTIONS.join("|")}))?$`), (m) => "/api/v1/connections" + (m[1] ?? "")],
   [/^\/v1\/panel\/browsers(\/[a-z0-9-]{1,32}(?:\/(?:wake|sleep|resignin|sign-in(?:\/(?:done|cancel|picture|input))?|tabs(?:\/[A-Za-z0-9]{1,64}\/(?:picture|take|hand-back|input))?|agents\/[a-z0-9-]{1,64}\/(?:stop|allow)|services\/[a-z0-9.-]{1,253}))?)?$/, (m) => "/api/v1/browsers" + (m[1] ?? "")],
   [/^\/v1\/panel\/browsers\/([a-z0-9-]{1,32}\/services\/[A-Za-z0-9][A-Za-z0-9._-]{0,252}\/hosts\/(?:allow|no))$/, (m) => "/api/v1/browsers/" + m[1]],
@@ -117,7 +118,7 @@ export const V1_PATHS: string[] = [
   "/v1/panel/agent-import", ...["proposal", "scan", "cancel", "decide", "preview", "apply", "rollback", "stream"].map((x) => `/v1/panel/agent-import/${x}`),
   "/v1/panel/accounts", "/v1/panel/accounts/{id}",
   "/v1/panel/catalog/{kind}", "/v1/panel/catalog/{kind}/refresh", "/v1/panel/catalog/services/logos/{id}.svg", "/v1/panel/catalog/services/icons/{id}.svg", "/v1/panel/catalog/services/icons/{id}.png", "/v1/panel/catalog/site-icons/{host}", "/v1/panel/catalog/identities/{id}/text", "/v1/panel/catalog/identities/{id}/add",
-  "/v1/panel/connections", "/v1/panel/connections/finish", "/v1/panel/connections/return", "/v1/panel/connections/return/probe", "/v1/panel/connections/{name}", "/v1/panel/connections/{name}/sign-in", "/v1/panel/connections/{name}/key", "/v1/panel/connections/providers", ...PROVIDER_ACTIONS.map((x) => `/v1/panel/connections/providers/{kind}/${x}`), "/v1/panel/programs",
+  "/v1/panel/connections", "/v1/panel/connections/finish", "/v1/panel/connections/return", "/v1/panel/connections/return/probe", "/v1/panel/connections/{name}", "/v1/panel/connections/{name}/sign-in", "/v1/panel/connections/{name}/key", "/v1/panel/connections/providers", "/v1/panel/connections/providers/{kind}/accounts", "/v1/panel/connections/providers/{kind}/accounts/{id}", ...PROVIDER_ACTIONS.map((x) => `/v1/panel/connections/providers/{kind}/${x}`), "/v1/panel/programs",
   "/v1/panel/browsers", "/v1/panel/browsers/{name}", "/v1/panel/browsers/{name}/wake", "/v1/panel/browsers/{name}/sleep", "/v1/panel/browsers/{name}/resignin",
   "/v1/panel/browsers/{name}/sign-in", "/v1/panel/browsers/{name}/sign-in/done", "/v1/panel/browsers/{name}/sign-in/cancel", "/v1/panel/browsers/{name}/sign-in/picture", "/v1/panel/browsers/{name}/sign-in/input",
   "/v1/panel/browsers/{name}/services/{service}",

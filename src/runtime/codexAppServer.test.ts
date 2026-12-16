@@ -217,3 +217,15 @@ test("a rate-limit event of a turn updates the stored Codex windows at once", as
   expect(l!.windows.map((w) => [w.pct, w.hours])).toEqual([[63, 5], [9, 168]]);
   _resetLimits();
 });
+
+test("turn usage belongs to the account that started the server", async () => {
+  const { _resetLimits, keptLimits } = await import("./codexLimits");
+  _resetLimits();
+  const s = server(basic), a = codexAppServer({ transport: () => s.t, accountHome: "/scratch/work" } as any);
+  await a.start(start);
+  s.push({ method: "account/rateLimits/updated", params: { rateLimits: { primary: { usedPercent: 23, windowDurationMins: 300, resetsAt: null } } } });
+  await Bun.sleep(5);
+  expect(keptLimits("unused", "/scratch/work", Date.now() / 1000, false)?.windows[0]?.pct).toBe(23);
+  expect(keptLimits("unused", "/scratch/main", Date.now() / 1000, false)).toBeNull();
+  _resetLimits();
+});

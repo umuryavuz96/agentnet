@@ -60,27 +60,30 @@ export async function readAccountLimits(bin: string, home: string, timeoutMs = 2
 }
 
 export const REFRESH_S = 5 * 60, RETRY_S = 30;
-let kept: Limits | null = null, tried = 0, reading: Promise<unknown> | null = null;
+type Cache = { kept: Limits | null; tried: number; reading: Promise<unknown> | null };
+const caches = new Map<string, Cache>();
+const cache = (home: string | null): Cache => { const key = home ?? ""; let c = caches.get(key); if (!c) { c = { kept: null, tried: 0, reading: null }; caches.set(key, c); } return c; };
 /** The kept reading when it is younger than REFRESH_S. An old one, or none, starts one read in the background (a failure waits RETRY_S).
  *  No account home, or no login file in it: no read (the CLI would only say it is signed out). */
 export function keptLimits(bin: string, home: string | null, now = Date.now() / 1000, read = true): Limits | null {
-  const fresh = kept && now - kept.at < REFRESH_S ? kept : null;
-  if (read && !fresh && !reading && home && existsSync(join(home, "auth.json")) && now - tried >= RETRY_S) {
-    tried = now;
-    reading = readAccountLimits(bin, home).then((l) => { if (l) kept = l; }).finally(() => { reading = null; });
+  const c = cache(home), fresh = c.kept && now - c.kept.at < REFRESH_S ? c.kept : null;
+  if (read && !fresh && !c.reading && home && existsSync(join(home, "auth.json")) && now - c.tried >= RETRY_S) {
+    c.tried = now;
+    c.reading = readAccountLimits(bin, home).then((l) => { if (l) c.kept = l; }).finally(() => { c.reading = null; });
   }
   return fresh;
 }
 /** Read now, whatever the age of the kept reading (the router asks before each pick). Keeps and returns the new one; null when the read fails. */
 export async function freshLimits(bin: string, home: string | null): Promise<Limits | null> {
   if (!home || !existsSync(join(home, "auth.json"))) return null;
-  if (reading) await reading.catch(() => {});
+  const c = cache(home);
+  if (c.reading) await c.reading.catch(() => {});
   const l = await readAccountLimits(bin, home, 10_000).catch(() => null);
-  if (l) kept = l;
+  if (l) c.kept = l;
   return l;
 }
 /** Tests: wait for the read in flight, and forget the kept reading. */
-export const _waitLimits = async (): Promise<void> => { await reading; };
+export const _waitLimits = async (): Promise<void> => { await Promise.all([...caches.values()].map((c) => c.reading)); };
 /** A rate-limit event of a turn: a newer reading replaces the kept one. */
-export function noteLimits(l: Limits | null): void { if (l && (!kept || l.at >= kept.at)) kept = l; }
-export const _resetLimits = (): void => { kept = null; tried = 0; reading = null; };
+export function noteLimits(l: Limits | null, home: string | null = null): void { const c = cache(home); if (l && (!c.kept || l.at >= c.kept.at)) c.kept = l; }
+export const _resetLimits = (): void => { caches.clear(); };

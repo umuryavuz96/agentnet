@@ -5,6 +5,7 @@ import { runtimes, type Runtime } from "../runtime";
 import { SIZES, type Size } from "../runtime/types";
 import { DEFAULT_ACCOUNT, listAccounts } from "./accounts";
 import { guardOf, isConnected, windowLabel } from "./providerUsage";
+import { lastSignIn } from "./connections/providers";
 
 export interface SnapshotWindow { kind: string; hours: number; pct: number; resetsAt: number | null }
 export interface SnapshotAccount { id: string; plan: string | null; readAt: number | null; stopped: string | null; windows: SnapshotWindow[]; /** a second account with no reading yet: why (it routes last, small only) */ unread?: string }
@@ -21,7 +22,8 @@ function accountOf(rt: Runtime, id: string, now: number): SnapshotAccount {
     // A second account with no reading still routes, last and small only (rankModels): its first agent's status line brings its numbers.
     // Its reason stays visible as `unread` for the Connections page.
     const unread = id !== DEFAULT_ACCOUNT && !a.windows.length ? a.reason : null;
-    return { id, plan: a.plan, readAt: ms(a.readAt), stopped: guardOf(rt, a.windows, now).reason, ...(unread ? { unread } : {}),
+    const signedOut = rt.connect?.multiAccount && lastSignIn(rt.kind, now, false, id) === false;
+    return { id, plan: a.plan, readAt: ms(a.readAt), stopped: signedOut ? "signed out" : guardOf(rt, a.windows, now).reason, ...(unread ? { unread } : {}),
       windows: a.windows.map((w) => ({ kind: windowLabel(w), hours: w.hours, pct: w.pct, resetsAt: w.resetsAt ? w.resetsAt * 1000 : null })) };
   } catch { return { id, plan: null, readAt: null, stopped: "no reading", windows: [] }; }
 }
@@ -42,6 +44,7 @@ function modelsOf(rt: Runtime): SnapshotModel[] {
 export function providerSnapshot(now = Date.now(), rts: Runtime[] = runtimes()): Snapshot {
   return { at: now, providers: rts.map((rt) => {
     const ids = listAccounts(rt.kind).map((a) => a.id);
-    return { kind: rt.kind, routingPriority: rt.routingPriority, connected: isConnected(rt, now, undefined, true), accounts: (ids.length ? ids : [DEFAULT_ACCOUNT]).map((id) => accountOf(rt, id, now)), models: modelsOf(rt) };
+    const accounts = (ids.length ? ids : [DEFAULT_ACCOUNT]).map((id) => accountOf(rt, id, now));
+    return { kind: rt.kind, routingPriority: rt.routingPriority, connected: isConnected(rt, now, undefined, true) || accounts.some((a) => a.windows.length > 0 || lastSignIn(rt.kind, now, false, a.id) === true), accounts, models: modelsOf(rt) };
   }) };
 }

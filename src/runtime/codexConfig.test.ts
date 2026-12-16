@@ -106,3 +106,15 @@ describe("built-in image tool", () => {
     }
   });
 });
+
+test("runtime prepare links the named account on repeated starts", async () => {
+  const { codexRuntime } = await import("./codex");
+  const { accountDir, providerDir } = await import("../core/layout");
+  const account = accountDir("codex", "work"), dir = providerDir("account-test", "codex");
+  mkdirSync(account, { recursive: true }); writeFileSync(join(account, "auth.json"), "{}");
+  try {
+    const rt = codexRuntime();
+    for (let i = 0; i < 2; i++) await rt.prepareConfig("account-test", { project: base, account: "work" });
+    expect(readlinkSync(join(dir, "auth.json"))).toBe(join(account, "auth.json"));
+  } finally { rmSync(account, { recursive: true, force: true }); rmSync(dir, { recursive: true, force: true }); }
+});

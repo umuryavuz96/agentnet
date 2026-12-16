@@ -11,6 +11,7 @@ import { DEFAULT_PROVIDER, runtimes } from "../runtime";
 import { labelOf } from "../runtime/providerMeta";
 import { SIZES, type Size } from "../runtime/types";
 import { listAccounts } from "./accounts";
+import { refreshProviderSignIns } from "./connections/providers";
 import { RouteBlocked } from "./autoroute";
 import { providerSnapshot, type Snapshot, type SnapshotAccount, type SnapshotModel, type SnapshotProvider } from "./providerSnapshot";
 import { realRoom, type PlanData } from "./planRoom";
@@ -146,7 +147,7 @@ export async function providerModes(snapshot: Snapshot, now = snapshot.at): Prom
 /** Each connected provider reads its windows now (the owner: read them whenever a model is asked for), all at once, at most ~10 s each;
  *  a read that fails leaves the last kept reading in place. */
 async function refreshWindows(): Promise<void> {
-  await Promise.all(runtimes().filter((r) => r.caps.accountWindows && r.refreshAccount).map((r) => r.refreshAccount!(listAccounts(r.kind).map((a) => a.id)).catch(() => {})));
+  await Promise.all(runtimes().filter((r) => r.caps.accountWindows && r.refreshAccount).map(async (r) => { const ids = listAccounts(r.kind).map((a) => a.id); await Promise.all([r.refreshAccount!(ids).catch(() => {}), refreshProviderSignIns(r.kind, ids).catch(() => {})]); }));
 }
 /** Reads snapshot, modes and order itself: the one call routes.ts makes. Same result and same throw as rankModels. */
 export async function suggest(tier: Size, effort: string | null, now = Date.now(), standardTier?: Size): Promise<Suggestion[]> {

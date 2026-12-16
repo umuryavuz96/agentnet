@@ -12,7 +12,7 @@ type Json = Record<string, any>;
 /** The pipe to the process: lines in, lines out. A test replaces it with a script. */
 export interface Transport { write(line: string): void; onLine(cb: (line: string) => void): void; onExit(cb: (code: number | null) => void): void; kill(): void }
 /** approval, sandbox: absent = the config.toml of the agent's CODEX_HOME decides (codexConfig.ts). */
-export interface CodexOpts { transport: () => Transport; approval?: string; sandbox?: string; model?: string | null; /** config overrides for the thread (the MCP servers) */ config?: Json; requestMs?: number }
+export interface CodexOpts { transport: () => Transport; approval?: string; sandbox?: string; model?: string | null; accountHome?: string | null; /** config overrides for the thread (the MCP servers) */ config?: Json; requestMs?: number }
 
 /** A real process: `<bin> <root args> app-server` with the agent's CODEX_HOME. Root args: the `-c` overrides (Orca passes the same). */
 export function spawnTransport(bin: string, cwd: string, env: Record<string, string>, args: string[] = []): Transport {
@@ -71,7 +71,7 @@ export function codexAppServer(o: CodexOpts): ProtocolAgent & { threadId: string
     else if (method === "item/started") item(true, p.item ?? {});
     else if (method === "item/completed") item(false, p.item ?? {});
     else if (method === "account/rateLimits/updated") { // the reset of a window that is full: the latest such report wins
-      noteLimits(((l) => l && { ...l, source: "app-server" as const })(limitsOf(p, Date.now() / 1000))); // the stored windows follow each turn
+      noteLimits(((l) => l && { ...l, source: "app-server" as const })(limitsOf(p, Date.now() / 1000)), o.accountHome); // the stored windows follow each turn
       const full = [p.rateLimits?.primary, p.rateLimits?.secondary].filter((w: Json | null) => w && Number(w.usedPercent) >= 100 && Number(w.resetsAt) > 0).map((w: Json) => Number(w.resetsAt) * 1000);
       resetAt = full.length ? Math.max(...full) : undefined;
     }

@@ -65,3 +65,15 @@ test("start-time move: the dry run names the ids and writes nothing; the move em
   expect(upgradeAccountTokens({ from, to })).toEqual({ moved: [], kept: [], wouldMove: [] });
   expect(upgradeAccountTokens({ from, to: fileStore(root) }).moved).toEqual([]); // Linux and test homes: a file store target moves nothing
 });
+
+test("configured main home remains listed beside a second account", async () => {
+  const { listAccounts } = await import("./accounts");
+  const { accountDir } = await import("../core/layout");
+  const { rmSync } = await import("node:fs");
+  const main = mkdtempSync(join(tmpdir(), "account-main-")), second = accountDir("codex", "work");
+  const old = process.env.AGENTNET_CODEX_ACCOUNT_HOME;
+  process.env.AGENTNET_CODEX_ACCOUNT_HOME = main;
+  writeFileSync(join(main, "auth.json"), "{}"); mkdirSync(second, { recursive: true }); writeFileSync(join(second, "auth.json"), "{}");
+  try { expect(listAccounts("codex").map((a) => a.id)).toEqual(["main", "work"]); }
+  finally { if (old === undefined) delete process.env.AGENTNET_CODEX_ACCOUNT_HOME; else process.env.AGENTNET_CODEX_ACCOUNT_HOME = old; rmSync(main, { recursive: true, force: true }); rmSync(second, { recursive: true, force: true }); }
+});

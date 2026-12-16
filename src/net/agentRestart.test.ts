@@ -209,6 +209,21 @@ describe("restart", () => {
     } finally { db().run("UPDATE agents SET provider = ? WHERE name = 'builder-one'", [was]); rtm.unregisterRuntime("fake-own-start"); }
   });
 
+  test("restart prepares the account named by the agent row", async () => {
+    const rtm = await import("../runtime"), base = rtm.resolveRuntime({});
+    const seen: (string | null | undefined)[] = [];
+    rtm.registerRuntime({ ...base, kind: "fake-account-restart", caps: { ...base.caps, protocol: "app-server" },
+      prepareConfig: (_name, setup) => { seen.push(setup.account); return { dir: "/scratch", own: true, account: setup.account ?? "main", enabled: [], mcpServers: [] }; },
+      start: (spec, deps) => ar.startSession(spec, deps as typeof ar.realDeps) });
+    const was = db().query("SELECT provider, account FROM agents WHERE name = 'builder-one'").get() as { provider: string; account: string | null };
+    try {
+      db().run("UPDATE agents SET provider = ?, account = ? WHERE name = 'builder-one'", ["fake-account-restart", "work"]);
+      const { deps } = world(); const r = ar.restartAgent("builder-one", "test", deps);
+      expect(r.ok && await r.done).toEqual({ state: "done" });
+      expect(seen).toEqual(["work"]);
+    } finally { db().run("UPDATE agents SET provider = ?, account = ? WHERE name = 'builder-one'", [was.provider, was.account]); rtm.unregisterRuntime("fake-account-restart"); leaveAgentd("agentnet-builder-one"); }
+  });
+
   test("a protocol runtime (caps.protocol) starts the runner under agentd with its own command after --, never a terminal program", async () => {
     const rtm = await import("../runtime"), base = rtm.resolveRuntime({});
     rtm.registerRuntime({ ...base, kind: "fake-proto", caps: { ...base.caps, protocol: "app-server" }, start: (spec, deps) => ar.startSession(spec, deps as typeof ar.realDeps) });

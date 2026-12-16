@@ -3713,6 +3713,20 @@ paths:
       responses:
         "200":
           description: OK
+  /v1/panel/connections/providers/{kind}/accounts:
+    get:
+      summary: list the named accounts and their usage; owner only
+      responses:
+        "200":
+          description: OK
+  /v1/panel/connections/providers/{kind}/accounts/{id}:
+    delete:
+      summary: remove an account when no live agent uses it; owner only
+      responses:
+        "200":
+          description: OK
+        "409":
+          description: A live agent uses this account
   /v1/panel/connections/providers/{kind}/start:
     post:
       summary: start the sign-in of a provider kind with one of its methods: a device code, or an API key written into the account folder
@@ -3728,6 +3742,14 @@ paths:
   /v1/panel/connections/providers/{kind}/finish:
     post:
       summary: read the sign-in state of a provider kind and end a device login that has finished
+      responses:
+        "200":
+          description: OK
+        "404":
+          description: Unknown kind, or a kind with no connect flow
+  /v1/panel/connections/providers/{kind}/cancel:
+    post:
+      summary: stop a running sign-in; a login that is there stays
       responses:
         "200":
           description: OK

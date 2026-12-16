@@ -80,3 +80,33 @@ test("readAccountLimits: the API answer wins; on 401 the app server answers", as
     expect([b!.source, b!.plan]).toEqual(["app-server", "plus"]);
   } finally { f.done(); }
 });
+
+test("kept readings belong to their own account homes", async () => {
+  const a = fake(FREE), b = fake(PAID);
+  try {
+    for (const f of [a, b]) { require("node:fs").mkdirSync(f.home, { recursive: true }); writeFileSync(join(f.home, "auth.json"), "{}"); }
+    keptLimits(a.bin, a.home); await _waitLimits();
+    keptLimits(b.bin, b.home); await _waitLimits();
+    expect(keptLimits(a.bin, a.home)?.plan).toBe("free");
+    expect(keptLimits(b.bin, b.home)?.plan).toBe("plus");
+  } finally { a.done(); b.done(); }
+});
+
+test("account connection homes are distinct", async () => {
+  const { codexConnect } = await import("./codex");
+  const { antigravityConnect } = await import("./antigravity");
+  for (const c of [codexConnect, antigravityConnect]) {
+    const home = c.home as (id?: string) => string;
+    expect(home("work")).not.toBe(home("main"));
+  }
+});
+
+test("turn readings stay with their account home", async () => {
+  const { noteLimits } = await import("./codexLimits");
+  const a = fake(FREE), b = fake(PAID);
+  try {
+    noteLimits(limitsOf(FREE, Date.now() / 1000), a.home);
+    expect(keptLimits(a.bin, a.home, Date.now() / 1000, false)?.plan).toBe("free");
+    expect(keptLimits(b.bin, b.home, Date.now() / 1000, false)).toBeNull();
+  } finally { a.done(); b.done(); }
+});

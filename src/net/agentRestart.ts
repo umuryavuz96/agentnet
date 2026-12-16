@@ -28,6 +28,7 @@ import { emit, flush, get } from "./store";
 import { isDirector, stays } from "./roles";
 import { paneByPid, paneOf } from "./paneOf";
 import { cleanOutput, cwdOf, parentOf, realTmux, type Tmux } from "./windows";
+import { prepareWithSetup } from "./setupApply";
 
 /** The first prompt of a restarted agent. It must be there: resumed without one, Claude Code can stop at a question about
  *  the old, large context, and nobody sits at an agent's terminal. */
@@ -165,6 +166,7 @@ export async function startSession(o: { id: string; name: string; session: strin
     const had = channel && !(built && !built.setup) && !next ? withChannelEnv(channel, launch.env) : launch.env;
     const env = had.AGENTNET_MOD ? { ...had, AGENTNET_MOD: outOfBundle(had.AGENTNET_MOD) } : had; // the manual is read from there
     const rt = runtimeFor(id), cmd = rt.cmd;
+    if (restart && row && rt.caps.protocol) await prepareWithSetup(row, launch.cwd, rt, { project: launch.cwd, account: row.account, model: row.model, effort: row.effort, permissionMode: row.permission_mode });
     const pick = pickedLaunch(row as Parameters<typeof pickedLaunch>[0], launch, cmd); if (row?.director && row.effort && get(id)?.effort !== row.effort) { emit({ agent: id, type: "EffortMeasured", data: { effort: row.effort }, source: "service", ts: d.now() }); flush(); } // the fold reads the effort at the next start
     const launcher = o.conversation == null && !rt.caps.protocol ? launcherOf(row) : null; // a start of the same conversation replays the command; a fresh one may run the owner's own start command
     let command: string;

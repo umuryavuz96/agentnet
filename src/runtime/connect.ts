@@ -30,9 +30,11 @@ export interface Connect {
   /** the one way to connect this provider */
   method: ConnectMethod;
   /** the folder of the account (0700); the CLI's home variable points at it. Agents of this provider read the login there. */
-  home(): string;
+  home(id?: string): string;
+  /** This provider supports separately named sign-ins. */
+  multiAccount?: true;
   /** called when a sign-in starts or a key is stored: record the folder where a spawn finds the login (never a secret) */
-  remember?(home: string): void;
+  remember?(home: string, id?: string): void;
   /** the variables the CLI gets so that it reads and writes the account folder, never the owner's own home */
   env(dir: string): Record<string, string>;
   /** the status command (program first), or null when the answer is in a file. `parse` gets its output and exit code, and the folder. */

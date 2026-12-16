@@ -25,7 +25,7 @@ test("Providers.vue: the field has no password type, autocomplete off, spellchec
   expect(fn.indexOf('codes[kind] = ""')).toBeLessThan(fn.indexOf("await post"));
   expect(src).toContain("Send the code of");
   expect(src).toContain("startFor(p, host)");
-  expect(src).toContain('what: "start" | "finish" | "disconnect" | "code"');
+  expect(src).toContain('what: "start" | "finish" | "disconnect" | "cancel" | "code"');
 });
 
 test("a failed send shows its reason in the row: the server's words, or a fixed line; the 2 s check does not wipe it; the code is not shown", () => {
@@ -58,5 +58,5 @@ test("a waiting-choice login still counts as waiting; its words ask for a pick; 
   expect(src).toContain('v-for="c in waiting(p)!.choices"');
   expect(src).toContain("pick(p.kind, c.n)");
   expect(src).toContain('post(kind, "choice", { n })');
-  expect(src).toContain('what: "start" | "finish" | "disconnect" | "code" | "choice"');
+  expect(src).toContain('what: "start" | "finish" | "disconnect" | "cancel" | "code" | "choice"');
 });

@@ -14,7 +14,7 @@ import { problem, type Env } from "../core/http";
 import { accountDir, DEFAULT_ACCOUNT } from "../core/layout";
 import { logEvent } from "../core/logger";
 import { assertInHome } from "../core/paths";
-import { DEFAULT_PROVIDER, runtimes, type Runtime } from "../runtime";
+import { DEFAULT_PROVIDER, resolveRuntime, runtimes, type Runtime } from "../runtime";
 import { accountStore, moveTokenFiles, type AccountStore, type MoveResult } from "../runtime/accountStore";
 import { live } from "./store";
 import { startAccountSignin, accountSignin, accountSigninCode, cancelAccountSignin } from "./accountSignin";
@@ -82,8 +82,8 @@ const hasFiles = (d: string): boolean => { try { return readdirSync(d).length > 
 /** The accounts of one provider (default: the default provider). The flat kind lists the folders that hold a token; another kind lists
  *  accounts/<kind>-<id> folders that hold a login file. */
 export function listAccounts(kind: string = DEFAULT_PROVIDER): AccountInfo[] {
-  let names: string[] = []; try { names = readdirSync(accountsDir()).sort(); } catch { return []; }
-  return names.flatMap((n): AccountInfo[] => {
+  let names: string[] = []; try { names = readdirSync(accountsDir()).sort(); } catch { /* no folders yet */ }
+  const found = names.flatMap((n): AccountInfo[] => {
     if (kind === DEFAULT_PROVIDER) {
       if (!ACCOUNT_ID.test(n)) return [];
       if (isLoginAccount(n)) { let added = 0; try { added = Math.round(statSync(join(accountDir(kind, n), LOGIN_MARKER)).mtimeMs); } catch { /* none */ } return [{ id: n, provider: kind, kind: "oauth" as const, added, agents: agentsOn(kind, n).length, login: "normal" as const }]; }
@@ -93,6 +93,12 @@ export function listAccounts(kind: string = DEFAULT_PROVIDER): AccountInfo[] {
     const id = n.startsWith(`${kind}-`) ? n.slice(kind.length + 1) : "", d = id ? accountDir(kind, id) : "";
     return id && ACCOUNT_ID.test(id) && id !== RESERVED_ACCOUNT && hasFiles(d) ? [{ id, provider: kind, kind: "oauth" as const, added: Math.round(statSync(d).mtimeMs), agents: agentsOn(kind, id).length, login: "normal" as const }] : [];
   });
+  if (kind !== DEFAULT_PROVIDER && !found.some((a) => a.id === DEFAULT_ACCOUNT)) {
+    try { const c = resolveRuntime({ provider: kind }).connect, home = c?.multiAccount ? c.home(DEFAULT_ACCOUNT) : null;
+      if (home && hasFiles(home)) found.unshift({ id: DEFAULT_ACCOUNT, provider: kind, kind: "oauth", added: Math.round(statSync(home).mtimeMs), agents: agentsOn(kind, DEFAULT_ACCOUNT).length, login: "normal" });
+    } catch { /* unknown provider */ }
+  }
+  return found;
 }
 
 /** Store a token: trimmed, no whitespace inside, at most 4096 chars. Replaces the account's earlier token. */

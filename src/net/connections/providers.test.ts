@@ -13,9 +13,10 @@ const p = await import("./providers");
 
 const FAKE = join(import.meta.dir, "fixtures", "fake-codex.sh");
 const dirOf = (d: string) => join(accountsDir(), d);
-beforeAll(() => { process.env.AGENTNET_CODEX_BIN = FAKE; });
+const oldHome = process.env.AGENTNET_CODEX_ACCOUNT_HOME;
+beforeAll(() => { process.env.AGENTNET_CODEX_BIN = FAKE; process.env.AGENTNET_CODEX_ACCOUNT_HOME = dirOf("codex-main"); });
 afterEach(async () => { p.stopLogins(); await p.disconnectProvider("codex"); });
-afterAll(() => { delete process.env.AGENTNET_CODEX_BIN; });
+afterAll(() => { delete process.env.AGENTNET_CODEX_BIN; if (oldHome === undefined) delete process.env.AGENTNET_CODEX_ACCOUNT_HOME; else process.env.AGENTNET_CODEX_ACCOUNT_HOME = oldHome; });
 
 const wait = async (f: () => Promise<boolean>, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return true; await Bun.sleep(50); } return false; };
 
@@ -101,11 +102,12 @@ test("a Codex sign-in records config/codex.json {accountHome, bin} for the spawn
 test("a Codex account folder named in config/codex.json is the folder that status reads and a login writes", async () => {
   const other = mkdtempSync(join(tmpdir(), "an-acct-")), file = join(ROOT, "config", "codex.json");
   mkdirSync(join(ROOT, "config"), { recursive: true }); writeFileSync(file, JSON.stringify({ accountHome: other }));
+  delete process.env.AGENTNET_CODEX_ACCOUNT_HOME;
   try {
     writeFileSync(join(other, "auth.json"), "{}");
     expect((await p.listProviders()).find((x) => x.kind === "codex")!.status).toEqual({ connected: true, account: "ChatGPT" });
     expect(p.lastSignIn("codex")).toBe(true); // the usage gauges read the last answer and never wait for the CLI (live run: connected false while signed in)
-  } finally { rmSync(file, { force: true }); p._resetSignIn(); }
+  } finally { process.env.AGENTNET_CODEX_ACCOUNT_HOME = dirOf("codex-main"); rmSync(file, { force: true }); p._resetSignIn(); }
 });
 
 test("a provider whose program is missing says which one; a found program says nothing", () => {
@@ -114,4 +116,60 @@ test("a provider whose program is missing says which one; a found program says n
   expect(p.missingProgram(kind, { ...process.env, AGENTNET_CODEX_BIN: "/nonexistent/cli" })).toBe("/nonexistent/cli");
   expect(p.missingProgram(kind, { ...process.env, AGENTNET_CODEX_BIN: FAKE })).toBeNull();
   expect(p.missingProgram("no-such-kind")).toBeNull();
+});
+
+test("a second account signs in without changing the first", async () => {
+  const a = dirOf("codex-main"), b = dirOf("codex-work");
+  mkdirSync(a, { recursive: true }); writeFileSync(join(a, "auth.json"), "{}");
+  try {
+    const view = await p.startProvider("codex", { account: "work" });
+    expect(view.login?.state).toBe("waiting");
+    expect(existsSync(join(a, "auth.json"))).toBe(true);
+    expect(existsSync(b)).toBe(true);
+  } finally { p.stopLogins(); rmSync(b, { recursive: true, force: true }); }
+});
+
+test("account listing reports separate sign-in status", async () => {
+  const a = dirOf("codex-main"), b = dirOf("codex-work");
+  mkdirSync(a, { recursive: true }); mkdirSync(b, { recursive: true });
+  writeFileSync(join(a, "auth.json"), "{}"); writeFileSync(join(b, "auth.json"), "{}");
+  try {
+    const accounts = await (p as any).providerAccounts("codex");
+    expect(accounts.map((x: any) => [x.id, x.connected])).toEqual([["main", true], ["work", true]]);
+  } finally { rmSync(b, { recursive: true, force: true }); }
+});
+
+test("a signed-out account is not routed while another is signed in", async () => {
+  const a = dirOf("codex-main"), b = dirOf("codex-work");
+  mkdirSync(a, { recursive: true }); mkdirSync(b, { recursive: true });
+  writeFileSync(join(a, "auth.json"), "{}"); writeFileSync(join(b, "state"), "x");
+  try {
+    await p.refreshProviderSignIns("codex", ["main", "work"]);
+    const { providerSnapshot } = await import("../providerSnapshot"), { codexRuntime } = await import("../../runtime/codex");
+    const accounts = providerSnapshot(Date.now(), [codexRuntime()]).providers[0]!.accounts;
+    expect(accounts.find((x) => x.id === "work")?.stopped).toBe("signed out");
+  } finally { rmSync(b, { recursive: true, force: true }); }
+});
+
+test("removing an account used by a live agent is refused", async () => {
+  const { Database } = await import("bun:sqlite"), { db, useDatabase } = await import("../../core/db"), store = await import("../store"), routes = await import("../routes");
+  useDatabase(new Database(":memory:")); store._reset();
+  const agent = routes.createAgent({ name: "worker-test", job: "test", by: "test" });
+  db().run("UPDATE agents SET provider = ?, account = ? WHERE id = ?", ["codex", "work", agent.id]);
+  store.emit({ agent: agent.id, type: "AgentConnected", data: { session: "test", pid: 123 }, source: "mod" }); store.flush();
+  const b = dirOf("codex-work"); mkdirSync(b, { recursive: true }); writeFileSync(join(b, "auth.json"), "{}");
+  try {
+    expect(await p.removeProviderAccount("codex", "work").catch((e: { status: number }) => e.status)).toBe(409);
+    expect(existsSync(join(b, "auth.json"))).toBe(true);
+  } finally { rmSync(b, { recursive: true, force: true }); store._reset(); }
+});
+
+test("account ids cannot escape their provider folder", async () => {
+  expect(await p.startProvider("codex", { account: "../other" }).catch((e: { status: number }) => e.status)).toBe(422);
+});
+
+test("an invalid disconnect account does not clear the main login", async () => {
+  const a = dirOf("codex-main"); mkdirSync(a, { recursive: true }); writeFileSync(join(a, "auth.json"), "{}");
+  expect(await p.disconnectProvider("codex", null).catch((e: { status: number }) => e.status)).toBe(422);
+  expect(existsSync(join(a, "auth.json"))).toBe(true);
 });

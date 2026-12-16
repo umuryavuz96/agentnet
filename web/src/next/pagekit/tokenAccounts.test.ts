@@ -101,3 +101,11 @@ test("loginLine: a normal sign-in shows its end date or that it is signed out; a
   expect(loginLine({ login: "normal", signedIn: true, until: now - 1, added: 0 }, now).out).toBe(true);
   expect(loginLine({ login: "token", added: Date.parse("2026-01-01T00:00:00Z") }, now)).toMatchObject({ out: false, text: expect.stringContaining("Setup token · valid until") });
 });
+
+test("provider account view renders both accounts", async () => {
+  const ProviderAccounts = (await import("./ProviderAccounts.vue")).default;
+  const html = await renderToString(createSSRApp({ render: () => h(ProviderAccounts, { kind: "sample", label: "Sample", accounts: two }) }));
+  expect(html).toContain('data-account="main"');
+  expect(html).toContain('data-account="work"');
+  expect(html).toContain("Add account");
+});
