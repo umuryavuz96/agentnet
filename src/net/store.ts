@@ -255,6 +255,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     case "AgentStopping": life("stopping"); break;
     case "FreshChanged": n.fresh = typeof d.state === "string" ? { state: d.state as NonNullable<Snapshot["fresh"]>["state"], since: num(d.since) ?? at } : null; break;
     case "FinishAtChanged": n.finishAt = num(d.until) ?? null; break;
+    case "SettingsChanged": n.model = str(d.model) ?? n.model; n.effort = str(d.effort) ?? n.effort; if (str(d.mode)) n.permissionMode = str(d.mode); break; // a live switch the session confirmed (liveTerminal.ts, controls.ts)
     case "AgentRestarted": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; state("idle"); break; // its process was replaced
     case "AgentGone": if (s.asleepAt) n.asleepAt = null; if (s.needs) n.needs = []; // a process that is gone needs nothing; a refused start says it again
       n.bg = endSession(n.bg, at); n.schedules = []; life("gone"); n.goneReason = str(d.reason); n.goneDetail = str(d.detail); n.turn = null; n.action = null; state("idle"); break;

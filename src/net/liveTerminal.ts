@@ -4,6 +4,7 @@ import { logEvent } from "../core/logger";
 import type { LiveQuestion } from "../runtime/types";
 import { addPermit, clearPermit, pollPermit, permitError } from "./permits";
 import { setLiveMode, typeLive, type Refusal } from "./agentRestart";
+import { emit, flush } from "./store";
 
 type Key = "model" | "effort" | "mode";
 type Step = { key: Key; line: string; value: string };
@@ -14,7 +15,11 @@ export interface LiveTermDeps {
 }
 const ASK_WAIT_MS = 10 * 60_000;
 const COL = { model: "model", effort: "effort", mode: "permission_mode" } as const;
-const take = (id: string, s: Step) => db().run(`UPDATE agents SET ${COL[s.key]} = ? WHERE id = ?`, [s.value, id]);
+/** The session took the change: the row and the live card show it now, not only after the next turn. */
+const take = (id: string, s: Step) => {
+  db().run(`UPDATE agents SET ${COL[s.key]} = ? WHERE id = ?`, [s.value, id]);
+  emit({ agent: id, type: "SettingsChanged", data: { [s.key]: s.value }, source: "service", ts: Date.now() }); flush();
+};
 type Ran = { ok: true; asked?: Key } | Refusal;
 
 export async function runLive(name: string, id: string, steps: Step[], d: LiveTermDeps): Promise<Ran> {

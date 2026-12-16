@@ -271,6 +271,7 @@ describe("live settings route: Claude Code takes /model and /effort typed into t
       expect(permitsOf(name)).toEqual([]);
       expect(sent.slice(2)).toEqual([result === "timeout" || result === "declined" ? "Escape" : "Enter"]);
       expect(row()).toEqual(result === "confirmed" ? { ...was, model } : was);
+      if (result === "confirmed") expect(st.get(aid(name))!.model).toBe(model); // the card shows it now, not after the next turn
       if (result === "timeout") expect(error).toContain("timed out");
     } finally { off(); clearPermits(name); simulated = undefined; askWaitMs = undefined; setTerminal({ tmux }); }
   });
@@ -279,6 +280,7 @@ describe("live settings route: Claude Code takes /model and /effort typed into t
     expect(await r.json()).toMatchObject({ applied: { model: "claude-sonnet-5-5", effort: "high" }, from: "session" });
     expect(typed).toEqual(["ctl-agent: /model claude-sonnet-5-5", "ctl-agent: /effort high"]);
     expect(row()).toEqual({ model: "claude-sonnet-5-5", effort: "high" });
+    expect(st.get(aid("ctl-agent"))).toMatchObject({ model: "claude-sonnet-5-5", effort: "high" }); // the card, before any turn
   });
   test("one field types one command", async () => {
     expect((await live({ effort: "low" })).status).toBe(200); expect(typed).toEqual(["ctl-agent: /effort low"]);

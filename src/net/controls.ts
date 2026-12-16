@@ -225,6 +225,7 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
       return ran.asked ? c.json({ agent: t.name, detail: "waiting for your answer", asked: ran.asked, from: "asked" }, 202) : c.json({ agent: t.name, applied: patch, from: "session" });
     }
     for (const [col, v] of [["model", patch.model], ["effort", patch.effort], ["permission_mode", patch.mode]] as const) if (v) db().run(`UPDATE agents SET ${col} = ? WHERE id = ?`, [v, t.id]);
+    emit({ agent: t.id, type: "SettingsChanged", data: { ...patch }, source: "service", ts: Date.now() }); flush(); // the card shows the new setting now
     livePut(t.id, w.wire);
     audit(c.get("actor"), "agentnet.live-settings", `${t.name}:${Object.keys(patch).join(",")}`, "ok", c.get("trace"));
     return c.json({ agent: t.name, applied: patch, from: "next turn" });
