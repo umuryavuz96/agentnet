@@ -73,6 +73,16 @@ export function listAccounts(kind: string = DEFAULT_PROVIDER): AccountInfo[] {
 }
 
 /** Store a token: trimmed, no whitespace inside, at most 4096 chars. Replaces the account's earlier token. */
+/** The plan the owner named for an account whose login does not report one (a setup-token login): accounts/<id>/plan, plain text, not a secret. */
+export function setAccountPlan(id: unknown, plan: unknown): { id: string; plan: string | null } {
+  checkAccountId(DEFAULT_PROVIDER, id);
+  if (!accountFile(id as string)) throw new AccountError("no such account", 404);
+  const p = typeof plan === "string" ? plan.trim().toLowerCase().replace(/\s+/g, " ") : "";
+  if (p.length > 40 || /[^a-z0-9 x+-]/.test(p)) throw new AccountError("plan must be a short name like \"max\" or \"team premium\"", 422);
+  const file = join(accountDir(DEFAULT_PROVIDER, id as string), "plan");
+  if (p) writeFileSync(file, p + "\n", { mode: 0o600 }); else rmSync(file, { force: true });
+  return { id: id as string, plan: p || null };
+}
 export function addAccount(id: unknown, v: { token?: unknown; apiKey?: unknown }): AccountInfo {
   checkAccountId(DEFAULT_PROVIDER, id);
   if (v.apiKey !== undefined && v.apiKey !== null) throw new AccountError("API keys are not supported: agentnet runs on the Claude Code subscription; give the token from `claude setup-token`", 422);
@@ -124,6 +134,7 @@ export function accountRoutes(api: Hono<Env>) {
   api.post("/accounts/:id/signin/code", rootOnly, async (c) => { try { const b = await c.req.json().catch(() => ({})); return c.json(accountSigninCode(c.req.param("id"), b.code)); } catch (e) { return fail(c, e); } });
   api.delete("/accounts/:id/signin", rootOnly, (c) => { try { return c.json(cancelAccountSignin(c.req.param("id"))); } catch (e) { return fail(c, e); } });
   api.get("/accounts", rootOnly, async (c) => c.json({ accounts: await accountsWithUsage() }));
+  api.put("/accounts/:id/plan", rootOnly, async (c) => { try { const b = await c.req.json().catch(() => ({})); return c.json(setAccountPlan(c.req.param("id"), b.plan)); } catch (e) { return fail(c, e); } });
   api.post("/accounts", rootOnly, async (c) => {
     let b: Record<string, unknown> = {}; try { const j = await c.req.json(); if (j && typeof j === "object") b = j as Record<string, unknown>; } catch { /* empty */ }
     try { return c.json(addAccount(b.id, { token: b.token, apiKey: b.apiKey }), 201); } catch (e) { return fail(c, e); }
