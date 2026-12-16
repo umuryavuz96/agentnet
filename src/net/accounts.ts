@@ -13,7 +13,7 @@ import { problem, type Env } from "../core/http";
 import { accountDir, DEFAULT_ACCOUNT } from "../core/layout";
 import { logEvent } from "../core/logger";
 import { assertInHome } from "../core/paths";
-import { DEFAULT_PROVIDER, runtimes } from "../runtime";
+import { DEFAULT_PROVIDER, runtimes, type Runtime } from "../runtime";
 import { live } from "./store";
 
 export const ACCOUNT_ID = /^[a-z0-9-]{1,32}$/;
@@ -98,13 +98,25 @@ export function removeAccount(kind: string, id: string): void {
   logEvent("info", "account removed", { id, provider: kind });
 }
 
+/** What the Connections page shows of one account's room: its plan, its windows, and why it is stopped (null: it counts). */
+export interface AccountUsage { plan: string | null; readAt: number | null; stopped: string | null; windows: { kind: string; hours: number; pct: number; resetsAt: number | null }[] }
+/** The accounts with each one's own usage reading (the router's snapshot). A read that fails gives usage null, never a number made up. */
+export async function accountsWithUsage(now = Date.now(), rts: Runtime[] = runtimes()): Promise<(AccountInfo & { usage: AccountUsage | null })[]> {
+  const list = listAccounts(); let by = new Map<string, AccountUsage>();
+  try {
+    const { providerSnapshot } = await import("./providerSnapshot"), rt = rts.filter((r) => r.kind === DEFAULT_PROVIDER);
+    by = new Map(providerSnapshot(now, rt).providers.flatMap((p) => p.accounts).map(({ id, ...u }) => [id, u]));
+  } catch { /* no snapshot: no usage */ }
+  return list.map((a) => ({ ...a, usage: by.get(a.id) ?? null }));
+}
+
 export function accountRoutes(api: Hono<Env>) {
   const fail = (c: Context<Env>, e: unknown) => {
     if (e instanceof AccountError) return problem(c, e.status, e.status === 404 ? "Not Found" : e.status === 409 ? "Conflict" : "Can't do that", e.message);
     logEvent("warn", "account write failed", { error: (e as Error).name }); // the message may carry a path, never the secret; keep it out anyway
     return problem(c, 500, "Internal Server Error", "could not store the account");
   };
-  api.get("/accounts", rootOnly, (c) => c.json({ accounts: listAccounts() }));
+  api.get("/accounts", rootOnly, async (c) => c.json({ accounts: await accountsWithUsage() }));
   api.post("/accounts", rootOnly, async (c) => {
     let b: Record<string, unknown> = {}; try { const j = await c.req.json(); if (j && typeof j === "object") b = j as Record<string, unknown>; } catch { /* empty */ }
     try { return c.json(addAccount(b.id, { token: b.token, apiKey: b.apiKey }), 201); } catch (e) { return fail(c, e); }

@@ -9,7 +9,8 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { dir } from "../core/config";
-import { keptUsage } from "./claudeUsageApi";
+import { DEFAULT_ACCOUNT } from "../core/layout";
+import { keptUsage, lastFailure } from "./claudeUsageApi";
 import { lastSignIn, NOT_SIGNED_IN, signedOutAt } from "./signin";
 
 export interface UsageWindow { key: "five_hour" | "seven_day"; pct: number; resetsAt: number | null; hours: number }
@@ -39,20 +40,31 @@ const window = (key: string, pct: unknown, resetsAt: unknown): UsageWindow[] =>
     ? [{ key: key as PlanWindow, pct, resetsAt: Number(resetsAt) || null, hours: key === "five_hour" ? 5 : 168 }] : [];
 
 /** The newest reading either source holds, however old. */
-function newest(last: Json | undefined): Raw | null {
-  const snap = json(snapshotFile());
+function newest(last: Json | undefined, account: string): Raw | null {
+  const main = account === DEFAULT_ACCOUNT, snap = main ? json(snapshotFile()) : null; // the host and status line files belong to the main login only
   const found: Raw[] = [];
-  if (Array.isArray(last?.windows)) found.push({ ts: Number(last.fetchedAt) || 0, source: "host", windows: last.windows.flatMap((w: Json) => window(w?.key, w?.pct, w?.resetsAt)) });
+  if (main && Array.isArray(last?.windows)) found.push({ ts: Number(last.fetchedAt) || 0, source: "host", windows: last.windows.flatMap((w: Json) => window(w?.key, w?.pct, w?.resetsAt)) });
   if (snap?.windows) found.push({ ts: Number(snap.ts) || 0, source: "usage-guard", windows: Object.entries<Json>(snap.windows).flatMap(([k, w]) => window(k, w?.used, w?.resets_at)) });
-  const api = keptUsage();
+  const api = keptUsage(account);
   if (api) found.push({ ts: api.at, source: "api", windows: api.windows });
   return found.filter((r) => r.ts && r.windows.length).sort((a, b) => b.ts - a.ts)[0] ?? null;
 }
 
 const ago = (s: number) => (s < 3600 ? `${Math.round(s / 60)} min` : s < 48 * 3600 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} days`);
 
-export function readUsage(now = Date.now() / 1000, staleHours = 3): Reading {
-  const last = json(usageFile())?.last as Json | undefined, r = newest(last), auth = lastSignIn(), out = signedOutAt();
+/** Another account: its own API reading only, no plan (the API does not name one), and a clear reason when there is none. */
+function otherAccount(now: number, staleHours: number, account: string): Reading {
+  const r = keptUsage(account), none = (reason: string): Reading => ({ windows: [], readAt: r?.at ?? null, source: "none (stale or missing)", reason, plan: null, noSessionLimit: false });
+  if (!r) { const why = lastFailure(account); return none(`no reading: ${why ?? "not read yet"}`); }
+  if (now - r.at >= staleHours * 3600) return none(`no reading: the last one was ${ago(now - r.at)} ago${lastFailure(account) ? ` (${lastFailure(account)})` : ""}`);
+  const windows = r.windows.filter((w) => !(w.resetsAt && w.resetsAt < now));
+  if (!windows.length) return none("no reading: the windows reset after the last reading");
+  return { windows, readAt: r.at, source: "api", reason: null, plan: null, noSessionLimit: !r.windows.some((w) => w.key === "five_hour") };
+}
+
+export function readUsage(now = Date.now() / 1000, staleHours = 3, account: string = DEFAULT_ACCOUNT): Reading {
+  if (account !== DEFAULT_ACCOUNT) return otherAccount(now, staleHours, account);
+  const last = json(usageFile())?.last as Json | undefined, r = newest(last, account), auth = lastSignIn(), out = signedOutAt();
   // An API answer with no 5-hour window says the plan has none (weekly only); a file source says it with noSessionLimit.
   const base = { readAt: r?.ts ?? null, plan: auth?.plan ?? last?.plan ?? null, noSessionLimit: r?.source === "api" ? !r.windows.some((w) => w.key === "five_hour") : last?.noSessionLimit === true };
   const none = (reason: string): Reading => ({ ...base, windows: [], source: "none (stale or missing)", reason });

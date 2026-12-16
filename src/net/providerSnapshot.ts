@@ -18,7 +18,9 @@ function accountOf(rt: Runtime, id: string, now: number): SnapshotAccount {
   if (!rt.caps.accountWindows || !rt.account) return { id, plan: null, readAt: null, stopped: guardOf(rt, [], now).reason, windows: [] };
   try {
     const a = rt.account(now / 1000, id, true);
-    return { id, plan: a.plan, readAt: ms(a.readAt), stopped: guardOf(rt, a.windows, now).reason,
+    // A second account that cannot be read is stopped with the reason: the router does not spend on room it cannot see. The main account with no reading still routes (a fresh install).
+    const unread = id !== DEFAULT_ACCOUNT && !a.windows.length ? a.reason : null;
+    return { id, plan: a.plan, readAt: ms(a.readAt), stopped: guardOf(rt, a.windows, now).reason ?? unread,
       windows: a.windows.map((w) => ({ kind: windowLabel(w), hours: w.hours, pct: w.pct, resetsAt: w.resetsAt ? w.resetsAt * 1000 : null })) };
   } catch { return { id, plan: null, readAt: null, stopped: "no reading", windows: [] }; }
 }

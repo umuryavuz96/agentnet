@@ -70,3 +70,32 @@ test("a newer status line reading of a turn beats an older API reading: a fast b
   const r = readUsage(NOW + 120);
   expect([r.source, r.windows.find((w) => w.key === "five_hour")!.pct]).toEqual(["host", 77]);
 });
+
+test("two accounts keep two readings; a 401 on one leaves the other counting", async () => {
+  process.env.AGENTNET_USAGE_FILE = join(mkdtempSync(join(tmpdir(), "an-cua-")), "none.json");
+  process.env.USAGE_GUARD_FILE = process.env.AGENTNET_USAGE_FILE;
+  const other = { five_hour: { utilization: 90, resets_at: NOW + 3600 }, seven_day: { utilization: 20, resets_at: NOW + 86400 } };
+  await api.refreshUsage({ ...deps(answer(200, BOTH)), account: "main" });
+  await api.refreshUsage({ ...deps(answer(200, other)), account: "work" });
+  expect(readUsage(NOW + 60, 3, "main").windows[0]!.pct).toBe(41);
+  expect(readUsage(NOW + 60, 3, "work").windows[0]!.pct).toBe(90);
+  const bad = await api.refreshUsage({ ...deps(answer(401), { now: () => (NOW + 400) * 1000 }), account: "work" });
+  expect(bad).toEqual({ ok: false, kind: "unauthorized" });
+  expect([api.lastFailure("work"), api.lastFailure("main")]).toEqual(["unauthorized", null]);
+  expect(readUsage(NOW + 400, 3, "main").windows.length).toBe(2);
+});
+test("another account has no reading, with a reason, until its own read works; main's files are not its", async () => {
+  const { writeFileSync } = await import("node:fs");
+  const f = join(mkdtempSync(join(tmpdir(), "an-cua-")), "claude-usage.json");
+  process.env.AGENTNET_USAGE_FILE = f; process.env.USAGE_GUARD_FILE = f + ".none";
+  writeFileSync(f, JSON.stringify({ last: { fetchedAt: NOW, windows: [{ key: "five_hour", pct: 5, resetsAt: NOW + 3600 }] } }));
+  expect(readUsage(NOW + 10, 3, "main").windows.length).toBe(1);
+  const none = readUsage(NOW + 10, 3, "work");
+  expect([none.windows.length, none.source, none.reason, none.plan]).toEqual([0, "none (stale or missing)", "no reading: not read yet", null]);
+  await api.refreshUsage({ ...deps(answer(401)), account: "work" });
+  expect(readUsage(NOW + 10, 3, "work").reason).toBe("no reading: unauthorized");
+});
+test("the token of another account is its own file, never the Mac login", async () => {
+  const prev = process.env.NODE_ENV; process.env.NODE_ENV = "dev";
+  try { expect(await api.loginToken("nofile-acct")).toBeNull(); } finally { process.env.NODE_ENV = prev; }
+});

@@ -9,7 +9,6 @@ import { join } from "node:path";
 import PRICES from "../core/modelPrices.json";
 import { readUsage } from "./claudeUsage";
 import { refreshUsage } from "./claudeUsageApi";
-import { onlyDefaultAccount } from "./oneAccount";
 import { developmentAsk, pressPermission } from "./paneDialog";
 import type { AgentDeps } from "../net/agentRestart";
 import { bin as claudeBin, claudeCommand, launch, transcriptSlug } from "./claudeStart";
@@ -242,9 +241,10 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
       if (p.mode) w.mode = p.mode; // a start mode of the list (the route checked it); setMode presses the keys
       return { ok: true, wire: w };
     },
+    tokenAccounts: { setupHint: "claude setup-token" },
     priceDoc: () => (PRICES as { _doc?: string })._doc ?? null,
-    async refreshAccount(): Promise<void> { await refreshUsage(); },
-    account(now, id): AccountState { onlyDefaultAccount(id); return readUsage(now); },
+    async refreshAccount(ids): Promise<void> { await Promise.all([...new Set(["main", ...(ids ?? [])])].map((account) => refreshUsage({ account }))); },
+    account(now, id): AccountState { return readUsage(now, undefined, id); },
   };
 }
 

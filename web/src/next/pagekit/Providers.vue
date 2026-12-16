@@ -12,6 +12,7 @@ import Icon from "../../ui/Icon.vue";
 import Logo from "../chat/Logos/Logo.vue";
 import AnButton from "../ui/AnButton.vue";
 import Confirm from "./Confirm.vue";
+import TokenAccounts from "./TokenAccounts.vue";
 import { sentence } from "./connections";
 import { followLogin, keepTab, openBlank, type Tab } from "./signInTab";
 import { badgeOf, browserWords, failedWhy, hintOf, leftText, failWords, noneConnected, pasteWords, startFor, waiting, type ProviderView } from "./providers";
@@ -121,6 +122,7 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
           </div>
         </div>
 
+        <TokenAccounts v-if="p.tokenAccounts && !p.install" :label="p.label" :setup-hint="p.tokenAccounts.setupHint" />
         <div v-if="p.install" class="sx-r pan" role="group" :aria-label="`Install ${p.label}`">
           <span>{{ p.label }} is not installed on this machine. Install it, then reload this page.</span>
           <div class="ins"><code class="cmd">{{ p.install.command }}</code>

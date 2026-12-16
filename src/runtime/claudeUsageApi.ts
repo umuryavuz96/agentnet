@@ -36,6 +36,7 @@ export function parseOAuthUsage(j: Json | null | undefined): UsageWindow[] {
 export async function loginToken(account: string = DEFAULT_ACCOUNT): Promise<string | null> {
   if (process.env.NODE_ENV === "test") return null; // a test never reads a real login
   try { const t = readFileSync(join(accountDir("claude-code", account), "oauth-token"), "utf8").trim(); if (t) return t; } catch { /* agentnet has no login for it */ }
+  if (account !== DEFAULT_ACCOUNT) return null; // the Mac's own login belongs to the main account only
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   const fromJson = (raw: string): string | null => { try { const t = JSON.parse(raw)?.claudeAiOauth?.accessToken; return typeof t === "string" && t ? t : null; } catch { return null; } };
   try { const t = fromJson(readFileSync(join(configDir, ".credentials.json"), "utf8")); if (t) return t; } catch { /* no file */ }
@@ -47,10 +48,10 @@ export async function loginToken(account: string = DEFAULT_ACCOUNT): Promise<str
   } catch { return null; }
 }
 
-export interface ApiDeps { token?: () => Promise<string | null>; fetch?: typeof fetch; now?: () => number; timeoutMs?: number }
+export interface ApiDeps { token?: () => Promise<string | null>; fetch?: typeof fetch; now?: () => number; timeoutMs?: number; account?: string }
 /** One GET. Failures are kinds: no login, 401, 429, a timeout, anything else. */
 export async function fetchUsage(d: ApiDeps = {}): Promise<ApiReading> {
-  const token = await (d.token ?? loginToken)().catch(() => null);
+  const token = await (d.token ?? (() => loginToken(d.account)))().catch(() => null);
   if (!token) return { ok: false, kind: "no-token" };
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), d.timeoutMs ?? API_TIMEOUT_MS);
   try {
@@ -64,19 +65,20 @@ export async function fetchUsage(d: ApiDeps = {}): Promise<ApiReading> {
   finally { clearTimeout(timer); }
 }
 
-let kept: { windows: UsageWindow[]; at: number } | null = null, tried = 0, last: ApiFailure | null = null;
-/** The kept reading, however old (readUsage judges its age). */
-export const keptUsage = () => kept;
-/** Why the last read failed; null after a good one. */
-export const lastFailure = () => last;
-/** Read now unless the kept reading is younger than REFRESH_S, or a failure is younger than RETRY_S. A failure keeps the older reading. */
+type Kept = { windows: UsageWindow[]; at: number };
+const kept = new Map<string, Kept>(), tried = new Map<string, number>(), last = new Map<string, ApiFailure>();
+/** The kept reading of one account, however old (readUsage judges its age). */
+export const keptUsage = (account: string = DEFAULT_ACCOUNT): Kept | null => kept.get(account) ?? null;
+/** Why the last read of one account failed; null after a good one. */
+export const lastFailure = (account: string = DEFAULT_ACCOUNT): ApiFailure | null => last.get(account) ?? null;
+/** Read now unless the kept reading is younger than REFRESH_S, or a failure is younger than RETRY_S. A failure keeps the older reading. Each account has its own. */
 export async function refreshUsage(d: ApiDeps = {}, force = false): Promise<ApiReading> {
-  const now = (d.now ?? Date.now)() / 1000;
-  if (!force && kept && now - kept.at < REFRESH_S) return { ok: true, ...kept };
-  if (!force && now - tried < RETRY_S) return { ok: false, kind: last ?? "failed" };
-  tried = now;
+  const account = d.account ?? DEFAULT_ACCOUNT, now = (d.now ?? Date.now)() / 1000, k = kept.get(account);
+  if (!force && k && now - k.at < REFRESH_S) return { ok: true, ...k };
+  if (!force && now - (tried.get(account) ?? 0) < RETRY_S) return { ok: false, kind: last.get(account) ?? "failed" };
+  tried.set(account, now);
   const r = await fetchUsage(d);
-  if (r.ok) { kept = { windows: r.windows, at: r.at }; last = null; } else last = r.kind;
+  if (r.ok) { kept.set(account, { windows: r.windows, at: r.at }); last.delete(account); } else last.set(account, r.kind);
   return r;
 }
-export const _resetApi = (): void => { kept = null; tried = 0; last = null; };
+export const _resetApi = (): void => { kept.clear(); tried.clear(); last.clear(); };
