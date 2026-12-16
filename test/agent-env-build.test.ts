@@ -89,7 +89,7 @@ test("a hook whose file is gone: no start, a restart neither, for it would run w
 });
 
 test("an account without a token is refused; its own sign-in needs none", () => {
-  rmSync(join(ROOT, "accounts", "main"), { recursive: true }); expect(() => build()).toThrow("token of account main");
+  rmSync(join(ROOT, "accounts", "main"), { recursive: true }); expect(() => build()).toThrow("sign-in of account main");
   put(def, { account: "own", chrome: true }); const b = build();
   expect(b.token).toBeNull(); expect(b.dir).toBe(cfg.ownConfigDir("env-1")); expect(b.args).toContain("--chrome");
 });

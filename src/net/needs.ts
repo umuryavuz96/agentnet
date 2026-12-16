@@ -9,6 +9,7 @@ import { API_KIND } from "../runtime/api";
 import { labelOf } from "../runtime/providerMeta";
 import { accountToken, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
 import { accountStore } from "../runtime/accountStore";
+import { isLoginAccount, LOGIN_MARKER, loginDir } from "../runtime/claudeLogin";
 import { agentsDir, BROWSER_ITEM, isAgentFile, namedIn, readDef, standingDir, typeDir } from "./agentEnv";
 import { configDirOf, usesOwnDir } from "./agent-config";
 import { tailLines } from "./bgjobs";
@@ -48,6 +49,11 @@ export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Tod
 function signInOf(a: Row): { what: string; todo: Todo; account: string | null; command: string; shared: string } {
   const env = a.env_def ? JSON.parse(a.env_def) as { def: string; dir?: string } : null; let account: string | null = a.account ?? DEFAULT_ACCOUNT, seat = false;
   if (env) try { const d = readDef(env.def); account = d.account === "own" ? null : d.account; seat = d.chrome; } catch { /* the start says what is wrong with it */ }
+  // a normal sign-in (claudeLogin.ts): one question per account, about its own folder; the owner signs in again on Connections
+  if (account && !seat && isLoginAccount(account)) {
+    const command = `${CONFIG_DIR_ENV}='${loginDir(account).replaceAll("'", "'\\''")}' claude auth status`;
+    return { what: account, account, command, shared: command, todo: { action: `Sign in to account ${account} again: Connections, Sign in again.`, button: "open-connections" } };
+  }
   const dir = env?.dir ?? configDirOf(a), acc = account && !seat && (env || usesOwnDir(a)) ? accountToken(account) : null, token = !!env && !!account && !seat;
   const command = acc ? withConfigEnv("claude auth status", dir, ACCOUNT_ENV[acc.kind], acc.read) : isDirector(a as AgentRow) && !env ? authCommand() : env ? `${CONFIG_DIR_ENV}='${dir.replaceAll("'", "'\\''")}' claude auth status` : "claude auth status";
   return {
@@ -74,7 +80,9 @@ export function turnOver(id: string, error: string | null) {
 export function restarted(id: string, fresh = true) {
   if (fresh) for (const x of get(id)?.needs ?? []) if (x.connect?.given) setNeed(id, x.kind, x.what, null);
   const open = claudeNeeds(id); if (!open.length) return;
-  const a = rowOf(id), acct = a && signInOf(a).account, saved = (acct && accountStore().savedAt(acct)) || 0;
+  const a = rowOf(id), acct = a && signInOf(a).account;
+  let saved = (acct && accountStore().savedAt(acct)) || 0;
+  if (acct && isLoginAccount(acct)) try { saved = statSync(join(dirname(loginDir(acct)), LOGIN_MARKER)).mtimeMs; } catch { /* none */ }
   signedIn(id, (x) => saved > x.at);
 }
 

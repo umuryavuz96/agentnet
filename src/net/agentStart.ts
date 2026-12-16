@@ -1,7 +1,7 @@
 // AGENT-1083: the one way an agent with a setup of its own starts. Spawn (the launcher asks POST /agents/:name/prepare-config), restart,
 // wake and reboot (startSession) all come here: the folder is built again from its setup (agent-config.ts), and the start
 // gets the folder's flags and named variables only. An agent without one never comes here.
-import { accountToken, tokenOf, type AccountTokenRef } from "./accounts";
+import { accountExists, tokenOf, type AccountTokenRef } from "./accounts";
 import { buildEnv, builtOf, chromeSeat, ownConfigDir, swapEnvArgs, type Built } from "./agent-config";
 import { BASIC_ENV, readDef, resolveDef, startFields, withLinks } from "./agentEnv";
 import { agentHome, checkPlace, DefError, isTemporary, typeOfAgent, type Place } from "./agentHome";
@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { brainNames } from "./brains";
 import { DEFAULT_PROVIDER, providerOf, runtimeOfName } from "../runtime";
-import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
+import { CONFIG_DIR_ENV, SECURE_STORAGE_ENV } from "../runtime/claudeEnv";
 import { directorName, directorRow, directorRuntime } from "./roles";
 import { inUse } from "./owned";
 import { emit, flush, get } from "./store";
@@ -68,8 +68,8 @@ export function checkEnv(a: { name: string; channel?: string | null }, e: EnvDef
 /** A person has to sign in before this start: the agent shows it (needs.ts), and the start is refused before anything is made. */
 export function signInFirst(a: Row) {
   const e = envDefOf(a.env_def); let d: ReturnType<typeof readDef>; try { d = readDef(e!.def); } catch { return; /* the build says what is wrong with it */ }
-  if (d.account === "own" || d.chrome || accountToken(d.account)) return hasSignIn(a);
-  noSignIn(a); throw new DefError(`${a.name} cannot start from ${e!.def}, missing: token of account ${d.account}`);
+  if (d.account === "own" || d.chrome || accountExists(d.account)) return hasSignIn(a);
+  noSignIn(a); throw new DefError(`${a.name} cannot start from ${e!.def}, missing: sign-in of account ${d.account}`);
 }
 
 export interface Start extends Built { missing: string[]; token: AccountTokenRef | null; /** variables that agentnet sets for the channel */ fixed: Record<string, string>; /** the folder it runs in */ work: string }
@@ -84,7 +84,8 @@ export function prepareEnv(a: Row, project: string, o: { again?: boolean; place?
   db().run("UPDATE agents SET env_def = ? WHERE id = ?", [JSON.stringify({ ...e, type: e.type ?? typeOfAgent(a.name, a), temporary: e.temporary ?? isTemporary(a.name, a), dir: b.dir, work, from }), a.id]);
   connectionNeeds(a); browserNeeds(a);
   const not = channel ? channelVars(channel.spec) : [];
-  return { ...b, work, env: b.env.filter((n) => !not.includes(n)), fixed: channel ? channelEnv(channel) : {} };
+  // a normal sign-in: the agent keeps its own lean folder (CLAUDE_CONFIG_DIR) and borrows the account folder's login (Claude Code's secure-storage folder)
+  return { ...b, work, env: b.env.filter((n) => !not.includes(n)), fixed: { ...(channel ? channelEnv(channel) : {}), ...(b.login ? { [SECURE_STORAGE_ENV]: b.login } : {}) } };
 }
 
 /** agentnet's own variables that go along. Never the director's token (AGENTNET_ROOT_TOKEN_FILE). */

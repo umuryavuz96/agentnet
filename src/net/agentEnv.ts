@@ -89,7 +89,7 @@ export interface Def {
 }
 
 /** A variable that agentnet sets itself, so a setup may not name it. */
-const OURS = /^(AGENTNET_|ANTHROPIC_|CLAUDE_CONFIG_DIR$|CLAUDE_CODE_OAUTH_TOKEN$)/;
+const OURS = /^(AGENTNET_|ANTHROPIC_|CLAUDE_CONFIG_DIR$|CLAUDE_SECURESTORAGE_CONFIG_DIR$|CLAUDE_CODE_OAUTH_TOKEN$)/;
 const list = (ok: (s: string) => boolean) => (x: unknown) => Array.isArray(x) && x.every((s) => typeof s === "string" && ok(s));
 const plain = (s: string) => /^[A-Za-z0-9][\w.@-]*$/.test(s); // a name, never a path
 const isKeys = list((s) => /^[A-Za-z_]\w*$/.test(s) && !OURS.test(s));

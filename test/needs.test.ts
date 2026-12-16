@@ -34,17 +34,17 @@ afterAll(() => { for (const [k, v] of Object.entries(keep)) if (v === undefined)
 
 test("a start refused for a missing sign-in shows it on the agent; the next good start clears it", () => {
   const a = agent(); rmSync(join(ROOT, "accounts"), { recursive: true });
-  expect(() => prepareEnv(row(a.id), project)).toThrow("token of account main");
+  expect(() => prepareEnv(row(a.id), project)).toThrow("sign-in of account main");
   flush(); expect(get(a.id)!.needs).toEqual([{ kind: "claude-sign-in", what: "main", why: expect.any(String), action: expect.stringContaining("claude setup-token"), button: "save-token", at: expect.any(Number), by: "check" }]);
   secret(); prepareEnv(row(a.id), project); expect(rows(a.id)).toEqual([]);
 });
 test("a token that is saved clears it on an agent that does not run, too", async () => {
-  const a = agent(); rmSync(join(ROOT, "accounts"), { recursive: true }); expect(() => prepareEnv(row(a.id), project)).toThrow("token of account main");
+  const a = agent(); rmSync(join(ROOT, "accounts"), { recursive: true }); expect(() => prepareEnv(row(a.id), project)).toThrow("sign-in of account main");
   emit({ agent: a.id, type: "AgentFailed", data: { reason: "no sign-in" }, source: "service" }); expect(rows(a.id)).toEqual(["claude-sign-in main"]);
   await n.checkSignIns(async () => out); expect(rows(a.id)).toEqual(["claude-sign-in main"]); secret(); await n.checkSignIns(async () => fine); expect(rows(a.id)).toEqual([]);
 });
 test("the name starts again: the page is told that the refused one left", () => {
-  const a = agent(); rmSync(join(ROOT, "accounts"), { recursive: true }); expect(() => prepareEnv(row(a.id), project)).toThrow("token of account main");
+  const a = agent(); rmSync(join(ROOT, "accounts"), { recursive: true }); expect(() => prepareEnv(row(a.id), project)).toThrow("sign-in of account main");
   emit({ agent: a.id, type: "AgentFailed", data: { reason: "no sign-in" }, source: "service" }); flush(); expect(onBoard().some((s) => s.id === a.id)).toBe(true);
   const gone: string[] = [], off = onPatch((l) => { for (const p of l) if (p.removed) gone.push(p.id); }); createAgent({ name: a.name, job: "t", by: "t" }); flush(); off();
   expect(gone).toEqual([a.id]); expect(onBoard().some((s) => s.id === a.id)).toBe(false); expect(rows(a.id)).toEqual([]);
