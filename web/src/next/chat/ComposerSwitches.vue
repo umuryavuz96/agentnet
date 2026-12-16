@@ -14,7 +14,7 @@ const props = defineProps<{ chat: ChatData }>();
 const list = ref<RuntimeView[]>([]);
 onMounted(async () => { try { list.value = await loadRuntimes(); } catch { /* the controls stay off */ } });
 const sent = reactive<Partial<Record<"model" | "effort" | "mode", string>>>({}); // a change the server took: shown until the agent row reports it
-const view = computed(() => { const v = switchView(list.value, props.chat.agent.value, props.chat.isRoot); for (const k of ["model", "effort", "mode"] as const) if (sent[k] !== undefined) v[k].value = sent[k]!; return v; });
+const view = computed(() => { const v = switchView(list.value, props.chat.agent.value); for (const k of ["model", "effort", "mode"] as const) if (sent[k] !== undefined) v[k].value = sent[k]!; return v; });
 watch(() => [props.chat.agent.value?.model, props.chat.agent.value?.effort, props.chat.agent.value?.permissionMode], () => { for (const k of ["model", "effort", "mode"] as const) delete sent[k]; });
 type Key = "model" | "effort" | "mode";
 const KEYS: { key: Key; label: string }[] = [{ key: "model", label: "Model" }, { key: "effort", label: "Effort" }, { key: "mode", label: "Mode" }];

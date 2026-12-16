@@ -89,6 +89,15 @@ export function resumable(name: string, d: AgentDeps, needConversation = true) {
   return { ...t, conversation: conversation as string, launch: { argv: proc.argv, env: proc.env, cwd } as Launch };
 }
 
+/** The owner's pick for the director (row property `director`): its row's model, effort and mode go into the start command, so the restart
+ *  starts with them and the same conversation. The row is the one place the pick lives; a row that is no director keeps its launch. */
+export function pickedLaunch(row: { director?: unknown; model?: string | null; effort?: string | null; permission_mode?: string | null } | null, launch: Launch, cmd: { setFlag(argv: string[], flag: string, value?: string): string[] }): { launch: Launch; model: string | null } {
+  if (!row?.director) return { launch, model: null };
+  let argv = cmd.setFlag(launch.argv, "--model", row.model ?? undefined);
+  argv = cmd.setFlag(argv, "--effort", row.effort ?? undefined); argv = cmd.setFlag(argv, "--permission-mode", row.permission_mode ?? undefined);
+  return { launch: { ...launch, argv }, model: row.model ?? null };
+}
+
 /** Stop the agent's session and wait until its process is gone. False: it did not stop. */
 export async function stopSession(session: string, pid: number, d: AgentDeps): Promise<boolean> {
   const gone = async (ms: number) => { for (const until = d.now() + ms; d.alive(pid) && d.now() < until; ) await d.sleep(200); return !d.alive(pid); };
@@ -137,13 +146,15 @@ export async function startSession(o: { id: string; name: string; session: strin
     if (built?.missing.length) (await import("./sleep")).tellBoss(byName(name)!, `${name} starts with its last good folder, because its setup cannot be used now: ${built.missing.join(", ")}`);
     const had = channel && !(built && !built.setup) && !next ? withChannelEnv(channel, launch.env) : launch.env;
     const env = had.AGENTNET_MOD ? { ...had, AGENTNET_MOD: outOfBundle(had.AGENTNET_MOD) } : had; // the manual is read from there
-    const rt = runtimeFor(id), cmd = rt.cmd, launcher = o.conversation == null && !rt.caps.protocol ? launcherOf(row) : null; // a start of the same conversation replays the command; a fresh one may run the owner's own start command
+    const rt = runtimeFor(id), cmd = rt.cmd;
+    const pick = pickedLaunch(row as Parameters<typeof pickedLaunch>[0], launch, cmd); if (row?.director && row.effort && get(id)?.effort !== row.effort) { emit({ agent: id, type: "EffortMeasured", data: { effort: row.effort }, source: "service", ts: d.now() }); flush(); } // the fold reads the effort at the next start
+    const launcher = o.conversation == null && !rt.caps.protocol ? launcherOf(row) : null; // a start of the same conversation replays the command; a fresh one may run the owner's own start command
     let command: string;
     if (launcher) { // it sets its own environment, flags and channels; it gets the old model and the prompt
-      const rest = cmd.launcherArgs(launch.argv, o.prompt ?? RESUME_PROMPT, cmd.statusSettings());
+      const rest = cmd.launcherArgs(pick.launch.argv, o.prompt ?? RESUME_PROMPT, cmd.statusSettings());
       command = built ? scriptCommand(script, [launcher, ...built.args, ...rest], env) : launcherCommand(launcher, rest);
     } else {
-      const argv = cmd.withStatus(cmd.resumeArgv(rt.caps.protocol ? runnerInner(launch.argv) : launch.argv, o.conversation, o.model, o.prompt ?? RESUME_PROMPT, get(id)?.effort ?? null), env);
+      const argv = cmd.withStatus(cmd.resumeArgv(rt.caps.protocol ? runnerInner(pick.launch.argv) : pick.launch.argv, o.conversation, pick.model ?? o.model, o.prompt ?? RESUME_PROMPT, get(id)?.effort ?? null), env);
       writeFileSync(script, cmd.startScript(rt.caps.protocol ? runnerArgv(rt.kind, argv) : argv, env), { mode: 0o600 }); // a protocol adapter: the runner drives the child over stdio
       if (rt.caps.protocol) useAgentd(session); // no terminal program: agentd hosts the runner, so a server restart does not end it
       command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;

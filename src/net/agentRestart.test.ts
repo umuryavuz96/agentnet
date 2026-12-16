@@ -181,6 +181,15 @@ describe("restart", () => {
     expect([s.name, s.gen, s.boss, s.life, s.pid, s.session]).toEqual(["builder-one", 1, "root", "live", 900, "sid-1"]);
   });
 
+  test("the director (row property director): the row's model, effort and mode go into the start command, the same session is resumed; an agent's row is not read", async () => {
+    store.emit({ agent: rootId, type: "AgentConnected", data: { session: "sr-1", pid: 500, model: "claude-sonnet-x" }, source: "mod" }); store.flush();
+    db().run("UPDATE agents SET model = 'claude-opus-x', effort = 'high', permission_mode = 'plan' WHERE id = ?", [rootId]);
+    const { w, deps } = world({ session: "agentnet-root", hello: false });
+    const r = ar.restartAgent("root", "test", deps); expect(r.ok).toBe(true); if (r.ok) await r.done;
+    expect(w.scriptText).toContain("'--model' 'claude-opus-x'"); expect(w.scriptText).toContain("'--effort' 'high'");
+    expect(w.scriptText).toContain("'--permission-mode' 'plan'"); expect(w.scriptText).toContain("'--resume' 'sr-1'");
+    expect(w.scriptText).not.toContain("'claude-sonnet-x'");
+  });
   test("the new process starts through the agent's runtime: its start adds what the provider needs, as a wake does", async () => {
     const rtm = await import("../runtime"), base = rtm.resolveRuntime({});
     const seen: { env: Record<string, string>; conversation: string | null }[] = [];

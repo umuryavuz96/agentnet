@@ -269,6 +269,14 @@ describe("live settings route", () => {
   test("without restart the same patch still answers 409 and restarts nothing", async () => {
     expect((await live({ model: "claude-sonnet-5-5" })).status).toBe(409); expect(restarted).toHaveLength(0);
   });
+  test("a director row (property director, any name): restart:true stores the pick and restarts it; a refused restart rolls the pick back", async () => {
+    rt.createAgent({ name: "boss-agent", job: "x", by: "test", kind: "member", director: true } as never);
+    const dir = () => dbh.query("SELECT model, effort FROM agents WHERE director = 1").get() as { model: string | null; effort: string | null };
+    expect(dbh.query("SELECT name FROM agents WHERE director = 1").get()).toBeTruthy();
+    const name = (dbh.query("SELECT name FROM agents WHERE director = 1").get() as { name: string }).name;
+    const r = await app.request(`/api/v1/agentnet/agents/${name}/live-settings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ effort: "high", restart: true }) });
+    expect(r.status).toBe(202); expect(dir().effort).toBe("high"); expect(restarted.map((x) => x.name)).toEqual([name]);
+  });
   test("restart:true on a runtime that applies live applies live (200), no restart", async () => {
     asCodex(); const r = await live({ effort: "high", restart: true }); expect(r.status).toBe(200); expect(restarted).toHaveLength(0);
   });

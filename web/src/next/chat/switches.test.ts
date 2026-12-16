@@ -14,28 +14,32 @@ const row = (o: Record<string, unknown>) => ({ provider: "alpha", model: "a1", e
 
 describe("switchView", () => {
   test("lists only the models, efforts of the chosen model and modes of the runtime", () => {
-    const v = switchView(LIST, row({}), false);
+    const v = switchView(LIST, row({}));
     expect(v.model.items.map((i) => i.value)).toEqual(["a1", "a2"]);
     expect(v.effort.items.map((i) => i.value)).toEqual(["low", "high"]);
     expect(v.mode.items.map((i) => i.value)).toEqual(["default", "plan"]);
     expect([v.model.value, v.effort.value, v.mode.value]).toEqual(["a1", "low", "default"]);
   });
   test("efforts follow the model: a model with none disables the effort control with a reason", () => {
-    const v = switchView(LIST, row({ model: "a2", effort: null }), false);
+    const v = switchView(LIST, row({ model: "a2", effort: null }));
     expect(v.effort.items).toEqual([]); expect(v.effort.off).toMatch(/effort/i);
   });
-  test("a runtime that offers no choice and the director get disabled controls with a reason", () => {
-    const b = switchView(LIST, row({ provider: "bare", model: null }), false);
+  test("a runtime that offers no choice gets disabled controls with a reason", () => {
+    const b = switchView(LIST, row({ provider: "bare", model: null }));
     for (const k of ["model", "effort", "mode"] as const) expect(b[k].off).toBeTruthy();
-    const r = switchView(LIST, row({}), true);
-    for (const k of ["model", "effort", "mode"] as const) expect(r[k].off).toBeTruthy();
+  });
+  test("the director gets the lists of its provider, like any agent; nothing is disabled", () => {
+    const r = switchView(LIST, row({}));
+    expect(r.model.items.map((i) => i.value)).toEqual(["a1", "a2"]);
+    expect(r.effort.items.map((i) => i.value)).toEqual(["low", "high"]);
+    for (const k of ["model", "effort", "mode"] as const) expect(r[k].off).toBeNull();
   });
   test("tells whether a change applies live, from the advertised flags", () => {
-    expect(switchView(LIST, row({}), false).live).toEqual({ mode: false, model: false, effort: false });
-    expect(switchView(LIST, row({ provider: "beta", model: "b1", effort: null }), false).live.model).toBe(true);
+    expect(switchView(LIST, row({})).live).toEqual({ mode: false, model: false, effort: false });
+    expect(switchView(LIST, row({ provider: "beta", model: "b1", effort: null })).live.model).toBe(true);
   });
   test("never maps a mode: only the runtime's own values are listed", () => {
-    expect(switchView(LIST, row({}), false).mode.items.some((i) => i.value === "auto" || i.value === "bypassPermissions")).toBe(false);
+    expect(switchView(LIST, row({})).mode.items.some((i) => i.value === "auto" || i.value === "bypassPermissions")).toBe(false);
   });
 });
 describe("outcome", () => {

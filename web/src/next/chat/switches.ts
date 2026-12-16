@@ -12,15 +12,15 @@ export interface SwitchView { model: Switch; effort: Switch; mode: Switch; /** w
 export interface AgentFacts { provider?: string; model?: string | null; effort?: string | null; permissionMode?: string | null }
 
 const NONE = { mode: false, model: false, effort: false };
-export function switchView(list: readonly RuntimeView[], a: AgentFacts | null | undefined, isRoot: boolean): SwitchView {
+export function switchView(list: readonly RuntimeView[], a: AgentFacts | null | undefined): SwitchView {
   const kind = a?.provider ?? "", r = list.find((x) => x.kind === kind), live = r?.liveSettings ?? NONE;
-  const why = (what: string) => (isRoot ? "The director's model is set by agentnet." : !r ? "This agent's runtime is not known here." : `${r.label} offers no ${what} choice.`);
-  const models = isRoot || !r ? [] : modelsOf(list, kind), cur = fitModel(list, kind, a?.model)?.id ?? a?.model ?? "";
-  const efforts = isRoot || !r ? [] : effortsOf(list, kind, cur), modes = isRoot || !r ? [] : modesOf(list, kind);
+  const why = (what: string) => (!r ? "This agent's runtime is not known here." : `${r.label} offers no ${what} choice.`);
+  const models = !r ? [] : modelsOf(list, kind), cur = fitModel(list, kind, a?.model)?.id ?? a?.model ?? "";
+  const efforts = !r ? [] : effortsOf(list, kind, cur), modes = !r ? [] : modesOf(list, kind);
   const mode = a?.permissionMode ?? modes[0]?.value ?? "";
   return {
     model: { items: models.map((m) => ({ value: m.id, label: m.label })), value: cur, off: models.length > 1 || (models.length === 1 && models[0]!.id !== cur) ? null : why("model") },
-    effort: { items: efforts.map((e) => ({ value: e, label: e })), value: efforts.includes(a?.effort ?? "") ? a!.effort! : "", off: efforts.length ? null : isRoot || !r ? why("effort") : cur ? `${modelLabel(models, cur)} has no effort levels.` : why("effort") },
+    effort: { items: efforts.map((e) => ({ value: e, label: e })), value: efforts.includes(a?.effort ?? "") ? a!.effort! : "", off: efforts.length ? null : !r ? why("effort") : cur ? `${modelLabel(models, cur)} has no effort levels.` : why("effort") },
     mode: { items: modes.map((m) => ({ value: m.value, label: m.label, hint: m.hint })), value: mode, off: modes.length > 1 ? null : why("mode") },
     live,
   };
