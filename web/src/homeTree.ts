@@ -7,9 +7,10 @@
 // status patch moves no row.
 import type { AgentRow } from "./net";
 import { waitsToStart } from "./director";
+import { startFailedOld } from "./startFailed";
 
 /** What the tree reads from a row. A change of anything else (state, doing, cost) never regroups. */
-export type TreeRow = Pick<AgentRow, "id" | "name" | "boss" | "life"> & Partial<Pick<AgentRow, "held" | "director" | "needs" | "project" | "startFailed">>;
+export type TreeRow = Pick<AgentRow, "id" | "name" | "boss" | "life"> & Partial<Pick<AgentRow, "held" | "director" | "needs" | "project" | "startFailed" | "spawnedAt" | "lifeSince">>;
 
 /** One level of a group: its key, title, goal number and icon (none: the default group icon). */
 export interface GroupLevel { key: string; title: string; num?: number; icon?: "folder" | "target" }
@@ -52,8 +53,9 @@ export const treeKey = (rows: Record<string, TreeRow | undefined>): string =>
 /** The roots of the tree, in order: the director, then the groups. */
 export type HomeTree = TreeNode[];
 
-export function buildHomeTree(rows: Record<string, TreeRow | undefined>, dir: string, grouping: Grouping = GROUPINGS[0]!): HomeTree {
-  const all = Object.values(rows).filter((r): r is TreeRow => !!r);
+export function buildHomeTree(rows: Record<string, TreeRow | undefined>, dir: string, grouping: Grouping = GROUPINGS[0]!, now: number = Date.now()): HomeTree {
+  const every = Object.values(rows).filter((r): r is TreeRow => !!r);
+  const all = every.filter((r) => !startFailedOld(r, every, now)); // AGENT-1273: an old failed start leaves the list (the map chip holds it)
   const byName = (a: TreeRow, b: TreeRow) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
   const isDir = (r: TreeRow) => !!r.director || r.name === dir;
   const dirRow = all.filter(isDir).sort((a, b) => Number(isClosed(a)) - Number(isClosed(b)))[0] ?? null;
