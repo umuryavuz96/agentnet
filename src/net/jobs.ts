@@ -49,8 +49,12 @@ const isWork = (tool: unknown) => typeof tool === "string" && !tool.startsWith("
 /** Short display title; the original step text remains available as detail. */
 export function stepTitle(text: string): string {
   const clean = text.replace(/\*\*|__|`/g, "").trim();
-  const delimiter = clean.search(/: |\. /);
-  if (delimiter >= 0 && delimiter <= 80) return clean.slice(0, delimiter).trim();
+  // the first ": " or ". " that ends a real title: at least two words before it and no bracket left open ("Server: a route…" keeps going)
+  for (const m of clean.matchAll(/: |\. /g)) {
+    const head = clean.slice(0, m.index).trim();
+    if (head.length > 80) break;
+    if (head.split(/\s+/).length >= 2 && (head.match(/\(/g)?.length ?? 0) === (head.match(/\)/g)?.length ?? 0)) return head;
+  }
   if (clean.length <= 80) return clean;
   const prefix = clean.slice(0, 79);
   const boundary = prefix.search(/\s+\S*$/);

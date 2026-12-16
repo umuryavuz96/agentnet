@@ -232,14 +232,16 @@ describe("step titles", () => {
     expect(jb.stepTitle("a".repeat(80))).toBe("a".repeat(80));
     expect(jb.stepTitle("a".repeat(81))).toBe("a".repeat(79) + "…");
     expect(jb.stepTitle("word ".repeat(20))).toBe("word ".repeat(15).trimEnd() + "…");
+    expect(jb.stepTitle("Server: a start / status / code / cancel route for a token account sign-in under /api/v1/accounts")).toBe("Server: a start / status / code / cancel route for a token account sign-in…"); // one word is not a title
+    expect(jb.stepTitle("Red tests (a fake CLI: link, code, token) then green")).toBe("Red tests (a fake CLI: link, code, token) then green"); // no split inside brackets
   });
   test("new and old steps carry titles while preserving text", () => {
     const s = ev(ev(base(), "JobOpened"), "PlanSet", { steps: ["Outcome: details"] });
-    expect(s.jobs![0]!.steps[0]).toMatchObject({ title: "Outcome", text: "Outcome: details" });
+    expect(s.jobs![0]!.steps[0]).toMatchObject({ title: "Outcome: details", text: "Outcome: details" }); // one word before the colon is not a title: the short text stays whole
     const added = ev(s, "StepAdded", { text: "Added. More details" });
-    expect(added.jobs![0]!.steps[1]).toMatchObject({ title: "Added", text: "Added. More details" });
+    expect(added.jobs![0]!.steps[1]).toMatchObject({ title: "Added. More details", text: "Added. More details" });
     const old = structuredClone(s);
     delete (old.jobs![0]!.steps[0] as { title?: string }).title;
-    expect(jb.jobsOf(old)[0]!.steps[0]).toMatchObject({ title: "Outcome", text: "Outcome: details" });
+    expect(jb.jobsOf(old)[0]!.steps[0]).toMatchObject({ title: "Outcome: details", text: "Outcome: details" }); // one word before the colon is not a title: the short text stays whole
   });
 });
