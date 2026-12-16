@@ -1,13 +1,15 @@
 # Usage numbers
 
 agentnet shows how much of your Claude plan's 5-hour and weekly windows is used, and uses the numbers for the stop lines
-and model routing. It gets them only from what Claude Code documents. It reads no Claude login token, no keychain item
-and no credentials file, and it calls no Anthropic API.
+and model routing. It reads them from Anthropic's usage endpoint (`/api/oauth/usage`), the way usage apps such as
+CodexBar do, with agentnet's own login for the account (`accounts/<id>/oauth-token`), else the Claude Code login on this
+Mac. The login goes only to that one URL, as agentnet (never as Claude Code), and is never logged or returned. It never
+runs the model with it. When the endpoint does not answer, the status line below is the source.
 
 | What | Source |
 |---|---|
 | Signed in or not, plan name | `claude auth status` ([CLI reference](https://code.claude.com/docs/en/cli-reference)) |
-| 5-hour and weekly percent, reset times | the `rate_limits` that Claude Code gives a [status line command](https://code.claude.com/docs/en/statusline) |
+| 5-hour and weekly percent, reset times | the usage endpoint, else the `rate_limits` that Claude Code gives a [status line command](https://code.claude.com/docs/en/statusline) |
 
 ## Setup
 

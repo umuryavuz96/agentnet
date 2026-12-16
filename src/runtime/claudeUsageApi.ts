@@ -1,11 +1,13 @@
 // The Claude account's usage windows from Anthropic's own usage endpoint, the way the open-source Orca app reads them
 // (orca src/main/rate-limits/providers/claude/claude-oauth-usage-request.ts: GET /api/oauth/usage, Bearer token, beta header).
-// The token comes from the account's own Claude Code login (config folder file, else the macOS keychain item) at run time.
+// The token is agentnet's own login for the account first (accounts/<id>/oauth-token, the one agents start with), else the
+// Claude Code login on this Mac (config folder file, then the macOS keychain item), read at run time.
 // It goes to the one usage URL and nowhere else. It is never logged, stored or returned. A failure gives a kind, never the token.
 // readUsage (claudeUsage.ts) takes the kept reading as one more source; the status line files stay the fallback.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { accountDir, DEFAULT_ACCOUNT } from "../core/layout";
 import type { UsageWindow } from "./claudeUsage";
 
 export const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
@@ -30,9 +32,10 @@ export function parseOAuthUsage(j: Json | null | undefined): UsageWindow[] {
   return out;
 }
 
-/** The access token of the account's login: <config dir>/.credentials.json, else the macOS keychain item Claude Code writes. null when neither has one. */
-export async function loginToken(): Promise<string | null> {
+/** The access token: agentnet's own login for the account, else <config dir>/.credentials.json, else the macOS keychain item Claude Code writes; null when none has one. */
+export async function loginToken(account: string = DEFAULT_ACCOUNT): Promise<string | null> {
   if (process.env.NODE_ENV === "test") return null; // a test never reads a real login
+  try { const t = readFileSync(join(accountDir("claude-code", account), "oauth-token"), "utf8").trim(); if (t) return t; } catch { /* agentnet has no login for it */ }
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   const fromJson = (raw: string): string | null => { try { const t = JSON.parse(raw)?.claudeAiOauth?.accessToken; return typeof t === "string" && t ? t : null; } catch { return null; } };
   try { const t = fromJson(readFileSync(join(configDir, ".credentials.json"), "utf8")); if (t) return t; } catch { /* no file */ }
@@ -51,7 +54,7 @@ export async function fetchUsage(d: ApiDeps = {}): Promise<ApiReading> {
   if (!token) return { ok: false, kind: "no-token" };
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), d.timeoutMs ?? API_TIMEOUT_MS);
   try {
-    const res = await (d.fetch ?? fetch)(USAGE_URL, { headers: { Authorization: `Bearer ${token}`, "anthropic-beta": "oauth-2025-04-20", "User-Agent": "claude-code/2.1.0" }, signal: ctl.signal });
+    const res = await (d.fetch ?? fetch)(USAGE_URL, { headers: { Authorization: `Bearer ${token}`, "anthropic-beta": "oauth-2025-04-20", "User-Agent": "agentnet" }, signal: ctl.signal });
     if (res.status === 401 || res.status === 403) return { ok: false, kind: "unauthorized" };
     if (res.status === 429) return { ok: false, kind: "rate-limited" };
     if (!res.ok) return { ok: false, kind: "failed" };

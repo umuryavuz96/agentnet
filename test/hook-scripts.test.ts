@@ -248,16 +248,19 @@ describe("triage.py through claude -p", () => {
 });
 
 describe("no API key anywhere", () => {
-  test("git grep finds no Anthropic API key, endpoint or version header outside docs/internal", () => {
-    // agentnet runs on the Claude Code subscription only. The pattern is built in parts so this file does not match itself.
-    const re = ["ANTHROPIC_API" + "_KEY", "api\\.anthropic" + "\\.com", "anthropic" + "-version"].join("|");
+  test("git grep finds no Anthropic API key or model call outside docs/internal", () => {
+    // agentnet runs on the Claude Code subscription only: no API key, no Messages API call. Parts, so this file does not match itself.
+    const re = ["ANTHROPIC_API" + "_KEY", "api\\.anthropic" + "\\.com/v1", "anthropic" + "-version"].join("|");
     const p = Bun.spawnSync(["git", "grep", "-nE", re, "--", ".", ":!docs/internal"], { cwd: REPO });
     expect(p.stdout.toString()).toBe("");
   });
-  test("nothing reads Claude Code's login token or calls the undocumented usage endpoint", () => {
-    // Apps may not collect Claude login tokens. Usage comes from the status line's rate_limits. Parts, so no self-match.
-    const re = ["oauth" + "/usage", "find-generic" + "-password", "Claude Code" + "-credentials", "\\.credentials" + "\\.json", "claudeAi" + "Oauth", "oauth" + "-2025"].join("|");
-    const p = Bun.spawnSync(["git", "grep", "--untracked", "-nE", re, "--", "."], { cwd: REPO });
-    expect(p.stdout.toString()).toBe("");
+  test("the Claude login is read in one place, only to read usage, and never sent as Claude Code", () => {
+    // The owner (15 Dec 2026): read usage through the provider's API, as usage apps do (CodexBar, Claudius). The login stays in one file,
+    // goes only to the usage URL, and the request names agentnet, not Claude Code (faking the client is what Anthropic blocks).
+    const re = ["find-generic" + "-password", "Claude Code" + "-credentials", "claudeAi" + "Oauth", "oauth" + "/usage"].join("|");
+    const p = Bun.spawnSync(["git", "grep", "-lE", re, "--", "src", "plugin", "web/src", "desktop/src", "hooks", "scripts"], { cwd: REPO });
+    expect(p.stdout.toString().trim().split("\n").filter(Boolean).filter((f) => !f.endsWith(".test.ts"))).toEqual(["src/runtime/claudeUsageApi.ts"]);
+    const ua = Bun.spawnSync(["git", "grep", "-nE", "User-Agent.{0,6}claude" + "-code", "--", "src", "plugin"], { cwd: REPO });
+    expect(ua.stdout.toString()).toBe("");
   });
 });

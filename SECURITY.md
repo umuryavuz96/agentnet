@@ -39,9 +39,10 @@ gets no rights for being local. Only `/v1/health` and the sign-in page answer wi
 | `agents/<name>/token` | 0600 | That agent only |
 | `accounts/<id>/oauth-token` | 0600 | The Claude login that agents start with |
 
-agentnet never reads Claude Code's own login (no keychain item, no credentials file) and calls no Anthropic API. It
-asks `claude auth status` whether Claude Code is signed in, and takes usage numbers from the status line
-([docs/usage.md](docs/usage.md)).
+agentnet uses a Claude login for one call only: it reads usage from Anthropic's usage endpoint with the account's
+`oauth-token`, else the Claude Code login on this Mac (credentials file or keychain item), at run time. The token goes
+only to that URL, as agentnet, and is never logged, stored or returned; agentnet never runs the model with it. It asks
+`claude auth status` whether Claude Code is signed in ([docs/usage.md](docs/usage.md)).
 
 API bodies never contain token values or token file paths. Login codes live in memory only, and sessions are stored as
 hashes.
