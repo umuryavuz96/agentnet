@@ -49,7 +49,8 @@ export function parseRolloutLine(line: string): Parsed | null {
   if (o.type === "response_item") {
     if (p.type === "message") {
       const text = textOf(p.content);
-      if (p.role === "user" && text && !/^<[a-z_]+>/.test(text)) return { history: { id: `m:${ts}:${String(p.id ?? "").slice(-8)}`, ts, kind: "owner", text: clip(text) } };
+      // Codex writes its context as user messages: "<environment_context>" and the text of AGENTS.md (the agent's rules). Nobody typed them.
+      if (p.role === "user" && text && !/^(?:<[a-z_]+>|# AGENTS\.md instructions\b)/.test(text)) return { history: { id: `m:${ts}:${String(p.id ?? "").slice(-8)}`, ts, kind: "owner", text: clip(text) } };
       if (p.role === "assistant" && text) return { history: { id: String(p.id ?? `a:${ts}`), ts, kind: "assistant", text: clip(text) } };
       return null;
     }

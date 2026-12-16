@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { bootPrompt } from "./providerStart";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -356,6 +357,16 @@ describe("a transcript that is not Claude Code's", () => {
     expect(own[0]?.nonce).toBe("n1");
     expect(claims).toEqual(["Reply PONG"]);
     expect(p.items.filter((i) => i.kind === "event").length).toBe(1); // the boot prompt is agentnet's, never the owner
+  });
+  test("a Codex chat starts with one folded start line: no AGENTS.md text, no context, no bubble of the owner", () => {
+    const dir = mkdtempSync(join(tmpdir(), "feed-cx-")), path = join(dir, "r.jsonl");
+    const row = (id: string, text: string) => JSON.stringify({ timestamp: "2026-12-16T10:19:51.289Z", type: "response_item", payload: { type: "message", role: "user", id, content: [{ type: "input_text", text }] } }) + "\n";
+    writeFileSync(path, row("u0", "# AGENTS.md instructions\n\n<INSTRUCTIONS>\n# Core rules\n</INSTRUCTIONS>") + row("u1", "<environment_context>\n  <cwd>/x</cwd>\n</environment_context>")
+      + row("u2", bootPrompt("probe-1", "root", "say PONG", true)) + row("u3", "How do AGENTS.md files work?"));
+    const p = new FeedParser(path, "x", () => null).reading(resolveRuntime({ provider: "codex" })); p.update();
+    expect(p.items.filter((i) => i.kind === "owner").map((i) => i.text)).toEqual(["How do AGENTS.md files work?"]);
+    expect(p.items.filter((i) => i.kind === "event").length).toBe(1);
+    expect(JSON.stringify(p.items)).not.toContain("Core rules");
   });
   test("a Claude runtime keeps the Claude reader", () => {
     const p = new FeedParser(fx, "x", () => null).reading(resolveRuntime({})); p.update();

@@ -15,7 +15,7 @@ export const AUTO_PROMPTS = {
   "handoff-ask": { label: "Asked to write a handoff", show: "note", body: true },
   "handoff-agent": { label: "Started fresh with a handoff", show: "note", body: true },
   scan: { label: "Scan started", show: "hide", legacy: [/^Begin the scan\.$/] },
-  boot: { label: "Agent started with its brief", show: "note", body: true, legacy: [/^You are [a-z0-9-]+ on the agentnet \(boss: [a-z0-9-]+\)\./] },
+  boot: { label: "Agent started with its brief", show: "note", body: true, legacy: [/^You are [a-z0-9-]+ on (?:the )?agentnet \(boss: [a-z0-9-]+\)\./] },
   "draft-action": { label: "Button pressed in a work", show: "note", body: true, starts: ["[draft-action] "] },
   schedule: { label: "Scheduled job", show: "note", body: true },
   event: { label: "Event", show: "note", body: true },
