@@ -136,5 +136,16 @@ test("a turn end with a usage limit posts TurnEnded with its limit (AGENT-1279)"
   await wait(() => n.calls.some((c) => c.body?.events?.[0]?.type === "TurnEnded"));
   const ev = n.calls.find((c) => c.body?.events?.[0]?.type === "TurnEnded")!.body.events[0];
   expect(ev.data).toMatchObject({ reason: "error", limit: { text: "limit", resetsAt: 5 } });
+});
+
+test("settings on a poll answer reach the adapter before the delivery of the same answer", async () => {
+  const n = net(), f = fake(), got: any[] = [];
+  f.a.setSettings = (w) => { got.push(w); f.log.push("settings"); };
+  const h = await runProtocolHost(f.a, opts(n));
+  n.polls.push({ settings: { model: "m2", effort: "high" }, settingsRev: 7, owner: [{ nonce: "n1", text: "go" }] });
+  await wait(() => f.log.includes("deliver:go"));
+  f.emit({ type: "settingsApplied" }); await wait(() => n.calls.some((x) => x.path === "/live-ack"));
+  expect(n.calls.find((x) => x.path === "/live-ack")!.body).toEqual({ rev: 7 });
+  expect(got).toEqual([{ model: "m2", effort: "high" }]); expect(f.log.indexOf("settings")).toBeLessThan(f.log.indexOf("deliver:go"));
   await h.stop();
 });

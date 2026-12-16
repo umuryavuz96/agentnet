@@ -41,6 +41,7 @@ export async function runProtocolHost(agent: ProtocolAgent, o: HostOpts): Promis
   if (hi.status !== 200) throw new Error(`hello failed: ${hi.status}`);
   let again = false; // a server restart forgets the caps and the queue: say hello again once a poll gets through (as the plugin does)
 
+  let liveRev = 0; // the revision of the settings the adapter holds; said back once a turn/start carried them
   let turn = "", prompt = "", text = "", usage = { input: 0, output: 0 };
   const seenTools = new Set<string>(), mail: string[] = [];
   let mailTimer: ReturnType<typeof setTimeout> | null = null;
@@ -87,6 +88,7 @@ export async function runProtocolHost(agent: ProtocolAgent, o: HostOpts): Promis
       if (o.onTurnEnd) turnCleanup = turnCleanup.then(o.onTurnEnd).catch(() => {});
       if (mail.length) mailTimer = setTimeout(flushMail, o.mailGapMs ?? 500);
     }
+    else if (e.type === "settingsApplied") void call("POST", "/live-ack", { rev: liveRev }).catch(() => null);
     else if (e.type === "exit") ac.abort();
   });
 
@@ -96,9 +98,10 @@ export async function runProtocolHost(agent: ProtocolAgent, o: HostOpts): Promis
       if (ac.signal.aborted) return;
       if (!res || res.status !== 200) { again = true; await new Promise((r) => setTimeout(r, 500)); continue; }
       if (again) { again = false; await hello(); }
-      const j = JSON.parse(res.text || "{}") as { messages?: { id: number }[]; text?: string | null; owner?: { text: string }[]; abort?: unknown; endCommands?: boolean };
+      const j = JSON.parse(res.text || "{}") as { messages?: { id: number }[]; text?: string | null; owner?: { text: string }[]; abort?: unknown; endCommands?: boolean; settings?: Record<string, string>; settingsRev?: number };
       if (j.messages?.length) await call("POST", "/ack", { ids: j.messages.map((m) => m.id) }).catch(() => null);
       // Stop ends the turn. Send now (an abort without endCommands) is a steer: the item below goes into the running turn.
+      if (j.settings && agent.setSettings) { agent.setSettings(j.settings); liveRev = j.settingsRev ?? liveRev; } // before any deliver of this answer: the next turn carries them
       if (j.abort !== undefined && j.endCommands) await agent.interrupt().catch(() => {});
       const own = (j.owner ?? []).map((x) => x.text).filter(Boolean);
       if (own.length) { const t = own.join("\n\n"); if (agent.idle()) { prompt = t; await agent.deliver(t).catch(() => {}); } else await agent.steer(t).catch(() => {}); }

@@ -9,7 +9,7 @@ import { accountDir, providerDir } from "../core/layout";
 import { codexAccount, codexDeviceScreen, type Connect } from "./connect";
 import MODELS from "./codexModels.json";
 import type { AgentDeps } from "../net/agentRestart";
-import { CODEX_START_MODES, codexBinary, configuredAccountHome, prepareCodexConfig, rememberCodexMachine } from "./codexConfig";
+import { CODEX_START_MODES, codexBinary, configuredAccountHome, policyOf, prepareCodexConfig, rememberCodexMachine } from "./codexConfig";
 import { keptLimits } from "./codexLimits";
 import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
 import { press, sessionTarget, typeText } from "./terminal";
@@ -233,6 +233,14 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     launch,
     prepareConfig: (agent, setup) => prepareCodexConfig(agent, setup, { plugin: false }), // the runner reports turns itself: hooks would poll too
     protocolStart: (argv, env) => codexProtocolStart(argv, env),
+    liveSettings: { mode: true, model: true, effort: true },
+    liveWire(p) {
+      const w: Record<string, string> = {};
+      if (p.model) w.model = p.model;
+      if (p.effort) w.effort = p.effort;
+      if (p.mode) { const ok = CODEX_START_MODES.map((m) => m.value as string); if (!ok.includes(p.mode)) return { ok: false, reason: `Codex takes the modes ${ok.join(", ")}, not ${p.mode}` }; const m = policyOf(p.mode); w.approval = m.approval; w.sandbox = m.sandbox; }
+      return { ok: true, wire: w };
+    },
     beforeStart: () => ({}),
     env: () => ({}),
     async start(spec, deps) { const m = await parts.agentRestart(); return m.startSession(spec, (deps as AgentDeps | undefined) ?? m.realDeps); },

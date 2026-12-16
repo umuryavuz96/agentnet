@@ -8,6 +8,9 @@ import { problem, type Env } from "../core/http";
 import { nextRun } from "./cron";
 import { denyPermits } from "./permits";
 import { emit, flush, get, type Snapshot } from "./store";
+import { db } from "../core/db";
+import { effortError } from "../runtime/modelInfo";
+import { livePut } from "./liveSettings";
 import { byName, enqueueMessage, holdForOwner, releaseOwnerHold, PANEL, resolveTo, retireAgent, subjectOf, NAME_RE, type AgentRow } from "./routes";
 import { agentSession, hasSession, realTmux, type Tmux } from "./windows";
 import { runtimeFor } from "../runtime";
@@ -190,6 +193,31 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     const told = adminAction(t, "run-now", line.job);
     audit(c.get("actor"), "agentnet.run-now", `${t.name}:${id}`, "ok", c.get("trace"));
     return c.json({ agent: t.name, id, kind: sched.kind, started: true, told });
+  });
+  // Change mode, model and effort of a running agent: the runtime says what it takes live (Runtime.liveSettings). 422: a value it does not offer.
+  // 409: it cannot apply that setting live; restart and resume does it. The values go on the agent row; the host takes them with its next poll.
+  api.post("/agentnet/agents/:name/live-settings", async (c) => {
+    const t = find(String(c.req.param("name")));
+    if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
+    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>, bad = (m: string) => problem(c, 422, "Can't do that", m);
+    const patch: { mode?: string; model?: string; effort?: string } = {};
+    for (const k of ["mode", "model", "effort"] as const) { if (b[k] === undefined) continue; if (typeof b[k] !== "string" || !b[k]) return bad(`${k} must be a non-empty string`); patch[k] = b[k] as string; }
+    if (!Object.keys(patch).length) return bad("send mode, model or effort");
+    const rt = runtimeFor(t.id), live = rt.liveSettings, no = (what: string) => problem(c, 409, "Can't do that", `${rt.label ?? rt.kind} cannot change ${what} on a running agent. Use restart and resume.`, { hint: "restart and resume" });
+    for (const k of Object.keys(patch) as (keyof typeof patch)[]) if (!live || !live[k]) return no(k);
+    if (patch.mode) {
+      const own = (rt.startModes?.() ?? []).map((m) => m.value); // one source: the modes the runtime lists (the same as the spawn route)
+      if (!own.includes(patch.mode)) return bad(`permissionMode ${patch.mode} is not a mode of ${rt.label ?? rt.kind}. It takes: ${own.join(", ") || "none"}`);
+    }
+    const row = db().query("SELECT model FROM agents WHERE id = ?").get(t.id) as { model: string | null } | null, why = effortError(rt, patch.model ?? row?.model, patch.effort);
+    if (why) return bad(why);
+    const w = rt.liveWire?.(patch);
+    if (!w) return no("settings");
+    if (!w.ok) return bad(w.reason);
+    for (const [col, v] of [["model", patch.model], ["effort", patch.effort], ["permission_mode", patch.mode]] as const) if (v) db().run(`UPDATE agents SET ${col} = ? WHERE id = ?`, [v, t.id]);
+    livePut(t.id, w.wire);
+    audit(c.get("actor"), "agentnet.live-settings", `${t.name}:${Object.keys(patch).join(",")}`, "ok", c.get("trace"));
+    return c.json({ agent: t.name, applied: patch, from: "next turn" });
   });
   api.get("/agentnet/agents/:name/mcp", (c) => {
     const t = find(String(c.req.param("name")));

@@ -38,6 +38,10 @@ export function codexAppServer(o: CodexOpts): ProtocolAgent & { threadId: string
   const subs = new Set<(e: ProtocolEvent) => void>();
   const emit = (e: ProtocolEvent) => { for (const f of subs) f(e); };
 
+  let next: Json = {}; // model, effort, approvalPolicy, sandboxPolicy for each turn/start after a live change
+  let fresh = false; // values set and not yet carried by a turn/start
+  // SandboxPolicy of `codex app-server generate-ts` (v2/SandboxPolicy.ts): readOnly needs networkAccess
+  const SANDBOX: Record<string, Json> = { "read-only": { type: "readOnly", networkAccess: false }, "danger-full-access": { type: "dangerFullAccess" } };
   const send = (m: Json) => tp?.write(JSON.stringify(m));
   const rpc = (method: string, params?: Json): Promise<any> => new Promise((ok, no) => {
     const n = ++id, t = setTimeout(() => { pending.delete(n); no(new Error(`${method} timed out`)); }, o.requestMs ?? 60_000);
@@ -109,6 +113,13 @@ export function codexAppServer(o: CodexOpts): ProtocolAgent & { threadId: string
   };
   const agent: ProtocolAgent & { threadId: string | null } = {
     get threadId() { return thread; },
+    setSettings(w) {
+      if (w.model) next.model = w.model;
+      if (w.effort) next.effort = w.effort;
+      if (w.approval) next.approvalPolicy = w.approval;
+      if (w.sandbox && SANDBOX[w.sandbox]) next.sandboxPolicy = SANDBOX[w.sandbox];
+      fresh = Object.keys(next).length > 0;
+    },
     async start(s) {
       tp = o.transport(); tp.onLine(line);
       tp.onExit((code) => { for (const w of pending.values()) { clearTimeout(w.t); w.no(new Error("codex app-server exited")); } pending.clear(); busy = false; emit({ type: "exit", code }); });
@@ -122,7 +133,7 @@ export function codexAppServer(o: CodexOpts): ProtocolAgent & { threadId: string
     },
     async deliver(t) {
       busy = true;
-      try { const r = await rpc("turn/start", { threadId: thread, input: text(t) }); turn = r?.turn?.id ?? turn; }
+      try { const r = await rpc("turn/start", { threadId: thread, input: text(t), ...next }); turn = r?.turn?.id ?? turn; if (fresh) { fresh = false; emit({ type: "settingsApplied" }); } }
       catch (e) { busy = false; turn = null; emit({ type: "turnEnded", turn: "", reason: "error", detail: (e as Error).message }); }
     },
     async steer(t) {

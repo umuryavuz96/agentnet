@@ -169,3 +169,19 @@ test("a spend limit is a limit too; a short throttle or another failure is not",
     if (want) expect(end.limit).toEqual({ text: LIMIT_MSG }); else expect(end.limit).toBeUndefined();
   }
 });
+
+test("setSettings: the next turn/start carries model, effort and the mode's policy; a turn before it carries none", async () => {
+  const s = server(basic), a = mk(s);
+  await a.start(start); await a.deliver("one");
+  expect(s.got.at(-1).params).toEqual({ threadId: "th1", input: [{ type: "text", text: "one", text_elements: [] }] });
+  s.push({ method: "turn/completed", params: { threadId: "th1", turn: { id: "tu1", status: "completed" } } }); await Bun.sleep(5);
+  const ev = events(a);
+  a.setSettings!({ model: "m2", effort: "high", approval: "on-request", sandbox: "read-only" });
+  await a.deliver("two");
+  expect(ev.filter((e) => e.type === "settingsApplied")).toHaveLength(1); // said once, after the turn/start that carried them
+  expect(s.got.at(-1).params).toMatchObject({ threadId: "th1", model: "m2", effort: "high", approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly", networkAccess: false } }); // shape of v2/SandboxPolicy.ts
+  s.push({ method: "turn/completed", params: { threadId: "th1", turn: { id: "tu1", status: "completed" } } }); await Bun.sleep(5);
+  a.setSettings!({ sandbox: "danger-full-access", approval: "never" });
+  await a.deliver("three");
+  expect(s.got.at(-1).params).toMatchObject({ model: "m2", effort: "high", approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } }); // earlier values stay
+});

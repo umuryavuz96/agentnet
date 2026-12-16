@@ -221,3 +221,38 @@ describe("routes", () => {
     expect(rt.nameMap().get("@panel")).toBe("admin");
   });
 });
+
+describe("live settings route", () => {
+  const live = (body: unknown) => req("POST", "/live-settings", body);
+  const row = () => dbh.query("SELECT model, effort, permission_mode FROM agents WHERE name = 'ctl-agent'").get() as { model: string | null; effort: string | null; permission_mode: string | null };
+  const asCodex = () => dbh.run("UPDATE agents SET provider = 'codex', model = 'gpt-5.5' WHERE name = 'ctl-agent'");
+  test("a runtime with no live setting answers 409 with the restart hint; nothing is stored", async () => {
+    const r = await live({ model: "claude-sonnet-5-5" }); expect(r.status).toBe(409);
+    expect(JSON.stringify(await r.json())).toMatch(/restart and resume/i); expect(row().model).not.toBe("claude-sonnet-5-5");
+  });
+  test("an unknown agent is 404, an empty body 422", async () => {
+    expect((await app.request("/api/v1/agentnet/agents/nobody-here/live-settings", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(404);
+    asCodex(); expect((await live({})).status).toBe(422);
+  });
+  test("a value the runtime does not offer answers 422 with the reason", async () => {
+    asCodex();
+    for (const b of [{ mode: "auto" }, { mode: "bypassPermissions" }, { mode: "bypass" }, { effort: "ultra" }, { mode: "acceptEdits" }]) { const r = await live(b); expect(r.status).toBe(422); expect(JSON.stringify(await r.json()).length).toBeGreaterThan(30); }
+    expect(row().permission_mode).toBeNull();
+  });
+  test("a good patch answers 200, stores model, effort and mode on the row and queues the wire values for the host", async () => {
+    asCodex();
+    const r = await live({ mode: "default", model: "gpt-5.5", effort: "high" }); expect(r.status).toBe(200);
+    expect(row()).toEqual({ model: "gpt-5.5", effort: "high", permission_mode: "default" });
+  });
+  test("pending values survive a server restart until the adapter acks them", async () => {
+    asCodex(); const ls = await import("./liveSettings"), id = aid("ctl-agent");
+    expect((await live({ mode: "plan", model: "gpt-5.5", effort: "high" })).status).toBe(200);
+    const want = { model: "gpt-5.5", effort: "high", approval: "on-request", sandbox: "read-only" };
+    expect(ls.liveTake(id)).toEqual({ rev: 1, wire: want }); expect(ls.liveTake(id)).toBeNull(); // handed out once per module life
+    ls._liveReset(); // the server restarted: the module forgets what it sent, the DB keeps the values
+    expect(ls.liveReady(id)).toBe(true); expect(ls.liveTake(id)).toEqual({ rev: 1, wire: want });
+    await live({ effort: "low" }); ls.liveAck(id, 1); // a newer patch stays after an ack of the older one
+    expect(ls.liveTake(id)).toEqual({ rev: 2, wire: { ...want, effort: "low" } });
+    ls.liveAck(id, 2); ls._liveReset(); expect(ls.liveReady(id)).toBe(false); expect(ls.liveTake(id)).toBeNull();
+  });
+});

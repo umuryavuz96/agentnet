@@ -155,6 +155,12 @@ export interface EnvSpec { contextWindow?: number | null }
 /** The maker's mark as inline vector paths: the web draws it and names no maker. A fill of "currentColor" follows the text colour. */
 export interface Mark { viewBox: string; paths: { d: string; fill?: string }[] }
 
+/** What a running agent can change without a restart. `mode`: the permission modes it takes; model, effort: true when it takes them. */
+export interface LiveSettings { mode?: boolean; /** the allowed modes are Runtime.startModes() */ model?: boolean; effort?: boolean }
+/** One partial change of a running agent. */
+export interface LivePatch { mode?: string; model?: string; effort?: string }
+/** What the adapter's process gets: the values in its own words (Codex: model, effort, approval, sandbox). */
+export type LiveWire = Record<string, string>;
 export interface Runtime {
   /** The provider kind; the value of agents.provider. */
   readonly kind: string;
@@ -165,6 +171,10 @@ export interface Runtime {
   /** The vendor this kind is the own CLI of (for example "google" for a Google CLI). A catalog row of that vendor draws this kind's mark, even when another kind runs the same maker's models. Absent: the kind owns no vendor. */
   readonly maker?: string;
   readonly caps: Caps;
+  /** What a running agent of this kind changes live. Absent: nothing (restart and resume). */
+  readonly liveSettings?: LiveSettings;
+  /** Only with liveSettings: the patch in the adapter's words for its process, or why it is refused. Pure. */
+  liveWire?(patch: LivePatch): { ok: true; wire: LiveWire } | { ok: false; reason: string };
   /** What part of a setup.json this kind can carry: one level per part, a note for each part that is not full. */
   readonly setup: SetupCaps;
   /** Write the setup bundle in the agent's own folders, after prepareConfig. Returns what it applied and what it dropped. The default kind writes its setup in buildEnv: it does nothing here. */

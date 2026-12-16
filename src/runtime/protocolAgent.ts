@@ -9,6 +9,7 @@ export type ProtocolEvent =
   | { type: "toolCall"; id: string; title: string; status: "pending" | "running" | "done" | "failed"; input?: unknown; output?: string }
   | { type: "permissionAsk"; id: string; tool: string; detail: string; options: { id: string; label: string; allow: boolean }[] }
   | { type: "usage"; input: number; output: number }
+  | { type: "settingsApplied" }                                       // a turn/start carried the values of setSettings
   | { type: "exit"; code: number | null };
 export interface ProtocolAgent {
   start(o: { cwd: string; env: Record<string, string>; resume: string | null; mcp: { name: string; command: string; args: string[]; env: Record<string, string> }[] }): Promise<{ session: string }>;
@@ -17,6 +18,8 @@ export interface ProtocolAgent {
   interrupt(): Promise<void>;                     // Stop: Codex turn/interrupt, agy session/cancel. The queue stays.
   answer(permissionId: string, optionId: string): Promise<void>;   // the owner's card answer; no answer is never an allow
   on(cb: (e: ProtocolEvent) => void): () => void;
+  /** Optional: values for the next turn (the wire of Runtime.liveWire). Earlier values stay until a new one replaces them. */
+  setSettings?(wire: Record<string, string>): void;
   idle(): boolean;
   stop(): Promise<void>;                          // ends the process
 }

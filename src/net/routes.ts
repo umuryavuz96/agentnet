@@ -40,6 +40,7 @@ import { helloFrom, isHeld } from "./restartHold";
 import { nudgeIdle } from "./nudge";
 import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatAnswers";
 import { cutEndsCommands, cutTurn, ownerHeld, ownerReady, ownerTake, ownerTakeCut, setOwnerAbortable, setOwnerCapable, setOwnerSteers, setOwnerWaker } from "./ownerPlugin";
+import { liveAck, liveReady, liveTake, setLiveWaker } from "./liveSettings";
 import { loadedSaid, mcpReady, mcpReported, mcpTake, setMcpCapable, setMcpWaker } from "./mcpControl";
 import { linkPosted, linkReady, linkTake, setLinkCapable, setLinkWaker } from "./linkCards";
 import { installReadDoor, readAnswer, setSourceCapable, setSourceWaker, sourcePosted, sourceReady, sourceTake } from "./works/sourceRead";
@@ -180,6 +181,7 @@ export const setNudger = (fn: (agent: string) => void) => { nudger = fn; };
 const wake = (agent: string) => { sleeper(agent); nudger(agent); for (const w of waiters.get(agent) ?? []) w(); };
 setOwnerWaker((name) => { const a = byName(name); if (a) { wake(a.id); if (ownerReady(name)) nudgeIdle(a.id); } }); // owner chat via the plugin (ownerPlugin.ts)
 export const wakeByName = (name: string) => { const a = byName(name); if (a) wake(a.id); };
+setLiveWaker((id) => wake(id));
 setMcpWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // the per-session MCP switch (mcpControl.ts)
 setLinkWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // a link another agent's chat cannot read (linkCards.ts)
 setSourceWaker((name) => { const a = byName(name); if (a) wake(a.id); }); // a Sidekick source read (works/sourceRead.ts)
@@ -695,7 +697,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     pollOpened(a.id);
     try {
       const answered = () => answersDue(a.name, a.spawned_at).length > 0; // the owner's tap on a question (chatAnswers.ts)
-      const urgent = () => ownerReady(a.name) || mcpReady(a.name) || linkReady(a.name) || sourceReady(a.name) || answered(); // nothing of these waits for agent mail
+      const urgent = () => ownerReady(a.name) || mcpReady(a.name) || liveReady(a.id) || linkReady(a.name) || sourceReady(a.name) || answered(); // nothing of these waits for agent mail
       if (wait > 0 && (isHeld(a.id) || (!msgs.length && !urgent()))) {
         await new Promise<void>((res) => { const set = waiters.get(a.id) ?? waiters.set(a.id, new Set()).get(a.id)!; const w = () => { set.delete(w); clearTimeout(t); clearInterval(turnEnd); res(); }; set.add(w); const t = setTimeout(w, wait * 1000);
           // held owner prompts leave when the turn ends: nothing else wakes this poll then (ownerPlugin.ts)
@@ -706,11 +708,11 @@ export function agentnetRoutes(api: Hono<Env>) {
     } finally { pollClosed(a.id); }
     if (c.req.raw.signal.aborted) return c.body(null, 499 as 400); // the client went away mid-poll (killed, or reconnecting): the sweep decides
     if (isHeld(a.id)) return c.json({ messages: [], text: null }); // being restarted: the old process is handed nothing
-    const own = ownerTake(a.name), endCommands = cutEndsCommands(a.name), cut = ownerTakeCut(a.name), mcp = mcpTake(a.name), lookup = linkTake(a.name), reads = sourceTake(a.name), answers = answersDue(a.name, a.spawned_at);
+    const own = ownerTake(a.name), endCommands = cutEndsCommands(a.name), cut = ownerTakeCut(a.name), mcp = mcpTake(a.name), settings = liveTake(a.id), lookup = linkTake(a.name), reads = sourceTake(a.name), answers = answersDue(a.name, a.spawned_at);
     const names = nameMap(), out = msgs.map((m) => pub(m, names));
     const me = byName(a.name), leads = !!me && !isDirector(me) && isLead(me); // read now: an agent made lead mid-session gets its tools on this answer
     const changed = changedToolsets(a), sets = changed ? { toolsets: changed } : {}; // a setup change: the new sets on this answer (toolsets/registry.ts)
-    return c.json({ ...sets, messages: out, text: out.length ? (c.req.query("full") === "1" ? fullDeliveryText(out) : deliveryText(out)) : null, ...(leads ? { lead: true } : {}), ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text: withChatOrigin(text), command: slashOf(text) })) } : {}), ...(cut === null ? {} : { abort: cut, ...(endCommands ? { endCommands } : {}) }), ...(mcp ? { mcp } : {}), ...(lookup ? { lookup } : {}), ...(reads ? { sourceReads: reads } : {}), ...(answers.length ? { answers } : {}) });
+    return c.json({ ...sets, messages: out, text: out.length ? (c.req.query("full") === "1" ? fullDeliveryText(out) : deliveryText(out)) : null, ...(leads ? { lead: true } : {}), ...(own.length ? { owner: own.map(({ nonce, text }) => ({ nonce, text: withChatOrigin(text), command: slashOf(text) })) } : {}), ...(cut === null ? {} : { abort: cut, ...(endCommands ? { endCommands } : {}) }), ...(mcp ? { mcp } : {}), ...(settings ? { settings: settings.wire, settingsRev: settings.rev } : {}), ...(lookup ? { lookup } : {}), ...(reads ? { sourceReads: reads } : {}), ...(answers.length ? { answers } : {}) });
   });
   // The session's MCP servers as the plugin reads them (after hello, a switch, or the panel asking).
   // A call of a built-in tool set's tool (toolsets/registry.ts): the set and the grant are read again at this call.
@@ -753,6 +755,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     audit(`agent:${a.name}`, "agentnet.owner-drop", a.id, "ok", c.get("trace"));
     return c.body(null, 204);
   });
+  r.post("/live-ack", async (c: Ctx) => { const b = await body(c); if (typeof b.rev === "number") liveAck(c.get("agent").id, b.rev); return c.body(null, 204); }); // a turn/start carried the live settings (liveSettings.ts)
   r.post("/ack", async (c: Ctx) => { // the mod has handed the message to the model (submit resolved, or the pointer is stored)
     const a = c.get("agent"), b = await body(c), ids = Array.isArray(b.ids) ? b.ids.map(Number).filter(Number.isFinite) : [];
     const now = Date.now();
