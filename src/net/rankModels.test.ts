@@ -31,6 +31,15 @@ const prov = (kind: string, o: Partial<SnapshotProvider> = {}): SnapshotProvider
 const snap = (...providers: SnapshotProvider[]): Snapshot => ({ at: NOW, providers });
 const top = (s: { provider: string; account: string; model: string }[]) => s.map((x) => `${x.provider}/${x.account}/${x.model}`);
 
+test("unpriced models use family slot, and a known price beats an unknown price", () => {
+  const astra = { id: "gpt-6.3-astra", size: "big" as const, efforts: [], price: null, slot: 5 };
+  const sol = { id: "gpt-6.2-sol", size: "big" as const, efforts: [], price: null, slot: 4 };
+  const choose = (models: SnapshotProvider["models"]) => rankModels({ tier: "big", effort: null, snapshot: snap(prov(OTHER, { models })), modes: {} })[0]!.model;
+  expect(choose([astra, sol])).toBe("gpt-6.2-sol");
+  const priced = { ...astra, id: "priced", price: { in: 1, out: 10 } };
+  expect(choose([sol, priced])).toBe("priced");
+});
+
 test("the default provider at reserve and another with room: the other provider's big model comes first", () => {
   const s = rankModels({ tier: "big", effort: "high", snapshot: snap(prov(MAIN), prov(OTHER)), modes: { [MAIN]: "reserve", [OTHER]: "normal" } });
   expect(top(s)).toEqual([`${OTHER}/main/${OTHER}-big`]);
@@ -106,11 +115,12 @@ test("the effort is clamped to the model's efforts; a model with none gets null;
 
 test("a provider whose reading throws is out with 'no reading'; the others still rank", () => {
   const base = apiRuntime({ config: () => null });
-  const models = (kind: string) => () => [{ match: kind, id: `${kind}-big`, size: "big", efforts: ["high"] }] as unknown as ReturnType<Runtime["models"]>;
+  const models = (kind: string) => () => [{ match: kind, id: `${kind}-big`, size: "big", slot: 4, efforts: ["high"] }] as unknown as ReturnType<Runtime["models"]>;
   const ok = (kind: string): Runtime => ({ ...base, kind, caps: { ...base.caps, accountWindows: true }, models: models(kind),
     account: () => ({ windows: [{ key: "w", pct: 10, resetsAt: NOW / 1000 + 3600, hours: 168 }], readAt: NOW / 1000, source: "fake", reason: null, plan: null, noSessionLimit: false }) });
   const bad: Runtime = { ...ok("broken"), account: () => { throw new Error("boom"); } };
   const sn = providerSnapshot(NOW, [bad, ok("fine")]);
+  expect(sn.providers[1]!.models[0]!.slot).toBe(4);
   const s = rankModels({ tier: "big", effort: "high", snapshot: sn, modes: {} });
   expect(top(s)).toEqual(["fine/main/fine-big"]);
   let err: unknown = null;

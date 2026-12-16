@@ -2,7 +2,7 @@
 // Names no provider: kinds, accounts, windows and models come from the snapshot; the owner's provider_order is data in model-routing.json.
 // Rank key, in order: (1) the account is not stopped; (2) the model size equals the tier, else the nearest size up, then down;
 // (3) the provider's mode (normal, careful, eco); (4) the place in provider_order (absent: the default provider first);
-// (5) the most room under the stop line over the account's windows; (6) the lower output price (none: equal).
+// (5) the most room under the stop line over the account's windows; (6) known lower output price, then family slot.
 // Fallback: a signed-out or reserve provider, or one with every account stopped, is out with its reason; no candidate left throws RouteBlocked.
 import { join } from "node:path";
 import { EFFORTS } from "../core/efforts";
@@ -39,11 +39,13 @@ const label = (kind: string) => labelOf(runtimes().find((r) => r.kind === kind) 
 
 /** How far a size is from the tier: 0 the same, then one up, one down, two up, two down... */
 const distance = (size: Size, tier: Size) => { const d = SIZES.indexOf(size) - SIZES.indexOf(tier); return d === 0 ? 0 : d > 0 ? 2 * d - 1 : -2 * d; };
+const price = (m: SnapshotModel) => m.price?.out ?? Infinity;
+const cmp = (a: number[], b: number[]) => { for (let k = 0; k < a.length; k++) { if (a[k]! < b[k]!) return -1; if (a[k]! > b[k]!) return 1; } return 0; };
+const costKey = (m: SnapshotModel) => [price(m), m.slot ?? Infinity];
 
 /** The model of a provider for a tier: the nearest size (up before down), then the lower output price. */
 function modelFor(models: SnapshotModel[], tier: Size): SnapshotModel | null {
-  const price = (m: SnapshotModel) => m.price?.out ?? Infinity;
-  return [...models].sort((a, b) => distance(a.size, tier) - distance(b.size, tier) || price(a) - price(b))[0] ?? null;
+  return [...models].sort((a, b) => cmp([distance(a.size, tier), ...costKey(a)], [distance(b.size, tier), ...costKey(b)]))[0] ?? null;
 }
 
 /** The same tier-to-model selection for each connected provider shown by the Routing page. */
@@ -95,11 +97,10 @@ export function rankModels(i: RankInput): Suggestion[] {
       const room = roomOf(a, lines);
       out.push({ provider: p.kind, account: a.id, model: m.id, effort: clampEffort(i.effort, m.efforts), tier: i.tier,
         reason: [`${m.size} on ${name} (${mode}), account ${a.id}, room ${Math.round(room)}%`, ...notes].join("; "),
-        key: [distance(m.size, i.tier), MODE_RANK[mode], place(p.kind), -room, m.price?.out ?? 0] });
+        key: [distance(m.size, i.tier), MODE_RANK[mode], place(p.kind), -room, ...costKey(m)] });
     }
   }
   if (!out.length) throw new RouteBlocked(`no provider can run a ${i.tier} job: ${reasons.join("; ")}`, reasons);
-  const cmp = (a: number[], b: number[]) => { for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return a[k]! - b[k]!; return 0; };
   return out.sort((a, b) => cmp(a.key, b.key)).map(({ key: _k, ...s }) => s);
 }
 

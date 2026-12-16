@@ -8,7 +8,7 @@ import { guardOf, isConnected, windowLabel } from "./providerUsage";
 
 export interface SnapshotWindow { kind: string; hours: number; pct: number; resetsAt: number | null }
 export interface SnapshotAccount { id: string; plan: string | null; readAt: number | null; stopped: string | null; windows: SnapshotWindow[] }
-export interface SnapshotModel { id: string; size: Size; efforts: string[]; price: { in: number; out: number } | null }
+export interface SnapshotModel { id: string; size: Size; efforts: string[]; price: { in: number; out: number } | null; slot?: number }
 export interface SnapshotProvider { kind: string; connected: boolean; accounts: SnapshotAccount[]; models: SnapshotModel[] }
 export interface Snapshot { at: number; providers: SnapshotProvider[] }
 
@@ -29,7 +29,7 @@ function modelsOf(rt: Runtime): SnapshotModel[] {
     return rt.models().flatMap((m) => {
       const size = m.size;
       if (!m.id || !size || !SIZES.includes(size)) return [];
-      return [{ id: m.id, size, efforts: m.efforts ? [...m.efforts] : effortsUpTo(m.effortTop),
+      return [{ id: m.id, size, slot: m.slot, efforts: m.efforts ? [...m.efforts] : effortsUpTo(m.effortTop),
         price: typeof m.in === "number" && typeof m.out === "number" ? { in: m.in, out: m.out } : null }];
     });
   } catch { return []; }
