@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { routeResult } from "../next/agents/agent";
 // The one agent card: the 2D map, the Cards view and the director (running, not running, first set-up) all draw this.
 // Anatomy: the agent's maker logo, dimmed when it has no live session (an amber or red edge when it needs you or is blocked);
 // name, chips, state ring and details button in one top row; the model and the context figure under it; the line it works on; plan progress; the context window
@@ -178,7 +177,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
           <button v-if="row" type="button" class="fdet" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop @pointerdown.stop><Icon name="panel-right" :size="14" /></button>
         </span>
         <span v-if="row" class="fr fmr">
-          <span v-if="routeResult(row.audit)" class="fmd">{{ routeResult(row.audit) }}</span><ProviderModel v-else class="fmd" :row="row" />
+          <ProviderModel class="fmd" :row="row" />
           <span v-if="isRoot" class="fchip role">Director</span><span v-else-if="isLead" class="fchip role">Lead</span>
           <span v-if="row.standing && !isRoot" class="fchip" title="Standing: not finished or put to sleep">Standing</span>
           <span v-if="winOpen" class="fchip win" title="Its Terminal window is open on the server Mac"><Icon name="square-terminal" :size="11" /> open</span>
