@@ -59,6 +59,7 @@ import { trailSearch, trailInject, cassReady } from "./trailSearch";
 import { lineDetail, linesList } from "./linesView";
 import { approveProposal, lessonCaller, listProposals, proposeLesson, proposeRule, proposeSkill, rejectProposal } from "./proposals";
 import { RouteBlocked } from "./autoroute";
+import { providerSnapshot } from "./providerSnapshot";
 import { suggest, type Suggestion } from "./rankModels";
 import { freshName, planSpawn, type PlanInput } from "./placement";
 import { fromBody as launchFromBody, saveLaunch, touchSession } from "./launchRecord";
@@ -584,6 +585,11 @@ export async function launchRoute(c: Context, b: Record<string, unknown>, a: Age
  *  boss on the map (`orphan`); the router picks the model. */
 /** The folder a non-Claude agent works in when nobody named a project: agents/<name>/work under the agentnet home, made on the spot. */
 const agentWorkFolder = (name: string): string => { const d = join(ROOT, "agents", name, "work"); mkdirSync(d, { recursive: true }); return d; };
+/** The usage of the account an agent runs on, for its audit line: " account_usage=5h:33%,week:21%"; "" with no reading. An agent counts this number, no other account's. */
+function usageOf(provider: string, account: string): string {
+  const w = providerSnapshot(Date.now()).providers.find((p) => p.kind === provider)?.accounts.find((a) => a.id === account)?.windows ?? [];
+  return w.length ? ` account_usage=${w.map((x) => `${x.hours === 168 ? "week" : `${x.hours}h`}:${Math.round(x.pct)}%`).join(",")}` : "";
+}
 export async function ownerSpawn(b: Record<string, unknown>): Promise<{ ok: true; name: string } | { ok: false; name?: string; status: 409 | 422 | 429 | 502; error: string }> {
   // AGENT-1283: an agent whose hooks do not come from Claude settings (Codex) reads the project files of its cwd, so it never starts in the director's project (the owner's home): it gets its own work folder
   const alien = typeof b.provider === "string" && !resolveRuntime({ provider: b.provider }).caps.settingsHooks, home = alien ? undefined : directorRow<AgentRow>()?.project ?? undefined, input = { ...b, ...(home ? { project: home } : {}), orphan: true };
@@ -1340,10 +1346,11 @@ export function agentnetRoutes(api: Hono<Env>) {
           else pick = ranked.find((s) => ch.providerFrom === "default" || s.provider === ch.provider) ?? null;
         }
         if (pick) { ch.provider = pick.provider; ch.model = pick.model; ch.modelFrom = "router"; plan = { ...plan, tier: pick.tier }; if (pick.effort && !str(b.effort)) plan = { ...plan, effort: pick.effort }; if (!str(b.account)) acct = pick.account; }
+        if (plan.reserved && !pick && ch.provider === DEFAULT_PROVIDER && acct === DEFAULT_ACCOUNT) return problem(c, 409, "Reserve mode", plan.reserved); // nothing else took it: the account it would run on is at its stop line
         if (ch.provider !== provider) { provider = ch.provider; prt = resolveRuntime({ provider }); } // AGENT-1262: the setup of the type stays for another provider: its adapter takes it as a SetupBundle (Runtime.applySetup)
         if (ch.model && ch.model !== plan.model) plan = { ...plan, model: ch.model, reasons: [...plan.reasons, `provider ${ch.provider}: ${ch.providerFrom}`, `model ${ch.model}: ${ch.modelFrom}`] };
       }
-      if (kind === "agent" && plan) { const t = plan.tier ?? "-", from = chosenFrom; plan = { ...plan, audit: [plan.audit?.replace(/(^|\s)model=\S+/g, "$1").replace(/ +/g, " ").trim(), `final=${provider}/${plan.model ?? "default"} account=${acct} tier=${t} from=${from}`].filter(Boolean).join("\n") }; } // the real provider and model, once choose() and the router have spoken
+      if (kind === "agent" && plan) { const t = plan.tier ?? "-", from = chosenFrom; plan = { ...plan, audit: [plan.audit?.replace(/(^|\s)model=\S+/g, "$1").replace(/(^|\s)usage=/g, `$1${DEFAULT_PROVIDER}_usage=`).replace(/ +/g, " ").trim(), `final=${provider}/${plan.model ?? "default"} account=${acct} tier=${t} from=${from}${usageOf(provider, acct)}`].filter(Boolean).join("\n") }; } // the real provider and model, once choose() and the router have spoken
       if (kind === "agent") { // AGENT-1260: the owner's effort must fit the model; the router's own pick is clamped to the model's levels
         const m = plan?.model ?? str(b.model), asked = str(b.effort);
         const bad422 = asked ? effortError(prt, m, asked) : null;

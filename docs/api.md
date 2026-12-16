@@ -22,7 +22,7 @@ Body: `name`, `job`, `boss`, `project`, `team`, and optional `model`, `effort`, 
 `risk` (0-3, default 1), `need` (persona keywords) and `ask` (the owner's words; they can name a model). When `model`, `effort` or `soul`
 is missing, the service picks it: the estimated hours of the brief, or of `job` and `goal` with no brief, pick the model ([model-routing.md](model-routing.md)); a value you give always wins. The 201 reply adds
 `model`, `effort`, `soul`, `audit` (`mode=… model=… effort=… hours=… pct=… reason=…` and `soul=…` lines) and `warnings`. The audit line is kept on the
-agent record. In reserve mode (a usage window at or above its own stop line, 95% by default) the spawn is refused with 409 `Reserve mode`. Members (`kind: "member"`) are not routed.
+agent record. In reserve mode (a usage window at or above its own stop line, 95% by default) a spawn goes to another provider or account that has room; with none it is refused with 429 and the reason of each provider, and a spawn that names a model of the default provider with 409 `Reserve mode`. Members (`kind: "member"`) are not routed.
 `name`, `boss`, `team` and `project` are placed the same way (see "Where a new agent lands" in docs/director.md); the reply adds `name`, `boss`, `team`, `compact_window` (tokens) and `reasons`.
 **Goal.** `goal` (8+ characters) is required for a new agent: the outcome that means it is done, not what it does (that is `job`). A missing or short goal
 is refused with 422 `goal is required: what does done look like?`. Exempt: root, channel bots joining as `kind: "member"` (`agentnet-join.sh`), and the auto team

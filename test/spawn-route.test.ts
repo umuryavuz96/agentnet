@@ -45,6 +45,18 @@ describe("spawn takes the top suggestion of the router", () => {
     expect(a?.audit).toContain(`final=${ALT}/alt-big`); expect(a?.audit).toMatch(/tier=(small|medium|big|top)/); expect(a?.audit).toContain("account=main"); expect(a?.audit).toContain("from=router"); expect(a?.audit).not.toMatch(/(?:^|\s)model=/);
     expect(asked.at(-1)?.tier).toMatch(/^(small|medium|big|top)$/);
   });
+  test("the default provider at its stop line stops no other provider; alone it refuses with 409", async () => {
+    const file = join(home, "usage.json"), was = readFileSync(file, "utf8");
+    const set = (pct: number) => writeFileSync(file, JSON.stringify({ last: { fetchedAt: Date.now() / 1000, windows: [{ key: "five_hour", pct, resetsAt: null, hours: 5 }] } }));
+    try {
+      set(100); answer = () => [sug(ALT, "alt-big")];
+      const r = await spawn({ name: "sr-full" }); expect(r.status).toBe(201);
+      expect(row("sr-full")).toMatchObject({ provider: ALT, model: "alt-big" });
+      expect(row("sr-full")!.audit).not.toMatch(/(?:^|\s)usage=/); // never another account's number without its name
+      answer = () => []; expect((await spawn({ name: "sr-full-2" })).status).toBe(409); expect(row("sr-full-2")).toBeNull();
+      answer = () => [sug(ALT, "alt-big")]; expect((await spawn({ name: "sr-full-3", model: "haiku" })).status).toBe(409);
+    } finally { writeFileSync(file, was); }
+  });
   test("a named provider wins; only its own top suggestion counts", async () => {
     answer = () => [sug(ALT, "alt-big"), sug(OTHER, "other-big")];
     const r = await spawn({ name: "sr-named", provider: OTHER }); expect(r.status).toBe(201);

@@ -95,15 +95,17 @@ test("explicit soul is kept; the soul line is skipped", async () => {
   expect(r.soul).toBe("my/soul"); expect(r.audit).not.toContain("soul=");
 });
 
-test("reserve mode refuses, even with an explicit model", async () => {
+test("the default provider at its stop line: a named model is refused, any other spawn keeps its tier and says why", async () => {
   usage(95);
-  await expect(routeSpawn({ name: "backend-1" })).rejects.toBeInstanceOf(RouteBlocked);
+  const r = await routeSpawn({ name: "backend-1" });
+  expect(r.reserved).toMatch(/usage reserve: BLOCKED/); expect(r.tier).toBeTruthy(); expect(r.warnings.join()).toContain("usage reserve");
+  await expect(routeSpawn({ name: "backend-1", model: "opus" })).rejects.toBeInstanceOf(RouteBlocked);
   await expect(routeSpawn({ name: "backend-1", model: "opus" })).rejects.toThrow(/reserve/);
 });
 
 test("each window meets its own stop line: a high week stops a spawn although the 5-hour window is low", async () => {
   writeFileSync(join(d, "usage.json"), JSON.stringify({ last: { fetchedAt: Date.now() / 1000, windows: [{ key: "five_hour", pct: 10, resetsAt: null, hours: 5 }, { key: "seven_day", pct: 96, resetsAt: null, hours: 168 }] } }));
-  await expect(routeSpawn({ name: "backend-1" })).rejects.toThrow(/weekly window 96% >= its stop line 95/);
+  expect((await routeSpawn({ name: "backend-1" })).reserved).toMatch(/weekly window 96% >= its stop line 95/);
 });
 
 test("role candidates: name, trailing dash parts dropped, the brain's role, the job's role, then the default", () => {

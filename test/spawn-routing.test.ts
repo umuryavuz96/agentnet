@@ -31,10 +31,10 @@ test("explicit model wins over the pick", async () => {
   expect(j.model).toBe("haiku");
 });
 
-test("reserve mode refuses with 409 and creates no agent", async () => {
+test("no provider with room: refused with the reason of each, and no agent is made", async () => {
   usage(95);
   const r = await call("/v1/admin/spawn", { name: "backend-7" });
-  expect(r.status).toBe(409); expect(JSON.stringify(await r.json())).toContain("reserve");
+  expect(r.status).toBe(429); expect(JSON.stringify(await r.json())).toContain("reserve mode");
   expect((await call("/v1/agent/agents/backend-7")).status).toBe(404);
 });
 
