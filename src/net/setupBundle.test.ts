@@ -37,8 +37,10 @@ test("the bundle holds the skills, servers, rules, permissions and hooks that bu
 });
 
 test("it writes no folder: the config dir of the agent is not made", () => {
-  bundleOf(row("env-2"), project);
-  expect(existsSync(cfg.ownConfigDir("env-2"))).toBe(false); expect(existsSync(join(ROOT, "agents", "env-2"))).toBe(false);
+  const name = `sb-nofolder-${crypto.randomUUID().slice(0, 8)}`; // no other file uses this name, so a shared ROOT cannot hold its folder
+  expect(existsSync(join(ROOT, "agents", name))).toBe(false); expect(existsSync(cfg.ownConfigDir(name))).toBe(false);
+  bundleOf(row(name), project);
+  expect(existsSync(cfg.ownConfigDir(name))).toBe(false); expect(existsSync(join(ROOT, "agents", name))).toBe(false);
 });
 
 test("a setup that names a skill that is not there throws the same DefError as a start", () => {

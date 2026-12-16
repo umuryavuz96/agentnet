@@ -8,6 +8,7 @@ process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-map-"));
 const { Database } = await import("bun:sqlite");
 const { Hono } = await import("hono");
 const { useDatabase, db } = await import("../core/db");
+const { ROOT } = await import("../core/config"); // fixed at the first import: other files may change process.env.AGENTNET_HOME later
 const { tracing } = await import("../core/http");
 const st = await import("./store");
 const rt = await import("./routes");
@@ -136,7 +137,7 @@ describe("the runtime registry for the dialog", () => {
     expect(r.status).toBe(200);
     const proj = argv[argv.indexOf("--project") + 1]!, name = argv[0]!;
     expect(proj).not.toBe(owner);
-    expect(proj).toBe(join(process.env.AGENTNET_HOME!, "agents", name, "work"));
+    expect(proj).toBe(join(ROOT, "agents", name, "work"));
     expect(existsSync(proj)).toBe(true);
     rt._setLauncher(); db().run("UPDATE agents SET project = NULL WHERE name = 'root'");
   });
