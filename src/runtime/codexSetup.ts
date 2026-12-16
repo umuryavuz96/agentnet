@@ -66,7 +66,13 @@ export interface SetupDeps extends ConfigDeps { bun?: string }
 export async function applyCodexSetup(agent: string, bundle: SetupBundle, deps: SetupDeps = {}): Promise<SetupReport> {
   const dir = deps.dir ?? providerDir(agent, "codex"), repo = deps.repo ?? REPO, bun = deps.bun ?? process.execPath, bin = deps.bin ?? codexBinary();
   const market = join(dir, "agentnet-bridge", "codex"), pkg = join(market, SETUP_PLUGIN), marketFile = join(market, ".agents", "plugins", "marketplace.json");
-  if (!existsSync(marketFile)) throw new Error(`codex setup: ${marketFile} is missing: run prepareCodexConfig first`);
+  // plugin:false (a protocol runtime): prepareCodexConfig wrote no bridge plugin, so the setup plugin gets a marketplace of its own and carries no hooks (the runner reports turns).
+  const noBridge = deps.plugin === false;
+  if (!existsSync(marketFile)) {
+    if (!noBridge) throw new Error(`codex setup: ${marketFile} is missing: run prepareCodexConfig first`);
+    mkdirSync(dirname(marketFile), { recursive: true });
+    writeFileSync(marketFile, JSON.stringify({ name: "agentnet-local", plugins: [] }, null, 2) + "\n");
+  }
   const applied = emptyApplied(), dropped: SetupReport["dropped"] = [], files: string[] = [];
   const keys = new Set(bundle.keys);
 
@@ -89,6 +95,7 @@ export async function applyCodexSetup(agent: string, bundle: SetupBundle, deps: 
   const hooks: Record<string, unknown[]> = {}, all: SetupHooks = {};
   for (const src of [bundle.hooks, bundle.lifted.hooks]) for (const [ev, gs] of Object.entries(src)) all[ev] = [...(all[ev] ?? []), ...gs];
   for (const [ev, groups] of Object.entries(all)) {
+    if (noBridge) { dropped.push({ part: "hooks", item: ev, why: "the runner reports turns itself: no hooks in a protocol agent" }); continue; }
     if (!CODEX_EVENTS.includes(ev)) { dropped.push({ part: "hooks", item: ev, why: "codex has no such event" }); continue; }
     for (const g of groups) {
       const hs = g.hooks.flatMap((h) => {

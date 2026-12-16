@@ -127,4 +127,17 @@ describe("applyCodexSetup (design 3.4 check 2)", () => {
     for (const f of walk(w.dir)) { const t = readFileSync(f, "utf8"); expect(t).not.toContain(SECRET); expect(t).not.toContain("never-printed"); }
     expect(emptyApplied()).toBeTruthy();
   });
+  test("a protocol agent has no bridge plugin: the setup still writes the bundle, with no hooks, in a marketplace of its own", async () => {
+    const w = world("proto"), deps = { ...w.deps, plugin: false };
+    await prepareCodexConfig("dev-1", { project: w.project, setup: w.bundle }, deps); // plugin:false: no marketplace.json
+    expect(existsSync(join(w.dir, "agentnet-bridge", "codex", ".agents", "plugins", "marketplace.json"))).toBe(false);
+    const r = await applyCodexSetup("dev-1", w.bundle, deps), p = pkg(w.dir);
+    expect(existsSync(join(p, "skills/alpha/SKILL.md"))).toBe(true);
+    expect(Object.keys(JSON.parse(readFileSync(join(p, ".mcp.json"), "utf8")).mcpServers).sort()).toEqual(["extra", "files", "remote"]);
+    expect(existsSync(join(p, "hooks"))).toBe(false);
+    expect(r.applied.hooks).toEqual([]);
+    expect(r.dropped.some((d) => d.part === "hooks")).toBe(true);
+    expect(JSON.parse(readFileSync(join(w.dir, "agentnet-bridge", "codex", ".agents", "plugins", "marketplace.json"), "utf8")).plugins.map((x: { name: string }) => x.name)).toEqual(["agentnet-setup"]);
+    expect(readFileSync(join(w.dir, "AGENTS.md"), "utf8")).toContain("RULE: always be kind.");
+  });
 });

@@ -226,7 +226,7 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     mark: CODEX_MARK,
     maker: "openai",
     dirs: { agent: "codex", home: "codex-config" },
-    caps: CAPS, setup: CODEX_SETUP, applySetup: (agent, bundle, deps) => applyCodexSetup(agent, bundle, deps as SetupDeps | undefined),
+    caps: CAPS, setup: CODEX_SETUP, applySetup: (agent, bundle, deps) => applyCodexSetup(agent, bundle, { plugin: !CAPS.protocol, ...(deps as SetupDeps | undefined) }),
     // no ownBoot: a protocol runtime is started by the service (providerStart.ts), so the runner, not spawn-agent.sh, runs under agentd
     cmd: codexCommand,
     connect: codexConnect,
