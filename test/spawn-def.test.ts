@@ -113,7 +113,7 @@ describe("spawn --def", () => {
   }, 60_000);
   test("no sign-in: the start is refused, the agent says what it needs and does not count as running; with the token the same name starts", async () => {
     brain("builder"); const d = def("builder"), secret = join(ROOT, "accounts", "main", "oauth-token"); rmSync(secret);
-    const r = await spawn("b-1", "--def", d, "--print-boot"); expect(r.code).toBe(1); expect(r.err).toContain("token of account main");
+    const r = await spawn("b-1", "--def", d, "--print-boot"); expect(r.code).toBe(1); expect(r.err).toContain("sign-in of account main");
     const s = store.get(row("b-1")!.id)!; expect(s.life).toBe("failed"); expect(s.needs?.map((n) => [n.kind, n.what])).toEqual([["claude-sign-in", "main"]]);
     put(secret, "made-up-token\n"); expect((await spawn("b-1", "--def", d, "--print-boot")).code).toBe(0); expect(store.get(row("b-1")!.id)!.life).toBe("starting");
   });

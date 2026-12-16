@@ -219,7 +219,7 @@ export const moveTo = (session: string, host: Host): void => (host === "agentd" 
 export function requeueUnhandled(id: string) {
   flush();
   db().run(`UPDATE messages SET state = 'queued' WHERE to_agent = ? AND state = 'delivered'
-    AND NOT EXISTS (SELECT 1 FROM agent_events e WHERE e.agent_id = messages.to_agent AND e.type = 'TurnEnded' AND e.ts > messages.delivered_at)`, [id]);
+    AND COALESCE(delivered_at >= (SELECT MAX(ts) FROM agent_events WHERE agent_id = ? AND type = 'TurnEnded'), 1)`, [id, id]); // the last turn's end is read once: per message it held the service for 25 s
 }
 
 /** Check that the agent can be restarted, then do it in the background. `by` goes into the log; `host` moves it there. A running turn is cut only with `force`. */
