@@ -190,20 +190,20 @@ const diamond = (x: number, y: number) => `${x},${y - 7} ${x + 7},${y} ${x},${y 
         <div class="rp-main">
           <section v-if="data" class="sx-sec" aria-label="Models by tier">
             <h2 class="sx-h">Models by tier</h2>
-            <div class="sx-card rp-tier-models"><p v-for="tier in ['small', 'medium', 'big', 'top']" :key="tier"><strong>{{ tier }}</strong> · <span v-if="!data.tierModels?.[tier]?.length">No connected provider</span><span v-for="entry in data.tierModels?.[tier] ?? []" :key="entry.provider"> {{ entry.provider }}/{{ entry.model }} </span></p></div>
+            <div class="sx-card rp-tier-models"><p v-for="tier in ['small', 'medium', 'big', 'top']" :key="tier"><strong>{{ tier }}</strong><span v-if="!data.tierModels?.[tier]?.length" class="rp-none">No connected provider</span><span v-for="entry in data.tierModels?.[tier] ?? []" :key="entry.provider" class="rp-tm"><span class="rp-tp">{{ entry.provider }}</span>{{ entry.model }}</span></p></div>
           </section>
           <div v-if="chart" class="rp-charts">
             <section class="sx-sec" aria-label="How the hours pick a model">
               <h2 class="sx-h" style="--th:150"><Icon name="chart-line" :size="14" />How the hours pick a model<template v-if="chart.capped"><i class="grow" /><span class="rp-hint">Struck steps run lower in {{ data!.mode.mode }}, unless you name a model</span></template></h2>
               <div class="sx-card rt-ch">
                 <svg viewBox="0 0 403 250" role="img" :aria-label="stepsAlt">
-                  <template v-if="chart.shade"><rect class="shade" :x="chart.shade.x" y="16" :width="chart.shade.w" height="200" rx="6" /><text class="ax" :x="chart.shade.x + chart.shade.w / 2" y="28" text-anchor="middle">recent picks</text></template>
+                  <template v-if="chart.shade"><rect class="shade" :x="chart.shade.x" y="16" :width="chart.shade.w" height="200" rx="6" /><text class="ax" :x="chart.shade.x + chart.shade.w / 2" y="11" text-anchor="middle">recent picks</text></template>
                   <g v-for="(r, i) in chart.rows" :key="i">
                     <title>{{ r.range }}: {{ r.model }} {{ r.effort }}, {{ r.n ? r.n + " of the last " + picks.length : "none lately" }}</title>
                     <line class="gl" x1="164" x2="389" :y1="r.y" :y2="r.y" />
                     <text class="axm" :class="{ off: r.struck }" x="0" :y="r.y + 4">{{ r.model }}</text>
-                    <text class="ax" :class="{ struck: r.struck }" x="65" :y="r.y + 4">{{ r.effort }}</text>
-                    <text class="ax dim" x="148" :y="r.y + 4" text-anchor="end">{{ r.n ? `${r.n} of ${picks.length}` : "none" }}</text>
+                    <text class="ax" :class="{ struck: r.struck }" x="58" :y="r.y + 4">{{ r.effort }}</text>
+                    <text class="ax dim" x="158" :y="r.y + 4" text-anchor="end">{{ r.n ? `${r.n} of ${picks.length}` : "none" }}</text>
                   </g>
                   <path class="ln" :d="chart.normal" />
                   <path v-if="chart.capped" class="ln cap" :d="chart.capped" />
@@ -422,6 +422,7 @@ button:focus-visible,a:focus-visible,.dot:focus-visible{outline:2px solid var(--
 .pk .rp-body{grid-template-columns:minmax(0,1fr) 420px}
 .pk .rp-charts .rp-hint{display:none}
 .rp-main{display:flex;flex-direction:column;gap:16px;min-width:0;min-height:0;overflow-y:auto}
+.rp-tier-models p{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0;padding:3px 0}.rp-tier-models p>strong{min-width:64px}.rp-tm{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;background:var(--an-sx-row-hover);font-size:12.5px}.rp-tp{opacity:.6}.rp-none{opacity:.6}
 .rp-charts{display:grid;grid-template-columns:minmax(0,403fr) minmax(0,621fr);gap:16px;flex:none}
 .sx-h{flex-wrap:wrap}.rp-hint{font:var(--an-font-sx-tag)}
 .rt-ch{padding:14px 16px 10px;justify-content:center}
