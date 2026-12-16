@@ -1,0 +1,201 @@
+import { describe, expect, test } from "bun:test";
+import { acpArgv, createAcpAgent, type AcpChild } from "./antigravityAcp";
+import type { ProtocolEvent } from "./protocolAgent";
+
+type Json = Record<string, any>;
+/** A fake `agy acp`: records what the client writes, lets the test push lines. */
+function fake() {
+  const written: Json[] = [];
+  let line: (l: string) => void = () => {}, exit: (c: number | null) => void = () => {};
+  let killed = false;
+  const child: AcpChild = {
+    write: (l) => { written.push(JSON.parse(l)); },
+    kill: () => { killed = true; exit(0); },
+    onLine: (cb) => { line = cb; },
+    onExit: (cb) => { exit = cb; },
+  };
+  const push = (m: Json) => line(JSON.stringify({ jsonrpc: "2.0", ...m }));
+  const method = (n: string) => written.filter((w) => w.method === n);
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  return { child, written, push, method, settle, killed: () => killed, exit: (c: number | null) => exit(c) };
+}
+async function boot(resume: string | null = null, f = fake()) {
+  const a = createAcpAgent({ argv: ["agy", "acp"], spawn: () => f.child, timeoutMs: 500 });
+  const events: ProtocolEvent[] = [];
+  a.on((e) => events.push(e));
+  const started = a.start({ cwd: "/w", env: {}, resume, mcp: [{ name: "agentnet", command: "bun", args: ["x"], env: { K: "v" } }] });
+  await f.settle();
+  f.push({ id: f.method("initialize")[0]!.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+  await f.settle();
+  if (resume) {
+    f.push({ id: f.method("session/load")[0]!.id, result: {} });
+  } else {
+    f.push({ id: f.method("session/new")[0]!.id, result: { sessionId: "S1" } });
+  }
+  const r = await started;
+  return { a, f, events, r };
+}
+const chunk = (t: string, kind = "agent_message_chunk") => ({ method: "session/update", params: { sessionId: "S1", update: { sessionUpdate: kind, content: { type: "text", text: t } } } });
+
+describe("acpArgv", () => {
+  test("own home, full access only on request", () => {
+    expect(acpArgv({ bin: "agy", geminiDir: "/h/.gemini", skipPermissions: false })).toEqual(["agy", "acp", "--gemini_dir=/h/.gemini"]);
+    expect(acpArgv({ bin: "agy", geminiDir: "/h/.gemini", skipPermissions: true })).toContain("--dangerously-skip-permissions");
+  });
+});
+
+describe("start", () => {
+  test("initialize, then session/new with our MCP server", async () => {
+    const { f, r } = await boot();
+    expect(r.session).toBe("S1");
+    const n = f.method("session/new")[0]!;
+    expect(n.params.cwd).toBe("/w");
+    expect(n.params.mcpServers).toEqual([{ name: "agentnet", command: "bun", args: ["x"], env: [{ name: "K", value: "v" }] }]);
+  });
+  test("resume uses session/load", async () => {
+    const { f, r } = await boot("OLD");
+    expect(r.session).toBe("OLD");
+    expect(f.method("session/new")).toHaveLength(0);
+    expect(f.method("session/load")[0]!.params.sessionId).toBe("OLD");
+  });
+  test("a failed session/load falls back to session/new", async () => {
+    const f = fake();
+    const a = createAcpAgent({ argv: ["agy", "acp"], spawn: () => f.child, timeoutMs: 500 });
+    const p = a.start({ cwd: "/w", env: {}, resume: "GONE", mcp: [] });
+    await f.settle(); f.push({ id: f.method("initialize")[0]!.id, result: { agentCapabilities: { loadSession: true } } });
+    await f.settle(); f.push({ id: f.method("session/load")[0]!.id, error: { code: -1, message: "no such session" } });
+    await f.settle(); f.push({ id: f.method("session/new")[0]!.id, result: { sessionId: "NEW" } });
+    expect((await p).session).toBe("NEW");
+  });
+});
+
+describe("resume without loadSession", () => {
+  test("session/new is used and the session changes", async () => {
+    const f = fake();
+    const a = createAcpAgent({ argv: ["agy", "acp"], spawn: () => f.child, timeoutMs: 500 });
+    const p = a.start({ cwd: "/w", env: {}, resume: "OLD", mcp: [] });
+    await f.settle(); f.push({ id: f.method("initialize")[0]!.id, result: { agentCapabilities: {} } });
+    await f.settle(); expect(f.method("session/load")).toHaveLength(0);
+    f.push({ id: f.method("session/new")[0]!.id, result: { sessionId: "N2" } });
+    expect((await p).session).toBe("N2");
+  });
+});
+
+describe("turns", () => {
+  test("deliver: turnStarted, joined message, turnEnded on the response", async () => {
+    const { a, f, events } = await boot();
+    await a.deliver("hi");
+    expect(a.idle()).toBe(false);
+    const p = f.method("session/prompt")[0]!;
+    expect(p.params).toEqual({ sessionId: "S1", prompt: [{ type: "text", text: "hi" }] });
+    f.push(chunk("Hel")); f.push(chunk("lo"));
+    f.push({ id: p.id, result: { stopReason: "end_turn" } });
+    await f.settle();
+    expect(events.map((e) => e.type)).toEqual(["turnStarted", "message", "turnEnded"]);
+    expect(events[1]).toEqual({ type: "message", role: "agent", text: "Hello" });
+    expect(events[2]).toMatchObject({ type: "turnEnded", reason: "done" });
+    expect(a.idle()).toBe(true);
+  });
+  test("deliver mid-turn is refused: the server queue holds the message", async () => {
+    const { a, f } = await boot();
+    await a.deliver("one");
+    await expect(a.deliver("two")).rejects.toThrow();
+    expect(f.method("session/prompt")).toHaveLength(1);
+  });
+  test("steer sends a second prompt; the turn ends when the last one answers", async () => {
+    const { a, f, events } = await boot();
+    await a.deliver("one");
+    await a.steer("now");
+    const [p1, p2] = f.method("session/prompt");
+    expect(p2!.params.prompt[0].text).toBe("now");
+    f.push({ id: p1!.id, result: { stopReason: "end_turn" } }); await f.settle();
+    expect(events.filter((e) => e.type === "turnEnded")).toHaveLength(0);
+    expect(a.idle()).toBe(false);
+    f.push({ id: p2!.id, result: { stopReason: "end_turn" } }); await f.settle();
+    expect(events.filter((e) => e.type === "turnEnded")).toHaveLength(1);
+    expect(a.idle()).toBe(true);
+  });
+  test("interrupt sends session/cancel only; the turn ends interrupted and the next prompt works", async () => {
+    const { a, f, events } = await boot();
+    await a.deliver("one");
+    await a.interrupt();
+    expect(f.method("session/cancel")[0]!.params.sessionId).toBe("S1");
+    expect(f.method("session/cancel")[0]!.id).toBeUndefined();
+    f.push({ id: f.method("session/prompt")[0]!.id, result: { stopReason: "cancelled" } }); await f.settle();
+    expect(events.at(-1)).toMatchObject({ type: "turnEnded", reason: "interrupted" });
+    await a.deliver("two");
+    expect(f.method("session/prompt")).toHaveLength(2);
+  });
+  test("interrupt while idle sends nothing", async () => {
+    const { a, f } = await boot();
+    await a.interrupt();
+    expect(f.method("session/cancel")).toHaveLength(0);
+  });
+  test("a refusal or error response ends the turn as error", async () => {
+    const { a, f, events } = await boot();
+    await a.deliver("x");
+    f.push({ id: f.method("session/prompt")[0]!.id, result: { stopReason: "refusal" } }); await f.settle();
+    expect(events.at(-1)).toMatchObject({ type: "turnEnded", reason: "error", detail: "refusal" });
+  });
+});
+
+describe("feed events", () => {
+  test("tool call with status, input and output", async () => {
+    const { a, f, events } = await boot();
+    await a.deliver("x");
+    f.push({ method: "session/update", params: { sessionId: "S1", update: { sessionUpdate: "tool_call", toolCallId: "T1", title: "run_command", status: "pending", rawInput: { cmd: "ls" } } } });
+    f.push({ method: "session/update", params: { sessionId: "S1", update: { sessionUpdate: "tool_call_update", toolCallId: "T1", status: "completed", content: [{ type: "content", content: { type: "text", text: "a.txt" } }] } } });
+    await f.settle();
+    const t = events.filter((e) => e.type === "toolCall");
+    expect(t[0]).toEqual({ type: "toolCall", id: "T1", title: "run_command", status: "pending", input: { cmd: "ls" } });
+    expect(t[1]).toEqual({ type: "toolCall", id: "T1", title: "run_command", status: "done", input: { cmd: "ls" }, output: "a.txt" });
+  });
+  test("thought and message chunks stay apart and keep order", async () => {
+    const { a, f, events } = await boot();
+    await a.deliver("x");
+    f.push(chunk("think", "agent_thought_chunk")); f.push(chunk("say"));
+    f.push({ id: f.method("session/prompt")[0]!.id, result: { stopReason: "end_turn" } }); await f.settle();
+    expect(events.filter((e) => e.type === "message")).toEqual([{ type: "message", role: "thought", text: "think" }, { type: "message", role: "agent", text: "say" }]);
+  });
+});
+
+describe("permissions", () => {
+  const ask = (f: ReturnType<typeof fake>) => f.push({ id: 77, method: "session/request_permission", params: { sessionId: "S1", toolCall: { toolCallId: "T9", title: "rm x", rawInput: { cmd: "rm x" } }, options: [{ optionId: "ok", name: "Allow", kind: "allow_once" }, { optionId: "no", name: "Reject", kind: "reject_once" }] } });
+  test("the ask becomes a card; the owner's option is the response", async () => {
+    const { a, f, events } = await boot();
+    await a.deliver("x"); ask(f); await f.settle();
+    const e = events.find((x) => x.type === "permissionAsk")!;
+    expect(e).toMatchObject({ type: "permissionAsk", id: "T9", tool: "rm x", options: [{ id: "ok", label: "Allow", allow: true }, { id: "no", label: "Reject", allow: false }] });
+    expect(f.written.some((w) => w.id === 77)).toBe(false); // no answer yet: never an allow by default
+    await a.answer("T9", "ok");
+    expect(f.written.find((w) => w.id === 77)).toMatchObject({ result: { outcome: { outcome: "selected", optionId: "ok" } } });
+  });
+  test("a Stop answers the open ask as cancelled", async () => {
+    const { a, f } = await boot();
+    await a.deliver("x"); ask(f); await f.settle();
+    await a.interrupt();
+    expect(f.written.find((w) => w.id === 77)).toMatchObject({ result: { outcome: { outcome: "cancelled" } } });
+  });
+  test("an unknown client request is refused", async () => {
+    const { f } = await boot();
+    f.push({ id: 5, method: "fs/read_text_file", params: {} }); await f.settle();
+    expect(f.written.find((w) => w.id === 5)?.error?.code).toBe(-32601);
+  });
+});
+
+describe("exit", () => {
+  test("the process exit is an event, a running turn ends as error, deliver then fails", async () => {
+    const { a, f, events } = await boot();
+    await a.deliver("x");
+    f.exit(1); await f.settle();
+    expect(events.map((e) => e.type)).toEqual(["turnStarted", "turnEnded", "exit"]);
+    expect(events.at(-1)).toEqual({ type: "exit", code: 1 });
+    expect(a.idle()).toBe(false);
+    await expect(a.deliver("y")).rejects.toThrow();
+  });
+  test("stop kills the child", async () => {
+    const { a, f } = await boot();
+    await a.stop();
+    expect(f.killed()).toBe(true);
+  });
+});

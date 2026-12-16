@@ -276,3 +276,21 @@ test("prepareConfig makes the agent's own HOME: the short list is linked, the ow
   expect(existsSync(join(home, ".agents"))).toBe(false);
   expect(existsSync(join(home, ".gemini", "config", "skills"))).toBe(false); // the owner's skills are not here
 });
+
+test("protocol: caps.protocol acp, a process under agentd, no hooks file in the workspace", async () => {
+  const { antigravityRuntime } = await import("./antigravity");
+  const rt = antigravityRuntime();
+  expect(rt.caps).toMatchObject({ protocol: "acp", process: true });
+  expect(typeof rt.protocolStart).toBe("function");
+});
+
+test("protocolStart reads the start command: conversation, model, prompt, own home, full access", async () => {
+  const { antigravityProtocolStart } = await import("./antigravity");
+  let argv: string[] = [];
+  const s = antigravityProtocolStart(["agy", "--conversation", "C1", "--model", "m1", "--gemini_dir=/h/.gemini", "--dangerously-skip-permissions", "-i", "do it"], {}, (o) => { argv = o.argv; return {} as any; });
+  expect(s).toMatchObject({ resume: "C1", model: "m1", prompt: "do it" });
+  expect(argv).toEqual(["agy", "acp", "--gemini_dir=/h/.gemini", "--dangerously-skip-permissions"]);
+  const t = antigravityProtocolStart(["agy", "--gemini_dir=/h/.gemini", "--mode", "plan"], {}, (o) => { argv = o.argv; return {} as any; });
+  expect(t.resume).toBeNull(); expect(t.prompt).toBeNull();
+  expect(argv).toEqual(["agy", "acp", "--gemini_dir=/h/.gemini"]);
+});

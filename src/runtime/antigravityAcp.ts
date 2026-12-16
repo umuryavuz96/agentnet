@@ -1,0 +1,169 @@
+// The Antigravity ProtocolAgent: `agy acp` as a stdio child, JSON-RPC (Agent Client Protocol, newline-delimited). No terminal.
+// Turn end = the session/prompt response (stopReason). agy STEERS on a second session/prompt, so only steer() sends one mid-turn; the server queue calls deliver() when idle.
+// Stop = session/cancel only. A permission is a client request: no answer is never an allow (a stop or a closed pipe answers "cancelled").
+import type { ProtocolAgent, ProtocolEvent } from "./protocolAgent";
+
+type Json = Record<string, unknown>;
+/** The child as the client needs it: a line writer, a line reader and an exit signal. Tests give a fake; real runs give Bun.spawn. */
+export interface AcpChild {
+  write(line: string): void;
+  kill(): void;
+  /** Called with each stdout line. */
+  onLine(cb: (line: string) => void): void;
+  onExit(cb: (code: number | null) => void): void;
+}
+export type AcpSpawn = (argv: string[], o: { cwd: string; env: Record<string, string> }) => AcpChild;
+
+const MAX_LINE = 8 * 1024 * 1024;
+const TIMEOUT_MS = 60_000;
+const STATUS: Record<string, "pending" | "running" | "done" | "failed"> = { pending: "pending", in_progress: "running", completed: "done", failed: "failed" };
+
+/** `agy acp` flags: its own home, and full access only when the permission mode says so. */
+export function acpArgv(o: { bin: string; geminiDir: string; skipPermissions: boolean; extra?: string[] }): string[] {
+  return [o.bin, "acp", ...(o.geminiDir ? [`--gemini_dir=${o.geminiDir}`] : []), ...(o.skipPermissions ? ["--dangerously-skip-permissions"] : []), ...(o.extra ?? [])];
+}
+
+/** The real child: Bun.spawn with stdin from this client only. */
+export const bunSpawn: AcpSpawn = (argv, o) => {
+  const p = Bun.spawn(argv, { cwd: o.cwd, env: o.env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const lines: ((l: string) => void)[] = [];
+  (async () => {
+    const dec = new TextDecoder();
+    let buf = "";
+    for await (const chunk of p.stdout) {
+      buf += dec.decode(chunk, { stream: true });
+      if (buf.length > MAX_LINE && !buf.includes("\n")) buf = "";
+      let i: number;
+      while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); for (const f of lines) f(l); }
+    }
+  })().catch(() => {});
+  return {
+    write: (l) => { p.stdin.write(l + "\n"); p.stdin.flush(); },
+    kill: () => { try { p.kill(); } catch { /* gone */ } },
+    onLine: (cb) => { lines.push(cb); },
+    onExit: (cb) => { void p.exited.then((c) => cb(c)); },
+  };
+};
+
+export interface AcpOptions { argv: string[]; spawn?: AcpSpawn; timeoutMs?: number }
+
+export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
+  const spawn = opt.spawn ?? bunSpawn, timeoutMs = opt.timeoutMs ?? TIMEOUT_MS;
+  const subs = new Set<(e: ProtocolEvent) => void>();
+  const emit = (e: ProtocolEvent) => { for (const s of subs) { try { s(e); } catch { /* a bad listener must not stop the stream */ } } };
+  const calls = new Map<number, { resolve: (v: Json) => void; reject: (e: Error) => void; timer?: ReturnType<typeof setTimeout> }>();
+  const asks = new Map<string, number>(); // permission id -> JSON-RPC request id
+  const tools = new Map<string, { title: string; input?: unknown }>();
+  let child: AcpChild | null = null, session = "", nextId = 1, open = 0, turnSeq = 0, turn = "", cancelled = false, exited = false;
+  let thought = "", text = "";
+
+  const send = (m: Json) => { if (!child || exited) throw new Error("agy acp is not running"); child.write(JSON.stringify({ jsonrpc: "2.0", ...m })); };
+  const request = (method: string, params: Json, wait = true): Promise<Json> => new Promise((resolve, reject) => {
+    const id = nextId++;
+    const timer = wait ? setTimeout(() => { calls.delete(id); reject(new Error(`${method} timed out`)); }, timeoutMs) : undefined;
+    calls.set(id, { resolve: (v) => { if (timer) clearTimeout(timer); resolve(v); }, reject: (e) => { if (timer) clearTimeout(timer); reject(e); }, timer });
+    try { send({ id, method, params }); } catch (e) { calls.delete(id); if (timer) clearTimeout(timer); reject(e as Error); }
+  });
+  const flushText = () => {
+    if (thought) { emit({ type: "message", role: "thought", text: thought }); thought = ""; }
+    if (text) { emit({ type: "message", role: "agent", text }); text = ""; }
+  };
+  const answerAsk = (rpcId: number, outcome: Json) => { try { send({ id: rpcId, result: { outcome } }); } catch { /* the pipe is closed */ } };
+  const cancelAsks = () => { for (const [, rid] of asks) answerAsk(rid, { outcome: "cancelled" }); asks.clear(); };
+
+  const onUpdate = (u: Json) => {
+    const kind = String(u.sessionUpdate ?? "");
+    const content = u.content as Json | undefined;
+    if (kind === "agent_message_chunk" && typeof content?.text === "string") { if (thought) flushText(); text += content.text; return; }
+    if (kind === "agent_thought_chunk" && typeof content?.text === "string") { if (text) flushText(); thought += content.text; return; }
+    flushText();
+    if (kind === "tool_call" || kind === "tool_call_update") {
+      const id = String(u.toolCallId ?? ""); if (!id) return;
+      const prev = tools.get(id), title = typeof u.title === "string" && u.title ? u.title : prev?.title ?? id;
+      const input = u.rawInput !== undefined ? u.rawInput : prev?.input;
+      tools.set(id, { title, input });
+      const out = Array.isArray(u.content) ? (u.content as Json[]).map((c) => ((c.content as Json | undefined)?.text ?? c.text ?? "") as string).filter(Boolean).join("\n") : undefined;
+      emit({ type: "toolCall", id, title, status: STATUS[String(u.status ?? (kind === "tool_call" ? "pending" : "running"))] ?? "running", ...(input !== undefined ? { input } : {}), ...(out ? { output: out } : {}) });
+    } else if (kind === "usage_update") {
+      const used = Number(u.used ?? 0); if (Number.isFinite(used) && used > 0) emit({ type: "usage", input: used, output: 0 });
+    }
+  };
+
+  const onRequest = (id: number, method: string, p: Json) => {
+    if (method === "session/request_permission") {
+      const tc = (p.toolCall ?? {}) as Json, askId = String(tc.toolCallId ?? id);
+      const options = ((p.options as Json[] | undefined) ?? []).map((o) => ({ id: String(o.optionId), label: String(o.name ?? o.optionId), allow: String(o.kind ?? "").startsWith("allow") }));
+      asks.set(askId, id);
+      flushText();
+      emit({ type: "permissionAsk", id: askId, tool: String(tc.title ?? tc.kind ?? "tool"), detail: tc.rawInput !== undefined ? JSON.stringify(tc.rawInput).slice(0, 2000) : String(tc.title ?? ""), options });
+      return;
+    }
+    try { send({ id, error: { code: -32601, message: `unsupported: ${method}` } }); } catch { /* closed */ }
+  };
+
+  const onLine = (line: string) => {
+    if (!line.trim()) return;
+    let m: Json;
+    try { m = JSON.parse(line) as Json; } catch { return; }
+    const id = m.id as number | undefined, method = m.method as string | undefined;
+    if (method && id !== undefined) return onRequest(id, method, (m.params ?? {}) as Json);
+    if (method === "session/update") { const u = (m.params as Json | undefined)?.update; if (u && typeof u === "object") onUpdate(u as Json); return; }
+    if (id !== undefined && !method) {
+      const c = calls.get(id); if (!c) return; calls.delete(id);
+      if (m.error) c.reject(new Error(String((m.error as Json).message ?? "error"))); else c.resolve((m.result ?? {}) as Json);
+    }
+  };
+
+  const prompt = async (t: string): Promise<void> => {
+    if (!session || exited) throw new Error("agy acp is not running");
+    if (open === 0) { turn = `t${++turnSeq}`; cancelled = false; emit({ type: "turnStarted", turn }); }
+    open++;
+    const done = (reason: "done" | "interrupted" | "error", detail?: string) => {
+      if (exited) return;
+      open = Math.max(0, open - 1);
+      if (open > 0) return; // a steered turn ends when its last prompt answers
+      flushText(); cancelAsks();
+      emit({ type: "turnEnded", turn, reason: cancelled && reason === "done" ? "interrupted" : reason, ...(detail ? { detail } : {}) });
+    };
+    // The prompt answer comes at the end of the turn: no timer. deliver() returns when the line is written.
+    void request("session/prompt", { sessionId: session, prompt: [{ type: "text", text: t }] }, false).then(
+      (r) => { const s = String(r.stopReason ?? "end_turn"); done(s === "cancelled" ? "interrupted" : s === "end_turn" || s === "max_turn_requests" ? "done" : "error", s === "end_turn" || s === "cancelled" ? undefined : s); },
+      (e: Error) => done("error", e.message),
+    );
+  };
+
+  const api: ProtocolAgent = {
+    async start(o) {
+      child = spawn(opt.argv, { cwd: o.cwd, env: o.env });
+      child.onLine(onLine);
+      child.onExit((code) => {
+        exited = true;
+        calls.clear(); asks.clear(); // pending prompt promises never settle: the turn ends here
+        if (open > 0) { open = 0; flushText(); emit({ type: "turnEnded", turn, reason: "error", detail: "agy acp exited" }); }
+        emit({ type: "exit", code });
+      });
+      const init = await request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+      const canLoad = (init.agentCapabilities as Json | undefined)?.loadSession === true; // as Orca: load only when the agent says it can
+      const mcpServers = o.mcp.map((s) => ({ name: s.name, command: s.command, args: s.args, env: Object.entries(s.env).map(([name, value]) => ({ name, value })) }));
+      if (o.resume && canLoad) {
+        try { await request("session/load", { sessionId: o.resume, cwd: o.cwd, mcpServers }); session = o.resume; return { session }; } catch { /* the conversation is gone: a new one */ }
+      }
+      const r = await request("session/new", { cwd: o.cwd, mcpServers });
+      session = String(r.sessionId ?? "");
+      if (!session) throw new Error("agy acp gave no session id");
+      return { session };
+    },
+    async deliver(t) { if (open > 0) throw new Error("a turn is running: queue the message, or use steer"); await prompt(t); },
+    async steer(t) { if (open === 0) return prompt(t); await prompt(t); },
+    async interrupt() { if (!session || open === 0) return; cancelled = true; cancelAsks(); try { send({ method: "session/cancel", params: { sessionId: session } }); } catch { /* gone */ } },
+    async answer(permissionId, optionId) {
+      const rid = asks.get(permissionId); if (rid === undefined) return;
+      asks.delete(permissionId);
+      answerAsk(rid, optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" });
+    },
+    on(cb) { subs.add(cb); return () => { subs.delete(cb); }; },
+    idle: () => !exited && open === 0,
+    async stop() { cancelAsks(); child?.kill(); },
+  };
+  return api;
+}

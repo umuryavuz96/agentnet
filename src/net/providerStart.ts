@@ -18,14 +18,16 @@ import { get } from "./store";
 
 const SHIMS = join(import.meta.dir, "..", "..", "scripts", "shims");
 const BIN = join(import.meta.dir, "..", "..", "bin", "agentnet");
-export const bootPrompt = (name: string, boss: string, job: string) => `[agentnet:boot] You are ${name} on agentnet (boss: ${boss}). Your job: ${job}. Read your instructions, use the agentnet tools, and report to your boss when done.`;
+export const bootPrompt = (name: string, boss: string, job: string, short = false) => short
+  ? `You are ${name} on agentnet (boss: ${boss}). Your job: ${job}. Use the agentnet tools and report to your boss when done.` // a protocol agent: no marker and no pointer to the manual, or it searches the repo for them
+  : `[agentnet:boot] You are ${name} on agentnet (boss: ${boss}). Your job: ${job}. Read your instructions, use the agentnet tools, and report to your boss when done.`;
 
 export interface FirstStart { id: string; name: string; tokenFile: string; job: string; boss: string; model: string | null; /** The effort the spawn named or the router picked; dropped for a model that takes none. */ effort?: string | null; cwd: string; permissionMode?: string | null; account?: string | null; by: string }
 /** Make the config folder, the launch record and the process of a new agent. Answers the start result; a failure is logged and returned, never thrown. */
 export async function startFirst(a: FirstStart, rt: Runtime = runtimeFor(a.id)): Promise<{ state: "done" } | { state: "failed"; detail: string }> {
   try {
     const dir = (await prepareWithSetup({ id: a.id, name: a.name, env_def: envDefOf(a.id) }, a.cwd, rt, { project: a.cwd, account: a.account ?? null, model: a.model, effort: effortFor(rt, a.model, a.effort) || null, permissionMode: a.permissionMode ?? null })).p.dir;
-    const session = `agentnet-${a.name}`, first = bootPrompt(a.name, a.boss, a.job);
+    const session = `agentnet-${a.name}`, first = bootPrompt(a.name, a.boss, a.job, !!rt.caps.protocol);
     const plan: LaunchPlan = { name: a.name, job: a.job, boss: a.boss, url: `http://${HOST}:${PORT}/api/v1/agentnet`, tokenFile: a.tokenFile, mod: "", soulFile: "", model: a.model ?? "", effort: effortFor(rt, a.model, a.effort), permissionMode: a.permissionMode ?? "", settings: "",
       leanFile: "", leanChrome: "", channel: "", channelFlag: "", extraArgs: [], compactWindow: "", configDir: dir, project: a.cwd, firstPrompt: first, session, lang: process.env.LANG ?? "" };
     const out = rt.launch(plan), argv = [rt.cmd.bin(process.env), ...out.argv.slice(1)];

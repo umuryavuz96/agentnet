@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { useAgentd } from "../agentd/host";
 import { ROOT } from "../core/config";
 import { accountDir, bridgeDir, providerDir } from "../core/layout";
-import { linkLogin, markAccount, writeConfig } from "./antigravityConfig";
+import { linkLogin, markAccount, markOnboarded, writeConfig } from "./antigravityConfig";
+import { acpArgv, createAcpAgent } from "./antigravityAcp";
+import type { ProtocolStart } from "./protocolRun";
 import { parseAntigravityLine, readRecords } from "./antigravityTranscript";
 import { keptLimits, usageOf } from "./antigravityUsage";
 import { firstUrl, plain, type Connect, type PastePrompts } from "./connect";
@@ -63,7 +65,7 @@ export const antigravityConnect: Connect = {
   disconnect: false,
 };
 
-const CAPS: Caps = { resume: true, interrupt: false, screen: false, permissions: true, mcp: true, plugin: false, channels: false, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true, interruptHook: false };
+const CAPS: Caps = { resume: true, interrupt: false, screen: false, permissions: true, mcp: true, plugin: false, channels: false, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true, interruptHook: false, protocol: "acp" };
 const REPO = join(import.meta.dir, "..", "..");
 /** The mark of Antigravity: its peak silhouette in one flat fill. Source: the mask path of Lobe Icons antigravity.svg (also in T3 apps/marketing/public/harnesses/antigravity.svg).
  *  The official icon is a gradient under a filter; a Mark has flat fills only, so the colour is the icon's blue.  Not compared with the brand kit. */
@@ -174,20 +176,25 @@ export async function stop(h: Handle, deps: unknown, parts: gstart.GeminiParts =
   const m = await parts.agentRestart();
   return m.stopSession(h.session, h.pid, (deps as typeof m.realDeps | undefined) ?? m.realDeps);
 }
-/** Tell an idle session that mail waits: type the fixed text and Enter. A busy session gets nothing: the PreInvocation hook hands over the mail. Never the message text.
- *  Not run live: the idle test is only "a terminal shows and no turn is open". */
-export async function nudge(h: Handle, parts: gstart.GeminiParts = gstart.geminiParts): Promise<SendResult> {
-  const t = h.terminal ?? sessionTarget(h.session);
-  if (screen(t) === null) return { ok: false, code: "failed", detail: `${h.agent} has no terminal to type into.` };
-  if (await parts.busy(h.agent)) return { ok: true, session: h.session };
-  if (!typeText(t, gstart.NUDGE)) return { ok: false, code: "failed", detail: "the terminal refused the keys." };
-  await wait(gstart.ENTER_MS);
-  if (!press(t, ["Enter"])) return { ok: false, code: "failed", detail: "the terminal refused the keys." };
-  return { ok: true, session: h.session };
-}
-
 /** Google's Gemini models of the CLI, from `agy models` (the list has no prices: the cost shows unknown). The effort is part of the id, so a model declares no `efforts` and the picker hides the control. */
 export const antigravityModels = (): ModelInfo[] => ["high", "xhigh", "medium", "low"].map((e, i) => ({ match: `gemini-4-hydrogen-${e}`, id: `gemini-4-hydrogen-${e}`, label: `Gemini 4 Hydrogen (${e === "xhigh" ? "XHigh" : e[0]!.toUpperCase() + e.slice(1)})`, family: "hydrogen", vendor: "google", slot: i }));
+
+/** The agent of a start command as resumeArgv makes it (`agy [--conversation <id>] <flags> [-i <prompt>]`), run as `agy acp`.
+ *  follows orca main/antigravity/antigravity-acp-launch-spec.ts: the same command (`agy acp`), its own home, the skip flag only for full access.
+ *  Different: `agy acp` has no model flag, so the model is not passed (a gap); one child for each agent, under agentd. */
+export function antigravityProtocolStart(argv: string[], env: Record<string, string>, make = createAcpAgent): ProtocolStart {
+  let resume: string | null = null, model: string | null = null, prompt: string | null = null, dir = "", skip = false;
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--conversation") resume = argv[++i] ?? null;
+    else if (a === "--model") model = argv[++i] ?? null;
+    else if (a === "-i" || a === "--prompt-interactive") prompt = argv[++i] ?? null;
+    else if (a.startsWith("--gemini_dir=")) dir = a.slice("--gemini_dir=".length);
+    else if (a === "--dangerously-skip-permissions") skip = true;
+    else if (ONE.has(a)) i++;
+  }
+  return { resume, prompt, model, agent: make({ argv: acpArgv({ bin: argv[0] || bin(env), geminiDir: dir, skipPermissions: skip }) }) };
+}
 
 export function antigravityRuntime(): Runtime {
   const rt: Runtime = {
@@ -199,7 +206,9 @@ export function antigravityRuntime(): Runtime {
     cmd: antigravityCommand,
     connect: antigravityConnect,
     launch,
-    prepareConfig: (agent, setup) => prepareConfig(agent, setup),
+    /** No hooks file: the runner reports turns and permissions itself, and a hook would poll the queue too. The workspace is still trusted. */
+    prepareConfig: (agent, setup) => { const p = prepareConfig(agent, { ...setup, project: null }); if (setup.project) markOnboarded(p.dir, setup.project); return p; },
+    protocolStart: (argv, env) => antigravityProtocolStart(argv, env),
     beforeStart: () => ({}),
     env: () => ({ ...ANTIGRAVITY_ENV }),
     start: (spec, deps) => start(spec, deps),
@@ -209,10 +218,10 @@ export function antigravityRuntime(): Runtime {
       const r = m.restartAgent(agent, o.by, {}, "agentd", o.force ?? false);
       return r.ok ? { ok: true, session: r.session, done: r.done } : r;
     },
-    /** A message is queued in agentnet; the PreInvocation hook delivers it. An idle session gets the fixed nudge. */
+    /** A message waits in the agentnet queue; the runner takes it from /poll (protocolHost.ts). Nothing is typed anywhere. */
     async send(h, msg) {
       if (!msg.queued && !(await gstart.geminiParts.enqueue(h.agent, msg.text))) return { ok: false, code: "not-found", detail: `no agent ${h.agent}.` };
-      return nudge(h);
+      return { ok: true, session: h.session };
     },
     /** A permission asks the owner through the PreToolUse hook, never through the terminal. */
     async answer() { return { ok: false, reason: "antigravity asks permission through its PreToolUse hook, not a dialog." }; },

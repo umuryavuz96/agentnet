@@ -3,7 +3,7 @@
 // names wants one. connection-sign-in: a connection that its setup names waits for the owner's sign-in (connections/). A row says which account or server and what to do; the words come from the kind alone. Each row clears by itself. Never a secret.
 import { existsSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { providerOf, resolveRuntime, type Runtime } from "../runtime";
+import { DEFAULT_PROVIDER, providerOf, resolveRuntime, type Runtime } from "../runtime";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { API_KIND } from "../runtime/api";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
@@ -53,15 +53,18 @@ function signInOf(a: Row): { what: string; todo: Todo; file: string | null; comm
     todo: token || acc ? { action: "Run `claude setup-token`, save the token for this account, then start the agent again.", button: "save-token" } : env ? { action: "Open the agent's terminal and run /login.", button: "open-terminal" } : { action: "Run `claude auth login` in a terminal on this machine.", button: null },
   };
 }
+/** Only the default runtime has this sign-in: the check, a refused start and a refused turn are not for another provider's agent (its sign-in is its Connections row). */
+const ownsDefaultSignIn = (id: string): boolean => providerOf(id) === DEFAULT_PROVIDER;
 const claudeNeeds = (id: string) => (get(id)?.needs ?? []).filter((x) => x.kind === "claude-sign-in");
 const signedIn = (id: string, only: (x: Need) => boolean = () => true) => { for (const x of claudeNeeds(id).filter(only)) setNeed(id, x.kind, x.what, null); };
 
 /** Its start was refused for the sign-in. */
-export function noSignIn(a: Row) { const s = signInOf(a); setNeed(a.id, "claude-sign-in", s.what, { ...s.todo, why: WHY.none }); }
+export function noSignIn(a: Row) { if (!ownsDefaultSignIn(a.id)) return; const s = signInOf(a); setNeed(a.id, "claude-sign-in", s.what, { ...s.todo, why: WHY.none }); }
 /** Its start has a sign-in: what an earlier refused start said is over. What a turn showed stays until a newer token or a good turn. */
 export const hasSignIn = (a: Row) => signedIn(a.id, (x) => x.by === "check");
 /** A turn ended: `error` is Claude Code's word for the failure, null for an answer. */
 export function turnOver(id: string, error: string | null) {
+  if (!ownsDefaultSignIn(id)) return;
   if (error === null) signedIn(id); else if (error === REFUSED) { const a = rowOf(id); if (a) { const s = signInOf(a); setNeed(id, "claude-sign-in", s.what, { ...s.todo, why: WHY.refused }, "turn"); } }
 }
 /** A process said hello; `fresh`: a new one, not a plugin reload of the same. A token that was saved after the refusal gets a new chance; the next
@@ -93,7 +96,7 @@ export async function checkSignIns(ask: (command: string) => Promise<SignIn> = c
   const groups = new Map<string, { command: string; agents: AgentRow[] }>();
   const asks = (db().query("SELECT id FROM agents WHERE archived_at IS NULL").all() as { id: string }[]).map((r) => r.id).filter((id) => claudeNeeds(id).length); // one that could not start waits here
   for (const id of new Set([...live().filter((s) => !s.asleepAt).map((s) => s.id), ...asks])) {
-    const a = rowOf(id); if (!a) continue;
+    const a = rowOf(id); if (!a || !ownsDefaultSignIn(id)) continue;
     const { command, shared } = signInOf(a), g = groups.get(shared) ?? groups.set(shared, { command, agents: [] }).get(shared)!; g.agents.push(a);
   }
   for (const [key, g] of groups) {

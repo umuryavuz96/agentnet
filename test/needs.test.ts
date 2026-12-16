@@ -223,3 +223,10 @@ test("G940: a stale browser need clears at boot, on a setup file edit with no re
     } finally { stop(); }
   } finally { if (auth === undefined) delete process.env.AGENTNET_AUTH_CHECK; else process.env.AGENTNET_AUTH_CHECK = auth; if (made && bs.getBrowser("keep1")) bs.removeBrowser("keep1"); }
 });
+
+test("another provider's agent gets no claude-sign-in: not from the check, a refused start or a refused turn", async () => {
+  const a = agent(); a.up(); db().run("UPDATE agents SET provider = 'antigravity' WHERE id = ?", [a.id]);
+  await n.checkSignIns(async () => out); expect(rows(a.id)).toEqual([]);
+  n.turnOver(a.id, "authentication_failed"); expect(rows(a.id)).toEqual([]);
+  n.noSignIn(row(a.id)); expect(rows(a.id)).toEqual([]);
+});
