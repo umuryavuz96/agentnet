@@ -59,7 +59,8 @@ describe("owner chat wakes an idle gemini or antigravity agent with the fixed te
   const GEMINI_SCREEN = "Type your message or @path/to/file";
   const fake = (shown: string) => ({ run: (a: string[]) => { if (a[0] === "capture-pane") return { code: 0, out: shown }; keys.push(a); return { code: 0, out: "" }; } });
   afterAll(() => setTerminal(null));
-  for (const [provider, shown] of [["gemini", GEMINI_SCREEN], ["antigravity", "> "]] as const) {
+  // Antigravity is a protocol runtime now (agy acp): it is never woken by typing, so only the hook-path provider stays here (Gemini goes with AGENT-1280).
+  for (const [provider, shown] of [["gemini", GEMINI_SCREEN]] as const) {
     test(`${provider}: hello takes the owner item and the wake types the fixed text, never the owner's words`, async () => {
       const name = `${provider}-chat`;
       const a = rt.createAgent({ name, job: "j", boss: "root", by: "t" });
