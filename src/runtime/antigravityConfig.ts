@@ -104,12 +104,14 @@ export function excludeHooks(workspace: string): string | null {
   return file;
 }
 
-/** The MCP file goes into the agent's home. The hooks file goes into the workspace (`.agents/hooks.json`) and its repo excludes it. Entries the agent or the owner added stay: only `agentnet` is set. */
-export function writeConfig(home: string, p: ConfigPaths, workspace?: string | null): { mcp: string; hooks: string | null } {
+/** The MCP file goes into the agent's home. The hooks file goes into the workspace (`.agents/hooks.json`) and its repo excludes it. Entries the agent or the owner added stay: only `agentnet` is set.
+ *  bridge false (a protocol agent): no `agentnet` entry, an old one goes. The runner passes the server in session/new, and a second copy doubles every tool (AGENT-1281). */
+export function writeConfig(home: string, p: ConfigPaths, workspace?: string | null, bridge = true): { mcp: string; hooks: string | null } {
   const dir = configDir(home);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const mcp = join(dir, "mcp_config.json"), m = readJson(mcp);
-  put(mcp, { ...m, mcpServers: { ...(m.mcpServers ?? {}), agentnet: mcpServer(p) } });
+  const { agentnet: _old, ...others } = (m.mcpServers ?? {}) as Json;
+  put(mcp, { ...m, mcpServers: bridge ? { ...others, agentnet: mcpServer(p) } : others });
   markOnboarded(home, workspace);
   if (!workspace) return { mcp, hooks: null };
   const hooks = hooksFile(workspace);

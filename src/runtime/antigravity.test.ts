@@ -286,11 +286,24 @@ test("protocol: caps.protocol acp, a process under agentd, no hooks file in the 
 
 test("protocolStart reads the start command: conversation, model, prompt, own home, full access", async () => {
   const { antigravityProtocolStart } = await import("./antigravity");
-  let argv: string[] = [];
-  const s = antigravityProtocolStart(["agy", "--conversation", "C1", "--model", "m1", "--gemini_dir=/h/.gemini", "--dangerously-skip-permissions", "-i", "do it"], {}, (o) => { argv = o.argv; return {} as any; });
+  let argv: string[] = [], model: string | null | undefined;
+  const s = antigravityProtocolStart(["agy", "--conversation", "C1", "--model", "m1", "--gemini_dir=/h/.gemini", "--dangerously-skip-permissions", "-i", "do it"], {}, (o) => { argv = o.argv; model = o.model; return {} as any; });
   expect(s).toMatchObject({ resume: "C1", model: "m1", prompt: "do it" });
+  expect(model).toBe("m1"); // AGENT-1281: the model reaches the ACP agent
   expect(argv).toEqual(["agy", "acp", "--gemini_dir=/h/.gemini", "--dangerously-skip-permissions"]);
   const t = antigravityProtocolStart(["agy", "--gemini_dir=/h/.gemini", "--mode", "plan"], {}, (o) => { argv = o.argv; return {} as any; });
   expect(t.resume).toBeNull(); expect(t.prompt).toBeNull();
   expect(argv).toEqual(["agy", "acp", "--gemini_dir=/h/.gemini"]);
+});
+
+// AGENT-1281: a protocol agent gets the agentnet server in session/new only. A second copy in mcp_config.json doubled every tool (agy names it agentnet_<hash>)
+// and the boot turn checked both inboxes. Other entries stay; an old home's agentnet entry goes.
+test("protocol: prepareConfig with bridgeMcp false writes no agentnet entry, drops an old one, keeps the others", () => {
+  const home = mkdtempSync(join(tmpdir(), "an-agy-home-")), account = mkdtempSync(join(tmpdir(), "an-agy-acc-"));
+  const f = join(home, ".gemini", "config", "mcp_config.json");
+  mkdirSync(join(home, ".gemini", "config"), { recursive: true });
+  writeFileSync(f, JSON.stringify({ mcpServers: { agentnet: { command: "old" }, other: { command: "x" } } }));
+  const r = prepareConfig("a1", { project: null }, { home, account, bun: "/bin/bun", repo: "/repo", bridgeMcp: false });
+  expect(r.mcpServers).toEqual(["agentnet"]); // the session still has it
+  expect(Object.keys(JSON.parse(readFileSync(f, "utf8")).mcpServers)).toEqual(["other"]);
 });

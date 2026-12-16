@@ -152,11 +152,12 @@ export function launch(p: LaunchPlan): LaunchOut {
 }
 
 /** The agent's home: the login links and marker, mcp_config.json; the workspace gets .agents/hooks.json. A missing login is not an error here: the Connections row shows it. */
-export function prepareConfig(agent: string, setup: { account?: string | null; project?: string | null }, o: { home?: string; account?: string; bun?: string; repo?: string } = {}): Prepared {
+/** bridgeMcp false: the agentnet server comes from session/new only (a protocol agent). */
+export function prepareConfig(agent: string, setup: { account?: string | null; project?: string | null }, o: { home?: string; account?: string; bun?: string; repo?: string; bridgeMcp?: boolean } = {}): Prepared {
   const home = o.home ?? homeOf(agent);
   ensureAgentHome(home); // the agent's own HOME: owner-level skills, MCP and plugins under the real HOME are not read (design 12.1)
   linkLogin(home, o.account ?? accountHome());
-  writeConfig(home, { bun: o.bun ?? process.execPath, bridge: bridgeDir(o.repo ?? REPO) }, setup.project);
+  writeConfig(home, { bun: o.bun ?? process.execPath, bridge: bridgeDir(o.repo ?? REPO) }, setup.project, o.bridgeMcp ?? true);
   return { dir: home, own: true, account: setup.account || "main", enabled: [], mcpServers: ["agentnet"] };
 }
 
@@ -194,7 +195,7 @@ export const antigravityModels = (): ModelInfo[] => ["high", "xhigh", "medium", 
 
 /** The agent of a start command as resumeArgv makes it (`agy [--conversation <id>] <flags> [-i <prompt>]`), run as `agy acp`.
  *  follows orca main/antigravity/antigravity-acp-launch-spec.ts: the same command (`agy acp`), its own home, the skip flag only for full access.
- *  Different: `agy acp` has no model flag, so the model is not passed (a gap); one child for each agent, under agentd. */
+ *  Different: one child for each agent, under agentd. `agy acp` has no model flag: the model goes to the ACP agent, which writes it as a session option (AGENT-1281). */
 export function antigravityProtocolStart(argv: string[], env: Record<string, string>, make = createAcpAgent): ProtocolStart {
   let resume: string | null = null, model: string | null = null, prompt: string | null = null, dir = "", skip = false;
   for (let i = 1; i < argv.length; i++) {
@@ -206,7 +207,7 @@ export function antigravityProtocolStart(argv: string[], env: Record<string, str
     else if (a === "--dangerously-skip-permissions") skip = true;
     else if (ONE.has(a)) i++;
   }
-  return { resume, prompt, model, agent: make({ argv: acpArgv({ bin: argv[0] || bin(env), geminiDir: dir, skipPermissions: skip }) }) };
+  return { resume, prompt, model, agent: make({ argv: acpArgv({ bin: argv[0] || bin(env), geminiDir: dir, skipPermissions: skip }), model }) };
 }
 
 export function antigravityRuntime(): Runtime {
@@ -219,8 +220,9 @@ export function antigravityRuntime(): Runtime {
     cmd: antigravityCommand,
     connect: antigravityConnect,
     launch,
-    /** No hooks file: the runner reports turns and permissions itself, and a hook would poll the queue too. The workspace is still trusted. */
-    prepareConfig: (agent, setup) => { const p = prepareConfig(agent, { ...setup, project: null }); if (setup.project) markOnboarded(p.dir, setup.project); return p; },
+    /** No hooks file: the runner reports turns and permissions itself, and a hook would poll the queue too. The workspace is still trusted.
+     *  No agentnet entry in mcp_config.json: the runner passes it in session/new (follows orca main/antigravity/antigravity-acp-launch-spec.ts, own MCP servers in the session only). */
+    prepareConfig: (agent, setup) => { const p = prepareConfig(agent, { ...setup, project: null }, { bridgeMcp: false }); if (setup.project) markOnboarded(p.dir, setup.project); return p; },
     protocolStart: (argv, env) => antigravityProtocolStart(argv, env),
     beforeStart: () => ({}),
     env: () => ({ ...ANTIGRAVITY_ENV }),

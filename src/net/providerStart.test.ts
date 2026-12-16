@@ -12,7 +12,7 @@ test("a protocol runtime gets the short boot text: no marker, no pointer to the 
   const rt = resolveRuntime({ provider: "antigravity" });
   expect(rt.caps.protocol).toBe("acp");
   const t = bootPrompt("a-1", "boss", "do x", !!rt.caps.protocol, true);
-  expect(t).toStartWith("You are a-1 on agentnet (boss: boss). Your job: do x. Use the agentnet tools and report to your boss when done.");
+  expect(t).toStartWith("You are a-1 on agentnet (boss: boss). Your job: do x. Messages from the owner and your boss reach you as new prompts: do not poll the inbox. Use the agentnet tools only when the work needs them, and report to your boss when the job is done.");
   expect(t).not.toContain("agentnet:boot");
   expect(t).not.toContain("Read your instructions");
   expect(t).toContain("MANUAL-SHORT.md"); // the short manual, from one source
@@ -25,7 +25,7 @@ test("a terminal runtime keeps the boot marker and the pointer", () => {
 });
 
 test("the pointer shows only for a runtime with no instruction file", () => {
-  const base = "You are a-1 on agentnet (boss: boss). Your job: do x. Use the agentnet tools and report to your boss when done.";
+  const base = "You are a-1 on agentnet (boss: boss). Your job: do x. Messages from the owner and your boss reach you as new prompts: do not poll the inbox. Use the agentnet tools only when the work needs them, and report to your boss when the job is done.";
   expect(bootPrompt("a-1", "boss", "do x", true, false)).toBe(base); // Codex: AGENTS.md has the rules already
   expect(bootPrompt("a-1", "boss", "do x", true, true)).toContain("MANUAL-SHORT.md"); // agy
   expect(INSTRUCTION_FILES).toHaveProperty(resolveRuntime({ provider: "codex" }).kind);

@@ -21,7 +21,9 @@ import { get } from "./store";
 const SHIMS = join(import.meta.dir, "..", "..", "scripts", "shims");
 const BIN = join(import.meta.dir, "..", "..", "bin", "agentnet");
 export const bootPrompt = (name: string, boss: string, job: string, short = false, pointer = false) => short
-  ? `You are ${name} on agentnet (boss: ${boss}). Your job: ${job}. Use the agentnet tools and report to your boss when done.${pointer ? ` Read ${sharedManualShort(join(import.meta.dir, "..", ".."))} first: it is short.` : ""}` // a protocol agent: no marker; the pointer to the short manual only when it has no instruction file (the full manual is 45 KB)
+  // A protocol agent: no marker; the pointer to the short manual only when it has no instruction file (the full manual is 45 KB). Its host hands each message over
+  // as a new prompt (protocolHost.ts), so the words stop the boot turn from polling the inbox and opening every tool (AGENT-1281: agy boot turn 29.3 s to 2.1 s, model low).
+  ? `You are ${name} on agentnet (boss: ${boss}). Your job: ${job}. Messages from the owner and your boss reach you as new prompts: do not poll the inbox. Use the agentnet tools only when the work needs them, and report to your boss when the job is done.${pointer ? ` Read ${sharedManualShort(join(import.meta.dir, "..", ".."))} first: it is short.` : ""}`
   : `[agentnet:boot] You are ${name} on agentnet (boss: ${boss}). Your job: ${job}. Read your instructions, use the agentnet tools, and report to your boss when done.`;
 
 export interface FirstStart { id: string; name: string; tokenFile: string; job: string; boss: string; model: string | null; /** The effort the spawn named or the router picked; dropped for a model that takes none. */ effort?: string | null; cwd: string; permissionMode?: string | null; account?: string | null; by: string }

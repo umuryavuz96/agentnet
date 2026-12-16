@@ -45,7 +45,8 @@ export const bunSpawn: AcpSpawn = (argv, o) => {
   };
 };
 
-export interface AcpOptions { argv: string[]; spawn?: AcpSpawn; timeoutMs?: number }
+/** model: the agentnet model id (`gemini-4-hydrogen-<effort>`, the session's own model ids). `agy acp` has no model flag: start() writes it as a session option. */
+export interface AcpOptions { argv: string[]; spawn?: AcpSpawn; timeoutMs?: number; model?: string | null }
 
 export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
   const spawn = opt.spawn ?? bunSpawn, timeoutMs = opt.timeoutMs ?? TIMEOUT_MS;
@@ -147,6 +148,21 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
     );
   };
 
+  /** The chosen model as a session option, after session/new or session/load (a loaded session starts on agy's default again). A model the session does not list,
+   *  or one agy refuses, fails the start: never a silent run on another model.
+   *  follows orca main/acp/options/acp-option-write-resolution.ts (a `model` config option: session/set_config_option, else session/set_model)
+   *  and orca main/acp/options/acp-new-session-model.ts (no write when it is current; an unlisted model is modelUnavailable). */
+  const applyModel = async (r: Json): Promise<void> => {
+    const want = opt.model; if (!want) return;
+    const models = (r.models ?? {}) as Json;
+    if (models.currentModelId === want) return;
+    const listed = ((models.availableModels as Json[] | undefined) ?? []).map((m) => String(m.modelId));
+    if (!listed.includes(want)) throw new Error(`agy cannot use the model ${want}: the session lists ${listed.join(", ") || "no models"}`);
+    const option = ((r.configOptions as Json[] | undefined) ?? []).find((o) => o.type === "select" && (o.category === "model" || o.id === "model"));
+    if (option) await request("session/set_config_option", { sessionId: session, configId: String(option.id), value: want });
+    else await request("session/set_model", { sessionId: session, modelId: want });
+  };
+
   const api: ProtocolAgent = {
     async start(o) {
       child = spawn(opt.argv, { cwd: o.cwd, env: o.env });
@@ -162,11 +178,14 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
       for (const m of o.mcp) own.add(m.name); // the servers this start writes into the session are agentnet's own
       const mcpServers = o.mcp.map((s) => ({ name: s.name, command: s.command, args: s.args, env: Object.entries(s.env).map(([name, value]) => ({ name, value })) }));
       if (o.resume && canLoad) {
-        try { await request("session/load", { sessionId: o.resume, cwd: o.cwd, mcpServers }); session = o.resume; return { session }; } catch { /* the conversation is gone: a new one */ }
+        let loaded: Json | null = null;
+        try { loaded = await request("session/load", { sessionId: o.resume, cwd: o.cwd, mcpServers }); } catch { /* the conversation is gone: a new one */ }
+        if (loaded) { session = o.resume; await applyModel(loaded); return { session }; }
       }
       const r = await request("session/new", { cwd: o.cwd, mcpServers });
       session = String(r.sessionId ?? "");
       if (!session) throw new Error("agy acp gave no session id");
+      await applyModel(r);
       return { session };
     },
     async deliver(t) { if (open > 0) throw new Error("a turn is running: queue the message, or use steer"); await prompt(t); },

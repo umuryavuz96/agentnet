@@ -199,3 +199,56 @@ describe("exit", () => {
     expect(f.killed()).toBe(true);
   });
 });
+
+// AGENT-1281: `agy acp` has no model flag. The model is a session option, written after session/new or session/load (work/1281-model.md).
+describe("model", () => {
+  const MODELS = { availableModels: [{ modelId: "gemini-4-hydrogen-high" }, { modelId: "gemini-4-hydrogen-low" }], currentModelId: "gemini-4-hydrogen-high" };
+  const CONFIG = [{ id: "model", category: "model", type: "select", currentValue: "gemini-4-hydrogen", options: [{ value: "gemini-4-hydrogen" }] }];
+  async function start(model: string | undefined, newResult: Json, resume: string | null = null) {
+    const f = fake();
+    const a = createAcpAgent({ argv: ["agy", "acp"], spawn: () => f.child, timeoutMs: 500, model });
+    const p = a.start({ cwd: "/w", env: {}, resume, mcp: [] });
+    p.catch(() => {}); // a failed start is read by the test later
+    await f.settle(); f.push({ id: f.method("initialize")[0]!.id, result: { agentCapabilities: { loadSession: true } } });
+    await f.settle(); f.push({ id: f.method(resume ? "session/load" : "session/new")[0]!.id, result: { sessionId: "S1", ...newResult } });
+    await f.settle();
+    return { f, p };
+  }
+  test("a listed model config option: session/set_config_option, the start waits for its answer", async () => {
+    const { f, p } = await start("gemini-4-hydrogen-low", { models: MODELS, configOptions: CONFIG });
+    const w = f.method("session/set_config_option")[0]!;
+    expect(w.params).toEqual({ sessionId: "S1", configId: "model", value: "gemini-4-hydrogen-low" });
+    expect(f.method("session/set_model")).toHaveLength(0);
+    f.push({ id: w.id, result: { configOptions: CONFIG } });
+    expect((await p).session).toBe("S1");
+  });
+  test("no model config option, only models: session/set_model", async () => {
+    const { f, p } = await start("gemini-4-hydrogen-low", { models: MODELS });
+    const w = f.method("session/set_model")[0]!;
+    expect(w.params).toEqual({ sessionId: "S1", modelId: "gemini-4-hydrogen-low" });
+    f.push({ id: w.id, result: {} });
+    expect((await p).session).toBe("S1");
+  });
+  test("resume: the model is written after session/load too", async () => {
+    const { f, p } = await start("gemini-4-hydrogen-low", { models: MODELS }, "OLD");
+    f.push({ id: f.method("session/set_model")[0]!.id, result: {} });
+    expect((await p).session).toBe("OLD");
+  });
+  test("the current model or no model: nothing is written", async () => {
+    for (const m of ["gemini-4-hydrogen-high", undefined]) {
+      const { f, p } = await start(m, { models: MODELS, configOptions: CONFIG });
+      expect((await p).session).toBe("S1");
+      expect([...f.method("session/set_model"), ...f.method("session/set_config_option")]).toHaveLength(0);
+    }
+  });
+  test("a model the session does not list fails the start", async () => {
+    const { f, p } = await start("gemini-9", { models: MODELS, configOptions: CONFIG });
+    await expect(p).rejects.toThrow(/gemini-9/);
+    expect([...f.method("session/set_model"), ...f.method("session/set_config_option")]).toHaveLength(0);
+  });
+  test("agy refuses the write: the start fails with its words", async () => {
+    const { f, p } = await start("gemini-4-hydrogen-low", { models: MODELS });
+    f.push({ id: f.method("session/set_model")[0]!.id, error: { code: -32602, message: "Unknown model ID: gemini-4-hydrogen-low" } });
+    await expect(p).rejects.toThrow(/Unknown model ID/);
+  });
+});
