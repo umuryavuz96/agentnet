@@ -124,7 +124,7 @@ export function providerUsage(now = Date.now(), window: SpendWindow = "weekly"):
   for (const s of live()) { const k = providerOf(s.id); liveBy.set(k, (liveBy.get(k) ?? 0) + 1); }
   for (const s of all()) { const k = providerOf(s.id); everBy.set(k, (everBy.get(k) ?? 0) + 1); }
   const providers: ProviderUsage[] = [], known = new Set<string>();
-  const tokenView = (t?: Tok) => { const x = t ?? [0, 0, 0, 0, 0, 0]; return { input: x[0]! + x[3]! + x[4]!, cachedInput: x[2]!, output: x[1]! }; };
+  const tokOf = (t?: Tok) => { const x = t ?? [0, 0, 0, 0, 0, 0]; return { input: x[0]! + x[3]! + x[4]!, cachedInput: x[2]!, output: x[1]! }; };
   const round = (n: number) => Math.round(n * 1e6) / 1e6;
   for (const rt of runtimes()) {
     known.add(rt.kind);
@@ -133,13 +133,13 @@ export function providerUsage(now = Date.now(), window: SpendWindow = "weekly"):
     if (!agents && !hasAccount && !everBy.get(rt.kind)) continue;
     providers.push({ kind: rt.kind, label: labelOf(rt), mark: rt.mark ?? null, connected: isConnected(rt, now, { windows, requests, agents }),
       caps: { accountWindows: rt.caps.accountWindows, requestCounter: !!rt.requestsToday }, windows, requests,
-      tokens: tokenView(sp.get(rt.kind)), costUsd: cost.has(rt.kind) ? round(cost.get(rt.kind)!) : null, included: rt.caps.accountWindows, removed: false, agents, period });
+      tokens: tokOf(sp.get(rt.kind)), costUsd: cost.has(rt.kind) ? round(cost.get(rt.kind)!) : null, included: rt.caps.accountWindows, removed: false, agents, period });
   }
   // A kind with no adapter any more (an old row of a removed provider): its own small row, so the total equals the parts.
   for (const kind of new Set([...cost.keys(), ...sp.keys()])) {
     if (known.has(kind)) continue;
     providers.push({ kind, label: removedLabel(kind), mark: null, connected: false, caps: { accountWindows: false, requestCounter: false }, windows: [], requests: null,
-      tokens: tokenView(sp.get(kind)), costUsd: cost.has(kind) ? round(cost.get(kind)!) : null, included: false, removed: true, agents: liveBy.get(kind) ?? 0, period });
+      tokens: tokOf(sp.get(kind)), costUsd: cost.has(kind) ? round(cost.get(kind)!) : null, included: false, removed: true, agents: liveBy.get(kind) ?? 0, period });
   }
   return { providers, total: { usd: round(providers.reduce((a, p) => a + (p.costUsd ?? 0), 0)), period, window } };
 }

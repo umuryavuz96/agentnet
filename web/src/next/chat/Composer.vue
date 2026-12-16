@@ -9,6 +9,7 @@ import { insertItem, nextBlank, triggerAt, type Trigger } from "./libraryMention
 import { loadLibrary } from "../pagekit/libraryStore";
 import type { Item } from "../pagekit/library";
 import ContextRing from "./ContextRing.vue";
+import ComposerSwitches from "./ComposerSwitches.vue";
 import QuestionCard from "./QuestionCard.vue";
 import { questionsOpen } from "./questions";
 import Shelf from "./Shelf.vue";
@@ -141,7 +142,7 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
           <button type="button" class="ic" :class="{ on: !!mention }" aria-label="Library: skills and prompts" title="Library: skills and prompts ($)" :aria-expanded="!!mention" aria-haspopup="dialog" :disabled="!!c.off.value" @click="dollar"><Icon name="library" :size="16" /></button>
           <input ref="picker" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden @change="picked" />
           <span v-if="c.bytes.value" class="bytes" :class="{ bad: c.bytes.value > LIMIT }">{{ c.bytes.value }} of {{ LIMIT }} bytes</span>
-          <span class="space" />
+          <ComposerSwitches :chat="c" />
           <span v-if="hint" class="hint" title="Return queues, ⌘Return sends now">Return queues, ⌘Return sends now</span>
           <ContextRing :chat="c" />
           <button v-if="canStop" type="button" class="round stop" :disabled="c.stopping.value" aria-label="Stop the current turn" title="Stop the current turn (⌘.)" @click="c.stop()"><i data-own-radius /></button>

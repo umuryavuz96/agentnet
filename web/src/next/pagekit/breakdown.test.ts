@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { claudeRuntime } from "../../../../src/runtime/claude";
 import { modelCatalog } from "../../../../src/runtime/modelInfo";
 import { setCatalog } from "../agents/agent";
-import { axisText, breakdown, chartHeading, change, changeText, foldTip, niceTop, partTip, shares, tokens4, valueText } from "./breakdown";
+import { axisText, breakdown, change, changeText, foldTip, niceTop, partTip, shares, tokens4, valueText } from "./breakdown";
 import type { ModelUse, ModelWindow } from "../../net";
 
 beforeAll(() => setCatalog(modelCatalog(claudeRuntime()))); afterAll(() => setCatalog([]));
@@ -69,13 +69,5 @@ describe("cost breakdown by model", () => {
     expect(change(ww, 125, "cost")).toEqual({ pct: 25 });
     expect(changeText(change(ww, 4e6, "tokens")!)).toBe("−20%");
     expect(change(w([]), 0, "cost")).toBeNull();
-  });
-});
-
-describe("list price wording", () => {
-  test("the cost chart heading says at list price; other measures do not", () => {
-    expect(chartHeading("cost", "weekly")).toBe("Cost, this week, at list price");
-    expect(chartHeading("cost", "fiveHour")).toBe("Cost, last 5 hours, at list price");
-    expect(chartHeading("tokens", "weekly")).toBe("Tokens, this week");
   });
 });

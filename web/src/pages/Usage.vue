@@ -11,7 +11,7 @@ import Seg from "../next/ui/Seg.vue";
 import AgentRef from "../next/pagekit/AgentRef.vue";
 import ModelBreakdown from "../next/pagekit/ModelBreakdown.vue";
 import { useStopLines, type StopKey } from "../next/pagekit/stopLines";
-import { atText, fiveNote, resetText, shareText, tokensText, costIn, listTotal, LIVE_COST_NOTE, usageRows, usd, weekMarks, weekStatus, windowStatus, type Mode, type Win } from "../next/pagekit/usage";
+import { atText, fiveNote, resetText, shareText, tokensText, costIn, costTotal, usageRows, usd, weekMarks, weekStatus, windowStatus, type Mode, type Win } from "../next/pagekit/usage";
 import { modelName } from "../crewTree";
 import { MODE_CAPS } from "../next/pagekit/routing";
 import { vMore } from "../next/pagekit/more";
@@ -174,7 +174,7 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
         <ModelBreakdown :data="d?.models?.[win] ?? null" :win="win" :loading="!d" />
 
         <section class="sx-sec" aria-label="Cost of live agents">
-          <h2 class="sx-h" style="--th:212"><Icon name="dollar" :size="14" />Cost of live agents<b class="cnt2">{{ live.length }}</b><span class="grow" /><span class="nt">{{ LIVE_COST_NOTE }}</span></h2>
+          <h2 class="sx-h" style="--th:212"><Icon name="dollar" :size="14" />Cost of live agents<b class="cnt2">{{ live.length }}</b><span class="grow" /><span class="nt">since they started</span></h2>
           <div class="sx-card">
             <p v-if="!live.length" class="empty">{{ d ? "No agent runs now." : "–" }}</p>
             <div v-for="a in live" :key="a.agent" class="sx-r pg-l"><AgentRef :name="a.agent" /><span class="sx-v"><span class="mono">{{ usd(a.costNow ?? 0) }}</span></span></div>
@@ -208,7 +208,7 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
               </button>
             </template>
           </div>
-          <p class="sx-foot">Share of tracked agents' input, output and cache-written tokens; cache reads are not counted. Bars are scaled to the top agent. Cost is the agent's own cost at list price in this window, ended agents too. All agents together: {{ usd(listTotal(providerUsage.total, agents, win)) }}.</p>
+          <p class="sx-foot">Share of tracked agents' input, output and cache-written tokens; cache reads are not counted. Bars are scaled to the top agent. Cost is the agent's own cost at list price in this window, ended agents too. All agents together: {{ usd(costTotal(agents, win)) }}.</p>
         </section>
       </div>
     </div>

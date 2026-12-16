@@ -5,7 +5,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
 import Seg from "../ui/Seg.vue";
-import { axisText, breakdown, chartHeading, change, changeText, foldTip, MEASURES, partTip, valueText, type Measure } from "./breakdown";
+import { axisText, breakdown, change, changeText, foldTip, MEASURES, partTip, valueText, type Measure } from "./breakdown";
 import type { ModelWindow } from "../../net";
 import type { Win } from "./usage";
 import { loadRuntimes, priceDates } from "../agents/runtimes";
@@ -20,7 +20,7 @@ const GAP = 2;
 
 const b = computed(() => breakdown(p.data, measure.value));
 const period = computed(() => (p.win === "weekly" ? "the week" : "the 5 hours"));
-const heading = computed(() => chartHeading(measure.value, p.win));
+const heading = computed(() => `${MEASURES.find(([m]) => m === measure.value)![1]}, ${p.win === "weekly" ? "this week" : "last 5 hours"}${measure.value === "cost" ? " (estimate)" : ""}`);
 const ch = computed(() => change(p.data, b.value.total, measure.value));
 const noPrev = computed(() => (p.win === "weekly" ? "No last week yet" : "No 5 hours before yet"));
 const since = computed(() => (p.win === "weekly" ? "since last week" : "since the 5 hours before"));

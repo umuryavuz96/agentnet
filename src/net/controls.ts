@@ -13,7 +13,7 @@ import { effortError } from "../runtime/modelInfo";
 import { livePut } from "./liveSettings";
 import { byName, enqueueMessage, holdForOwner, releaseOwnerHold, PANEL, resolveTo, retireAgent, subjectOf, NAME_RE, type AgentRow } from "./routes";
 import { agentSession, hasSession, realTmux, type Tmux } from "./windows";
-import { runtimeFor } from "../runtime";
+import { modelFits, runtimeFor } from "../runtime";
 import { homeSession } from "./paneOf";
 import { ownsRow, ownsSession } from "./owns";
 import { sent } from "./feed";
@@ -113,7 +113,7 @@ export function adminAction(target: AgentRow, action: "stop" | "close" | "run-no
 }
 
 // ---------- run now ----------
-export interface RunDeps { spawn: (command: string, onExit?: (code: number) => void) => void; tmux: Tmux; kill?: Parameters<typeof retireAgent>[3] }
+export interface RunDeps { spawn: (command: string, onExit?: (code: number) => void) => void; tmux: Tmux; kill?: Parameters<typeof retireAgent>[3]; /** the restart the live-settings route calls (tests inject it) */ restart?: typeof restartAgent }
 const realRun: RunDeps = { tmux: realTmux, spawn: (command, onExit) => { const p = Bun.spawn(["/bin/bash", "-c", command], { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true }); p.unref(); if (onExit) void p.exited.then(onExit, () => onExit(-1)); } };
 /** all.cron escapes a literal % as \% (cron itself treats a bare % as a newline); the shell wants the plain character. */
 const unescapePct = (c: string) => c.replace(/\\%/g, "%");
@@ -204,13 +204,23 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     for (const k of ["mode", "model", "effort"] as const) { if (b[k] === undefined) continue; if (typeof b[k] !== "string" || !b[k]) return bad(`${k} must be a non-empty string`); patch[k] = b[k] as string; }
     if (!Object.keys(patch).length) return bad("send mode, model or effort");
     const rt = runtimeFor(t.id), live = rt.liveSettings, no = (what: string) => problem(c, 409, "Can't do that", `${rt.label ?? rt.kind} cannot change ${what} on a running agent. Use restart and resume.`, { hint: "restart and resume" });
-    for (const k of Object.keys(patch) as (keyof typeof patch)[]) if (!live || !live[k]) return no(k);
+    const restart = b.restart === true, cannot = (Object.keys(patch) as (keyof typeof patch)[]).find((k) => !live || !live[k]);
+    if (cannot && !restart) return no(cannot);
+    if (cannot && patch.model && !modelFits(rt, patch.model)) return bad(`model ${patch.model} is not a model of ${rt.label ?? rt.kind}`);
     if (patch.mode) {
       const own = (rt.startModes?.() ?? []).map((m) => m.value); // one source: the modes the runtime lists (the same as the spawn route)
       if (!own.includes(patch.mode)) return bad(`permissionMode ${patch.mode} is not a mode of ${rt.label ?? rt.kind}. It takes: ${own.join(", ") || "none"}`);
     }
     const row = db().query("SELECT model FROM agents WHERE id = ?").get(t.id) as { model: string | null } | null, why = effortError(rt, patch.model ?? row?.model, patch.effort);
     if (why) return bad(why);
+    if (cannot) { // restart and resume: the row takes the values, the restart builds its start command from the row; the session stays
+      const was = db().query("SELECT model, effort, permission_mode FROM agents WHERE id = ?").get(t.id) as Record<string, string | null>;
+      for (const [col, v] of [["model", patch.model], ["effort", patch.effort], ["permission_mode", patch.mode]] as const) if (v) db().run(`UPDATE agents SET ${col} = ? WHERE id = ?`, [v, t.id]);
+      const r = (deps.restart ?? restartAgent)(t.name, c.get("actor") ?? "panel", {});
+      if (!r.ok) { for (const col of ["model", "effort", "permission_mode"]) db().run(`UPDATE agents SET ${col} = ? WHERE id = ?`, [was[col] ?? null, t.id]); return problem(c, r.code === "not-found" ? 404 : r.code === "director" ? 403 : 409, "Can't do that", r.detail, { code: r.code }); }
+      audit(c.get("actor"), "agentnet.live-settings", `${t.name}:${Object.keys(patch).join(",")}:restart`, "ok", c.get("trace"));
+      return c.json({ agent: t.name, applied: patch, from: "restart" }, 202);
+    }
     const w = rt.liveWire?.(patch);
     if (!w) return no("settings");
     if (!w.ok) return bad(w.reason);
