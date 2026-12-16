@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { keepEnv } from "./env-keep"; keepEnv(); // the agents folder the file sets goes back at its end
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-copies-"));
 process.env.AGENTNET_OWNER_ASKS = "1";

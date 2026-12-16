@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { LOOP, fetchAsRoot } from "./helpers";
+import { keepEnv } from "./env-keep"; keepEnv(); // the agents folder the file sets goes back at its end
 
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "an-standing-"));
 const { buildApp, makeFetch } = await import("../src/server");
