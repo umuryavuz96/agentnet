@@ -64,6 +64,7 @@ test("a timeout is unknown, not missing", async () => {
 }, 10_000);
 
 test("the antigravity row asks `agy login --status`; a hanging agy is unknown, a missing one is missing", async () => {
+  delete process.env.AGENTNET_ANTIGRAVITY_BIN; // these tests look agy up on their own PATH (a stub in tmp, or an empty folder); test/preload.ts sets the bin again before the next test
   const bin = join(tmp, "bin"); mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "agy"), `#!/bin/sh\ntouch "${mark}"\nsleep 30\n`); chmodSync(join(bin, "agy"), 0o755);
   process.env.PATH = `${bin}:${saved.PATH}`;

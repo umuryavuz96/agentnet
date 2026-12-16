@@ -1077,6 +1077,37 @@ paths:
           description: Starting
         "409":
           description: It is in a turn, runs already, has no saved conversation, or its channel is in use
+  /v1/panel/agents/{name}/live-settings:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: panel agents {name} live-settings (change mode, model or effort of a running agent, with no restart; root only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode:
+                  type: string
+                model:
+                  type: string
+                effort:
+                  type: string
+      responses:
+        "200":
+          description: Applied. `from` is "session" or "next turn"
+        "404":
+          description: No live agent by that name
+        "409":
+          description: The runtime cannot change that setting live, or the session refused the line
+        "422":
+          description: No setting sent, or a value the runtime does not offer
   /v1/panel/agents/{name}/permission:
     parameters:
       - name: name

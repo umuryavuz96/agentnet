@@ -74,6 +74,7 @@ test("a Claude browser sign-in leaves the owner's config folder mode as it was (
 });
 
 test("the Antigravity row: no agy on PATH gives missing and the install command", async () => {
+  delete process.env.AGENTNET_ANTIGRAVITY_BIN; // these tests look agy up on their own PATH (a stub in tmp, or an empty folder); test/preload.ts sets the bin again before the next test
   process.env.PATH = join(tmp, "empty");
   try {
     const v = (await p.listProviders()).find((x) => x.kind === "antigravity")!;
