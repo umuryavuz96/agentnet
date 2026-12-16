@@ -4,26 +4,27 @@
 // the columns and the list scroll inside. Data: the usage poll (net.ts), the mode from GET v1/panel/routing and the stop
 // lines (pagekit/stopLines.ts).
 import BasePage from "../next/pagekit/BasePage.vue";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import StateMark from "../ui/StateMark.vue";
 import Seg from "../next/ui/Seg.vue";
 import AgentRef from "../next/pagekit/AgentRef.vue";
 import ModelBreakdown from "../next/pagekit/ModelBreakdown.vue";
 import { useStopLines, type StopKey } from "../next/pagekit/stopLines";
-import { atText, fiveNote, resetText, shareText, tokensText, usageRows, usd, weekMarks, weekStatus, windowStatus, type Mode, type Win } from "../next/pagekit/usage";
+import { atText, fiveNote, resetText, shareText, tokensText, costIn, costTotal, usageRows, usd, weekMarks, weekStatus, windowStatus, type Mode, type Win } from "../next/pagekit/usage";
 import { modelName } from "../crewTree";
 import { MODE_CAPS } from "../next/pagekit/routing";
 import { vMore } from "../next/pagekit/more";
 import { api } from "../ui/api";
 import { net, usage, useUsage, type UsageAgent } from "../net";
 import ProviderUsageCard from "../components/ProviderUsageCard.vue";
-import { providerUsage, useProviderUsage } from "../next/pagekit/providerUsage";
+import { providerUsage, setProviderWindow, useProviderUsage } from "../next/pagekit/providerUsage";
 
 const stop = useUsage(), stopProviders = useProviderUsage();
 onBeforeUnmount(() => { stop(); stopProviders(); });
 const win = ref<Win>("weekly");
 const WINS = [["fiveHour", "5 hours"], ["weekly", "Week"]] as const;
+watch(win, (w) => setProviderWindow(w === "weekly" ? "weekly" : "five_hour"), { immediate: true });
 
 const mode = ref<Mode | null>(null);
 onMounted(async () => { try { mode.value = (await api<{ mode: Mode }>("v1/panel/routing")).mode; } catch { mode.value = null; } });
@@ -66,8 +67,6 @@ function stopNote(k: StopKey, used: number | null, stopped: boolean, resets: str
 
 const agents = computed(() => d.value?.agents ?? []);
 const live = computed(() => agents.value.filter((a) => a.live && a.costNow != null).sort((a, b) => b.costNow! - a.costNow!));
-/** The total is the sum of the costs as shown, to the cent. */
-const liveCost = computed(() => live.value.reduce((s, a) => s + Math.round(a.costNow! * 100), 0) / 100);
 
 const rows = computed(() => usageRows(agents.value, win.value));
 const FOLD = 2;
@@ -122,9 +121,10 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
         </div>
       </div>
       <div class="sx-tile" style="--th:212">
-        <span class="t"><Icon name="dollar" :size="14" />Running now</span>
-        <span class="n">{{ d ? usd(liveCost) : "–" }}<small v-if="d">{{ live.length }} live {{ live.length === 1 ? "agent" : "agents" }}</small></span>
-        <div class="f"><template v-if="live[0]"><span>Most:</span><AgentRef :name="live[0].agent" /><span class="num">{{ usd(live[0].costNow ?? 0) }}</span></template><span v-else-if="d">No agent runs now.</span></div>
+        <span class="t"><Icon name="dollar" :size="14" />Cost</span>
+        <span v-if="providerUsage.total" class="n">{{ usd(providerUsage.total.usd) }}<small>at list price, {{ providerUsage.total.period }}</small></span>
+        <span v-else class="n">–<small>{{ providerUsage.err ? "Not available" : "Loading" }}</small></span>
+        <div class="f"><span class="clip">Sum of the provider cards below.</span><span v-if="d">{{ live.length }} live {{ live.length === 1 ? "agent" : "agents" }}</span></div>
       </div>
     </div>
 
@@ -185,7 +185,7 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
       <div class="sx-col">
         <section class="sx-sec grow who" aria-label="Who used it">
           <h2 class="sx-h" style="--th:172"><Icon name="users" :size="14" />Who used it<span class="grow" /><span class="nt">{{ win === "weekly" ? "Share of tokens this week" : "Share of tokens, last 5 hours" }}</span></h2>
-          <div v-if="rows.length" class="pg-colh" aria-hidden="true"><span class="pg-rk">#</span><span class="pg-nm">Agent</span><span class="pg-mc">Model</span><span class="grow">Share<span class="long"> of tracked tokens</span></span><span class="c-sh" /><span class="c-tk">Tokens</span><span class="c-tn">Turns</span><span class="c-co">Cost now</span></div>
+          <div v-if="rows.length" class="pg-colh" aria-hidden="true"><span class="pg-rk">#</span><span class="pg-nm">Agent</span><span class="pg-mc">Model</span><span class="grow">Share<span class="long"> of tracked tokens</span></span><span class="c-sh" /><span class="c-tk">Tokens</span><span class="c-tn">Turns</span><span class="c-co">Cost</span></div>
           <div v-more class="sx-card fd">
             <p v-if="usage.err && !d" class="empty">Usage not available ({{ usage.err }}).</p>
             <p v-else-if="!d" class="empty">Loading…</p>
@@ -199,7 +199,7 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
                 <span class="pg-m c-sh">{{ small1(r.share) }}</span>
                 <span class="pg-m d c-tk">{{ tokensText(r.total) }}</span>
                 <span class="pg-m d c-tn" :title="`${r.turns} turns`">{{ r.turns }}</span>
-                <span class="pg-m c-co" :class="{ d: !r.a.live }">{{ !r.a.live ? "ended" : r.a.costNow != null ? usd(r.a.costNow) : "–" }}</span>
+                <span class="pg-m c-co" :class="{ d: !r.a.live }" :title="r.a.live ? undefined : 'Ended'">{{ costIn(r.a, win) != null ? usd(costIn(r.a, win)!) : "–" }}</span>
               </div>
               <button v-if="small.length" type="button" class="sx-r pg-l tab fold" :aria-expanded="open" @click="open = !open">
                 <span class="pg-rk"><Icon name="chevron-down" :size="14" :class="{ rot: open }" /></span>
@@ -208,7 +208,7 @@ const small1 = (share: number) => (share < 1 ? "<1%" : shareText(share));
               </button>
             </template>
           </div>
-          <p class="sx-foot">Share of tracked agents' input, output and cache-written tokens; cache reads are not counted. Bars are scaled to the top agent. Cost now is the agent's own running cost, shown only while it runs.</p>
+          <p class="sx-foot">Share of tracked agents' input, output and cache-written tokens; cache reads are not counted. Bars are scaled to the top agent. Cost is the agent's own cost at list price in this window, ended agents too. All agents together: {{ usd(costTotal(agents, win)) }}.</p>
         </section>
       </div>
     </div>

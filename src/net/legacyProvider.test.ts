@@ -52,5 +52,5 @@ test("usage, provider usage, the tailer, the cost window and the account list do
   expect(() => windowCost(old.id, NOW - 7200_000, NOW)).not.toThrow();
   expect(() => listAccounts("gemini")).not.toThrow();
   expect(() => listAccounts()).not.toThrow();
-  expect(providerUsage(NOW).providers.find((p) => p.kind === "gemini")?.label ?? "gemini").toBe("gemini");
+  expect(providerUsage(NOW).providers.find((p) => p.kind === "gemini")?.label).toBe("Gemini (removed)");
 });

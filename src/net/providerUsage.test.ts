@@ -72,13 +72,13 @@ test("tailer: a runtime with no parser (the plugin path) is not tailed", () => {
 test("providers answer: tokens, cost, windows and request counter per kind, in the contract shape", () => {
   agent("cx", "codex", CODEX_ID); agent("cl", null, "s1");
   st.emit({ agent: "cl#1", type: "TurnEnded", data: { usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 4, model: "claude-sonnet-5-5" } }, source: "mod", ts: NOW - H });
-  st.flush();
+  cost("cl#1", 2, NOW - H); st.flush();
   const r = providerUsage(NOW), by = Object.fromEntries(r.providers.map((p) => [p.kind, p]));
   expect(Object.keys(by).sort()).toEqual(["claude-code", "codex"]);
-  for (const p of r.providers) expect(Object.keys(p).sort()).toEqual(["agents", "caps", "connected", "costUsd", "kind", "label", "mark", "period", "requests", "tokens", "windows"]);
+  for (const p of r.providers) expect(Object.keys(p).sort()).toEqual(["agents", "caps", "connected", "costUsd", "included", "kind", "label", "mark", "period", "removed", "requests", "tokens", "windows"]);
   expect(by["claude-code"]!.tokens).toEqual({ input: 14, cachedInput: 30, output: 20 });
-  expect(by["claude-code"]!.costUsd).toBeGreaterThan(0);
-  for (const p of r.providers) expect(p.period).toBe("today (UTC)"); // the period words the Usage tab uses
+  expect(by["claude-code"]!.costUsd).toBeCloseTo(2, 6);
+  for (const p of r.providers) expect(p.period).toBe("this week"); // the period words the Usage tab uses
   expect(by["claude-code"]!.requests).toBeNull();
   expect(by["codex"]!.caps).toEqual({ accountWindows: true, requestCounter: false });
   expect(by["codex"]!.tokens.output).toBeGreaterThan(0);
@@ -113,6 +113,40 @@ test("guard: a Codex window at its line stops Codex, never Claude; the request c
     expect(providerGuard("scratch-count", NOW)).toMatchObject({ stopped: true, by: "requests" });
     expect(providerGuard("no-such-kind", NOW).stopped).toBe(false);
   } finally { for (const k of ["scratch-full", "scratch-free", "scratch-count"]) unregisterRuntime(k); }
+});
+
+const cost = (id: string, usd: number, ts: number, src: string | null = "tokens") => st.emit({ agent: id, type: "CostMeasured", data: src ? { usd, src } : { usd }, source: "mod", ts });
+
+test("total: in one window the total equals the sum of the rows, the removed-kind row and an ended agent included", () => {
+  agent("cl", null, "s1"); agent("cx", "codex", CODEX_ID);
+  const old = agent("old-gem", "gemini", null);
+  cost("cl#1", 0.5, NOW - 6 * H); cost("cl#1", 1, NOW - 3 * H); cost("cl#1", 4, NOW - H); // 5 h window: the rise from the last figure before it (0.5) is 3.5; the week: 4
+  cost("cx#1", 0.5, NOW - 2 * H);
+  cost(old, 0.1, NOW - 20 * H); // an ended agent of a removed kind: counts in the week, not in 5 hours
+  cost("cl#1", 99, NOW - H, null); // Claude Code's own figure (no src): never counted
+  st.flush();
+  for (const w of ["weekly", "five_hour"] as const) {
+    const r = providerUsage(NOW, w), by = Object.fromEntries(r.providers.map((p) => [p.kind, p]));
+    expect(r.total.usd).toBeCloseTo(r.providers.reduce((a, p) => a + (p.costUsd ?? 0), 0), 6);
+    expect(r.total.window).toBe(w);
+    expect(r.total.period).toBe(w === "weekly" ? "this week" : "last 5 hours");
+    expect(by["claude-code"]!.costUsd).toBeCloseTo(w === "weekly" ? 4 : 3.5, 6);
+    expect(by["codex"]!.costUsd).toBeCloseTo(0.5, 6);
+    if (w === "weekly") { expect(by["gemini"]).toMatchObject({ label: "Gemini (removed)", removed: true, included: false }); expect(by["gemini"]!.costUsd).toBeCloseTo(0.1, 6); expect(r.total.usd).toBeCloseTo(4.6, 6); }
+    else { expect(by["gemini"]).toBeUndefined(); expect(r.total.usd).toBeCloseTo(4, 6); }
+  }
+});
+
+test("total: included comes from the account windows (caps), and a provider with no cost reading has costUsd null, never 0", () => {
+  agent("cl", null, "s1");
+  const base = (kind: string, accountWindows: boolean) => ({ kind, caps: { accountWindows, process: true }, models: () => [], account: () => ({ windows: [{ key: "primary", pct: 10, resetsAt: NOW / 1000 + 3600, hours: 5 }], readAt: NOW / 1000, source: "t", reason: null, plan: null, noSessionLimit: false }), requestsToday: () => ({ day: "d", count: 1 }) }) as never;
+  registerRuntime(base("scratch-plan", true)); registerRuntime(base("scratch-key", false));
+  try {
+    const r = providerUsage(NOW), by = Object.fromEntries(r.providers.map((p) => [p.kind, p]));
+    expect(by["scratch-plan"]!.included).toBe(true); expect(by["scratch-key"]!.included).toBe(false);
+    expect(by["scratch-plan"]!.costUsd).toBeNull();
+    expect(r.total.usd).toBe(0);
+  } finally { unregisterRuntime("scratch-plan"); unregisterRuntime("scratch-key"); }
 });
 
 test("a window is named by its length, never by its place: 5-hour, weekly, monthly (Codex free sends 43200 minutes as primary)", () => {

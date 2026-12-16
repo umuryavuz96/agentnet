@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { atText, clampLine, fiveNote, liveCosts, markLefts, modeRule, shareText, usageRows, usd, weekMarks, weekStatus, windowStatus } from "./usage";
+import { atText, clampLine, costIn, costTotal, fiveNote, liveCosts, markLefts, modeRule, shareText, usageRows, usd, weekMarks, weekStatus, windowStatus } from "./usage";
 import type { UsageAgent } from "../../net";
 
 const t = (input: number) => ({ input, output: 0, cacheRead: 0, cacheWrite: 0, turns: 1 });
@@ -61,5 +61,17 @@ describe("stop lines and window words", () => {
     expect(fiveNote(true, "", undefined)).toBe("Loading");
     expect(fiveNote(false, "HTTP 500", undefined)).toBe("Not available");
     expect(fiveNote(false, "", undefined)).toBe("Loading");
+  });
+});
+
+describe("cost in a window", () => {
+  test("an ended agent shows its cost; the window switch changes it; no reading is null, not 0", () => {
+    const e = a("gone", 5, { live: false, costNow: null, cost: { fiveHour: null, weekly: 3.456 } });
+    expect(costIn(e, "weekly")).toBe(3.456); expect(costIn(e, "fiveHour")).toBeNull();
+    expect(costIn({ cost: undefined }, "weekly")).toBeNull();
+  });
+  test("the list total is the sum of the rows to the cent", () => {
+    const l = [a("x", 1, { cost: { fiveHour: 0.1, weekly: 0.105 } }), a("y", 1, { live: false, cost: { fiveHour: 0.2, weekly: 0.204 } })];
+    expect(usd(costTotal(l, "weekly"))).toBe("$0.31"); expect(usd(costTotal(l, "fiveHour"))).toBe("$0.30");
   });
 });

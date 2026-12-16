@@ -363,7 +363,7 @@ export function watchFeed(name: string, fn: FeedHandler): () => void {
 
 // ---------- usage per agent (GET /agentnet/usage): who spent the tokens in the 5-hour and weekly windows ----------
 export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number; turns: number }
-export interface UsageAgent { agent: string; live: boolean; model: string | null; context: { tokens: number; window: number; pct: number } | null; costNow: number | null; fiveHour: Tokens; weekly: Tokens; weeklyShare: number | null; byModel: Record<string, Tokens> }
+export interface UsageAgent { agent: string; live: boolean; model: string | null; context: { tokens: number; window: number; pct: number } | null; costNow: number | null; /** USD at list price in each window (CostMeasured fold, ended agents too); absent on an older server */ cost?: { fiveHour: number | null; weekly: number | null }; fiveHour: Tokens; weekly: Tokens; weeklyShare: number | null; byModel: Record<string, Tokens> }
 export interface UsageWindow { since: number; kind: string; accountPct: number | null; resetsAt: string | null; /** false: the plan has no such window (5-hour on some plans) */ inPlan?: boolean }
 /** One model in a usage window (src/net/usage.ts ModelUse): tokens, turns and list-price dollars per part. */
 export interface ModelUse { model: string; input: number; output: number; cacheRead: number; cacheWrite: number; turns: number; cost: { input: number; output: number; cacheRead: number; cacheWrite: number } | null }

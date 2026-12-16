@@ -22,6 +22,8 @@ export function ensureSchema() {
   "CREATE INDEX IF NOT EXISTS agent_events_agent ON agent_events (agent_id, seq)",
   // usage.ts reads the finished turns of the last weeks: from this index alone, not by a scan of every event (G587)
   "CREATE INDEX IF NOT EXISTS agent_events_turns ON agent_events (ts, agent_id, data) WHERE type = 'TurnEnded'",
+  // providerUsage.ts sums the CostMeasured figures of a window: seek by time (AGENT-1296)
+  "CREATE INDEX IF NOT EXISTS agent_events_cost ON agent_events (ts, agent_id, data) WHERE type = 'CostMeasured'",
   // trailStats.ts reads the tool calls of one agent in a 30 min window: seek by time, the agent's whole history is large (G613)
   "CREATE INDEX IF NOT EXISTS agent_events_tools ON agent_events (ts, agent_id) WHERE type IN ('ToolFinished', 'ToolStarted')",
   "CREATE TABLE IF NOT EXISTS agent_status (agent_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, v INTEGER NOT NULL, json TEXT NOT NULL, updated_at INTEGER NOT NULL)",

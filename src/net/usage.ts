@@ -9,13 +9,14 @@ import type { Env } from "../core/http";
 import { all, ensureSchema } from "./store";
 import { currentUsage } from "./routing";
 import { planWindows } from "../runtime/claudeUsage";
+import { costByAgent } from "./providerUsage";
 import { agentnetScoreRoutes } from "./scores";
 import { costUsd, priceFor, type Tok } from "../core/prices";
 import { allCatalog, allModels, providerOf, readRuntime, type Runtime, type Usage } from "../runtime";
 
 const FIVE_H = 5 * 3600_000, WEEK = 7 * 86400_000;
 export type Tokens = Usage;
-export interface AgentUsage { agent: string; live: boolean; model: string | null; context: { tokens: number; window: number; pct: number } | null; costNow: number | null; fiveHour: Tokens; weekly: Tokens; weeklyShare: number | null; byModel: Record<string, Tokens> }
+export interface AgentUsage { agent: string; live: boolean; model: string | null; context: { tokens: number; window: number; pct: number } | null; costNow: number | null; /** USD at list price in each window from the CostMeasured fold (ended agents too); null: no reading in it. */ cost: { fiveHour: number | null; weekly: number | null }; fiveHour: Tokens; weekly: Tokens; weeklyShare: number | null; byModel: Record<string, Tokens> }
 const zero = (): Tokens => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0 });
 const add = (t: Tokens, x: Usage) => { t.input += x.input; t.output += x.output; t.cacheRead += x.cacheRead; t.cacheWrite += x.cacheWrite; t.turns += x.turns; };
 /** One model in a window: its tokens, turns and list-price dollars per part (core/prices.ts); cost null when the model has no price. */
@@ -45,7 +46,7 @@ export function usageByAgent(now = Date.now()) {
   const acct = accountWindows(now);
   const weekStart = acct.week ? acct.week.resetsAt * 1000 - WEEK : now - WEEK, fiveStart = now - FIVE_H;
   const by = new Map<string, AgentUsage>();
-  const get = (name: string) => by.get(name) ?? by.set(name, { agent: name, live: false, model: null, context: null, costNow: null, fiveHour: zero(), weekly: zero(), weeklyShare: null, byModel: {} }).get(name)!;
+  const get = (name: string) => by.get(name) ?? by.set(name, { agent: name, live: false, model: null, context: null, costNow: null, cost: { fiveHour: null, weekly: null }, fiveHour: zero(), weekly: zero(), weeklyShare: null, byModel: {} }).get(name)!;
   for (const s of all()) { const u = get(s.name); u.live ||= s.life !== "gone" && s.life !== "failed"; u.model = s.model ?? u.model; if (s.life === "live" || !u.context) { u.context = s.context; u.costNow = s.cost; } }
   const rows = db().query("SELECT agent_id, ts, data FROM agent_events WHERE type = 'TurnEnded' AND ts >= ?").all(Math.min(weekStart - WEEK, fiveStart - FIVE_H)) as { agent_id: string; ts: number; data: string }[];
   const win = { weekly: new Map<string, Tok>(), weekPrev: new Map<string, Tok>(), fiveHour: new Map<string, Tok>(), fivePrev: new Map<string, Tok>() };
@@ -66,6 +67,7 @@ export function usageByAgent(now = Date.now()) {
     if (r.ts >= weekStart) { add(u.weekly, x); add(u.byModel[model] ??= zero(), x); }
     if (r.ts >= fiveStart) add(u.fiveHour, x);
   }
+  for (const [w, since] of [["weekly", weekStart], ["fiveHour", fiveStart]] as const) for (const [id, v] of costByAgent(since)) { const u = get(id.split("#")[0]); u.cost[w] = (u.cost[w] ?? 0) + v; }
   const agents = [...by.values()], total = agents.reduce((a, u) => a + billable(u.weekly), 0);
   for (const u of agents) u.weeklyShare = total ? Math.round((billable(u.weekly) / total) * 1000) / 10 : null;
   agents.sort((a, b) => billable(b.weekly) - billable(a.weekly));
