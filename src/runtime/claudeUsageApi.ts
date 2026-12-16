@@ -32,20 +32,22 @@ export function parseOAuthUsage(j: Json | null | undefined): UsageWindow[] {
   return out;
 }
 
-/** The access token: agentnet's own login for the account, else <config dir>/.credentials.json, else the macOS keychain item Claude Code writes; null when none has one. */
+/** The access token: main = the Mac's Claude Code login (<config dir>/.credentials.json, else the macOS keychain item), else agentnet's stored token; another account = its stored token only. */
 export async function loginToken(account: string = DEFAULT_ACCOUNT): Promise<string | null> {
   if (process.env.NODE_ENV === "test") return null; // a test never reads a real login
-  try { const t = readFileSync(join(accountDir("claude-code", account), "oauth-token"), "utf8").trim(); if (t) return t; } catch { /* agentnet has no login for it */ }
-  if (account !== DEFAULT_ACCOUNT) return null; // the Mac's own login belongs to the main account only
+  // another account: only its own stored token (a setup-token login: it runs agents; the usage endpoint may refuse it)
+  const stored = (): string | null => { try { return readFileSync(join(accountDir("claude-code", account), "oauth-token"), "utf8").trim() || null; } catch { return null; } };
+  if (account !== DEFAULT_ACCOUNT) return stored();
+  // main: the Mac's own Claude Code login first (a full login that may read usage), the stored setup-token only when there is none
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   const fromJson = (raw: string): string | null => { try { const t = JSON.parse(raw)?.claudeAiOauth?.accessToken; return typeof t === "string" && t ? t : null; } catch { return null; } };
   try { const t = fromJson(readFileSync(join(configDir, ".credentials.json"), "utf8")); if (t) return t; } catch { /* no file */ }
-  if (process.platform !== "darwin") return null;
+  if (process.platform !== "darwin") return stored();
   try {
     const p = Bun.spawn(["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"], { stdout: "pipe", stderr: "ignore" });
     const text = await new Response(p.stdout as ReadableStream).text();
-    return (await p.exited) === 0 ? fromJson(text) : null;
-  } catch { return null; }
+    return ((await p.exited) === 0 ? fromJson(text) : null) ?? stored();
+  } catch { return stored(); }
 }
 
 export interface ApiDeps { token?: () => Promise<string | null>; fetch?: typeof fetch; now?: () => number; timeoutMs?: number; account?: string }
