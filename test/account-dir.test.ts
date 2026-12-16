@@ -60,3 +60,17 @@ test("removeAccount(kind, id): 409 while a live agent of that kind uses it; the 
   expect(acc.listAccounts("claude-code").map((a) => a.id)).toEqual(["main", "team"]); // the Claude "work" id never existed: nothing else went
   try { await acc.removeAccount("codex", "work"); } catch (e) { expect((e as InstanceType<typeof acc.AccountError>).status).toBe(404); }
 });
+
+test("renameLoginAccount: the new name takes over the normal sign-in and its folder; a token account with a token stays", async () => {
+  const { loginDir, isLoginAccount, markLogin } = await import("../src/runtime/claudeLogin");
+  const from = accountDir("claude-code", "rn-from"), to = accountDir("claude-code", "rn-to"); made.push(from, to);
+  mkdirSync(join(from, "claude"), { recursive: true }); markLogin("rn-from");
+  const dir = loginDir("rn-from");
+  expect(acc.renameLoginAccount("rn-from", "rn-to")).toEqual({ from: "rn-from", to: "rn-to" });
+  expect(isLoginAccount("rn-from")).toBe(false); expect(isLoginAccount("rn-to")).toBe(true);
+  expect(loginDir("rn-to")).toBe(dir); // the folder Claude Code signed in stays: its keychain item is named after it
+  expect(acc.listAccounts().map((a) => a.id)).toContain("rn-to"); expect(acc.listAccounts().map((a) => a.id)).not.toContain("rn-from");
+  put("claude-code", "rn-tok");
+  expect(() => acc.renameLoginAccount("rn-to", "rn-tok")).toThrow(/has a token/);
+  expect(() => acc.renameLoginAccount("rn-none", "rn-x")).toThrow(/no normal sign-in/);
+});

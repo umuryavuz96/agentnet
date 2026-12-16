@@ -13,12 +13,17 @@ import { CONFIG_DIR_ENV } from "./claudeEnv";
 
 const ID = /^[a-z0-9-]{1,32}$/;
 export const LOGIN_MARKER = "claude-login"; // not "login": another provider's account folder may hold a file of that name
-/** The config folder of a normal sign-in. */
-export const loginDir = (id: string, root: string = ROOT): string => join(accountDir(CLAUDE_KIND, id, root), "claude");
+/** The config folder of a normal sign-in: accounts/<id>/claude, or the folder its marker names (a renamed account keeps the folder it signed in
+ *  with: Claude Code names the keychain item after the folder's path, so the folder cannot move). */
+export function loginDir(id: string, root: string = ROOT): string {
+  const own = join(accountDir(CLAUDE_KIND, id, root), "claude");
+  try { const p = readFileSync(join(accountDir(CLAUDE_KIND, id, root), LOGIN_MARKER), "utf8").trim(); if (p.startsWith(join(root, "accounts") + "/") && !p.includes("..") && existsSync(p)) return p; } catch { /* no marker */ }
+  return own;
+}
 /** Is this account a normal sign-in (its marker is there)? */
 export const isLoginAccount = (id: string | null | undefined, root: string = ROOT): boolean => !!id && ID.test(id) && existsSync(join(accountDir(CLAUDE_KIND, id, root), LOGIN_MARKER));
 /** Mark the account as a normal sign-in, after Claude Code said the folder is signed in. */
-export const markLogin = (id: string, root: string = ROOT): void => writeFileSync(join(accountDir(CLAUDE_KIND, id, root), LOGIN_MARKER), "claude auth login\n", { mode: 0o600 });
+export const markLogin = (id: string, root: string = ROOT, dir?: string): void => writeFileSync(join(accountDir(CLAUDE_KIND, id, root), LOGIN_MARKER), `${dir ?? "claude auth login"}\n`, { mode: 0o600 });
 /** The keychain item Claude Code keeps the login of a config folder in (a folder other than ~/.claude). */
 export const keychainItem = (dir: string): string => `Claude Code-credentials-${createHash("sha256").update(dir).digest("hex").slice(0, 8)}`;
 

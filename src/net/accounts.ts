@@ -18,7 +18,7 @@ import { DEFAULT_PROVIDER, runtimes, type Runtime } from "../runtime";
 import { accountStore, moveTokenFiles, type AccountStore, type MoveResult } from "../runtime/accountStore";
 import { live } from "./store";
 import { startAccountSignin, accountSignin, accountSigninCode, cancelAccountSignin } from "./accountSignin";
-import { isLoginAccount, LOGIN_MARKER, loginStatus, logout } from "../runtime/claudeLogin";
+import { forgetLoginStatus, isLoginAccount, LOGIN_MARKER, loginDir, loginStatus, logout, markLogin } from "../runtime/claudeLogin";
 
 export const ACCOUNT_ID = /^[a-z0-9-]{1,32}$/;
 export { DEFAULT_ACCOUNT };
@@ -134,6 +134,24 @@ export async function removeAccount(kind: string, id: string): Promise<void> {
   logEvent("info", "account removed", { id, provider: kind });
 }
 
+/** Rename a normal sign-in: `to` takes over `from`'s login (its folder stays where it is: Claude Code's keychain item is named after it).
+ *  Refused while a live agent uses `from`. `to` may be a token account whose token is gone; any other existing `to` is refused. */
+export function renameLoginAccount(from: unknown, to: unknown): { from: string; to: string } {
+  checkAccountId(DEFAULT_PROVIDER, from); checkAccountId(DEFAULT_PROVIDER, to);
+  const f = from as string, t = to as string;
+  if (f === t) throw new AccountError("same name", 422);
+  if (!isLoginAccount(f)) throw new AccountError(`no normal sign-in ${f}`, 404);
+  const on = agentsOn(DEFAULT_PROVIDER, f); if (on.length) throw new AccountError(`account ${f} is in use by ${on.join(", ")}; despawn them first`, 409);
+  if (isLoginAccount(t)) throw new AccountError(`account ${t} already exists`, 409);
+  if (accountToken(t)) { if (accountStore().read(t) !== null) throw new AccountError(`account ${t} has a token; remove it first`, 409); accountStore().remove(t); }
+  const dir = loginDir(f), d = accountDir(DEFAULT_PROVIDER, t);
+  assertInHome(d, "account folder"); mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700);
+  markLogin(t, ROOT, dir); rmSync(join(accountDir(DEFAULT_PROVIDER, f), LOGIN_MARKER), { force: true });
+  forgetLoginStatus(f); forgetLoginStatus(t);
+  logEvent("info", "account renamed", { from: f, to: t });
+  return { from: f, to: t };
+}
+
 /** What the Connections page shows of one account's room: its plan, its windows, and why it is stopped (null: it counts). */
 export interface AccountUsage { plan: string | null; readAt: number | null; stopped: string | null; unread?: string; windows: { kind: string; hours: number; pct: number; resetsAt: number | null }[] }
 /** The accounts with each one's own usage reading (the router's snapshot). A read that fails gives usage null, never a number made up. */
@@ -160,6 +178,7 @@ export function accountRoutes(api: Hono<Env>) {
   api.post("/accounts/:id/signin/code", rootOnly, async (c) => { try { const b = await c.req.json().catch(() => ({})); return c.json(accountSigninCode(c.req.param("id"), b.code)); } catch (e) { return fail(c, e); } });
   api.delete("/accounts/:id/signin", rootOnly, (c) => { try { return c.json(cancelAccountSignin(c.req.param("id"))); } catch (e) { return fail(c, e); } });
   api.get("/accounts", rootOnly, async (c) => c.json({ accounts: await accountsWithUsage() }));
+  api.post("/accounts/:id/rename", rootOnly, async (c) => { try { const b = await c.req.json().catch(() => ({})) as { to?: unknown }; return c.json(renameLoginAccount(c.req.param("id"), b?.to)); } catch (e) { return fail(c, e); } });
   api.put("/accounts/:id/plan", rootOnly, async (c) => { try { const b = await c.req.json().catch(() => ({})); return c.json(setAccountPlan(c.req.param("id"), b.plan)); } catch (e) { return fail(c, e); } });
   api.post("/accounts", rootOnly, async (c) => {
     let b: Record<string, unknown> = {}; try { const j = await c.req.json(); if (j && typeof j === "object") b = j as Record<string, unknown>; } catch { /* empty */ }
