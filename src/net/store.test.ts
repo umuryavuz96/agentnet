@@ -320,3 +320,16 @@ test("onBoard drops retired agents with one agents statement", () => {
   expect(ids).toEqual(["kept", "bare"]); // no row: "lost" is gone so it leaves, "bare" stays
   expect(asked).toBe(1);
 });
+
+describe("a TurnEnded for a turn that is not open (AGENT-1265)", () => {
+  const run = (s: ReturnType<typeof st.reduce>, type: string, ts: number, data: Record<string, unknown> = {}) => st.reduce(s, { type, ts, data, source: "mod" })!;
+  test("on an idle agent it changes nothing visible: state, turns and since", () => {
+    let s = run(null, "AgentSpawned", T0, { id: "a", name: "a" });
+    s = run(s, "AgentConnected", T0 + 1, { session: "sid", pid: 42 });
+    s = run(s, "TurnStarted", T0 + 2, { turn: "t1" });
+    s = run(s, "TurnEnded", T0 + 5, { turn: "t1", reason: "answer" });
+    const before = JSON.stringify({ state: s.state, since: s.stateSince, turns: s.turns, turn: s.turn, action: s.action, cost: s.cost, lastMsg: s.lastMsg });
+    const again = run(s, "TurnEnded", T0 + 9, { turn: "no-such-turn@123", reason: "answer", text: "x" });
+    expect(JSON.stringify({ state: again.state, since: again.stateSince, turns: again.turns, turn: again.turn, action: again.action, cost: again.cost, lastMsg: again.lastMsg })).toBe(before);
+  });
+});
