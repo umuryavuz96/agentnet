@@ -26,7 +26,7 @@ const fakeOpener = (ok = true) => p._setOpener(async (u) => { opened.push(u); re
 const URL1 = "https://sign.example.test/auth?state=abc&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcb";
 
 test("antigravity parse: the link after 'visit:' from the real CLI screen, not other links; null before it", () => {
-  const parse = antigravityConnect.browser!.parse!;
+  const parse = antigravityConnect.paste!.localBrowser!.parse!;
   expect(parse("Opening your browser to sign in with Google...\nIf the browser doesn't open automatically, visit:\n\n  https://accounts.google.com/o/oauth2/auth?a=1&b=2\n\nWaiting for sign-in to complete...\n")).toBe("https://accounts.google.com/o/oauth2/auth?a=1&b=2");
   expect(parse("\u001b[94mIf the browser doesn't open automatically, visit: https://x.example.test/a.\u001b[0m")).toBe("https://x.example.test/a");
   expect(parse("Opening your browser to sign in with Google...\n")).toBeNull();
@@ -35,7 +35,7 @@ test("antigravity parse: the link after 'visit:' from the real CLI screen, not o
 });
 
 test("claude has no screen parse: its printed link is the paste-a-code flow; the link it opens is used", () => {
-  expect(claudeConnect.browser!.parse).toBeUndefined();
+  expect(claudeConnect.paste!.localBrowser!.parse).toBeUndefined();
 });
 
 test("openUrl: the OS handler, never a browser name; only web links", () => {

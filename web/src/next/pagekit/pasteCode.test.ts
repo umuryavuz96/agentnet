@@ -1,28 +1,11 @@
 // Paste-code Connect, page side: the method follows the host, the code field is cleared at the send, the row never shows the code back.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { failWords, isLoopback, pasteWords, signInMethods, waiting } from "./providers";
-
-const both = [{ kind: "paste-code" }, { kind: "oauth-browser" }];
-const kinds = (host: string, m: { kind: string; manual?: boolean }[] = both) => signInMethods(m, host).map((x) => x.kind);
+import { failWords, isLoopback, pasteWords, waiting } from "./providers";
 
 test("loopback hosts: localhost, 127.x, ::1, *.localhost; a LAN name, a Tailscale name and an address are not", () => {
   for (const h of ["localhost", "127.0.0.1", "127.1.2.3", "::1", "[::1]", "agentnet.localhost"]) expect(isLoopback(h)).toBe(true);
   for (const h of ["mini.local", "mini.tail1234.ts.net", "192.168.1.5", "100.64.0.2", "notlocalhost", "127.0.0.1.evil.test"]) expect(isLoopback(h)).toBe(false);
-});
-
-test("method by hostname: paste-code from another device, oauth-browser on the Mini", () => {
-  expect(kinds("mini.tail1234.ts.net")).toEqual(["paste-code"]);
-  expect(kinds("192.168.1.5")).toEqual(["paste-code"]);
-  expect(kinds("localhost")).toEqual(["oauth-browser"]);
-  expect(kinds("127.0.0.1")).toEqual(["oauth-browser"]);
-});
-
-test("a provider with one method keeps it on any host; manual and api methods are never buttons here", () => {
-  expect(kinds("mini.tail1234.ts.net", [{ kind: "device-code" }])).toEqual(["device-code"]);
-  expect(kinds("localhost", [{ kind: "device-code" }])).toEqual(["device-code"]);
-  expect(kinds("localhost", [{ kind: "api-key" }, { kind: "endpoint" }])).toEqual([]);
-  expect(kinds("localhost", [{ kind: "oauth-browser", manual: true }])).toEqual([]);
 });
 
 test("the words: none before the link, ask for the code, then 'code sent'", () => {
@@ -41,7 +24,7 @@ test("Providers.vue: the field has no password type, autocomplete off, spellchec
   expect(fn.indexOf('codes[kind] = ""')).toBeGreaterThan(-1);
   expect(fn.indexOf('codes[kind] = ""')).toBeLessThan(fn.indexOf("await post"));
   expect(src).toContain("Send the code of");
-  expect(src).toContain("signInMethods(p.methods, host)");
+  expect(src).toContain("startFor(p, host)");
   expect(src).toContain('what: "start" | "finish" | "disconnect" | "code"');
 });
 

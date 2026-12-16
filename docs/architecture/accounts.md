@@ -39,9 +39,9 @@ Acronyms: **PKCE** = proof key for code exchange (OAuth). **CDP** = Chrome DevTo
 | # | Account type | What it is | Where the secret lives | Added by |
 |---|---|---|---|---|
 | A | Claude account (many) | A token from `claude setup-token`, one folder for each id. Agents start with it in `CLAUDE_CODE_OAUTH_TOKEN`. | `accounts/<id>/oauth-token` (0600) | Settings, Accounts: `POST /api/v1/accounts` with id `main` (S1). Other ids: API or `NeedSignIn` card |
-| B | Provider login: Claude CLI | The login of `claude auth login` on the agentnet server. It is a shared home, agentnet never creates it. | Claude Code's own config home (`CLAUDE_CONFIG_DIR` or `~/.claude`). Whether it uses the Keychain: *not verified*. | Connections page, `paste-code` (S5), or `oauth-browser` on the server machine (S4) |
+| B | Provider login: Claude CLI | The login of `claude auth login` on the agentnet server. It is a shared home, agentnet never creates it. | Claude Code's own config home (`CLAUDE_CONFIG_DIR` or `~/.claude`). Whether it uses the Keychain: *not verified*. | Connections page, `paste-code` (S5), or its local browser on the server machine (S4) |
 | C | Provider login: Codex | `codex login --device-auth`, `CODEX_HOME` = the account folder | `accounts/codex-main/auth.json` (or the folder in `config/codex.json`) | Connections page, `device-code` (S3) |
-| D | Provider login: Gemini | API key, or a Google login the CLI wrote | `accounts/gemini-main/key` (0600) or `.gemini/oauth_creds.json` | Connections page, `api-key` (S2) |
+| D | Provider login: Gemini | API key, or a Google login the CLI wrote | `accounts/gemini-main/key` (0600) or `.gemini/oauth_creds.json` | Connections page, `key` (S2) |
 | E | Provider login: Antigravity | `agy login`, `HOME` = the account folder, file token store (no Keychain) | `accounts/antigravity-main/` | Connections page, `paste-code` (S5), or `oauth-browser` on the server machine (S4) |
 | F | Provider login: API endpoint | Base URL, model, key of an OpenAI-compatible endpoint | `accounts/api-main/api.key` (0600) and `runtimes.json` | Connections page, `endpoint` (S2) |
 | G | MCP and API service connection | The owner signs in once for each service. Agents call it through the gateway. | `connections/<name>/secret.json` (0600) | Connections page: OAuth (S6) or key |
@@ -345,7 +345,7 @@ sequenceDiagram
   participant Server as Server
   participant Files as accounts/gemini-main/key
   Owner->>Laptop: paste key (or choose "use the key from my env file")
-  Laptop->>Server: POST /api/v1/connections/providers/gemini/start {method: api-key, key}
+  Laptop->>Server: POST /api/v1/connections/providers/gemini/start {method: key, key}
   Server->>Server: accept: 8 to 4096 signs, no spaces (no network call)
   Server->>Files: ensure folder 0700, write key 0600, rename
   Server->>Server: statusOf: key file exists means connected
@@ -393,7 +393,7 @@ sequenceDiagram
   participant ServerBrowser as Default browser on the agentnet server
   participant Provider as Provider sign-in page
   Owner->>Laptop: press Connect
-  Laptop->>Server: POST /connections/providers/kind/start {method: oauth-browser}
+  Laptop->>Server: POST /connections/providers/kind/start {method: oauth-browser}  (the local browser of a paste-code provider)
   Server->>CLI: spawn with fake open and xdg-open first in PATH
   CLI->>CLI: start loopback server, build sign-in link
   CLI-->>Server: link (caught by the fake open, or read from the screen)
@@ -555,6 +555,39 @@ sequenceDiagram
   App->>Server: bearer device token on later calls
 ```
 
+## 6b. Connect methods (AGENT-1244)
+
+Every provider declares exactly one way to connect, in one place: `Connect.method` (`src/runtime/connect.ts`). The Connections row reads `method.kind` and
+names no provider. A list of methods is gone. The old kind `oauth-browser` is no method: it is `Connect.paste.localBrowser`, a field of a paste-code
+description. The page offers it to a viewer on the machine of the server (a loopback redirect works only there); the server opens a browser only on that path.
+
+| Kind | What the owner does | Needs an address that the provider reaches | Declared by |
+|---|---|---|---|
+| `key` | Gives a key once; agentnet keeps it and gives it to the CLI only | No | Gemini (`gemini.ts`) |
+| `device-code` | Opens a link on any device and types the one-time code | No | Codex (`codex.ts`) |
+| `paste-code` | Opens a sign-in page link on any device and pastes the code it shows; may pick a plan after it | No | Claude (`claude.ts`), Antigravity (`antigravity.ts`) |
+| `redirect-to-server` | Signs in on the service's page; the service sends the browser back to agentnet | Yes: the return address of agentnet | MCP and API services (`oauth.ts`) |
+| `endpoint` | Gives a base URL, a model id and a key (a key with two more fields) | No | API provider (`api.ts`) |
+
+Today's mapping (research G1166, sec. 7.3; `oauth-browser` of Claude and Antigravity became the local browser of paste-code):
+
+| Provider | Method | Local browser | Change |
+|---|---|---|---|
+| Claude | `paste-code` (`claude auth login`, reads the code on stdin) | yes | one method; the browser path only for a viewer on the Mini |
+| Antigravity | `paste-code` (`agy login --no-browser`) | yes | same as Claude |
+| Codex | `device-code` | no | none |
+| Gemini | `key` (was `api-key`) | no | rename; the start route reads `api-key` as `key` for one release |
+| API provider | `endpoint` | no | none |
+| Telegram bot | `key` (`builtin/telegram.ts:29`, `auth: "key"`; it is a service of the gateway, not a provider with a Connect description) | no | none |
+| MCP services | `redirect-to-server` (`oauth.ts`; `returnTo.ts` picks the return address) | no | the paste of the callback URL is not built |
+| Plane | a service entry of the connections store, not a provider with a Connect description: `redirect-to-server` when its entry has `auth: "oauth"` (`oauth.ts:84` `startSignIn`), `key` when it has `auth: "key"` (`routes.ts:82` `POST /connections/:name/key`) | no | none; see below |
+
+**How Plane connects today (read-only check of the code, 15 Dec 2026).** No file in `src/` names Plane. It is one service of the owner's list. The kind
+of a service is its `auth` (`src/net/catalog/types.ts:9`: `oauth | oauth-client | key | none`; `src/net/connections/types.ts:30`). `oauth` and
+`oauth-client` sign in through `startSignIn` (`oauth.ts:84`) and the return page `GET /connections/callback` (`oauth.ts:244`): that is `redirect-to-server`.
+`key` stores the owner's key through `POST /connections/:name/key` (`routes.ts:82`): that is `key`. Which of the two the owner's Plane entry uses is in the
+owner's connections store, which this check did not read, so it is not confirmed here.
+
 ## 7. Where every credential lives and who can read it
 
 | Secret | Where | Who writes | Who reads | Who cannot |
@@ -633,7 +666,7 @@ flowchart LR
 | Panel login, pairing | **Built** | `login.ts`, `pair.ts` |
 | Paste-code for Claude and Antigravity from a laptop | **Built** | `providers.ts` `sendCode`, `Connect.paste` in `connect.ts`, route `POST /connections/providers/:kind/code`; the page picks it away from the server machine |
 | Plan-prompt answer for the paste-code sign-in | **Built** | `providers.ts` `afterCode`, `sendChoice`; route `POST /connections/providers/:kind/choice`; state `waiting-choice` (merge `6d990bcc`) |
-| Four-method framework: key, device-code, paste-code, redirect-to-server (AGENT-1244) | **In progress** (research only) | Paste-code is built. The rename of `api-key` to `key` and redirect-to-server for CLIs are still research |
+| One declared method for each provider: key, device-code, paste-code, redirect-to-server, endpoint (AGENT-1244) | **Built** (local commit) | `Connect.method` in `connect.ts`; `api-key` is read as `key` for one release. A paste of the callback URL for MCP services is not built (proposed as a ticket) |
 | A second account of Codex, Gemini, Antigravity | **Open** | One fixed `*-main` folder each |
 | A spawn that names an account never falls back to `main` | **Fixed in 74dd3b44** | `defaultDef` (`agentEnv.ts`) throws a `DefError`; the spawn route answers 422. |
 | Switch the account of a live agent | **Decided: not building** (owner, 15 Dec) | Spawn a new agent on the other account |

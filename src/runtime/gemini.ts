@@ -153,7 +153,7 @@ export const GEMINI_MARK: Mark = { viewBox: "0 0 24 24", paths: [{ d: "M11.04 19
 export const geminiConnect: Connect = {
   kind: GEMINI_KIND,
   label: "Gemini",
-  methods: [{ kind: "api-key", label: "Use an API key", hint: "Make a key in Google AI Studio. agentnet keeps it and gives it to the Gemini CLI only." }],
+  method: { kind: "key", label: "Use an API key", hint: "Make a key in Google AI Studio. agentnet keeps it and gives it to the Gemini CLI only." },
   home: geminiAccountHome,
   env: (dir) => ({ GEMINI_CLI_HOME: dir }),
   status: {

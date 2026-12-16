@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { badgeOf, browserWords, failedWhy, hintOf, leftText, methodOf, noneConnected, waiting } from "./providers";
+import { badgeOf, browserWords, failedWhy, hintOf, leftText, noneConnected, waiting } from "./providers";
 
-const p = (status: { connected: boolean | null; account?: string | null; missing?: string | null }, login: unknown = null) => ({ status: { account: null, ...status }, login, methods: [{ kind: "api-key", label: "k" }] }) as never;
+const p = (status: { connected: boolean | null; account?: string | null; missing?: string | null }, login: unknown = null) => ({ status: { account: null, ...status }, login, method: { kind: "key", label: "k" } }) as never;
 describe("providers", () => {
   test("badge: connected with the account, not connected, unknown", () => {
     expect(badgeOf(p({ connected: true, account: "ChatGPT" }))).toEqual({ tone: "ok", word: "Connected", note: "ChatGPT" });
@@ -29,7 +29,6 @@ describe("providers", () => {
     expect(browserWords({ url: "https://a.test/x", opened: null })).not.toContain("window opened");
   });
   test("countdown", () => { expect(leftText(65_000, 0)).toBe("1:05"); expect(leftText(1000, 5000)).toBe("0:00"); expect(leftText(null, 0)).toBe("0:00"); });
-  test("method by kind", () => { expect(methodOf(p({ connected: false }), "api-key")?.label).toBe("k"); expect(methodOf(p({ connected: false }), "device-code")).toBeNull(); });
   test("a missing program with an install command reads Not installed", () => {
     const b = badgeOf({ ...p({ connected: false, missing: "agy" }), install: { command: "brew install --cask x", url: "https://x.test" } } as never);
     expect(b).toEqual({ tone: "bad", word: "Not installed", note: "Install it with the command below." });
@@ -41,8 +40,8 @@ describe("providers", () => {
     expect(noneConnected([p({ connected: false }), p({ connected: null })])).toBe(true);
     expect(noneConnected([p({ connected: false }), p({ connected: true })])).toBe(false);
   });
-  test("the hint line is the first hint, else the first method label", () => {
-    expect(hintOf({ methods: [{ kind: "a", label: "A" }, { kind: "b", label: "B", hint: "H" }] } as never)).toBe("H");
-    expect(hintOf({ methods: [{ kind: "a", label: "A" }] } as never)).toBe("A");
+  test("the hint line is the hint of the one method, else its label", () => {
+    expect(hintOf({ method: { kind: "key", label: "B", hint: "H" } } as never)).toBe("H");
+    expect(hintOf({ method: { kind: "key", label: "A" } } as never)).toBe("A");
   });
 });

@@ -119,7 +119,7 @@ Level 4 (code) is out of scope: the code is the diagram.
 
 | Msg | Source |
 |---|---|
-| 1-2 start with `api-key` | `src/net/connections/routes.ts:48`, `src/net/connections/providers.ts:238-243` |
+| 1-2 start with `key` (`api-key` is read as an alias) | `src/net/connections/routes.ts:48`, `src/net/connections/providers.ts:238-243` |
 | 3 accept the key form | `src/net/connections/providers.ts:184-192`, `src/runtime/gemini.ts:163` |
 | 4 write 0600, rename | `src/net/connections/providers.ts:194`, `src/net/connections/providers.ts:89-94` |
 | 5 status from the file | `src/runtime/gemini.ts:160-162` |
@@ -146,7 +146,7 @@ Level 4 (code) is out of scope: the code is the diagram.
 
 | Msg | Source |
 |---|---|
-| 1-2 start `oauth-browser` | `src/net/connections/routes.ts:48`, `src/runtime/claude.ts:49-52`, `src/runtime/antigravity.ts:51-54` |
+| 1-2 start `oauth-browser` (the local browser of a paste-code description) | `src/net/connections/routes.ts:48`, `Connect.paste.localBrowser` in `src/runtime/claude.ts` and `src/runtime/antigravity.ts` |
 | 3 spawn with fake `open` first in PATH | `src/net/connections/providers.ts:135,138`, `src/runtime/openUrl.ts:50-61` |
 | 4 CLI starts its loopback server | **inferred**: the redirect goes to a loopback address, so only a browser on the same machine reaches it. The CLI source is not in this repo; `src/runtime/claude.ts:49-52` hint says "A browser window opens on this Mac" |
 | 5 link caught or read | `src/net/connections/providers.ts:158,174`, `src/runtime/antigravity.ts:62` |

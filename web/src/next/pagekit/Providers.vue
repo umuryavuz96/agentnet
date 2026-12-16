@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The providers' own CLIs on Connections.vue: one card for each provider of the registry (providers.ts), with a live status badge and a
 // connect action for each method it offers. `device-code`: the link and the one-time code show here, the page asks again every 2 s until
-// the sign-in ends. `oauth-browser`: the CLI opens the browser on the service's machine; the page asks again until the login is there.
-// `api-key`: one field, sent once and cleared; or the key of the owner's env file. `endpoint`: base URL, model and key. A program that is
+// the sign-in ends. `oauth-browser` (the local browser of a paste-code provider, offered on the server's own machine): the CLI opens the browser on the service's machine; the page asks again until the login is there.
+// `key`: one field, sent once and cleared; or the key of the owner's env file. `endpoint`: base URL, model and key. A program that is
 // missing shows its install command. With no provider connected, one card says so. Nothing here names a provider.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { api, toast } from "../../ui/api";
@@ -14,7 +14,7 @@ import AnButton from "../ui/AnButton.vue";
 import Confirm from "./Confirm.vue";
 import { sentence } from "./connections";
 import { followLogin, keepTab, openBlank, type Tab } from "./signInTab";
-import { badgeOf, browserWords, failedWhy, hintOf, leftText, methodOf, failWords, noneConnected, pasteWords, signInMethods, waiting, type ProviderView } from "./providers";
+import { badgeOf, browserWords, failedWhy, hintOf, leftText, failWords, noneConnected, pasteWords, startFor, waiting, type ProviderView } from "./providers";
 
 const list = ref<ProviderView[] | null>(null), loadErr = ref("");
 const busy = reactive<Record<string, boolean>>({}), err = reactive<Record<string, string>>({});
@@ -54,7 +54,7 @@ const keying = ref(""), key = ref("");
 function openKey(kind: string) { keying.value = kind; key.value = ""; err[kind] = ""; }
 function closeKey() { keying.value = ""; key.value = ""; }
 async function sendKey(kind: string, fromEnv: boolean) {
-  const ok = await post(kind, "start", fromEnv ? { method: "api-key", from: "env" } : { method: "api-key", key: key.value.trim() });
+  const ok = await post(kind, "start", fromEnv ? { method: "key", from: "env" } : { method: "key", key: key.value.trim() });
   key.value = ""; if (ok) closeKey();
 }
 
@@ -111,11 +111,11 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
           </div>
           <div class="st"><span class="stc" :class="badgeOf(p).tone" :title="badgeOf(p).note">{{ badgeOf(p).word }}</span><span v-if="badgeOf(p).note && (p.status.connected || p.status.missing) && !p.install" class="s nt">{{ badgeOf(p).note }}</span></div>
           <div class="do">
-            <button v-if="p.status.connected !== true && p.methods.some((x) => x.manual)" type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Check the sign-in of ${p.label} again`" @click="load">Check again</button>
+            <button v-if="p.status.connected !== true && p.method.manual" type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Check the sign-in of ${p.label} again`" @click="load">Check again</button>
             <template v-if="p.status.connected !== true && !p.install">
-              <button v-for="m in signInMethods(p.methods, host)" :key="m.kind" type="button" class="sx-b pri" :disabled="busy[p.kind] || !!waiting(p)" :aria-label="`Connect ${p.label}`" @click="connect(p.kind, m.kind)"><Icon name="plug" :size="14" />{{ busy[p.kind] && !waiting(p) ? "Starting…" : "Connect" }}</button>
-              <button v-if="methodOf(p, 'endpoint')" type="button" class="sx-b pri" :disabled="busy[p.kind]" :aria-label="`Add an endpoint for ${p.label}`" @click="openEndpoint(p.kind)"><Icon name="plug" :size="14" />Add endpoint</button>
-              <button v-if="methodOf(p, 'api-key')" type="button" class="sx-b pri" :disabled="busy[p.kind]" :aria-label="`Enter the API key of ${p.label}`" @click="openKey(p.kind)"><Icon name="key-round" :size="14" />Enter key</button>
+              <button v-if="startFor(p, host)" type="button" class="sx-b pri" :disabled="busy[p.kind] || !!waiting(p)" :aria-label="`Connect ${p.label}`" :title="startFor(p, host)!.label" @click="connect(p.kind, startFor(p, host)!.start)"><Icon name="plug" :size="14" />{{ busy[p.kind] && !waiting(p) ? "Starting…" : "Connect" }}</button>
+              <button v-if="p.method.kind === 'endpoint'" type="button" class="sx-b pri" :disabled="busy[p.kind]" :aria-label="`Add an endpoint for ${p.label}`" @click="openEndpoint(p.kind)"><Icon name="plug" :size="14" />Add endpoint</button>
+              <button v-if="p.method.kind === 'key'" type="button" class="sx-b pri" :disabled="busy[p.kind]" :aria-label="`Enter the API key of ${p.label}`" @click="openKey(p.kind)"><Icon name="key-round" :size="14" />Enter key</button>
             </template>
             <button v-else-if="p.status.connected === true && p.disconnect" type="button" class="sx-b rm" :disabled="busy[p.kind]" :aria-label="`Disconnect ${p.label}`" @click="asked = { p, at: $event.currentTarget as HTMLElement }">Disconnect</button>
           </div>
