@@ -2,6 +2,7 @@
 // The login is a file store in the agentnet account folder (AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1, HOME=accounts/antigravity-main); an agent's own home links it (antigravityConfig.ts linkLogin). A start runs the interactive TUI in
 // agentd (`agy -i <prompt>`); mail reaches the model through the PreInvocation hook (plugin/bridge/hook.ts). NOT run live: the interactive start, the
 // idle nudge text, the token file name and the args of `call_mcp_tool`.
+import { onlyDefaultAccount } from "./oneAccount";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -268,7 +269,8 @@ export function antigravityRuntime(): Runtime {
     startModes: () => AGY_START_MODES,
     parseTranscript: parseAntigravityLine,
     /** The account windows of `agy usage --json`, kept 15 minutes (no model turn). */
-    account(now = Date.now() / 1000): AccountState {
+    account(now = Date.now() / 1000, id?: string): AccountState {
+      onlyDefaultAccount(id);
       const base = { readAt: null as number | null, source: "agy usage", plan: null as string | null, noSessionLimit: false };
       const found = keptLimits(bin(process.env), now, { ...ANTIGRAVITY_ENV, HOME: accountHome() });
       if (!found) return { ...base, windows: [], reason: "No Antigravity usage reading yet. It arrives within a minute." };

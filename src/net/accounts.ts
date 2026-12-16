@@ -10,14 +10,14 @@ import { rootOnly } from "../core/access";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
 import { problem, type Env } from "../core/http";
-import { accountDir } from "../core/layout";
+import { accountDir, DEFAULT_ACCOUNT } from "../core/layout";
 import { logEvent } from "../core/logger";
 import { assertInHome } from "../core/paths";
 import { DEFAULT_PROVIDER, runtimes } from "../runtime";
 import { live } from "./store";
 
 export const ACCOUNT_ID = /^[a-z0-9-]{1,32}$/;
-export const DEFAULT_ACCOUNT = "main";
+export { DEFAULT_ACCOUNT };
 export type AccountKind = "oauth";
 const FILES: Record<AccountKind, string> = { oauth: "oauth-token" };
 /** The env var Claude Code reads the secret from. */

@@ -9,6 +9,7 @@ import { accountDir, providerDir } from "../core/layout";
 import { codexAccount, codexDeviceScreen, type Connect } from "./connect";
 import MODELS from "./codexModels.json";
 import type { AgentDeps } from "../net/agentRestart";
+import { onlyDefaultAccount } from "./oneAccount";
 import { CODEX_START_MODES, codexBinary, configuredAccountHome, policyOf, prepareCodexConfig, rememberCodexMachine } from "./codexConfig";
 import { keptLimits } from "./codexLimits";
 import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
@@ -286,7 +287,8 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     priceDoc: () => (MODELS as { _doc?: string })._doc ?? null,
     defaultModel: codexDefaultModel,
     parseTranscript: parseRolloutLine,
-    account(now = Date.now() / 1000): AccountState {
+    account(now = Date.now() / 1000, id?: string): AccountState {
+      onlyDefaultAccount(id);
       const base = { readAt: null as number | null, source: "rollout", plan: null as string | null, noSessionLimit: false };
       // first the CLI's own answer (app-server account/rateLimits/read, kept 15 min), else the rollout lines of every home
       const asked = keptLimits(bin(process.env), configuredAccountHome()), lines = newestLimits(allCodexHomes());

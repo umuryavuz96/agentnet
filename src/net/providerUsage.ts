@@ -110,6 +110,13 @@ function measuredCost(since: number): Map<string, number> {
   return out;
 }
 
+/** Is this provider connected? A reading, a request counter, a live agent or a sign-in with no reading yet all count. Pass what the caller read already. */
+export function isConnected(rt: Runtime, now: number, known?: { windows: unknown[]; requests: unknown; agents: number }): boolean {
+  const windows = known?.windows ?? windowsOf(rt, now), requests = known ? known.requests : counterOf(rt, now);
+  const agents = known?.agents ?? live().filter((s) => providerOf(s.id) === rt.kind).length;
+  return windows.length > 0 || requests !== null || agents > 0 || lastSignIn(rt.kind, now) === true;
+}
+
 export function providerUsage(now = Date.now(), window: SpendWindow = "weekly"): { providers: ProviderUsage[]; total: UsageTotal } {
   tailAll(now);
   const since = windowStart(window, now), period = PERIOD[window];
@@ -124,7 +131,7 @@ export function providerUsage(now = Date.now(), window: SpendWindow = "weekly"):
     const windows = windowsOf(rt, now), requests = counterOf(rt, now), agents = liveBy.get(rt.kind) ?? 0;
     const hasAccount = windows.length > 0 || requests !== null || (rt.caps.accountWindows && !!rt.account && rt.account(now / 1000).readAt !== null);
     if (!agents && !hasAccount && !everBy.get(rt.kind)) continue;
-    providers.push({ kind: rt.kind, label: labelOf(rt), mark: rt.mark ?? null, connected: windows.length > 0 || requests !== null || agents > 0 || lastSignIn(rt.kind, now) === true, // signed in with no reading yet still counts
+    providers.push({ kind: rt.kind, label: labelOf(rt), mark: rt.mark ?? null, connected: isConnected(rt, now, { windows, requests, agents }),
       caps: { accountWindows: rt.caps.accountWindows, requestCounter: !!rt.requestsToday }, windows, requests,
       tokens: tokOf(sp.get(rt.kind)), costUsd: cost.has(rt.kind) ? round(cost.get(rt.kind)!) : null, included: rt.caps.accountWindows, removed: false, agents, period });
   }
@@ -140,11 +147,15 @@ export function providerUsage(now = Date.now(), window: SpendWindow = "weekly"):
 export interface Guard { stopped: boolean; by: string | null; pct: number | null; line: number | null; reason: string | null }
 /** Is this provider's own limit full? A window at or over its stop line (the long window uses the weekly line, a shorter one the 5-hour line),
  *  or a request counter at its cap. Another provider's windows never count. Nothing known: not stopped. */
-export function providerGuard(kind: string, now = Date.now()): Guard {
+export function providerGuard(kind: string, now = Date.now(), account?: string): Guard {
   let rt: Runtime; try { rt = resolveRuntime({ provider: kind }); } catch { return { stopped: false, by: null, pct: null, line: null, reason: null }; }
-  const lines = stopLines(undefined, now / 1000);
   let rawWindows: AccountWindow[] = [];
-  if (rt.caps.accountWindows && rt.account) { try { rawWindows = rt.account(now / 1000).windows; } catch { /* none */ } }
+  if (rt.caps.accountWindows && rt.account) { try { rawWindows = rt.account(now / 1000, account).windows; } catch { /* none */ } }
+  return guardOf(rt, rawWindows, now);
+}
+/** The guard of one provider from windows the caller read already (one account's, or the provider's). */
+export function guardOf(rt: Runtime, rawWindows: AccountWindow[], now: number): Guard {
+  const lines = stopLines(undefined, now / 1000);
   for (const w of rawWindows) {
     const line = w.hours >= 24 ? lines.seven_day : lines.five_hour;
     if (w.pct >= line) return { stopped: true, by: w.key, pct: w.pct, line, reason: `${labelOf(rt)} ${windowLabel(w)} window is at ${w.pct}%, the stop line is ${line}%.` };

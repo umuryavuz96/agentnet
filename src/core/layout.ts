@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { ROOT } from "./config";
 import { MANUAL_FILE, MANUAL_SHORT_FILE } from "./capabilities";
 
+/** The account a spawn with no account id uses, and the one account each single-account adapter reads. */
+export const DEFAULT_ACCOUNT = "main";
+
 /** The two credentials of the owner, in run/: the root token and the panel token. The only place that builds them (the plugin hook and the desktop shell cannot import this file: they keep a copy that test/token-paths-one-source.test.ts compares). */
 export const rootTokenFile = (root: string = ROOT): string => join(root, "run", "root.token");
 export const panelTokenFile = (root: string = ROOT): string => join(root, "run", "panel.token");

@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import PRICES from "../core/modelPrices.json";
 import { readUsage } from "./claudeUsage";
+import { onlyDefaultAccount } from "./oneAccount";
 import { developmentAsk, pressPermission } from "./paneDialog";
 import type { AgentDeps } from "../net/agentRestart";
 import { bin as claudeBin, claudeCommand, launch, transcriptSlug } from "./claudeStart";
@@ -200,7 +201,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
     models: () => claudeModels(),
     startModes: () => PERMISSION_MODE_VIEWS,
     priceDoc: () => (PRICES as { _doc?: string })._doc ?? null,
-    account(now): AccountState { return readUsage(now); },
+    account(now, id): AccountState { onlyDefaultAccount(id); return readUsage(now); },
   };
 }
 

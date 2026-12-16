@@ -243,8 +243,8 @@ export interface Runtime {
   startModes?(): readonly PermissionModeView[];
   /** One line of the provider's transcript file in what agentnet reads: a feed item, price-math tokens, the model id, the account windows (and plan). Null for a line it does not read. Pure. Optional while the Claude side still reads its file in net/feed.ts. */
   parseTranscript?(line: string): { history?: HistoryItem; /** more feed items of the same record (a text answer with tool calls) */ more?: HistoryItem[]; tok?: Tok; model?: string; window?: AccountWindow[]; plan?: string; /** the record id: a record written again repeats it, a reader counts each key once */ key?: string } | null;
-  /** Only when caps.accountWindows. */
-  account?(now?: number): AccountState;
+  /** Only when caps.accountWindows. `id` names one account of the provider; absent: the account the adapter reads today. */
+  account?(now?: number, id?: string): AccountState;
   /** The requests the provider counted today (a calendar day of `now`, in seconds), for a provider with a request cap and no usage window. */
   requestsToday?(now?: number): { day: string; count: number };
 }
