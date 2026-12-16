@@ -7,7 +7,7 @@ import Logo from "../chat/Logos/Logo.vue";
 import VendorMark from "../../components/VendorMark.vue";
 import Popover from "./Popover.vue";
 import { stepItem, type MenuItem } from "./menu";
-const p = defineProps<{ open: boolean; items: MenuItem[]; anchor?: HTMLElement | null; at?: { x: number; y: number } | null; place?: "below" | "right"; label?: string; /** a fixed width in px */ width?: number; /** the page-10 look: 36 px rows, a quiet fill for the row under the cursor, groups and a hint column */ soft?: boolean }>();
+const p = defineProps<{ open: boolean; items: MenuItem[]; anchor?: HTMLElement | null; at?: { x: number; y: number } | null; place?: "below" | "right"; label?: string; /** a fixed width in px */ width?: number; /** a least width in px; the menu grows to its widest row */ minWidth?: number; /** the page-10 look: 36 px rows, a quiet fill for the row under the cursor, groups and a hint column */ soft?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const cur = ref(-1);
 const ticks = computed(() => p.items.some((i) => i.checked !== undefined));
@@ -23,7 +23,7 @@ function run(i: MenuItem) { if (i.disabled) return; emit("close"); i.run(); }
 </script>
 
 <template>
-  <Popover :open="open" :anchor="anchor" :at="at" :place="place" :width="width" :label="label" :look="soft ? 'soft' : undefined" @close="emit('close')">
+  <Popover :open="open" :anchor="anchor" :at="at" :place="place" :width="width" :min-width="minWidth" :label="label" :look="soft ? 'soft' : undefined" @close="emit('close')">
     <div ref="list" class="an-menu" :class="{ soft }" role="menu" :aria-label="label" tabindex="-1" @keydown="key">
       <template v-for="(i, k) in items" :key="i.label">
         <hr v-if="i.sep" />
