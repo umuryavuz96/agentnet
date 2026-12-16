@@ -4,8 +4,7 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { useAgentd } from "../agentd/host";
-import { ROOT } from "../core/config";
-import { bridgeDir, pluginPackageDir, providerDir } from "../core/layout";
+import { accountDir, bridgeDir, pluginPackageDir, providerDir } from "../core/layout";
 import { installGeminiExtension, renderPackage } from "./bridgeInstall";
 import { press, screen, sessionTarget, typeText } from "./terminal";
 import type { ConfigSetup, Handle, Prepared, SendResult, StartResult, StartSpec } from "./types";
@@ -23,10 +22,10 @@ export function approvalMode(permissionMode: string | null | undefined): string 
 /** The Gemini home of one agent (the folder that holds `.gemini/`, the value of GEMINI_CLI_HOME). */
 export const homeOf = (agent: string): string => providerDir(agent, GEMINI_KIND);
 /** Where an account keeps a Google sign-in: a GEMINI_CLI_HOME that holds `.gemini/oauth_creds.json` (plan §11.5). */
-export const accountCreds = (account: string | null | undefined): string => join(ROOT, "accounts", `gemini-${ACCOUNT_RE.test(account ?? "") ? account : "main"}`, ".gemini", "oauth_creds.json");
+export const accountCreds = (account: string | null | undefined): string => join(accountDir(GEMINI_KIND, ACCOUNT_RE.test(account ?? "") ? account! : "main"), ".gemini", "oauth_creds.json");
 
 /** Where an account keeps an API key: the file `key` (0600) in the account folder that Connections writes. */
-export const accountKeyFile = (account: string | null | undefined): string => join(ROOT, "accounts", `gemini-${ACCOUNT_RE.test(account ?? "") ? account : "main"}`, "key");
+export const accountKeyFile = (account: string | null | undefined): string => join(accountDir(GEMINI_KIND, ACCOUNT_RE.test(account ?? "") ? account! : "main"), "key");
 /** The API key of an agent: the connected account's key file first, else the service environment. Empty when there is none. Never logged or stored. */
 export function apiKey(account: string | null | undefined, env: Record<string, string | undefined> = process.env): string {
   try { const k = readFileSync(accountKeyFile(account), "utf8").trim(); if (k) return k; } catch { /* no key file */ }

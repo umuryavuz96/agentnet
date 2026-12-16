@@ -6,6 +6,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { db } from "../core/db";
+import { accountDir } from "../core/layout";
 import { DEFAULT_HOST, PORT, ROOT } from "../core/config";
 import type { Connect } from "./connect";
 import type { Caps, Command, Handle, HistoryItem, ModelInfo, Runtime, StartResult, Tok, Usage } from "./types";
@@ -21,7 +22,7 @@ export function apiConfig(file = runtimesFile()): ApiConfig | null {
   try { const c = (JSON.parse(readFileSync(file, "utf8")) as { api?: ApiConfig }).api; return c?.baseUrl ? { ...c, models: c.models ?? [] } : null; } catch { return null; }
 }
 /** The account folder of the API row (accounts/api-main, 0700): `api.key` holds the endpoint's key (0600). The endpoint itself is the `api` entry of runtimes.json. */
-export const apiAccountHome = (): string => join(ROOT, "accounts", "api-main");
+export const apiAccountHome = (): string => accountDir(API_KIND, "main");
 export const API_KEY_FILE = "api.key";
 /** The key of the endpoint: the variable the config names, else the account's key file. Never logged. */
 export function apiKey(c: ApiConfig, env: Record<string, string | undefined> = process.env, dir = apiAccountHome()): string | undefined {

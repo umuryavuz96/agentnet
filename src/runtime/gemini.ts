@@ -5,7 +5,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ROOT } from "../core/config";
-import { providerDir } from "../core/layout";
+import { accountDir, providerDir } from "../core/layout";
 import type { Connect } from "./connect";
 import MODELS from "./geminiModels.json";
 import * as proc from "./geminiStart";
@@ -144,7 +144,7 @@ const readChat = (file: string) => readSession(readFileSync(file, "utf8"));
 // ---------- how the owner connects Gemini (connect.ts) ----------
 /** The account folder (accounts/gemini-main, 0700): `key` holds an API key (0600), `.gemini/oauth_creds.json` a Google login. A spawned agent
  *  reads the key from this file at its start and gets it as GEMINI_API_KEY; it never copies the key anywhere else. */
-export const geminiAccountHome = (): string => join(ROOT, "accounts", "gemini-main");
+export const geminiAccountHome = (): string => accountDir(GEMINI_KIND, "main");
 export const GEMINI_KEY_FILE = "key";
 /** The mark of the maker of Gemini models: the four-point sparkle, one flat fill. */
 export const GEMINI_MARK: Mark = { viewBox: "0 0 24 24", paths: [{ d: "M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81", fill: "#3186FF" }] };
