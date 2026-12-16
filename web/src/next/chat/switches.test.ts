@@ -66,3 +66,17 @@ describe("modelPatch", () => {
   test("with no lower level the model's lowest is sent", () => { expect(at("m3", "low")).toEqual({ model: "m3", effort: "high" }); });
   test("a model with no effort levels sends the model only; an unset effort sends the model only", () => { expect(at("m4", "high")).toEqual({ model: "m4" }); expect(at("m2", null)).toEqual({ model: "m2" }); });
 });
+
+test("the composer settings own all three runtime menus and their live changes", async () => {
+  const component = (name: string) => Bun.file(new URL(`./${name}.vue`, import.meta.url)).text();
+  const bar = await component("Composer");
+  expect(bar).not.toContain("<ComposerSwitches");
+  expect(bar).toContain('<ComposerSettings :chat="c"');
+  expect(await component("ComposerSettings")).toContain('<ComposerSwitches :chat="chat"');
+  const controls = await component("ComposerSwitches");
+  for (const label of ["Model", "Effort", "Mode"]) expect(controls).toContain(`label: "${label}"`);
+  expect(controls).toContain('v-for="s in KEYS"');
+  expect(controls).toContain(':items="items(s.key)"');
+  expect(controls).toContain("switchView(list.value, props.chat.agent.value)");
+  expect(controls).toContain("change(props.chat.name, p)");
+});
