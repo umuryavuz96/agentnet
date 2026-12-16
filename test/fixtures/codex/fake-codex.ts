@@ -4,6 +4,7 @@
 import { appendFileSync } from "node:fs";
 const a = process.argv.slice(2);
 if (process.env.FAKE_CODEX_LOG) appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify({ args: a, codexHome: process.env.CODEX_HOME, url: process.env.AGENTNET_URL }) + "\n");
+if (a[0] === "plugin" && a[1] === "add" && process.env.FAKE_CODEX_SLOW) await Bun.sleep(Number(process.env.FAKE_CODEX_SLOW)); // a slow install: two at once would overlap
 if (a[0] === "queue" && process.env.FAKE_CODEX_QUEUE_FAIL) { console.error("no daemon"); process.exit(1); }
 if (a[0] === "app-server") {
   const send = (o: unknown) => process.stdout.write(JSON.stringify(o) + "\n");

@@ -191,6 +191,9 @@ OWN_CONFIG="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(
 [ -n "$NAME" ] || die "service gave no agent name: $RESP"
 # A provider that runs no process (a loop inside the service): the service started it when it registered it. There is no terminal to start here.
 [ "$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print("1" if json.load(sys.stdin).get("no_process") else "")' 2>/dev/null || true)" != 1 ] || { echo "spawn-agent: $NAME runs on provider ${RPROV:-$PROVIDER}, which has no process: the service starts it"; exit 0; }
+# A provider with no boot script of its own (Runtime.ownBoot absent: Gemini, Antigravity): the service made its folder and started it (src/net/providerStart.ts).
+# This script builds only the Claude Code command line, which these CLIs refuse (agy: "flags provided but not defined: -plugin-dir").
+[ "$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print("1" if json.load(sys.stdin).get("service_starts") else "")' 2>/dev/null || true)" != 1 ] || { echo "spawn-agent: $NAME runs on provider ${RPROV:-$PROVIDER}: the service started it"; exit 0; }
 # The service is the gate for the permission mode (bypass needs a root token) and keeps it across a respawn: claude gets only what it confirmed.
 CONFIRMED_MODE="$(printf '%s' "$RESP" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("permissionMode") or "")' 2>/dev/null || true)"
 [ -z "$PERM_MODE" ] || [ "$CONFIRMED_MODE" = "$PERM_MODE" ] || die "the service did not confirm --permission-mode $PERM_MODE for '$NAME' (an older agentnet service? restart it, then despawn '$NAME' and spawn again)"

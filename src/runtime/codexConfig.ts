@@ -75,9 +75,18 @@ function linkLogin(dir: string, account: string): void {
   }
 }
 
-/** Make or refresh the agent's CODEX_HOME. The agent folder `agent` is the name; `setup.project` is the folder it starts in. */
-export async function prepareCodexConfig(agent: string, setup: ConfigSetup, deps: ConfigDeps = {}): Promise<Prepared> {
+/** One prepare at a time for one CODEX_HOME: two at once (a start and a restart, or the route and the launcher) empty the plugin copy under each other. */
+const busy = new Map<string, Promise<unknown>>();
+export function prepareCodexConfig(agent: string, setup: ConfigSetup, deps: ConfigDeps = {}): Promise<Prepared> {
   const dir = deps.dir ?? providerDir(agent, "codex");
+  const run = (busy.get(dir) ?? Promise.resolve()).catch(() => {}).then(() => prepareOnce(dir, setup, deps));
+  busy.set(dir, run);
+  void run.catch(() => {}).finally(() => { if (busy.get(dir) === run) busy.delete(dir); });
+  return run;
+}
+
+/** Make or refresh the agent's CODEX_HOME `dir`. `setup.project` is the folder the agent starts in. */
+async function prepareOnce(dir: string, setup: ConfigSetup, deps: ConfigDeps): Promise<Prepared> {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   linkLogin(dir, deps.accountHome ?? accountHome());
   const file = join(dir, "config.toml");

@@ -3,7 +3,7 @@
 // is the same stop, and wake is the same start. All act only on the tmux session that holds the agent's own process.
 import { mkdirSync, chmodSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { leaveAgentd, useAgentd } from "../agentd/host";
+import { inAgentd, leaveAgentd, useAgentd } from "../agentd/host";
 import { autoPrompt } from "../core/autoPrompts";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
@@ -120,7 +120,7 @@ export async function startSession(o: { id: string; name: string; session: strin
   const lost = (detail: string): Restarted => {
     if (stays(byName(name))) { emit({ agent: id, type: "AgentSlept", data: {}, source: "service", ts: d.now() }); flush(); return end(detail); }
     holdUnread(id, d.now());
-    emit({ agent: id, type: "AgentGone", data: { reason: "restart_failed" }, source: "service", ts: d.now() }); flush();
+    emit({ agent: id, type: "AgentGone", data: { reason: "restart_failed", detail }, source: "service", ts: d.now() }); flush();
     return end(detail);
   };
   try {
@@ -152,7 +152,12 @@ export async function startSession(o: { id: string; name: string; session: strin
     const r = newSession(d.tmux, { session, name, cwd: launch.cwd, command, token: o.tokenFile });
     if (row?.director) markLaunch(session, d.now(), undefined, [launch.cwd]); // the launch view of the page, and the watcher that answers the questions agentnet can answer
     const drop = () => { try { unlinkSync(script); } catch { /* it removed itself */ } };
-    if (r.code !== 0) { drop(); return lost("tmux could not start the session."); }
+    if (r.code !== 0) {
+      drop();
+      // Another start of this agent holds the session name and its process runs: this start lost the race. The agent is alive: never mark it gone for it.
+      const held = d.tmux.run(["has-session", "-t", `=${session}`]).code === 0 && !d.tmux.run(["display-message", "-p", "-t", target, "#{pane_dead}"]).out.startsWith("1");
+      return held ? end(`another start of ${name} already holds the session ${session} (${inAgentd(session) ? "agentd" : "tmux"})`) : lost(`${inAgentd(session) ? "agentd" : "tmux"} could not start the session${r.out.trim() ? `: ${r.out.trim().slice(0, 200)}` : "."}`);
+    }
 
     // back when it says hello
     for (const until = d.now() + HELLO_MS; d.now() < until; ) {
