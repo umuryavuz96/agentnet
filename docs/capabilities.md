@@ -19,7 +19,7 @@ Generated from `src/core/capabilities.ts` by `bun scripts/sync-capabilities.ts`.
 | `task_start` | plan | worker, director, scan | deferred | 0.8.0 | Old name, kept for running agents: not needed, the next open step is active by itself. |
 | `task_done` | plan | worker, director, scan | deferred | 0.8.0 | Old name, kept for running agents: use step_done, which takes the proof. |
 | `keep` | plan | worker, director, scan | deferred | 0.8.0 | Keep a process running after you finish, by pid or port, with the reason it must stay up. |
-| `trail_search` | trail | worker, director, scan | start | 0.8.0 | Search past work: agent decision notes, checkpoints, past Claude sessions. At most 3 compact hits. |
+| `trail_search` | trail | worker, director, scan | start | 0.8.0 | Search past work: agent decision notes, checkpoints, past agent sessions. At most 3 compact hits. |
 | `session_list` | trail | worker, director, scan | deferred | 0.8.0 | List your own earlier sessions as a compact table: name, start, end, goal, which handoff files exist. |
 | `session_search` | trail | worker, director, scan | deferred | 0.8.0 | Search your own earlier sessions (transcripts, handoffs). At most 5 ranked hits of about 300 characters, plus a total. |
 | `session_read` | trail | worker, director, scan | deferred | 0.8.0 | Read one search hit with the turns around it, or the handoff of one session. At most 4 KB a call; offset pages. |

@@ -5,10 +5,6 @@
    "count": 2,
    "reason": "shared plugin code: names a provider; T4 tidy-up moves it behind the adapter"
   },
-  "plugin/shared/capabilities.gen.ts": {
-   "count": 1,
-   "reason": "shared plugin code: names a provider; T4 tidy-up moves it behind the adapter"
-  },
   "plugin/shared/providers.ts": {
    "count": 11,
    "reason": "shared plugin code: names a provider; T4 tidy-up moves it behind the adapter"
@@ -91,10 +87,6 @@
   },
   "src/cli.ts": {
    "count": 8,
-   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
-  },
-  "src/core/capabilities.ts": {
-   "count": 1,
    "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
   },
   "src/core/chatKinds.ts": {

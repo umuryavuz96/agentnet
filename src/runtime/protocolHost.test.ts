@@ -80,6 +80,13 @@ test("agent mail that arrives mid-turn waits for the turn end, then runs", async
   await h.stop();
 });
 
+test("the host polls with full=1 so a message arrives with its body", async () => {
+  const n = net(), h = await runProtocolHost(fake().a, opts(n));
+  await wait(() => n.calls.some((c) => c.path.startsWith("/poll")));
+  expect(n.calls.find((c) => c.path.startsWith("/poll"))!.path).toContain("full=1");
+  await h.stop();
+});
+
 test("a permission ask becomes a card; the owner's yes is the allow option, a no is the deny option", async () => {
   const n = net(), f = fake(), h = await runProtocolHost(f.a, opts(n));
   const opts2 = [{ id: "ok", label: "Allow", allow: true }, { id: "no", label: "Deny", allow: false }];

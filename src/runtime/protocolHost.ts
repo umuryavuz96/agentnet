@@ -87,7 +87,7 @@ export async function runProtocolHost(agent: ProtocolAgent, o: HostOpts): Promis
 
   async function loop() {
     while (!ac.signal.aborted) {
-      const res = await call("GET", `/poll?wait=${o.pollS ?? POLL_S}`, undefined, ac.signal).catch(() => null);
+      const res = await call("GET", `/poll?wait=${o.pollS ?? POLL_S}&full=1`, undefined, ac.signal).catch(() => null);
       if (ac.signal.aborted) return;
       if (!res || res.status !== 200) { again = true; await new Promise((r) => setTimeout(r, 500)); continue; }
       if (again) { again = false; await hello(); }

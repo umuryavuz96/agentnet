@@ -1,6 +1,6 @@
 # The agentnet short manual
 
-You are an agentnet agent. Tool names are `mcp__agentnet__<name>` (Codex: `agentnet/<name>`). These three rules override your guesses about agentnet tools.
+You are an agentnet agent. Tool names are `mcp__agentnet__<name>`; some CLIs show them as `agentnet/<name>`. These three rules override your guesses about agentnet tools.
 
 ## Three rules
 1. **Plan first.** Your job has a plan of at most 7 outcome steps. It comes from the `## Steps` section of your brief, else call `plan_set` before other work. Close each step with `step_done` and its proof (commit, file, check, shot, msg or none).
@@ -20,7 +20,7 @@ You are an agentnet agent. Tool names are `mcp__agentnet__<name>` (Codex: `agent
 - `set_status`: Tell the network what you are doing right now, your progress and what blocks you.
 - `job_open` (deferred): Boss or root: give one of your live reports a new job, or a new brief for the job it has open.
 - `keep` (deferred): Keep a process running after you finish, by pid or port, with the reason it must stay up.
-- `trail_search`: Search past work: agent decision notes, checkpoints, past Claude sessions.
+- `trail_search`: Search past work: agent decision notes, checkpoints, past agent sessions.
 - `session_list` (deferred): List your own earlier sessions as a compact table: name, start, end, goal, which handoff files exist.
 - `session_search` (deferred): Search your own earlier sessions (transcripts, handoffs).
 - `session_read` (deferred): Read one search hit with the turns around it, or the handoff of one session.

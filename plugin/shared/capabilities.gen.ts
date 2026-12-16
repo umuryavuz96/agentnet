@@ -82,7 +82,7 @@ export const CAPABILITIES: Capability[] = [
   t({ id: "keep", group: "plan", summary: "Keep a process running after you finish, by pid or port, with the reason it must stay up.",
     when: "You started a server or watcher that must outlive your done report (a verifier: also its failed report), which stops your processes and background jobs.", example: { call: { port: 4100, reason: "the preview server stays up for review" } } }),
   // ---- trail, owner, chat, sidekick
-  t({ id: "trail_search", group: "trail", load: "start", reason: "past decisions save re-exploring code", summary: "Search past work: agent decision notes, checkpoints, past Claude sessions. At most 3 compact hits.",
+  t({ id: "trail_search", group: "trail", load: "start", reason: "past decisions save re-exploring code", summary: "Search past work: agent decision notes, checkpoints, past agent sessions. At most 3 compact hits.",
     when: "Call before your first Read, Grep or Bash on code, with what you are about to do in a few words.", not_when: "Hits may be stale: verify them.", example: { call: { query: "capability registry tool descriptions" } } }),
   t({ id: "session_list", group: "trail", load: "deferred", reason: "your earlier sessions hold what you did before", summary: "List your own earlier sessions as a compact table: name, start, end, goal, which handoff files exist.",
     when: "You need to know which earlier sessions of yours exist, before session_search or session_read.", not_when: "Only your own history: there is no agent argument, the server finds you by your token.", example: { call: {} } }),
@@ -216,7 +216,7 @@ export function answerCapabilities(role: CapRole, q: CapQuery = {}): Record<stri
 const newest = () => ALL_CAPABILITIES.map((c) => c.since).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1)!;
 /** The manual's file name. It is written beside the plugin (plugin/AGENTNET-MANUAL.md) by scripts/sync-capabilities.ts, so a fresh install has it. */
 export const MANUAL_FILE = "AGENTNET-MANUAL.md";
-/** The short manual for agents that are not Claude (Codex, Antigravity): the tools and three rules, written beside the full manual by scripts/sync-capabilities.ts. */
+/** The short manual for protocol agents: the tools and three rules, written beside the full manual by scripts/sync-capabilities.ts. */
 export const MANUAL_SHORT_FILE = "MANUAL-SHORT.md";
 /** The one rule every agent gets, in its instructions file, the director prompt, the first prompt and the plugin start note. */
 export function readRule(manualPath: string): string {
@@ -316,7 +316,7 @@ export function renderManualShort(): string {
   const lines = tools.map((c) => `- \`${c.id}\`${c.load === "deferred" ? " (deferred)" : ""}: ${c.summary.split(/(?<=\.)\s/)[0]}`);
   return [
     "# The agentnet short manual",
-    "You are an agentnet agent. Tool names are `mcp__agentnet__<name>` (Codex: `agentnet/<name>`). These three rules override your guesses about agentnet tools.",
+    "You are an agentnet agent. Tool names are `mcp__agentnet__<name>`; some CLIs show them as `agentnet/<name>`. These three rules override your guesses about agentnet tools.",
     "## Three rules\n1. **Plan first.** Your job has a plan of at most 7 outcome steps. It comes from the `## Steps` section of your brief, else call `plan_set` before other work. Close each step with `step_done` and its proof (commit, file, check, shot, msg or none).\n2. **Search before code.** Before your first Read, Grep or Bash on code, call `trail_search` once. Hits may be stale: verify them.\n3. **Talk through the tools.** Send messages with `send`, read them with `inbox`. Report to your boss with `report`. The `done` report closes the job and is refused while a step is open.",
     `## Your tools\n${lines.join("\n")}\n\nUnsure which tool fits: call \`capabilities\`.`,
     `## The full manual\nRead one section only when you need it. Do not read the whole file.\nFile: ${MANUAL_FILE}, in the same folder as this file.\nSections: Work rules, Writing, Features and how they connect, Sidekick: showing your work, Chat: how your replies to the owner are drawn, Tools every agent has (one \`### \`name\`\` entry per tool).\nFind a section: grep -n "^## \\|^### " ${MANUAL_FILE}, then read only those lines.`,

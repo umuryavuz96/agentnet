@@ -310,7 +310,7 @@ Example: `{"port":4100,"reason":"the preview server stays up for review"}`
 
 ### `trail_search`
 
-Search past work: agent decision notes, checkpoints, past Claude sessions. At most 3 compact hits.
+Search past work: agent decision notes, checkpoints, past agent sessions. At most 3 compact hits.
 
 **Use it when:** Call before your first Read, Grep or Bash on code, with what you are about to do in a few words.
 
