@@ -17,6 +17,7 @@ const { loadedOf } = await import("../src/net/loaded");
 const s = await import("../src/net/connections/store");
 const { setupGrants } = await import("../src/net/connections/grants");
 const n = await import("../src/net/needs");
+const { markLogin } = await import("../src/runtime/claudeLogin");
 
 const keep = Object.fromEntries(["AGENTNET_CLAUDE_HOME", "AGENTNET_AGENTS_DIR", "AGENTNET_HOMES"].map((k) => [k, process.env[k]]));
 const put = (f: string, x: unknown) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, typeof x === "string" ? x : JSON.stringify(x)); return f; };
@@ -144,4 +145,13 @@ test("AGENT-1176: a server of the work folder's .mcp.json with the name of a con
     rmSync(join(project, ".mcp.json")); prepareEnv(row(a.id), project);
     expect(json(join(d, "settings.json")).disabledMcpjsonServers).toBeUndefined();
   } finally { rmSync(join(project, ".mcp.json"), { force: true }); }
+});
+
+test("the env scrub is on for a token account only, and no start waits at Claude Code's question about Chrome", () => {
+  const a = agent({}), d = cfg.ownConfigDir(a.name), env = () => json(join(d, "settings.json")).env;
+  prepareEnv(row(a.id), project); expect(env().CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe("1");
+  expect(json(join(d, ".claude.json")).claudeInChromeDefaultEnabled).toBe(false);
+  const main = join(ROOT, "accounts", "main"); rmSync(join(main, "oauth-token")); mkdirSync(join(main, "claude"), { recursive: true }); markLogin("main");
+  try { const b = prepareEnv(row(a.id), project); expect(b.token).toBeNull(); expect(env().CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBeUndefined(); } // the scrub forces the permission mode to default
+  finally { rmSync(main, { recursive: true, force: true }); }
 });

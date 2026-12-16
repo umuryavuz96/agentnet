@@ -210,13 +210,14 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
   const settings = {
     $comment: note, ...ACCOUNT_DEFAULTS, ...r.settings, ...(showThinking() ? { [THINKING_KEY]: true } : {}), hooks: r.hooks, statusLine: statusLine(r.settings.statusLine, own || seat ? null : d.account), autoMemoryDirectory: r.settings.autoMemoryDirectory === "$PROJECT_MEMORY" ? memoryDir(o.project) : r.settings.autoMemoryDirectory ?? join(agentHome(name), "memory"),
     permissions: { ...r.permissions, deny: [...new Set([...r.permissions.deny, ...denyRules(), ...ownTranscriptDeny(name, DEFAULT_PROVIDER, relative(root, dir), root)])] },
-    env: { ...(r.settings.env as Record<string, unknown> | undefined), DISABLE_AUTOUPDATER: "1", ...childEnvGuard },
+    // the scrub hides the account token from its tools, and it forces the permission mode to default: only where there is a token (a normal sign-in puts none in the env)
+    env: { ...(r.settings.env as Record<string, unknown> | undefined), DISABLE_AUTOUPDATER: "1", ...(token ? childEnvGuard : {}) },
     enableAllProjectMcpServers: true, // the repo's own .mcp.json belongs to the project; without an answer the start stops at a question
     ...offInRepo(Object.keys(d.connections).filter((n) => n in r.mcpServers), work, r.settings.disabledMcpjsonServers),
   };
   writeJson(join(dir, "settings.json"), settings, root);
   const cf = claudeStateFile(dir), { mcpServers: _, ...c } = readJson(cf);
-  writeJson(cf, { ...c, mcpServers: r.mcpServers, projects: { ...(c.projects as Record<string, unknown> | undefined), ...Object.fromEntries([work, realPath(work), projectOf(work)].map((p) => [p, { hasTrustDialogAccepted: true }])) }, hasCompletedOnboarding: true, autoUpdates: false }, root);
+  writeJson(cf, { ...c, mcpServers: r.mcpServers, projects: { ...(c.projects as Record<string, unknown> | undefined), ...Object.fromEntries([work, realPath(work), projectOf(work)].map((p) => [p, { hasTrustDialogAccepted: true }])) }, hasCompletedOnboarding: true, autoUpdates: false, ...(seat ? {} : { claudeInChromeDefaultEnabled: false }) }, root); // without that answer the start waits at "use your Chrome browser?"
   // the same list with its sources: what agentnet adds is all that stands in the folder and in no setup
   const add = { servers: (o.addServers ?? []).filter((n) => !d.servers.includes(n)), skills: (o.addSkills ?? []).filter((n) => !d.skills.includes(n)) }, names = namedBy(d, add, work), has = new Set(names.map((n) => `${n.kind} ${n.name}`));
   const named: Named[] = [...names.map((n) => (n.kind === "memory" ? { ...n, name: String(settings.autoMemoryDirectory) } : n)),
