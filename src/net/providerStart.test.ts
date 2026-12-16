@@ -31,3 +31,18 @@ test("the pointer shows only for a runtime with no instruction file", () => {
   expect(INSTRUCTION_FILES).toHaveProperty(resolveRuntime({ provider: "codex" }).kind);
   expect(INSTRUCTION_FILES).not.toHaveProperty(resolveRuntime({ provider: "antigravity" }).kind);
 });
+
+test("a protocol first prompt carries the goal and the brief text; a long brief is cut (AGENT-1288)", async () => {
+  const { writeFileSync } = await import("node:fs");
+  const f = join(mkdtempSync(join(tmpdir(), "an-brief-")), "brief.md");
+  writeFileSync(f, "# Brief\nreply PONG");
+  const t = bootPrompt("a-1", "boss", "probe", true, false, "reply PONG to root then stop", f);
+  expect(t).toContain("Your job: probe.");
+  expect(t).toContain("Goal (what done looks like): reply PONG to root then stop");
+  expect(t).toContain(`Your brief is ${f}. Its text:\n# Brief\nreply PONG`);
+  writeFileSync(f, "x".repeat(12000) + "TAIL");
+  const c = bootPrompt("a-1", "boss", "probe", true, false, null, f);
+  expect(c).toContain("(cut at 12000 characters: read the file for the rest)");
+  expect(c).not.toContain("TAIL");
+  expect(bootPrompt("a-1", "boss", "probe", true)).not.toContain("Goal (what");
+});
