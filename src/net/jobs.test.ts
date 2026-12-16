@@ -223,3 +223,23 @@ describe("a director's job", () => {
     expect(done(done(plan(base(), 2), T0 + 2), T0 + 3).jobs![0]).toMatchObject({ closedAt: null, outcome: null });
   });
 });
+
+describe("step titles", () => {
+  test("derives short titles without changing step details", () => {
+    expect(jb.stepTitle("  **Ship** `work`  ")).toBe("Ship work");
+    expect(jb.stepTitle("Ship work: check the details")).toBe("Ship work");
+    expect(jb.stepTitle("Ship work. Check the details")).toBe("Ship work");
+    expect(jb.stepTitle("a".repeat(80))).toBe("a".repeat(80));
+    expect(jb.stepTitle("a".repeat(81))).toBe("a".repeat(79) + "…");
+    expect(jb.stepTitle("word ".repeat(20))).toBe("word ".repeat(15).trimEnd() + "…");
+  });
+  test("new and old steps carry titles while preserving text", () => {
+    const s = ev(ev(base(), "JobOpened"), "PlanSet", { steps: ["Outcome: details"] });
+    expect(s.jobs![0]!.steps[0]).toMatchObject({ title: "Outcome", text: "Outcome: details" });
+    const added = ev(s, "StepAdded", { text: "Added. More details" });
+    expect(added.jobs![0]!.steps[1]).toMatchObject({ title: "Added", text: "Added. More details" });
+    const old = structuredClone(s);
+    delete (old.jobs![0]!.steps[0] as { title?: string }).title;
+    expect(jb.jobsOf(old)[0]!.steps[0]).toMatchObject({ title: "Outcome", text: "Outcome: details" });
+  });
+});

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The plan's progress (agentnet-mac Sources/Chat/Shelf/ProgressPin.swift): a ring with the step's number, the step in
 // work, "N of M" and the time, over a soft fill that reaches as far as the plan has; open, every step.
+import { displayStep } from "../../plan";
 import { computed } from "vue";
 import Icon from "../../ui/Icon.vue";
 import PinBody from "./PinBody.vue";
@@ -60,7 +61,7 @@ const stopped = computed(() => props.job.state === "stopped");
           <i v-else class="todo" />
         </span>
         <span class="n">{{ s.n }}</span>
-        <span class="t">{{ s.text }}</span>
+        <span class="t">{{ displayStep(s) }}</span>
         <span class="meta">{{ took(s) }}</span>
       </li>
     </ol>

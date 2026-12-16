@@ -18,7 +18,7 @@ export type EvidenceKind = "commit" | "file" | "check" | "shot" | "msg" | "none"
 /** `ok`: what the service could verify; null when it cannot be checked. */
 export interface Evidence { kind: EvidenceKind; value: string; ok: boolean | null }
 export interface Step {
-  n: number; text: string; origin: "brief" | "boss" | "self"; originMsg: number | null; status: "pending" | "active" | "done" | "dropped";
+  n: number; text: string; title?: string; origin: "brief" | "boss" | "self"; originMsg: number | null; status: "pending" | "active" | "done" | "dropped";
   /** Added after the plan was set: it does not count in the plan total. */
   added?: true; after?: number;
   evidence: Evidence[]; note?: string; /** Why it was dropped. */ reason?: string;

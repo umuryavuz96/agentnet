@@ -1,3 +1,4 @@
+import { displayStep } from "../../plan";
 // What a card, the map popover and the inspector read from one agent row, with the Mac app's words (agentnet-mac
 // Screens/Agents/AgentTiles.swift:45-70, Screens/Support/Format.swift). Pure, so it is unit tested.
 import type { Caps } from "../../../../src/runtime/types";
@@ -56,7 +57,7 @@ export function planOf(a: Pick<AgentRow, "jobs">): { done: number; total: number
 /** "1.4" and the text of the plan step the agent is on. */
 export function activeStep(a: Pick<AgentRow, "jobs">): { id: string; text: string; step: Step } | null {
   const j = currentJob(a), s = j?.steps.find((x) => x.status === "active");
-  return j && s ? { id: `${j.id}.${s.n}`, text: s.text, step: s } : null;
+  return j && s ? { id: `${j.id}.${s.n}`, text: displayStep(s), step: s } : null;
 }
 
 /** "1.0M", "300k", "812": two decimals with one trailing zero dropped, thousands rounded. */

@@ -246,7 +246,7 @@ Example: `{"team":"t1","action":"list"}`
 
 ### `plan_set`
 
-Set the plan of your job: at most 7 steps, each an outcome the brief asks for.
+Plan: one short outcome title per step, under 80 characters; checks go in the brief's Details, not the step line.
 
 **Use it when:** You start a job and the brief has no `## Steps` section. Allowed until your first step is closed, and once more to adjust.
 
@@ -266,7 +266,7 @@ Example: `{"evidence":["check: bun test 12 pass 0 fail"]}`
 
 ### `step_add`
 
-Add one step to your plan when the scope grew; it runs after the active step.
+Add a short outcome title under 80 characters; checks go in the brief's Details, not the step line.
 
 **Use it when:** Your boss or root asked for more. because is that message id, or "self". A job holds 12 steps at most, dropped ones not counted, and 2 of your own.
 

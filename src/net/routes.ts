@@ -503,7 +503,7 @@ function refuse(c: Context, a: AgentRow, rule: string, detail: string, status: 4
   if (a.id !== ADMIN.id && get(a.id)) { emit({ agent: a.id, type: "Refused", data: { rule, detail: detail.slice(0, 300) }, source: "service" }); flush(); }
   return problem(c, status, "Can't do that", detail, { rule });
 }
-const viewOf = (s: Snapshot) => ({ ...s, ...rowFacts(s.id), ...rowCaps(s.id, s.model), provider: providerOf(s.id), desired: desiredOf(s.id), doing: doing(s), progressPct: progressPct(s), held: heldView(s) });
+const viewOf = (s: Snapshot) => ({ ...s, ...(s.jobs ? { jobs: jobsOf(s) } : {}), ...rowFacts(s.id), ...rowCaps(s.id, s.model), provider: providerOf(s.id), desired: desiredOf(s.id), doing: doing(s), progressPct: progressPct(s), held: heldView(s) });
 const LIVES = ["starting", "live", "stopping", "gone", "failed"];
 /** One compact row of list_agents: what root needs to pick an agent, about 400 bytes. The whole snapshot is get_status. */
 export const agentRow = (s: Snapshot) => {

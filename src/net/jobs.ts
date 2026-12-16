@@ -14,7 +14,7 @@ export interface Evidence { kind: EvidenceKind; value: string; ok: boolean | nul
 export type Origin = "brief" | "boss" | "self";
 export type StepStatus = "pending" | "active" | "done" | "dropped";
 export interface Step {
-  n: number; text: string; origin: Origin; originMsg: number | null; status: StepStatus;
+  n: number; text: string; title: string; origin: Origin; originMsg: number | null; status: StepStatus;
   /** Added after the plan was set: it does not count in the plan total. `after`: the step that was active when it was added (it runs next). */
   added?: true; after?: number;
   evidence: Evidence[]; note?: string; /** Why it was dropped. */ reason?: string;
@@ -46,12 +46,23 @@ const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : n
 const str = (x: unknown) => (typeof x === "string" && x ? x : null);
 const isWork = (tool: unknown) => typeof tool === "string" && !tool.startsWith("mcp__agentnet__") && tool !== "ToolSearch";
 
+/** Short display title; the original step text remains available as detail. */
+export function stepTitle(text: string): string {
+  const clean = text.replace(/\*\*|__|`/g, "").trim();
+  const delimiter = clean.search(/: |\. /);
+  if (delimiter >= 0 && delimiter <= 80) return clean.slice(0, delimiter).trim();
+  if (clean.length <= 80) return clean;
+  const prefix = clean.slice(0, 79);
+  const boundary = prefix.search(/\s+\S*$/);
+  return (boundary > 0 ? prefix.slice(0, boundary) : prefix).trimEnd() + "…";
+}
+
 // ---------- reading ----------
 /** The jobs of a fold. A fold from before jobs existed that has a task list gets one legacy job made from it. */
 export function jobsOf(s: Pick<Snapshot, "jobs" | "tasks" | "goal" | "spawnedAt">): Job[] {
-  if (s.jobs) return s.jobs;
+  if (s.jobs) return s.jobs.map((j) => ({ ...j, steps: j.steps.map((step) => step.title == null ? { ...step, title: stepTitle(step.text) } : step) }));
   if (!s.tasks.length) return [];
-  const steps: Step[] = s.tasks.map((t) => ({ n: t.id, text: t.text, origin: "self", originMsg: null, status: t.status === "done" ? "done" : t.status === "in_progress" ? "active" : "pending",
+  const steps: Step[] = s.tasks.map((t) => ({ n: t.id, text: t.text, title: stepTitle(t.text), origin: "self", originMsg: null, status: t.status === "done" ? "done" : t.status === "in_progress" ? "active" : "pending",
     evidence: t.status === "done" ? [OLD_TOOL] : [], addedAt: s.spawnedAt, ...(t.startedAt != null ? { activatedAt: t.startedAt } : {}), ...(t.doneAt != null ? { closedAt: t.doneAt } : {}) }));
   return [{ id: 1, goal: s.goal ?? null, brief: null, openedBy: "old tool", openedAt: s.spawnedAt, closedAt: null, outcome: null, plan: steps.length, legacy: true, steps }];
 }
@@ -199,7 +210,7 @@ export function foldJob(n: Snapshot, e: Event): void {
       if (!j) open(str(d.by) ?? n.name, false);
       const texts = cleanSteps(d.steps), origin: Origin = d.origin === "brief" || d.origin === "boss" ? d.origin : "self";
       const { legacy: _l, ...rest } = j!, kept = rest.kept ?? 0, old = rest.steps.filter((x) => x.n <= kept);
-      put(activate({ ...rest, plan: old.filter((x) => x.status === "done" && !x.added).length + texts.length, planSets: (rest.planSets ?? 0) + 1, steps: [...old, ...texts.map((text, i): Step => ({ n: kept + i + 1, text, origin, originMsg: null, status: "pending", evidence: [], addedAt: at, workCalls: 0 }))] }, at));
+      put(activate({ ...rest, plan: old.filter((x) => x.status === "done" && !x.added).length + texts.length, planSets: (rest.planSets ?? 0) + 1, steps: [...old, ...texts.map((text, i): Step => ({ n: kept + i + 1, text, title: stepTitle(text), origin, originMsg: null, status: "pending", evidence: [], addedAt: at, workCalls: 0 }))] }, at));
       break;
     }
     case "StepAdded": case "TaskAdded": {
@@ -207,7 +218,7 @@ export function foldJob(n: Snapshot, e: Event): void {
       const id = num(e.type === "TaskAdded" ? d.id : d.n) ?? nextN();
       if (j!.steps.some((x) => x.n === id)) break;
       const act = activeStep(j), grown = !j!.legacy || j!.steps.some((x) => x.status === "done");
-      const step: Step = { n: id, text: clip(String(d.text ?? "")), origin: d.origin === "boss" || d.origin === "brief" ? d.origin : "self", originMsg: num(d.originMsg), status: "pending", evidence: [], addedAt: at, workCalls: 0,
+      const step: Step = { n: id, text: clip(String(d.text ?? "")), title: stepTitle(clip(String(d.text ?? ""))), origin: d.origin === "boss" || d.origin === "brief" ? d.origin : "self", originMsg: num(d.originMsg), status: "pending", evidence: [], addedAt: at, workCalls: 0,
         ...(grown ? { added: true as const } : {}), ...(grown && act ? { after: act.n } : {}) };
       put(activate({ ...j!, plan: grown ? j!.plan : j!.plan + 1, steps: [...j!.steps, step] }, at));
       if (step.originMsg != null) n.asks = closeAsks(n.asks, at, "step", (a) => a.id === step.originMsg, id);

@@ -13,9 +13,9 @@ You are an agentnet agent. Tool names are `mcp__agentnet__<name>`; some CLIs sho
 - `report`: Report to your boss: a short summary and your state (progress, done, blocked, failed).
 - `team_send`: Post to a team channel: every other member gets one delivery.
 - `team_tasks`: The shared team board: list the team, its tasks and channel; add, claim, start or finish a team task.
-- `plan_set`: Set the plan of your job: at most 7 steps, each an outcome the brief asks for.
+- `plan_set`: Plan: one short outcome title per step, under 80 characters; checks go in the brief's Details, not the step line.
 - `step_done`: Close your active step with proof; the next step becomes active by itself.
-- `step_add`: Add one step to your plan when the scope grew; it runs after the active step.
+- `step_add`: Add a short outcome title under 80 characters; checks go in the brief's Details, not the step line.
 - `step_drop`: Drop an open step that no longer applies; the reason shows on your plan and in the report.
 - `set_status`: Tell the network what you are doing right now, your progress and what blocks you.
 - `job_open` (deferred): Boss or root: give one of your live reports a new job, or a new brief for the job it has open.
