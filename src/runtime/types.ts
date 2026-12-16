@@ -112,6 +112,8 @@ export interface AccountState { windows: AccountWindow[]; readAt: number | null;
 /** How the director's shell command is made. Everything the core owns (repo, port, plugin folder, settings file) is given in; the adapter owns the flags. */
 export interface DirectorOpts {
   mode?: "clean" | "adopt" | "scan"; repo: string; port: number; host: string; resume?: string; promptFile?: string; home: string; roots?: string[]; rootToken: string; args?: string[];
+  /** The folder of the connected account's sign-in: the session uses that login, and the folder it runs on stays as it is. */
+  login?: string;
   /** The plugin folder (core/pluginDir.ts) and the settings file the session gets. */
   mod: string; settings: string;
   /** The scan session: its agent name, job and first message. Only for mode "scan". */

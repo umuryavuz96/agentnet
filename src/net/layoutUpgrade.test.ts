@@ -15,7 +15,7 @@ import * as st from "./store";
 import { buildEnv, chromeSeat } from "./agent-config";
 import { defaultDef } from "./agentEnv";
 import { markLogin } from "../runtime/claudeLogin";
-import { authCommand } from "./director";
+import { authCommand, directorCommand } from "./director";
 import { postUpdateNotice, runPostUpdate } from "./postUpdate";
 import { layoutNotice, upgradeLayout } from "./layoutUpgrade";
 
@@ -101,8 +101,11 @@ test("a normal sign-in counts: a default spawn gets its setup, and the director 
   try {
     for (const [id, d] of [["main", main], ["work", work]] as const) { mkdirSync(join(d, "claude"), { recursive: true }); markLogin(id); }
     for (const id of ["main", "work"]) expect(defaultDef("web-dev", id)).toBe(join(agents, "types", "web-dev", "setup.json"));
-    expect(authCommand()).toBe("claude auth status"); // no setup: the director runs on the shared folder
+    // no setup: the director keeps the shared folder and takes only the login of the connected account
+    const login = `CLAUDE_SECURESTORAGE_CONFIG_DIR='${join(main, "claude")}' `;
+    expect(authCommand()).toBe(`${login}claude auth status`); expect(directorCommand("/tmp/x")).toContain(`&& ${login}claude --plugin-dir`);
     const def = join(agents, "types", "root", "setup.json"); put(def, JSON.stringify({ account: "main" })); put(cfg, JSON.stringify({ def }));
+    expect(directorCommand("/tmp/x")).not.toContain("SECURESTORAGE"); // its setup names the account
     expect(authCommand()).toBe(`CLAUDE_CONFIG_DIR='${join(main, "claude")}' claude auth status`);
   } finally { for (const p of [main, work, cfg]) rmSync(p, { recursive: true, force: true }); }
 });

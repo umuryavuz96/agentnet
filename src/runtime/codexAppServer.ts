@@ -20,7 +20,7 @@ export function spawnTransport(bin: string, cwd: string, env: Record<string, str
   let line = (_: string) => {}, exit = (_: number | null) => {};
   void (async () => {
     const dec = new TextDecoder(); let buf = "";
-    for await (const chunk of p.stdout) { buf += dec.decode(chunk, { stream: true }); let k: number; while ((k = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, k); buf = buf.slice(k + 1); if (l.trim()) line(l); } }
+    for await (const chunk of p.stdout as unknown as AsyncIterable<Uint8Array>) { buf += dec.decode(chunk, { stream: true }); let k: number; while ((k = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, k); buf = buf.slice(k + 1); if (l.trim()) line(l); } }
   })().catch(() => {});
   void p.exited.then((c) => exit(c));
   return { write: (l) => { try { p.stdin.write(l + "\n"); p.stdin.flush(); } catch { /* the process is gone */ } }, onLine: (f) => { line = f; }, onExit: (f) => { exit = f; }, kill: () => p.kill() };

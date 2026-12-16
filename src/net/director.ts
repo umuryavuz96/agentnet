@@ -13,7 +13,7 @@ import type { Hono } from "hono";
 import { MANUAL_FILE, houseRules, renderDirectorTools } from "../core/capabilities";
 import { HOST, PORT, ROOT } from "../core/config";
 import { rootTokenFile, sharedManual, soulsDir } from "../core/layout";
-import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
+import { CONFIG_DIR_ENV, SECURE_STORAGE_ENV } from "../runtime/claudeEnv";
 import { problem, type Env } from "../core/http";
 import { db } from "../core/db";
 import { ownsRow } from "./owns";
@@ -66,7 +66,7 @@ export const SCAN_PROMPT = autoPrompt("scan", "Begin the scan.");
  *  AGENTNET_URL goes inside the substitution (a prefix before eval would apply too late for it) and always, so a scratch instance never points at the real one and the command never guesses a port. */
 export function directorCommand(dir: string, o: CommandOpts = {}): string {
   const { repo = REPO, port = PORT, host = HOST, home = join(ROOT, "director"), rootToken = rootTokenFile(), mode } = o;
-  return directorRuntime().cmd.directorCommand(dir, { ...o, repo, port, host, home, rootToken, mod: pluginDir(repo), settings: directorRuntime().cmd.statusSettings(), ...(mode === "scan" ? { scan: { agent: SCAN_AGENT, job: SCAN_JOB, prompt: SCAN_PROMPT } } : {}) });
+  return directorRuntime().cmd.directorCommand(dir, { ...o, login: sharedLogin() ?? undefined, repo, port, host, home, rootToken, mod: pluginDir(repo), settings: directorRuntime().cmd.statusSettings(), ...(mode === "scan" ? { scan: { agent: SCAN_AGENT, job: SCAN_JOB, prompt: SCAN_PROMPT } } : {}) });
 }
 
 /** The manual every agent reads first: it ships in the plugin folder, beside the plugin the director loads. */
@@ -140,12 +140,19 @@ export function authCommand(own?: { dir: string; env: string; read: string } | n
   const ask = directorRuntime().cmd.authStatus, login = own === undefined ? directorLogin() : null;
   if (login) return `${CONFIG_DIR_ENV}=${shq(login)} ${ask}`;
   if (own === undefined) own = directorAuthDir();
-  return own ? withConfigEnv(ask, own.dir, own.env, own.read) : ask;
+  const shared = own ? null : sharedLogin();
+  return own ? withConfigEnv(ask, own.dir, own.env, own.read) : shared ? `${SECURE_STORAGE_ENV}=${shq(shared)} ${ask}` : ask;
 }
 /** The login folder of the account that the director's setup names, when that account is a normal sign-in (claudeLogin.ts): the director starts on it. */
 function directorLogin(): string | null {
   const def = directorConfig().def; if (typeof def !== "string" || !def) return null;
   try { const { account } = readDef(def.replace(/^~(?=\/)/, homedir())); return !accountToken(account) && isLoginAccount(account) ? loginDir(account) : null; } catch { return null; /* the start says what is wrong with it */ }
+}
+/** A director with no setup of its own keeps its folder (tools, conversations) and takes only the login of the connected default account, as the
+ *  agents do; null: that account has no normal sign-in, or the owner's setup or launcher decides. */
+function sharedLogin(): string | null {
+  const c = directorConfig(); if (c.def || c.launcher || accountToken(DEFAULT_ACCOUNT)) return null;
+  return isLoginAccount(DEFAULT_ACCOUNT) ? loginDir(DEFAULT_ACCOUNT) : null;
 }
 function directorAuthDir(): { dir: string; env: string; read: string } | null {
   const acc = directorOwnDir() ? accountToken(DEFAULT_ACCOUNT) : null;

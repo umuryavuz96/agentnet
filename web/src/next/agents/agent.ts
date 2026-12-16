@@ -96,7 +96,7 @@ export function modelInfoOf(model: string | null | undefined, info?: ModelInfo |
 }
 /** Can this agent's runtime do `flag`? The flag is the adapter's (src/runtime/types.ts Caps), never a provider name. A row with no caps
  *  (an old snapshot) or no row at all keeps every control it had. */
-export const can = (row: { caps?: Partial<Record<keyof Caps, boolean>> } | null | undefined, flag: keyof Caps): boolean => row?.caps?.[flag] ?? true;
+export const can = (row: { caps?: Partial<Caps> } | null | undefined, flag: keyof Caps): boolean => !!(row?.caps?.[flag] ?? true);
 /** The family of an id (one lowercase word). */
 export const family = (model: string, info?: ModelInfo | null) => modelInfoOf(model, info)?.family ?? "";
 /** The short label of an id (family and up to two numbers); unknown shapes keep their family. */

@@ -46,7 +46,7 @@ export const bunSpawn: AcpSpawn = (argv, o) => {
   (async () => {
     const dec = new TextDecoder();
     let buf = "";
-    for await (const chunk of p.stdout) {
+    for await (const chunk of p.stdout as unknown as AsyncIterable<Uint8Array>) {
       buf += dec.decode(chunk, { stream: true });
       if (buf.length > MAX_LINE && !buf.includes("\n")) buf = "";
       let i: number;

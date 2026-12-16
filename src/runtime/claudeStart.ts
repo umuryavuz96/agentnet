@@ -9,6 +9,7 @@ import { outOfBundle, pluginSource } from "./pluginDir";
 // statusLineSettings reaches net/agent-config and so runtime/index.ts: read at call time, as claude.ts does for agent-config, or the first load fails
 const status = () => require("./statusLineSettings") as typeof import("./statusLineSettings");
 import { pickFlagsOf } from "./argv";
+import { SECURE_STORAGE_ENV } from "./claudeEnv";
 import type { Command, DirectorOpts, LaunchOut, LaunchPlan } from "./types";
 
 const RESUME_VALUE = new Set(["--resume", "-r", "--session-id"]), RESUME_BARE = new Set(["--continue", "-c", "--fork-session"]);
@@ -80,13 +81,13 @@ export function startScript(argv: string[], env: Record<string, string>): string
  *  AGENTNET_URL goes inside the substitution (a prefix before eval would apply too late for it) and always, so a scratch instance never points at the real one and the command never guesses a port.
  *  Every default the core owns (the repo, the port, the plugin folder, the settings file) comes in with `o`. */
 export function directorCommand(dir: string, o: DirectorOpts): string {
-  const { mode, repo, port, host, resume, promptFile, home, roots, rootToken, args = [], mod, settings, scan } = o;
+  const { mode, repo, port, host, resume, promptFile, home, roots, rootToken, args = [], mod, settings, scan, login } = o;
   // The join must carry run/root.token: without it /spawn answers 401 and the pane dies (the Resume / Start fresh buttons did nothing, owner msg 8154).
   const url = (mod === pluginSource(repo) ? "" : `AGENTNET_MOD_DIR=${q(mod)} `) + `AGENTNET_ROOT_TOKEN_FILE=${q(rootToken)} ` + `AGENTNET_URL=${q(`http://${host}:${port}/api/v1/agentnet`)} `;
   // eval of an empty string succeeds, so a refused join used to fall through to claude with an empty --plugin-dir. unset first (a stale tmux env must not pass the test), then require the path join exports.
   const join_ = (p: string, who = "root Director") => `unset AGENTNET_MOD && eval "$(${url}${q(join(repo, "scripts", "agentnet-join.sh"))} ${who} ${q(p)})" && [ -n "$AGENTNET_MOD" ]`;
   // AskUserQuestion opens a picker only the terminal shows; the chat cannot show or answer it, so the director waited unseen. It asks in plain text instead.
-  const tail = `claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion --settings ${q(settings)}${args.map((a) => ` ${q(a)}`).join("")}${promptFile ? ` --append-system-prompt-file ${q(promptFile)}` : ""}`;
+  const tail = `${login ? `${SECURE_STORAGE_ENV}=${q(login)} ` : ""}claude --plugin-dir "$AGENTNET_MOD" --disallowedTools AskUserQuestion --settings ${q(settings)}${args.map((a) => ` ${q(a)}`).join("")}${promptFile ? ` --append-system-prompt-file ${q(promptFile)}` : ""}`;
   if (mode === "clean") return `cd ${q(home)} && ${join_(home)} && ${tail}${resume ? ` --resume ${q(resume)}` : ""}${dir !== home ? ` --add-dir ${q(dir)}` : ""}`;
   if (mode === "scan") return `cd ${q(dir)} && export AGENTNET_ADOPT_PHASE=scan AGENTNET_ADOPT_ROOTS=${q((roots?.length ? roots : [dir]).join(":"))} && ${join_(dir, `${scan!.agent} ${q(scan!.job)}`)} && ${tail} --setting-sources user --strict-mcp-config -n scan ${q(scan!.prompt)}`;
   return `cd ${q(dir)} && ${join_(dir)} && ${tail}${resume ? ` --resume ${q(resume)}` : ""}`;
