@@ -53,7 +53,11 @@ export function liveCosts(agents: readonly UsageAgent[]) {
 /** An agent's cost at list price in a window, ended agents too; null: no reading. */
 export const costIn = (a: Pick<UsageAgent, "cost">, win: Win): number | null => a.cost?.[win] ?? null;
 /** The sum of every agent's cost in a window, to the cent: the same figure as the tile (the sum of the provider cards). */
-export const costTotal = (agents: readonly Pick<UsageAgent, "cost">[], win: Win): number => agents.reduce((n, a) => n + Math.round((costIn(a, win) ?? 0) * 100), 0) / 100;
+export const costTotal = (agents: readonly Pick<UsageAgent, "cost">[], win: Win): number => Math.round(agents.reduce((n, a) => n + (costIn(a, win) ?? 0), 0) * 100) / 100;
+/** The list total: the server's sum of the same window (the tile) when it has one, else the rows' sum rounded once. */
+export const listTotal = (tile: { usd: number; window: string } | null, agents: readonly Pick<UsageAgent, "cost">[], win: Win): number =>
+  tile && tile.window === (win === "weekly" ? "weekly" : "five_hour") ? Math.round(tile.usd * 100) / 100 : costTotal(agents, win);
+export const LIVE_COST_NOTE = "at list price, since they started";
 export interface UsageRow { a: UsageAgent; rank: number; total: number; share: number; turns: number }
 /** Agents with work in the window, most tokens first; share is of the listed agents' input, output and cache written. */
 export function usageRows(agents: readonly UsageAgent[], win: Win): UsageRow[] {

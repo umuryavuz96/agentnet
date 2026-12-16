@@ -2,7 +2,7 @@
 /** The actions of a provider sign-in on the panel. ONE list: the route regex and V1_PATHS both read it, so a new action cannot miss one. */
 export const PROVIDER_ACTIONS = ["start", "finish", "disconnect", "code", "choice"] as const;
 /** The per-agent panel actions that change state. ONE list: the route regex, V1_PATHS and isPanelWrite (root only) all read it, so a new write cannot be routed and left open to a non-root caller. */
-export const AGENT_WRITE_ACTIONS = ["message", "open", "close", "stop", "resume", "despawn", "run-schedule", "prompt", "send-now", "cancel", "image", "mcp", "permission", "answer", "reload", "restart", "desired", "live-settings"] as const;
+export const AGENT_WRITE_ACTIONS = ["message", "open", "close", "stop", "resume", "despawn", "run-schedule", "prompt", "send-now", "cancel", "image", "mcp", "permission", "answer", "reload", "restart", "desired"] as const;
 /** The per-agent panel actions that only read or have their own rule (never in isPanelWrite). */
 export const AGENT_OTHER_ACTIONS = ["score", "tasks", "schedules", "feed", "file", "ref", "history", "loaded"] as const;
 const AGENT_ACTIONS = [...AGENT_OTHER_ACTIONS, ...AGENT_WRITE_ACTIONS];

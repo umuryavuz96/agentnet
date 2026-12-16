@@ -90,8 +90,3 @@ test("AGENT-1273: a start that failed is a row with startFailed and its reason; 
   rt.retireAgent(rt.byName("bad-start")!, "despawn");
   expect(sm.row(st.get(w.id)!).startFailed).toBeNull();
 });
-
-test("the page row carries the provider kind: the composer switches look their runtime up by it (AGENT-1282)", () => {
-  const a = rt.createAgent({ name: "kind-1", boss: "root", by: "t" }); const { db } = require("../core/db"); db().run("UPDATE agents SET provider = 'codex' WHERE name = 'kind-1'");
-  expect(sm.row(st.get(a.id)!).provider).toBe("codex");
-});

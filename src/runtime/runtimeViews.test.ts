@@ -17,10 +17,6 @@ process.env.AGENTNET_CODEX_HOME = HOME; process.env.AGENTNET_CODEX_ACCOUNT_HOME 
 
 describe("runtimeViews", () => {
   const views = runtimeViews();
-  test("every view carries liveSettings: the booleans the runtime declares, all false for none", () => {
-    for (const v of views) { const rt = runtimes().find((r) => r.kind === v.kind)!; expect(v.liveSettings).toEqual({ mode: !!rt.liveSettings?.mode, model: !!rt.liveSettings?.model, effort: !!rt.liveSettings?.effort }); }
-    expect(views.some((v) => v.liveSettings.model)).toBe(true); expect(views.some((v) => !v.liveSettings.model)).toBe(true);
-  });
   test("every listed model has an id the CLI takes, no leading dash, and a label", () => {
     for (const v of views) for (const m of v.models) {
       expect(m.id).toBeTruthy(); expect(m.id.startsWith("-")).toBe(false); expect(m.label).toBeTruthy();

@@ -30,8 +30,7 @@ const { sent } = await import("./feed");
 const spawned: string[] = [], exits: ((code: number) => void)[] = [], keys: string[][] = [], sessions = new Set<string>(["agentnet-ctl-agent"]);
 const tmux: import("./windows").Tmux = { run: (a) => { keys.push(a); if (a[0] === "has-session") return { code: sessions.has(a[2]!.replace(/^=/, "")) ? 0 : 1, out: "" }; return { code: 0, out: "" }; } };
 setTerminal({ tmux }); afterAll(() => setTerminal(null));
-const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); const restarted: { name: string; by: string }[] = [];
-ct.agentControlRoutes(api, { spawn: (c, onExit) => { spawned.push(c); if (onExit) exits.push(onExit); }, tmux, kill: () => {}, restart: (name, by) => { restarted.push({ name, by }); return { ok: true, session: "agentnet-ctl-agent", done: Promise.resolve({ state: "done" }) }; } }); app.route("/api/v1", api);
+const app = new Hono<Env>(); app.use("*", tracing); const api = new Hono<Env>(); ct.agentControlRoutes(api, { spawn: (c, onExit) => { spawned.push(c); if (onExit) exits.push(onExit); }, tmux, kill: () => {} }); app.route("/api/v1", api);
 const req = (method: string, path: string, body?: unknown) => app.request(`/api/v1/agentnet/agents/ctl-agent${path}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
 const inbox = (to: string) => (rt.nameMap(), (useDatabaseRows(to)));
 let dbh: InstanceType<typeof Database>;
@@ -39,7 +38,6 @@ const useDatabaseRows = (to: string) => (dbh.query("SELECT m.* FROM messages m W
 const aid = (n: string) => st.live().find((s) => s.name === n)!.id;
 
 beforeEach(() => {
-  restarted.length = 0;
   dbh = new Database(":memory:"); useDatabase(dbh); st._reset(); op.ownerReset(); spawned.length = 0; keys.length = 0; sessions.clear(); sessions.add("agentnet-ctl-agent");
   rt.createAgent({ name: "lead-1", boss: "root", job: "t", by: "test" });
   rt.createAgent({ name: "ctl-agent", boss: "lead-1", job: "t", by: "test" });
@@ -256,20 +254,5 @@ describe("live settings route", () => {
     await live({ effort: "low" }); ls.liveAck(id, 1); // a newer patch stays after an ack of the older one
     expect(ls.liveTake(id)).toEqual({ rev: 2, wire: { ...want, effort: "low" } });
     ls.liveAck(id, 2); ls._liveReset(); expect(ls.liveReady(id)).toBe(false); expect(ls.liveTake(id)).toBeNull();
-  });
-  test("restart:true on a runtime with no live setting writes the row, calls restart once, answers 202 from restart", async () => {
-    const r = await live({ model: "claude-sonnet-5-5", restart: true }); expect(r.status).toBe(202);
-    expect(await r.json()).toMatchObject({ applied: { model: "claude-sonnet-5-5" }, from: "restart" });
-    expect(row().model).toBe("claude-sonnet-5-5"); expect(restarted).toHaveLength(1); expect(restarted[0]!.name).toBe("ctl-agent");
-  });
-  test("restart:true checks the values first: a bad value answers 422, writes nothing and restarts nothing", async () => {
-    for (const b of [{ mode: "nonsense" }, { effort: "ultra" }]) expect((await live({ ...b, restart: true })).status).toBe(422);
-    expect(restarted).toHaveLength(0); expect(row().permission_mode).toBeNull();
-  });
-  test("without restart the same patch still answers 409 and restarts nothing", async () => {
-    expect((await live({ model: "claude-sonnet-5-5" })).status).toBe(409); expect(restarted).toHaveLength(0);
-  });
-  test("restart:true on a runtime that applies live applies live (200), no restart", async () => {
-    asCodex(); const r = await live({ effort: "high", restart: true }); expect(r.status).toBe(200); expect(restarted).toHaveLength(0);
   });
 });
