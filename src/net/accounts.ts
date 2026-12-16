@@ -100,7 +100,7 @@ export function removeAccount(kind: string, id: string): void {
 }
 
 /** What the Connections page shows of one account's room: its plan, its windows, and why it is stopped (null: it counts). */
-export interface AccountUsage { plan: string | null; readAt: number | null; stopped: string | null; windows: { kind: string; hours: number; pct: number; resetsAt: number | null }[] }
+export interface AccountUsage { plan: string | null; readAt: number | null; stopped: string | null; unread?: string; windows: { kind: string; hours: number; pct: number; resetsAt: number | null }[] }
 /** The accounts with each one's own usage reading (the router's snapshot). A read that fails gives usage null, never a number made up. */
 export async function accountsWithUsage(now = Date.now(), rts: Runtime[] = runtimes()): Promise<(AccountInfo & { usage: AccountUsage | null })[]> {
   const list = listAccounts(); let by = new Map<string, AccountUsage>();

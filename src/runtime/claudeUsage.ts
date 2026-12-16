@@ -7,7 +7,7 @@
 // sign-out, or past the window's reset gives no percentage, the time of the reading and the reason.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { dir } from "../core/config";
 import { DEFAULT_ACCOUNT } from "../core/layout";
 import { keptUsage, lastFailure } from "./claudeUsageApi";
@@ -30,6 +30,8 @@ const KEYS: PlanWindow[] = ["five_hour", "seven_day"];
 const NO_SOURCE = "No usage reading yet. Add agentnet's status line to Claude Code (docs/usage.md); the numbers arrive with the next reply.";
 
 export const usageFile = () => process.env.AGENTNET_USAGE_FILE ?? process.env.SD_USAGE_FILE ?? join(process.env.USAGE_DATA_DIR ?? dir("data"), "claude-usage.json");
+/** The status line file of another account: agents started on it write here (agent-config.ts statusLine), so its numbers never mix with the main login's. */
+export const accountUsageFile = (account: string) => join(dirname(usageFile()), `claude-usage-${account}.json`);
 const snapshotFile = () => process.env.USAGE_GUARD_FILE ?? join(homedir(), ".claude", "hooks", "state", "usage.json");
 
 type Json = Record<string, any>;
@@ -52,14 +54,16 @@ function newest(last: Json | undefined, account: string): Raw | null {
 
 const ago = (s: number) => (s < 3600 ? `${Math.round(s / 60)} min` : s < 48 * 3600 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} days`);
 
-/** Another account: its own API reading only, no plan (the API does not name one), and a clear reason when there is none. */
+/** Another account: the newest of its own API reading and the status line file its agents write; no plan (neither names one), and a clear reason when there is none. */
 function otherAccount(now: number, staleHours: number, account: string): Reading {
-  const r = keptUsage(account), none = (reason: string): Reading => ({ windows: [], readAt: r?.at ?? null, source: "none (stale or missing)", reason, plan: null, noSessionLimit: false });
+  const api = keptUsage(account), last = json(accountUsageFile(account))?.last as Json | undefined;
+  const host = Array.isArray(last?.windows) ? { at: Number(last.fetchedAt) || 0, windows: (last.windows as Json[]).flatMap((w: Json) => window(w?.key, w?.pct, w?.resetsAt)) } : null;
+  const r = [api, host].filter((x): x is { at: number; windows: UsageWindow[] } => !!x && !!x.at && x.windows.length > 0).sort((a, b) => b.at - a.at)[0] ?? null, none = (reason: string): Reading => ({ windows: [], readAt: r?.at ?? null, source: "none (stale or missing)", reason, plan: null, noSessionLimit: false });
   if (!r) { const why = lastFailure(account); return none(`no reading: ${why ?? "not read yet"}`); }
   if (now - r.at >= staleHours * 3600) return none(`no reading: the last one was ${ago(now - r.at)} ago${lastFailure(account) ? ` (${lastFailure(account)})` : ""}`);
   const windows = r.windows.filter((w) => !(w.resetsAt && w.resetsAt < now));
   if (!windows.length) return none("no reading: the windows reset after the last reading");
-  return { windows, readAt: r.at, source: "api", reason: null, plan: null, noSessionLimit: !r.windows.some((w) => w.key === "five_hour") };
+  return { windows, readAt: r.at, source: r === api ? "api" : "host", reason: null, plan: null, noSessionLimit: !r.windows.some((w) => w.key === "five_hour") };
 }
 
 export function readUsage(now = Date.now() / 1000, staleHours = 3, account: string = DEFAULT_ACCOUNT): Reading {

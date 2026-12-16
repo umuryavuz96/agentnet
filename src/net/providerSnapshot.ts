@@ -7,7 +7,7 @@ import { DEFAULT_ACCOUNT, listAccounts } from "./accounts";
 import { guardOf, isConnected, windowLabel } from "./providerUsage";
 
 export interface SnapshotWindow { kind: string; hours: number; pct: number; resetsAt: number | null }
-export interface SnapshotAccount { id: string; plan: string | null; readAt: number | null; stopped: string | null; windows: SnapshotWindow[] }
+export interface SnapshotAccount { id: string; plan: string | null; readAt: number | null; stopped: string | null; windows: SnapshotWindow[]; /** a second account with no reading yet: why (it routes last, small only) */ unread?: string }
 export interface SnapshotModel { id: string; size: Size; efforts: string[]; price: { in: number; out: number } | null; slot?: number }
 export interface SnapshotProvider { kind: string; routingPriority?: "balance"; connected: boolean; accounts: SnapshotAccount[]; models: SnapshotModel[] }
 export interface Snapshot { at: number; providers: SnapshotProvider[] }
@@ -18,9 +18,10 @@ function accountOf(rt: Runtime, id: string, now: number): SnapshotAccount {
   if (!rt.caps.accountWindows || !rt.account) return { id, plan: null, readAt: null, stopped: guardOf(rt, [], now).reason, windows: [] };
   try {
     const a = rt.account(now / 1000, id, true);
-    // A second account that cannot be read is stopped with the reason: the router does not spend on room it cannot see. The main account with no reading still routes (a fresh install).
+    // A second account with no reading still routes, last and small only (rankModels): its first agent's status line brings its numbers.
+    // Its reason stays visible as `unread` for the Connections page.
     const unread = id !== DEFAULT_ACCOUNT && !a.windows.length ? a.reason : null;
-    return { id, plan: a.plan, readAt: ms(a.readAt), stopped: guardOf(rt, a.windows, now).reason ?? unread,
+    return { id, plan: a.plan, readAt: ms(a.readAt), stopped: guardOf(rt, a.windows, now).reason, ...(unread ? { unread } : {}),
       windows: a.windows.map((w) => ({ kind: windowLabel(w), hours: w.hours, pct: w.pct, resetsAt: w.resetsAt ? w.resetsAt * 1000 : null })) };
   } catch { return { id, plan: null, readAt: null, stopped: "no reading", windows: [] }; }
 }

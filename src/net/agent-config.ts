@@ -6,7 +6,7 @@ import { constants, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { dirname, join, relative } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
-import { DEFAULT_PROVIDER } from "../runtime";
+import { accountUsagePath, DEFAULT_PROVIDER } from "../runtime";
 import { agentRecordsDir, claudeStateFile, providerDir, transcriptsDir, type ProviderKind } from "../core/layout";
 import { assertInHome } from "../core/paths";
 import { agentHome, homeNames, homesDir, makeHome, DefError } from "./agentHome";
@@ -81,11 +81,13 @@ export const shq = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`;
 const STATUS_SCRIPT = join(import.meta.dir, "..", "..", "hooks", "agentnet-statusline.py");
 /** The agent's status line reports the usage windows to agentnet (docs/usage.md). A status line from the base still runs
  *  through it; one that already is agentnet's stays as the owner wrote it. */
-export function statusLine(theirs: unknown): Record<string, unknown> {
+export function statusLine(theirs: unknown, account?: string | null): Record<string, unknown> {
   const o = (theirs && typeof theirs === "object" && !Array.isArray(theirs) ? theirs : {}) as Record<string, unknown>;
   const cmd = o.type === "command" && typeof o.command === "string" ? o.command : "";
   if (cmd.includes("agentnet-statusline.py")) return o;
-  return { ...o, type: "command", command: `AGENTNET_HOME=${shq(ROOT)} python3 ${shq(STATUS_SCRIPT)}${cmd ? ` ${shq(cmd)}` : ""}` };
+  // an agent on another account writes that account's file: its numbers never land on the main login's reading (the runtime's accountUsagePath)
+  const file = account && account !== DEFAULT_ACCOUNT ? `AGENTNET_USAGE_FILE=${shq(accountUsagePath(account))} ` : "";
+  return { ...o, type: "command", command: `AGENTNET_HOME=${shq(ROOT)} ${file}python3 ${shq(STATUS_SCRIPT)}${cmd ? ` ${shq(cmd)}` : ""}` };
 }
 
 export type { Prepared };
@@ -104,7 +106,7 @@ export function prepareConfig(name: string, o: { project: string; mcp?: string[]
   s.permissions = perms;
   // auto-update off: Claude Code 2.1.x migrates the legacy autoUpdates:false preference into env DISABLE_AUTOUPDATER (checked in the binary)
   s.env = { ...(s.env && typeof s.env === "object" && !Array.isArray(s.env) ? s.env as Record<string, unknown> : {}), DISABLE_AUTOUPDATER: "1" };
-  s.statusLine = statusLine(base.statusLine);
+  s.statusLine = statusLine(base.statusLine, account);
   if (showThinking()) s[THINKING_KEY] = true; // else the base or the agent's own file decides (thinking.ts)
   writeJson(sf, s);
   // .claude.json: trust + project .mcp.json answers (preAnswerProject merges), user-scope servers from the base, autoUpdates false
@@ -198,7 +200,7 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
   const texts = r.rules.map((f) => readFileSync(f, "utf8")), who = agentTextOf(d); if (who) texts.splice(d.common ? 1 : 0, 0, who); // a standing agent: its identity's text after the base rules (standing.ts)
   writeFileSync(join(dir, "CLAUDE.md"), head + texts.join("\n\n") + browserText(d), { mode: 0o600 });
   const settings = {
-    $comment: note, ...ACCOUNT_DEFAULTS, ...r.settings, ...(showThinking() ? { [THINKING_KEY]: true } : {}), hooks: r.hooks, statusLine: statusLine(r.settings.statusLine), autoMemoryDirectory: r.settings.autoMemoryDirectory === "$PROJECT_MEMORY" ? memoryDir(o.project) : r.settings.autoMemoryDirectory ?? join(agentHome(name), "memory"),
+    $comment: note, ...ACCOUNT_DEFAULTS, ...r.settings, ...(showThinking() ? { [THINKING_KEY]: true } : {}), hooks: r.hooks, statusLine: statusLine(r.settings.statusLine, own || seat ? null : d.account), autoMemoryDirectory: r.settings.autoMemoryDirectory === "$PROJECT_MEMORY" ? memoryDir(o.project) : r.settings.autoMemoryDirectory ?? join(agentHome(name), "memory"),
     permissions: { ...r.permissions, deny: [...new Set([...r.permissions.deny, ...denyRules(), ...ownTranscriptDeny(name, DEFAULT_PROVIDER, relative(root, dir), root)])] },
     env: { ...(r.settings.env as Record<string, unknown> | undefined), DISABLE_AUTOUPDATER: "1" },
     enableAllProjectMcpServers: true, // the repo's own .mcp.json belongs to the project; without an answer the start stops at a question

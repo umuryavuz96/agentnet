@@ -18,6 +18,8 @@ export { openUrl, tryOpenUrl, automationBrowser, readPs, type OpenTry, type PsRe
 export { plain, KIND_ALIAS } from "./connect";
 export type { PastePrompts, Connect, ConnectKind, ConnectMethod, ConnectStatus } from "./connect";
 export const DEFAULT_PROVIDER = CLAUDE_KIND;
+/** The status line file of another account of the default provider (its agents write it; its reader reads it). */
+export { accountUsageFile as accountUsagePath } from "./claudeUsage";
 registerFlatAccountKind(DEFAULT_PROVIDER); // the default provider keeps accounts/<id>; the others are accounts/<kind>-<id> (accountDir)
 
 const adapters = new Map<string, Runtime>([[CLAUDE_KIND, claudeRuntime()], [API_KIND, apiRuntime()], [CODEX_KIND, codexRuntime()], [ANTIGRAVITY_KIND, antigravityRuntime()]]);

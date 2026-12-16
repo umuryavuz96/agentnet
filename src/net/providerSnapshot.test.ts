@@ -89,7 +89,7 @@ test("an adapter that reads per id gives each account its own reading", () => {
   expect(p!.accounts.map((a) => a.windows[0]!.pct)).toEqual([10, 60]);
 });
 
-test("two accounts of the Claude reader: each has its own windows; the one with no reading is stopped, the other still counts", async () => {
+test("two accounts of the Claude reader: each has its own windows; the one with no reading still routes (last, small) and says why", async () => {
   const api = await import("../runtime/claudeUsageApi"), { readUsage } = await import("../runtime/claudeUsage");
   for (const d of ["fake-c-c1", "fake-c-c2"]) { mkdirSync(join(accountsDir(), d), { recursive: true }); writeFileSync(join(accountsDir(), d, "login"), "x"); }
   process.env.AGENTNET_USAGE_FILE = join(mkdtempSync(join(tmpdir(), "sd-snap-u-")), "none.json"); process.env.USAGE_GUARD_FILE = process.env.AGENTNET_USAGE_FILE;
@@ -99,6 +99,6 @@ test("two accounts of the Claude reader: each has its own windows; the one with 
   const C: Runtime = { ...A, kind: "fake-c", account: (n, id) => { const r = readUsage(n, 3, id); return state({ readAt: r.readAt, reason: r.reason, windows: r.windows.map((w) => ({ key: "primary", pct: w.pct, resetsAt: w.resetsAt, hours: w.hours })) }); } };
   const [p] = providerSnapshot(NOW, [C]).providers;
   api._resetApi();
-  expect(p!.accounts.map((a) => [a.id, a.windows.map((w) => w.pct), a.stopped === null])).toEqual([["c1", [33], true], ["c2", [], false]]);
-  expect(p!.accounts[1]!.stopped).toBe("no reading: unauthorized");
+  expect(p!.accounts.map((a) => [a.id, a.windows.map((w) => w.pct), a.stopped === null])).toEqual([["c1", [33], true], ["c2", [], true]]);
+  expect(p!.accounts[1]!.unread).toBe("no reading: unauthorized");
 });

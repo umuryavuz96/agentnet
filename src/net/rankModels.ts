@@ -100,7 +100,10 @@ export function rankModels(i: RankInput): Suggestion[] {
       // the plan layer: the account's plan and its tightest window (5-hour or weekly) give its real room, which caps the size it may run now
       const own: string[] = [];
       let size = want, room = roomOf(a, lines), roomText = `room ${Math.round(room)}%`;
-      if (i.plans) {
+      if (a.unread) { // no reading yet: last in line and small only, so its first agent brings the numbers without spending blind
+        room = -1; roomText = `no reading yet (${a.unread})`;
+        if (SIZES.indexOf(size) > 0) { own.push(`no reading: ${size} runs as small`); size = SIZES[0]!; }
+      } else if (i.plans) {
         const r = realRoom(i.plans, p.kind, a, lines);
         room = r.room; roomText = `plan ${a.plan ?? "unknown"} (${r.plan.known ? "" : "not in table, "}week ${r.plan.week}), real room ${r.room.toFixed(2)} by ${r.window}`;
         if (SIZES.indexOf(size) > SIZES.indexOf(r.maxSize)) { own.push(`room allows ${r.maxSize}, not ${size}`); size = r.maxSize; }

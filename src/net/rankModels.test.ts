@@ -151,3 +151,11 @@ test("tier mappings list each connected provider using the router's nearest mode
   const sn = snap(prov(MAIN), prov(OTHER, { connected: false }));
   expect(tierModels(sn).medium).toEqual([{ provider: MAIN, model: `${MAIN}-medium` }]);
 });
+
+test("a second account with no reading yet routes last and small only", () => {
+  const blind = { id: "work", plan: null, readAt: null, stopped: null, windows: [], unread: "no reading: unauthorized" };
+  const s = rankModels({ tier: "big", effort: null, snapshot: snap(prov(MAIN, { accounts: [acct("main", 10), blind] })), modes: {} });
+  expect(s[0]).toMatchObject({ account: "main", model: `${MAIN}-big` });
+  const w = s.find((x) => x.account === "work")!;
+  expect(w.model).toBe(`${MAIN}-small`); expect(w.reason).toContain("no reading yet");
+});
