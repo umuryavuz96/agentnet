@@ -366,7 +366,7 @@ export function createAgent(i: SpawnInput, now = Date.now()): { id: string; toke
   if (i.lead) db().run("UPDATE agents SET lead = 1, product = ?, lead_type = ? WHERE id = ?", [i.product ?? null, i.lead_type ?? null, id]);
   if (i.spawn_reason || i.member_types) db().run("UPDATE agents SET spawn_reason = ?, member_types = ? WHERE id = ?", [i.spawn_reason ?? null, i.member_types ? JSON.stringify(i.member_types) : null, id]);
   if (i.copy_of || i.edits_code != null) db().run("UPDATE agents SET copy_of = ?, edits_code = ? WHERE id = ?", [i.copy_of ?? null, i.edits_code == null ? null : i.edits_code ? 1 : 0, id]); // copies.ts
-  if (old) db().run("UPDATE messages SET to_agent = ? WHERE to_agent = ? AND state = 'held'", [id, old.id]); // held for the gone one: the new one gets them on hello
+  if (old) db().run(`UPDATE messages SET to_agent = ? WHERE to_agent = ? AND state ${roles.standing ? "IN ('held', 'queued')" : "= 'held'"}`, [id, old.id]); // held for the gone one: the new one gets them on hello. A standing agent is the same one in each run: what waits for it waits on
   emit({ agent: id, type: "AgentSpawned", data: { id, name: i.name, gen, ...(roles.director ? { director: true } : {}), ...(roles.protected ? { protected: true } : {}), ...(roles.scan ? { scan: true } : {}), origin, ...(pane ? { pane } : {}), job: i.job ?? null, boss: i.boss ?? null, model: i.model ?? null, effort: i.effort ?? null, soul: i.soul ?? null, goal: i.goal ?? null, audit: i.audit ?? null, compactWindow: i.compactWindow ?? null, project: i.project ?? null, permissionMode: i.permissionMode ?? null, by: i.by }, source: "spawn", ts: now });
   if (inStandingTeam(i.name)) markStanding(i.name, true, now); // a name that already sits in a standing team (teams.ts)
   flush();

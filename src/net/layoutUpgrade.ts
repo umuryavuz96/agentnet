@@ -54,7 +54,7 @@ export function upgradeLayout(): LayoutResult {
 /** The notice line of the step (postUpdate.ts shows it). Null before the step ran, after a dismiss, or when no agent moves. */
 export function layoutNotice(): string | null {
   const m = readMarker(); if (!m || m.dismissed || !m.migrated) return null;
-  if (m.signin === false && !accountExists(DEFAULT_ACCOUNT)) return `${m.migrated} agents move to the new layout after you sign in (Settings, Accounts). Until then they use the shared setup with safe defaults. Backup: ${m.backup}. Your old shared settings file is kept and not used for new agents.`;
+  if (m.signin === false && !accountExists(DEFAULT_ACCOUNT)) return `${m.migrated} agents move to the new layout after you sign in to Claude (Connections). Until then they use the shared setup with safe defaults. Backup: ${m.backup}. Your old shared settings file is kept and not used for new agents.`;
   return `Migrated ${m.migrated} agents to the new layout. Backup: ${m.backup}. Your old shared settings file is kept and not used for new agents.`;
 }
 export function dismissLayoutNotice(): void { const m = readMarker(); if (m && !m.dismissed) writeMarker({ ...m, dismissed: true }); }
