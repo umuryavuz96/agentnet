@@ -82,9 +82,9 @@ export const CAPABILITIES: Capability[] = [
   t({ id: "task_done", group: "plan", summary: "Old name, kept for running agents: use step_done, which takes the proof.", when: "Never in new work.", replaces: "step_done", example: { call: { id: 1 } } }),
   t({ id: "keep", group: "plan", summary: "Keep a process running after you finish, by pid or port, with the reason it must stay up.",
     when: "You started a server or watcher that must outlive your done report (a verifier: also its failed report), which stops your processes and background jobs.", example: { call: { port: 4100, reason: "the preview server stays up for review" } } }),
-  t({ id: "generate_image", group: "chat", needs: "grant", summary: "Make one image from a prompt and save it at a path inside your own agent folder; the answer is the full path.",
+  t({ id: "generate_image", group: "chat", needs: "grant", summary: "Make one image, or edit or combine reference images, and save it in your own agent folder; the answer is the full path.",
     when: "The owner or your job asks for a picture. One image at a time. Only an agent whose setup lists this tool has it.", not_when: "Do not call it for a screenshot or a chart: draw those with code.", detail: "A relative path starts in your agent folder. A path outside it is refused. A refusal says why: quota reached, no image tool, timeout or path outside your folder.",
-    example: { call: { prompt: "a red kite over a green field", path: "images/kite.png" } } }),
+    example: { call: { prompt: "make the lemon green and put it on a blue plate", path: "images/lime.png", images: ["images/lemon.png"] } } }),
   // ---- trail, owner, chat, sidekick
   t({ id: "trail_search", group: "trail", load: "start", reason: "past decisions save re-exploring code", summary: "Search past work: agent decision notes, checkpoints, past agent sessions. At most 3 compact hits.",
     when: "Call before your first Read, Grep or Bash on code, with what you are about to do in a few words.", not_when: "Hits may be stale: verify them.", example: { call: { query: "capability registry tool descriptions" } } }),

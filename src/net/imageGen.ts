@@ -13,7 +13,7 @@ export const IMAGE_TIMEOUT_MS = 5 * 60_000;
 const OK_EXT = [".png", ".jpg", ".jpeg", ".webp"];
 
 export type ImageAnswer = { ok: true; path: string; ms: number } | { ok: false; status: number; error: string };
-export interface ImageDeps { /** null: no maker (a test) */ make?: ((prompt: string, timeoutMs: number) => Promise<ImageResult>) | null; now?: () => number; timeoutMs?: number }
+export interface ImageDeps { /** null: no maker (a test) */ make?: ((prompt: string, timeoutMs: number, images: string[]) => Promise<ImageResult>) | null; now?: () => number; timeoutMs?: number }
 
 /** A test seam: the maker and clock the route uses in place of the real ones. Absent in production. */
 let seam: ImageDeps = {};
@@ -33,17 +33,27 @@ function real(p: string): string {
   let up = p; while (!existsSync(up) && up !== dirname(up)) up = dirname(up);
   try { return join(realpathSync(up), p.slice(up.length)); } catch { return p; }
 }
-const firstMaker = (): ((prompt: string, timeoutMs: number) => Promise<ImageResult>) | null => {
-  const rt = runtimes().find((r) => r.generateImage); return rt ? (p, t) => rt.generateImage!({ prompt: p, timeoutMs: t }) : null;
+const firstMaker = (): ((prompt: string, timeoutMs: number, images: string[]) => Promise<ImageResult>) | null => {
+  const rt = runtimes().find((r) => r.generateImage); return rt ? (p, t, i) => rt.generateImage!({ prompt: p, timeoutMs: t, images: i }) : null;
 };
 
-export async function generateImage(agent: { id: string; name: string }, input: { prompt?: unknown; path?: unknown }, deps: ImageDeps = seam): Promise<ImageAnswer> {
+export async function generateImage(agent: { id: string; name: string }, input: { prompt?: unknown; path?: unknown; images?: unknown }, deps: ImageDeps = seam): Promise<ImageAnswer> {
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "", path = typeof input.path === "string" ? input.path.trim() : "";
   if (!prompt) return { ok: false, status: 400, error: "agentnet: generate_image needs a prompt." };
   if (!path) return { ok: false, status: 400, error: "agentnet: generate_image needs a path." };
   const to = insideFolder(agentRoot(agent.name), agentHome(agent.name), path);
   if (!to) return { ok: false, status: 403, error: "agentnet: the path is outside your agent folder. Choose a path inside it." };
   if (!OK_EXT.some((e) => to.toLowerCase().endsWith(e))) return { ok: false, status: 400, error: `agentnet: the path must end in ${OK_EXT.join(", ")}.` };
+  const asked = input.images === undefined ? [] : Array.isArray(input.images) ? input.images : null;
+  if (!asked || asked.some((x) => typeof x !== "string" || !x.trim())) return { ok: false, status: 400, error: "agentnet: images must be a list of file paths." };
+  const images: string[] = [];
+  for (const x of asked as string[]) {
+    const f = insideFolder(agentRoot(agent.name), agentHome(agent.name), x.trim());
+    if (!f) return { ok: false, status: 403, error: `agentnet: the reference image ${x} is outside your agent folder. Copy it inside first.` };
+    if (!existsSync(f)) return { ok: false, status: 400, error: `agentnet: the reference image ${x} does not exist.` };
+    if (!OK_EXT.some((e) => f.toLowerCase().endsWith(e))) return { ok: false, status: 400, error: `agentnet: a reference image must end in ${OK_EXT.join(", ")}.` };
+    images.push(f);
+  }
   const make = deps.make === undefined ? firstMaker() : deps.make;
   if (!make) return { ok: false, status: 409, error: "agentnet: no image tool: no runtime on this machine makes images." };
   const day = new Date((deps.now ?? Date.now)()).toISOString().slice(0, 10);
@@ -52,7 +62,7 @@ export async function generateImage(agent: { id: string; name: string }, input: 
   if (busy) return { ok: false, status: 409, error: "agentnet: busy: another image is in the making. Try again soon." };
   busy = true;
   try {
-    const t0 = (deps.now ?? Date.now)(), r = await make(prompt, deps.timeoutMs ?? IMAGE_TIMEOUT_MS), ms = (deps.now ?? Date.now)() - t0;
+    const t0 = (deps.now ?? Date.now)(), r = await make(prompt, deps.timeoutMs ?? IMAGE_TIMEOUT_MS, images), ms = (deps.now ?? Date.now)() - t0;
     if (!r.ok) return { ok: false, status: r.code === "quota" ? 429 : r.code === "timeout" ? 504 : 502, error: `agentnet: ${r.code === "quota" ? "quota reached" : r.code === "no-tool" ? "no image tool" : r.code === "timeout" ? "timeout" : "no image"}: ${r.reason}.` };
     mkdirSync(dirname(to), { recursive: true }); writeFileSync(to, r.bytes);
     today.n++;

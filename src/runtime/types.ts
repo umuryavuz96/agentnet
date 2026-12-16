@@ -95,7 +95,7 @@ export type RestartResult = { ok: true; session: string; done: Promise<StartResu
 /** `queued`: the text is in the agentnet queue already (an adapter whose hooks deliver it only tells the terminal that mail waits). */
 export interface Inbound { text: string; queued?: boolean }
 /** One image from a prompt (Runtime.generateImage). `timeoutMs`: the run ends and answers `timeout` after it. */
-export interface ImageRequest { prompt: string; timeoutMs: number }
+export interface ImageRequest { prompt: string; timeoutMs: number; /** reference pictures (absolute paths) to edit or compose from */ images?: string[] }
 /** The image bytes, or why there is none: a plain-words `reason` for the agent, and a short `code`. */
 export type ImageResult = { ok: true; bytes: Uint8Array; ext: string } | { ok: false; code: "quota" | "no-tool" | "timeout" | "failed"; reason: string };
 export type SendResult = { ok: true; session: string } | Refused;

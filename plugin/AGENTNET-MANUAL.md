@@ -310,7 +310,7 @@ Example: `{"port":4100,"reason":"the preview server stays up for review"}`
 
 ### `generate_image` (deferred: load it with ToolSearch)
 
-Make one image from a prompt and save it at a path inside your own agent folder; the answer is the full path.
+Make one image, or edit or combine reference images, and save it in your own agent folder; the answer is the full path.
 
 **Use it when:** The owner or your job asks for a picture. One image at a time. Only an agent whose setup lists this tool has it.
 
@@ -318,7 +318,7 @@ Make one image from a prompt and save it at a path inside your own agent folder;
 
 A relative path starts in your agent folder. A path outside it is refused. A refusal says why: quota reached, no image tool, timeout or path outside your folder.
 
-Example: `{"prompt":"a red kite over a green field","path":"images/kite.png"}`
+Example: `{"prompt":"make the lemon green and put it on a blue plate","path":"images/lime.png","images":["images/lemon.png"]}`
 
 ### `agentnet_chat_guide`
 

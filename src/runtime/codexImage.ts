@@ -10,7 +10,7 @@ import type { ImageRequest, ImageResult } from "./types";
 const PICTURE = /\.(png|jpe?g|webp)$/i;
 export const NO_TOOL = "NO IMAGE TOOL";
 /** The words sent to codex: use the image tool and put the file in the working folder. The reply NO IMAGE TOOL is the refusal. */
-export const imagePrompt = (prompt: string): string => `Use your image generation tool to make one image of the following. Then save that image file in the current folder (copy it there if the tool saved it elsewhere). If you have no image generation tool, reply with exactly: ${NO_TOOL}\n\nImage: ${prompt}`;
+export const imagePrompt = (prompt: string, refs = 0): string => `Use your image generation tool to make one image of the following${refs ? ` (use the ${refs} attached image${refs > 1 ? "s" : ""} as reference: edit or combine ${refs > 1 ? "them" : "it"} as asked)` : ""}. Then save that image file in the current folder (copy it there if the tool saved it elsewhere). If you have no image generation tool, reply with exactly: ${NO_TOOL}\n\nImage: ${prompt}`;
 /** Every picture under `dir`, newest first. */
 function pictures(dir: string): string[] {
   const out: { f: string; t: number }[] = [];
@@ -23,7 +23,7 @@ export interface ImageDeps { bin?: string; home?: string }
 export async function codexGenerateImage(req: ImageRequest, deps: unknown = {}): Promise<ImageResult> {
   const d = deps as ImageDeps, work = mkdtempSync(join(tmpdir(), "agentnet-image-"));
   try {
-    const proc = Bun.spawn([d.bin ?? codexBinary(), "exec", "-s", "workspace-write", "--skip-git-repo-check", "-C", work, imagePrompt(req.prompt)], { cwd: work, env: { ...process.env, CODEX_HOME: d.home ?? accountHome() }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn([d.bin ?? codexBinary(), "exec", "-s", "workspace-write", "--skip-git-repo-check", "-C", work, imagePrompt(req.prompt, req.images?.length ?? 0), ...(req.images?.length ? ["-i", ...req.images] : [])], { cwd: work, env: { ...process.env, CODEX_HOME: d.home ?? accountHome() }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; proc.kill(); }, req.timeoutMs);
     const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
