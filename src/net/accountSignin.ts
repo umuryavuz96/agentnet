@@ -9,6 +9,7 @@ import { AccountError, addAccount, accountToken, checkAccountId } from "./accoun
 import { bin as claudeBin } from "../runtime/claudeStart";
 import { isLoginAccount, loginDir, loginEnv, loginStatus, markLogin } from "../runtime/claudeLogin";
 import { accountDir } from "../core/layout";
+import { accountStore } from "../runtime/accountStore";
 
 type State = "starting" | "waiting" | "done" | "failed" | "cancelled";
 interface View { state: State; url: string | null; needsCode: boolean; reason: string | null }
@@ -33,7 +34,8 @@ function snapshot(t: Terminal): string {
  *  keeps the login. "token": `claude setup-token` in a throwaway home; agentnet stores the token it prints. */
 export async function startAccountSignin(id: string, type: "normal" | "token" = "normal"): Promise<View> {
   checkAccountId(DEFAULT_PROVIDER, id);
-  if (accountToken(id)) throw new AccountError("account already exists", 409);
+  // a token account whose token is gone (removed from the store, say) signs in normally in its place; one with a token stays as it is
+  if (accountToken(id)) { if (type === "normal" && accountStore().read(id) === null) accountStore().remove(id); else throw new AccountError("account already exists", 409); }
   if (type === "token" && isLoginAccount(id)) throw new AccountError("this account signs in normally; use Sign in again", 409);
   const existing = running.get(id); if (existing && live(existing.view)) return view(existing);
   const adapter = config(); if (!adapter) throw new AccountError("sign-in is unavailable", 422);
