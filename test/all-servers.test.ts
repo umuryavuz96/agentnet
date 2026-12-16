@@ -266,6 +266,18 @@ test("an own entry that the public list has, by id or by address, takes the list
   expect(svc.filter((s) => s.id === "shots" || s.id === "plain").length).toBe(1); // the list's own card of the matched entry is not shown twice
 });
 
+test("an own entry that names a card of the list borrows its logo only; the list keeps its service", async () => {
+  const card = { id: "post", label: "Post Co", about: "The post service", category: "design", maker: "post.example", home: "https://post.example/docs", url: "https://mcp.post.example/mcp", auth: "oauth", words: ["work"], logo: true, icon: "post.svg", color: "#112233", checked: "2026-12-12" };
+  files["services.json"] = JSON.stringify({ version: 1, updated: "2026-12-12", categories: [{ id: "design", label: "Design" }], servers: [card] });
+  put(join(t, "agents", "library", "servers.json"), { second: { type: "http", url: "http://127.0.0.1:9/mcp", auth: "none", label: "Second post", card: "post" }, odd: { type: "http", url: "http://127.0.0.1:8/mcp", auth: "none", card: "nowhere" } });
+  await call("POST", "/v1/panel/catalog/services/refresh");
+  const svc = (await call("GET", P)).json.services as Record<string, any>[], second = svc.find((s) => s.id === "second")!;
+  expect(second).toMatchObject({ from: "own", label: "Second post", url: "http://127.0.0.1:9/mcp", auth: "none", card: "post", category: "design", color: "#112233" });
+  expect(second.maker).toBeUndefined(); expect(second.home).toBeUndefined();
+  expect(svc.find((s) => s.id === "post")).toMatchObject({ from: "catalog" });
+  expect(svc.find((s) => s.id === "odd")!.logo).toBeUndefined();
+});
+
 test("a service of the list carries its own page (home), so the key step can link to it; an own entry takes it from its card", async () => {
   const card = { id: "keys", label: "Keys Co", about: "The keys service", category: "design", maker: "keys.example", home: "https://keys.example/docs", url: "https://mcp.keys.example/mcp", auth: "key", words: ["work"], logo: false, checked: "2026-12-12" };
   files["services.json"] = JSON.stringify({ version: 1, updated: "2026-12-12", categories: [{ id: "design", label: "Design" }], servers: [card] });
