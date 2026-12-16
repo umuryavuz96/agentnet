@@ -2,6 +2,7 @@
 // band their hours asked for, the mode ladder, and the rules form. GET/PUT v1/panel/routing.
 import { lists } from "../../lists";
 import { pickCounts } from "../../pickCounts";
+import { SIZES } from "../../../../src/runtime/types";
 
 export interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
 /** One range of job hours and the model and effort it asks for; the service works the ranges out (the picker's --mode-json). */
@@ -30,7 +31,7 @@ export const hoursOf = (h: number | null | undefined) => (h == null ? "n/a" : `$
 /** Eco is the only mode with a model ceiling, read from the saved rules. */
 export const ceiling = (r: Routing) => (r.mode.mode === "eco" ? { model: String(value(r, "usage.modes.eco.builder_max_model") ?? "medium"), effort: String(value(r, "usage.modes.eco.max_effort") ?? "medium") } : null);
 
-const TIERS = ["small", "medium", "big", "top"];
+const TIERS: readonly string[] = SIZES; // one source: src/runtime/types.ts
 export const finalText = (d: Decision) => d.provider && d.model ? `${d.provider}/${d.model}` : "unknown";
 export interface Pick { id: string; d: Decision; band: Band | null; changed: boolean; owner: boolean; tag: string }
 export function picks(r: Routing, limit = 30): Pick[] {
