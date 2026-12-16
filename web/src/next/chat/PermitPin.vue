@@ -53,7 +53,8 @@ watch(() => props.permit.options.map((o) => o.id).join(" "), () => (sent.value =
     </template>
     <p v-if="permit.clipped" class="why">Only the start is shown. The terminal has the whole call.</p>
     <p v-if="permit.reason" class="why">{{ permit.reason }}</p>
-    <p v-if="unread" class="why">agentnet cannot read the choices of this prompt. Answer it in the terminal. No presses Esc there.</p>
+    <p v-if="unread && permit.nopane" class="why">This agent has no terminal that agentnet can read. Answer the prompt at the machine.</p>
+    <p v-else-if="unread" class="why">agentnet cannot read the choices of this prompt. Answer it in the terminal. No presses Esc there.</p>
     <p v-else-if="permit.pane" class="why">Read from this session's terminal. A tap presses that choice there.</p>
     <div class="all" role="group" :aria-label="question">
       <span class="ask">{{ question }}</span>

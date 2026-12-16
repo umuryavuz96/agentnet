@@ -76,7 +76,7 @@ export function lookAtPane(name: string, d: Pick<ChatDeps, "tmux" | "ppid">, now
   const notices = permitsOf(name).filter((p) => p.terminal);
   if (!notices.length) return;
   const pane = terminalOf(name, d), text = pane ? paneText(pane, d.tmux) : null;
-  if (text === null) return;
+  if (text === null) { for (const p of notices) showPane(p.id, "nopane", now); return; }
   const dialog = parsePermission(text) ?? (promptUp(text) ? "unread" : null);
   for (const p of notices) showPane(p.id, dialog, now);
 }
