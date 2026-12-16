@@ -194,3 +194,14 @@ test("a server-overloaded turn ends with a busy signal (AGENT-1291)", async () =
   await Bun.sleep(10);
   expect(ev.at(-1)).toMatchObject({ type: "turnEnded", reason: "error", limit: { kind: "busy", text: msg } });
 });
+
+test("native inner items keep their ids and label skill reads like rollout rows", async () => {
+  const s = server(basic), a = mk(s), ev = events(a);
+  await a.start(start);
+  for (const item of [
+    { type: "mcpToolCall", id: "a", server: "house", tool: "ask" },
+    { type: "commandExecution", id: "b", command: "cat /demo/skills/sample/SKILL.md" },
+  ]) s.push({ method: "item/completed", params: { item } });
+  await Bun.sleep(5);
+  expect(ev).toMatchObject([{ id: "a", title: "house.ask" }, { id: "b", title: "skill: sample" }]);
+});

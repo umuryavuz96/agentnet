@@ -3,9 +3,11 @@
 // output), event_msg (token_count, turn_aborted, task_complete), turn_context (the model). session_meta is never read: it holds
 // the account and user ids. Pure: no file, no clock. Learned from ccusage: usage is the `last_token_usage` of each token_count
 // line (the `total_token_usage` is a running sum and would count twice), and cached input is a subset of input.
+import { execCalls } from "./codexExec";
 import type { AccountWindow, HistoryItem, Tok } from "./types";
 
-export interface Parsed { history?: HistoryItem & Record<string, unknown>; tok?: Tok; model?: string; window?: AccountWindow[]; plan?: string }
+type Row = HistoryItem & Record<string, unknown>;
+export interface Parsed { history?: Row; more?: Row[]; tok?: Tok; model?: string; window?: AccountWindow[]; plan?: string }
 
 type Json = Record<string, any>;
 const TEXT_MAX = 20_000;
@@ -53,6 +55,14 @@ export function parseRolloutLine(line: string): Parsed | null {
     }
     if (p.type === "custom_tool_call" && typeof p.call_id === "string") {
       const tool = String(p.name ?? "tool"), inp = typeof p.input === "string" ? clip(p.input, 2000) : "";
+      if (tool === "exec" && inp) {
+        // Only the wrapper gets an output. Keep its id on the first row so the feed merges that output once.
+        const rows = execCalls(p.input).map(({ tool, title, inp }, i) => ({
+          id: i ? `${p.call_id}:${i}` : p.call_id, ts, kind: "step", tool, title: clip(title, 200), inp: clip(inp, 2000),
+          status: i ? "done" : "running",
+        }));
+        if (rows.length) return { history: rows[0], more: rows.slice(1) };
+      }
       return { history: { id: p.call_id, ts, kind: "step", title: tool, tool, status: "running", ...(inp ? { inp } : {}) } };
     }
     if (p.type === "custom_tool_call_output" && typeof p.call_id === "string") return { history: { id: p.call_id, ts, kind: "step", status: "done", out: clip(outText(p.output), 2000) } };

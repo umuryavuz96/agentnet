@@ -267,8 +267,10 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
       if (!path) return [];
       const byId = new Map<string, HistoryItem>();
       for (const line of readFileSync(path, "utf8").split("\n")) {
-        const item = parseRolloutLine(line)?.history;
-        if (item) byId.set(item.id, { ...byId.get(item.id), ...item }); // a tool output closes the step of its call
+        const parsed = parseRolloutLine(line);
+        for (const item of [parsed?.history, ...(parsed?.more ?? [])]) {
+          if (item) byId.set(item.id, { ...byId.get(item.id), ...item });
+        }
       }
       const all = [...byId.values()];
       return o?.max ? all.slice(-o.max) : all;

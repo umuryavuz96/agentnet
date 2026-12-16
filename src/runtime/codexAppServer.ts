@@ -4,6 +4,7 @@
 //   initialize, `initialized`, thread/start or thread/resume, turn/start when idle, turn/steer for Send now, turn/interrupt for Stop,
 //   turn/completed ends a turn, the approval requests of the server become permission asks.
 // Different from Orca: the server owns the queue, so this file never starts a turn while one runs. It steers only when the host says Send now.
+import { commandTitle } from "./codexExec";
 import type { ProtocolAgent, ProtocolEvent } from "./protocolAgent";
 
 type Json = Record<string, any>;
@@ -25,7 +26,6 @@ export function spawnTransport(bin: string, cwd: string, env: Record<string, str
 }
 
 const text = (t: string) => [{ type: "text", text: t, text_elements: [] }];
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** The codexErrorInfo values that stop the account until a reset or a top-up (CodexErrorInfo.ts). rateLimitExceeded is a short throttle Codex retries itself: not one. */
 const LIMIT_INFOS = new Set(["usageLimitExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded"]);
@@ -50,7 +50,7 @@ export function codexAppServer(o: CodexOpts): ProtocolAgent & { threadId: string
 
   function item(started: boolean, it: Json) {
     const status = (s: string) => (s === "completed" ? "done" : s === "failed" || s === "declined" ? "failed" : started ? "running" : "done") as "done" | "failed" | "running";
-    if (it.type === "commandExecution") emit({ type: "toolCall", id: it.id, title: oneLine(String(it.command ?? "command")), status: status(it.status), input: { cwd: it.cwd }, ...(!started && it.aggregatedOutput ? { output: String(it.aggregatedOutput) } : {}) });
+    if (it.type === "commandExecution") emit({ type: "toolCall", id: it.id, title: commandTitle(String(it.command ?? "command")), status: status(it.status), input: { cwd: it.cwd }, ...(!started && it.aggregatedOutput ? { output: String(it.aggregatedOutput) } : {}) });
     else if (it.type === "fileChange") emit({ type: "toolCall", id: it.id, title: `edit ${(it.changes ?? []).map((c: Json) => c.path).join(", ") || "files"}`.slice(0, 200), status: status(it.status) });
     else if (it.type === "mcpToolCall") emit({ type: "toolCall", id: it.id, title: `${it.server}.${it.tool}`, status: status(it.status), input: it.arguments });
     else if (it.type === "dynamicToolCall") emit({ type: "toolCall", id: it.id, title: `${it.namespace ? it.namespace + "." : ""}${it.tool}`, status: status(it.status), input: it.arguments });

@@ -94,7 +94,8 @@ test("parser: history items by kind, from the fixture", () => {
   const owner = items.find((i) => i.kind === "owner") as { text?: string };
   expect(owner.text).toBe("Run the shell command: touch /tmp/spk-probe.txt . Then say ok.");
   const call = items.find((i) => i.kind === "step") as { tool?: string; status?: string };
-  expect(call.tool).toBe("exec");
+  expect(call.tool).toBe("exec_command");
+  expect(call).toMatchObject({ title: "touch /tmp/spk-probe.txt" });
   expect(call.status).toBe("running");
   const ev = items.find((i) => i.kind === "event") as { text?: string };
   expect(ev.text).toBe("Interrupted");
@@ -248,3 +249,15 @@ test("models: size comes from the family, an unknown id has none (AGENT-1292)", 
   expect(slugs.map((s) => m.find((r) => r.id === s)!.size)).toEqual(["big", "big", "medium", undefined]);
   expect(m.find((r) => r.id === "gpt-6.1-terra")!.in).toBeUndefined(); // a size-only row adds no price
 }));
+
+test("history keeps all calls of a completed wrapper and merges its single output once", async () => {
+  const s = scratch();
+  try {
+    const call = readFileSync(join(import.meta.dir, "codex-exec.jsonl"), "utf8");
+    writeFileSync(s.file, call + JSON.stringify({ type: "response_item", payload: { type: "custom_tool_call_output", call_id: "batch", output: "result" } }));
+    const items = await rt.history(H);
+    expect(items).toHaveLength(4);
+    expect(items.every(i => "status" in i && i.status === "done")).toBe(true);
+    expect(items.filter(i => "out" in i)).toHaveLength(1);
+  } finally { s.restore(); }
+});
