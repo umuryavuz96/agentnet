@@ -8,6 +8,7 @@ import { apiRuntime, API_KIND } from "./api";
 import { claudeRuntime, CLAUDE_KIND } from "./claude";
 import { codexRuntime, CODEX_KIND } from "./codex";
 import type { Connect, ConnectKind } from "./connect";
+import type { SetupCaps } from "./setup";
 import { geminiRuntime, GEMINI_KIND } from "./gemini";
 import { modelCatalog, modelEfforts, modelViewOf, priceNote, priceViewOf, type CatalogRow, type ModelView, type PriceView } from "./modelInfo";
 import type { Caps, Mark, ModelInfo, Runtime } from "./types";
@@ -74,15 +75,15 @@ function makerMark(vendor: string, rt: Runtime): Mark | undefined { return runti
 
 /** What a snapshot row adds for the UI: the caps of the row's adapter, its model as the adapter labels it (null when unknown) and the adapter's label.
  *  An unknown provider gives the default adapter's answer, so a row never fails to render. */
-export function rowCaps(id: string, model: string | null): { caps: Caps; modelInfo: ModelView | null; providerLabel: string; providerVendor: string | null; providerMark: Mark | null } {
+export function rowCaps(id: string, model: string | null): { caps: Caps; setup: SetupCaps; modelInfo: ModelView | null; providerLabel: string; providerVendor: string | null; providerMark: Mark | null } {
   let rt: Runtime; try { rt = runtimeFor(id); } catch { rt = resolveRuntime({}); }
   return rowCapsOf(rt, model);
 }
 /** The same answer for one adapter: the row's own provider reads its model. */
-export function rowCapsOf(rt: Runtime, model: string | null): { caps: Caps; modelInfo: ModelView | null; providerLabel: string; providerVendor: string | null; providerMark: Mark | null } {
+export function rowCapsOf(rt: Runtime, model: string | null): { caps: Caps; setup: SetupCaps; modelInfo: ModelView | null; providerLabel: string; providerVendor: string | null; providerMark: Mark | null } {
   // modelInfo is read by the row's OWN adapter only: a model this provider does not run (modelFits false) stays null, so the chip says "CLI default".
   // providerVendor is who made the provider's models: the chip draws the maker's mark from it, never from the model id.
-  return { caps: rt.caps, modelInfo: modelFits(rt, model) ? modelViewOf(rt, model) : null, providerLabel: labelOf(rt), providerVendor: rt.models().find((m) => m.vendor)?.vendor ?? null, providerMark: rt.mark ?? null };
+  return { caps: rt.caps, setup: rt.setup, modelInfo: modelFits(rt, model) ? modelViewOf(rt, model) : null, providerLabel: labelOf(rt), providerVendor: rt.models().find((m) => m.vendor)?.vendor ?? null, providerMark: rt.mark ?? null };
 }
 
 /** The model a start with no model runs on: the adapter's own default when the registry lists it, else the first listed id. Null for the

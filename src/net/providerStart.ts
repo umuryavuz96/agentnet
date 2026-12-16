@@ -12,6 +12,7 @@ import { BASIC_ENV } from "./agentEnv";
 import { effortFor } from "../runtime/modelInfo";
 import { launchRecord } from "../runtime/launchPlan";
 import { fromBody, saveLaunch } from "./launchRecord";
+import { envDefOf, prepareWithSetup } from "./setupApply";
 import { setNudger } from "./routes";
 import { get } from "./store";
 
@@ -23,7 +24,7 @@ export interface FirstStart { id: string; name: string; tokenFile: string; job: 
 /** Make the config folder, the launch record and the process of a new agent. Answers the start result; a failure is logged and returned, never thrown. */
 export async function startFirst(a: FirstStart, rt: Runtime = runtimeFor(a.id)): Promise<{ state: "done" } | { state: "failed"; detail: string }> {
   try {
-    const dir = (await rt.prepareConfig(a.name, { project: a.cwd, account: a.account ?? null, model: a.model, effort: effortFor(rt, a.model, a.effort) || null, permissionMode: a.permissionMode ?? null })).dir;
+    const dir = (await prepareWithSetup({ id: a.id, name: a.name, env_def: envDefOf(a.id) }, a.cwd, rt, { project: a.cwd, account: a.account ?? null, model: a.model, effort: effortFor(rt, a.model, a.effort) || null, permissionMode: a.permissionMode ?? null })).p.dir;
     const session = `agentnet-${a.name}`, first = bootPrompt(a.name, a.boss, a.job);
     const plan: LaunchPlan = { name: a.name, job: a.job, boss: a.boss, url: `http://${HOST}:${PORT}/api/v1/agentnet`, tokenFile: a.tokenFile, mod: "", soulFile: "", model: a.model ?? "", effort: effortFor(rt, a.model, a.effort), permissionMode: a.permissionMode ?? "", settings: "",
       leanFile: "", leanChrome: "", channel: "", channelFlag: "", extraArgs: [], compactWindow: "", configDir: dir, project: a.cwd, firstPrompt: first, session, lang: process.env.LANG ?? "" };

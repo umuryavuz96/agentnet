@@ -16,6 +16,7 @@ import { argvHead, setFlag, startScript } from "./gemini";
 import * as gstart from "./geminiStart";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Prepared, Runtime, SendResult, StartResult, StartSpec } from "./types";
+import { AGY_SETUP, unwritten } from "./setup";
 
 export const ANTIGRAVITY_KIND = "antigravity";
 export const ANTIGRAVITY_BIN = "agy";
@@ -191,7 +192,7 @@ export function antigravityRuntime(): Runtime {
     label: "Antigravity",
     mark: ANTIGRAVITY_MARK,
     dirs: { agent: "antigravity", home: "antigravity-config" },
-    caps: CAPS,
+    caps: CAPS, ...unwritten(AGY_SETUP),
     cmd: antigravityCommand,
     connect: antigravityConnect,
     launch,

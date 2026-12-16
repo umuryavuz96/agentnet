@@ -14,6 +14,7 @@ import { keptLimits } from "./codexLimits";
 import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
 import { press, sessionTarget, typeText } from "./terminal";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Runtime, Usage } from "./types";
+import { CODEX_SETUP, unwritten } from "./setup";
 
 export const CODEX_KIND = "codex";
 const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: false, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true };
@@ -216,7 +217,7 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     mark: CODEX_MARK,
     maker: "openai",
     dirs: { agent: "codex", home: "codex-config" },
-    caps: CAPS,
+    caps: CAPS, ...unwritten(CODEX_SETUP),
     ownBoot: true,
     cmd: codexCommand,
     connect: codexConnect,

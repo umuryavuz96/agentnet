@@ -10,6 +10,7 @@ import { accountDir } from "../core/layout";
 import { DEFAULT_HOST, PORT, ROOT } from "../core/config";
 import type { Connect } from "./connect";
 import type { Caps, Command, Handle, HistoryItem, ModelInfo, Runtime, StartResult, Tok, Usage } from "./types";
+import { API_SETUP, unwritten } from "./setup";
 
 export const API_KIND = "api";
 const CAPS: Caps = { resume: true, sleep: true, transcript: false, screen: false, permissions: false, interrupt: false, mcp: false, plugin: false, channels: false, ownDir: false, accountWindows: false, process: false };
@@ -181,7 +182,7 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
   const cmd: Command = { bin: () => "", passEnv: [], withStatus: (a) => a, statusSettings: none, argvHead: () => 0, keptArgs: (a) => a, freshArgv: (a) => a, resumeArgv: (a) => a, setFlag: (a) => a, launcherArgs: (a) => a, directorFlags: () => [], startScript: none, directorCommand: none, authStatus: "", hasConversation: () => true, ensureConversation: () => true };
 
   const rt: Runtime & { loops: Map<string, Loop> } = {
-    kind: API_KIND, label: "API endpoint", caps: CAPS, cmd, loops, connect: apiConnect,
+    kind: API_KIND, label: "API endpoint", caps: CAPS, ...unwritten(API_SETUP), cmd, loops, connect: apiConnect,
     launch: none,
     prepareConfig: () => { throw new Error("The api runtime has no config folder."); },
     beforeStart: () => ({}),

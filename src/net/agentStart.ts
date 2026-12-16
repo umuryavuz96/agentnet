@@ -19,6 +19,8 @@ import { directorName, directorRow, directorRuntime } from "./roles";
 import { inUse } from "./owned";
 import { emit, flush, get } from "./store";
 import { enqueueMessage, PANEL, resolveTo } from "./routes";
+import { bundleOf } from "./setupBundle";
+import type { SetupBundle } from "../runtime/setup";
 import { browserNeeds, connectionNeeds, hasSignIn, noSignIn } from "./needs";
 
 /** The `env_def` column. `dir`: the folder it was built in; `work`: the folder it runs in; `from`: the project. */
@@ -88,12 +90,15 @@ export function prepareEnv(a: Row, project: string, o: { again?: boolean; place?
 /** agentnet's own variables that go along. Never the director's token (AGENTNET_ROOT_TOKEN_FILE). */
 const OWN_VARS = ["HOME", "BIN", "MOD", "AGENT", "JOB", "BOSS", "URL", "TOKEN_FILE"].map((k) => `AGENTNET_${k}`);
 /** The start of an agent with a setup of its own, made new from its last one; null for an agent without one. */
-export function startFromDef<L extends { argv: string[]; env: Record<string, string>; cwd: string }>(a: (Row & { director?: unknown }) | null, l: L): { launch: L; missing: string[]; /** the flags of the setup */ args: string[] } | null {
+export function startFromDef<L extends { argv: string[]; env: Record<string, string>; cwd: string }>(a: (Row & { director?: unknown }) | null, l: L): { launch: L; missing: string[]; /** the flags of the setup */ args: string[]; /** another kind: its setup as data (AGENT-1262); the caller hands it to Runtime.applySetup */ setup?: SetupBundle } | null {
   if (a && !envDefOf(a.env_def) && a.director) { // the director's setup is in config/director.json: its start is the same, from there
     const cmd = runtimeOfName(a.name).cmd, own = directorFromDef(l.env); if (!own) return null;
     return { launch: { ...l, env: own.env, cwd: own.work, argv: swapEnvArgs(l.argv, cmd.argvHead(l.argv), own.last, own.args) }, missing: own.missing, args: own.args };
   }
-  if (!a || !envDefOf(a.env_def) || providerOf(a.id) !== DEFAULT_PROVIDER) return null; // a setup is built for the default kind
+  if (!a || !envDefOf(a.env_def)) return null;
+  if (providerOf(a.id) !== DEFAULT_PROVIDER) { // another kind: no flags (they are Claude's), and its folders are the adapter's. It gets the setup as a bundle.
+    const e = envDefOf(a.env_def)!; return { launch: l, missing: [], args: [], setup: bundleOf(a, e.from ?? l.cwd, { kind: providerOf(a.id) })! };
+  }
   const cmd = runtimeOfName(a.name).cmd, b = remake(a, l.cwd, l.env), argv = swapEnvArgs(l.argv, cmd.argvHead(l.argv), b.last, b.args), f = startFields(envDefOf(a.env_def)!.def);
   if (!f) return { launch: { ...l, env: b.env, argv }, missing: b.missing, args: b.args };
   // a standing agent's file: its model, effort, window and boss count at every start, also when the owner changed them after the last one
