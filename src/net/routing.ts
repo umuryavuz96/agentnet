@@ -182,14 +182,8 @@ export const lightModel = (cfg: Cfg | null = readConfig()) => aliasOf(ecoTier("l
 export const builderModel = (cfg: Cfg | null = readConfig()) => aliasOf(ecoTier("builder_max_model", cfg));
 /** The owner's provider order (provider_order): kinds first to last; empty when unset. */
 export const providerOrder = (cfg: Cfg | null = readConfig()): string[] => { const v = V(cfg?.provider_order); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; };
-/** The owner's size cap per account plan (plan_max_size, "plan=size" words): plan (lower case) to the largest size it may run. */
-export const planCaps = (cfg: Cfg | null = readConfig()): Record<string, Size> => {
-  const v = V(cfg?.plan_max_size), out: Record<string, Size> = {};
-  if (Array.isArray(v)) for (const w of v) { const [plan, size] = String(w).split("=").map((x) => x.trim().toLowerCase()); if (plan && TIERS.includes(size as Size)) out[plan] = size as Size; }
-  return out;
-};
 export interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
-const GROUPS: Record<string, string> = { complexity: "Job size", roles: "Roles", floors: "Risk floors", usage: "Usage modes", provider_order: "Providers", plan_max_size: "Providers" };
+const GROUPS: Record<string, string> = { complexity: "Job size", roles: "Roles", floors: "Risk floors", usage: "Usage modes", provider_order: "Providers" };
 export const LOG = () => process.env.AGENTNET_ROUTING_LOG ?? process.env.MODEL_ROUTING_LOG ?? join(dir("logs"), "model-routing.jsonl");
 
 export function fieldsOf(cfg: Cfg): Field[] {

@@ -6,11 +6,6 @@
     "type": "string[]",
     "description": "Provider kinds in the order the router tries them when their modes are equal (first = preferred). A kind not in the list comes after the listed ones; an empty list puts the default provider first"
   },
-  "plan_max_size": {
-    "value": [],
-    "type": "string[]",
-    "description": "The largest model size an account on a plan may run, as plan=size (e.g. plus=medium). The plan is the one the provider reports for the account; a job bigger than the cap runs one size down there, so a roomier account ranks first. A plan not in the list has no cap"
-  },
   "roles": {
     "lookup": {
       "light": true,
