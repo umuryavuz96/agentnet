@@ -23,6 +23,9 @@ export interface HostOpts {
   pollS?: number;
   /** Ms between a turn end and the flush of agent mail that waited. */
   mailGapMs?: number;
+  /** Provider cleanup after a turn ends or the host stops. */
+  onTurnEnd?: () => Promise<void>;
+  onStop?: () => Promise<void>;
 }
 export interface Host { done: Promise<void>; stop(): Promise<void>; /** Start a turn with this text when the agent is idle (a first prompt); else it waits as agent mail. */ say(text: string): void }
 
@@ -41,6 +44,7 @@ export async function runProtocolHost(agent: ProtocolAgent, o: HostOpts): Promis
   let turn = "", prompt = "", text = "", usage = { input: 0, output: 0 };
   const seenTools = new Set<string>(), mail: string[] = [];
   let mailTimer: ReturnType<typeof setTimeout> | null = null;
+  let turnCleanup = Promise.resolve();
 
   const flushMail = () => {
     mailTimer = null;
@@ -80,6 +84,7 @@ export async function runProtocolHost(agent: ProtocolAgent, o: HostOpts): Promis
     else if (e.type === "turnEnded") {
       const reason = e.reason === "done" ? "answer" : e.reason === "interrupted" ? "interrupted-by-owner" : "error";
       void events([{ type: "TurnEnded", data: { turn: e.turn, reason, text: e.reason === "error" ? e.detail ?? "" : text, ...(e.limit ? { limit: e.limit } : {}), usage: { model: o.model, prompt_tokens: usage.input, completion_tokens: usage.output } }, dedup: `turn:${e.turn}:end` }]);
+      if (o.onTurnEnd) turnCleanup = turnCleanup.then(o.onTurnEnd).catch(() => {});
       if (mail.length) mailTimer = setTimeout(flushMail, o.mailGapMs ?? 500);
     }
     else if (e.type === "exit") ac.abort();
@@ -107,6 +112,8 @@ export async function runProtocolHost(agent: ProtocolAgent, o: HostOpts): Promis
     async stop() {
       ac.abort(); off(); if (mailTimer) clearTimeout(mailTimer);
       await agent.stop().catch(() => {}); await done;
+      await turnCleanup;
+      await o.onStop?.();
       await call("POST", "/bye", { reason: "exit" }).catch(() => null);
     },
   };

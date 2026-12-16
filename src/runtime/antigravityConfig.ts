@@ -3,8 +3,10 @@
 // `{"mcpServers":{name:{command,args,env,disabled}}}`; a hook file holds NAMED hooks at the top level, each with events whose tool events
 // (PreToolUse, PostToolUse) are `{matcher, hooks:[handler]}` groups and whose other events are flat handler lists; the timeout is in seconds.
 // The hooks file sits in `<workspace>/.agents/hooks.json` (the user-level folder is not proven; round 2 proved the workspace one).
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { ASK_HOOK_TIMEOUT_S, TABLES } from "../../plugin/bridge/hook";
 import { EVENTS, MATCHER_EVENTS } from "../net/hook-templates";
 
@@ -70,6 +72,65 @@ export function linkLogin(home: string, account: string): void {
     try { if (lstatSync(link).isSymbolicLink() && readlinkSync(link) === target) continue; rmSync(link, { force: true }); } catch { /* no link yet */ }
     symlinkSync(target, link);
   }
+}
+
+const lockDir = (account: string): string => join(tmpdir(), `agentnet-agy-login-${createHash("sha256").update(resolve(account)).digest("hex")}.lock`);
+async function acquireLoginLock(account: string): Promise<() => void> {
+  const dir = lockDir(account), ownerFile = join(dir, "owner");
+  for (;;) {
+    try {
+      mkdirSync(dir, { mode: 0o700 });
+      writeFileSync(ownerFile, `${process.pid}\n`, { mode: 0o600 });
+      return () => rmSync(dir, { recursive: true, force: true });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      let stale = false;
+      try {
+        const pid = Number(readFileSync(ownerFile, "utf8"));
+        try { process.kill(pid, 0); } catch (error) { stale = (error as NodeJS.ErrnoException).code === "ESRCH"; }
+      } catch {
+        try { stale = Date.now() - statSync(dir).mtimeMs > 1_000; } catch { /* another process released it */ }
+      }
+      if (stale) {
+        const abandoned = `${dir}.${randomUUID()}`;
+        try { renameSync(dir, abandoned); rmSync(abandoned, { recursive: true, force: true }); } catch { /* another process released or claimed it */ }
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+}
+
+/** Recover CLI-renamed login files from an agent home, then restore its account links. */
+export async function syncLogin(home: string, account: string): Promise<void> {
+  if (resolve(home) === resolve(account)) return;
+  const release = await acquireLoginLock(account);
+  try {
+    let stable = true;
+    for (const rel of LOGIN_FILES) {
+      const source = join(home, rel), target = join(account, rel);
+      let from;
+      try { from = lstatSync(source); } catch { continue; }
+      if (!from.isFile()) continue;
+      let current;
+      try { current = lstatSync(target); } catch { /* no account file yet */ }
+      if (current && (!current.isFile() || from.mtimeMs <= current.mtimeMs)) continue;
+
+      mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+      const temporary = join(dirname(target), `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
+      try {
+        copyFileSync(source, temporary);
+        chmodSync(temporary, 0o600);
+        utimesSync(temporary, from.atime, from.mtime);
+        const after = lstatSync(source);
+        if (!after.isFile() || after.dev !== from.dev || after.ino !== from.ino || after.size !== from.size || after.mtimeMs !== from.mtimeMs) { stable = false; continue; }
+        let latest;
+        try { latest = lstatSync(target); } catch { /* no account file yet */ }
+        if (latest && (!latest.isFile() || from.mtimeMs <= latest.mtimeMs)) continue;
+        renameSync(temporary, target);
+      } finally { rmSync(temporary, { force: true }); }
+    }
+    if (stable) linkLogin(home, account);
+  } finally { release(); }
 }
 
 /** The first-run state of the CLI, in its app data folder (FACTS.md, agy 1.5.31). Without it the first screen is the color menu, and after it a trust question:

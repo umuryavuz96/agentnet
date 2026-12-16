@@ -13,7 +13,7 @@ import { runProtocolHost, type Host, type HostNet } from "./protocolHost";
 
 const RUNNER = join(import.meta.dir, "protocolRun.ts"), REPO = join(import.meta.dir, "..", "..");
 /** What the runtime makes of its own start command (its resumeArgv): the agent, the thread to resume and the first prompt. */
-export interface ProtocolStart { agent: ProtocolAgent; resume: string | null; prompt: string | null; model: string | null }
+export interface ProtocolStart { agent: ProtocolAgent; resume: string | null; prompt: string | null; model: string | null; onTurnEnd?: () => Promise<void>; onStop?: () => Promise<void> }
 /** The command agentd runs for a protocol runtime: this runner, the kind, then the runtime's own argv after `--`. */
 export const runnerArgv = (kind: string, argv: string[], bun: string = process.execPath): string[] => [bun, "--no-env-file", RUNNER, kind, "--", ...argv];
 
@@ -56,7 +56,7 @@ export async function runProtocol(o: RunOpts): Promise<{ host: Host; ended: Prom
   agent.on((e) => { const l = logLine(e); if (l) print(l); if (e.type === "exit") quit(e.code ?? 1); });
   const { session } = await agent.start({ cwd: o.cwd, env: o.env, resume: o.start.resume, mcp: [bridgeMcp(o.env)] });
   print(`-- ${o.kind} ready, thread ${session}${o.start.resume && o.start.resume !== session ? ` (the old thread ${o.start.resume} was gone)` : ""}`);
-  const host = await runProtocolHost(agent, { call: o.call, session, pid: o.pid, model: o.start.model, client: o.kind });
+  const host = await runProtocolHost(agent, { call: o.call, session, pid: o.pid, model: o.start.model, client: o.kind, onTurnEnd: o.start.onTurnEnd, onStop: o.start.onStop });
   if (o.start.prompt) host.say(o.start.prompt);
   void host.done.then(() => quit(0));
   return { host, ended };

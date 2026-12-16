@@ -4,12 +4,12 @@
 // idle nudge text, the token file name and the args of `call_mcp_tool`.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { startMode } from "./permissionModes";
 import { useAgentd } from "../agentd/host";
 import { ROOT } from "../core/config";
 import { accountDir, bridgeDir, providerDir } from "../core/layout";
-import { linkLogin, markAccount, markOnboarded, writeConfig } from "./antigravityConfig";
+import { linkLogin, markAccount, markOnboarded, syncLogin, writeConfig } from "./antigravityConfig";
 import { acpArgv, createAcpAgent } from "./antigravityAcp";
 import type { ProtocolStart } from "./protocolRun";
 import { parseAntigravityLine, readRecords } from "./antigravityTranscript";
@@ -196,7 +196,9 @@ export async function start(spec: StartSpec, deps: unknown, parts: AgyParts = ag
 export async function stop(h: Handle, deps: unknown, parts: AgyParts = agyParts): Promise<boolean> {
   if (!h.pid) return false;
   const m = await parts.agentRestart();
-  return m.stopSession(h.session, h.pid, (deps as typeof m.realDeps | undefined) ?? m.realDeps);
+  const stopped = await m.stopSession(h.session, h.pid, (deps as typeof m.realDeps | undefined) ?? m.realDeps);
+  if (stopped) await syncLogin(homeOf(h.agent), accountHome());
+  return stopped;
 }
 /** Google's Gemini models of the CLI, from `agy models` (the list has no prices: the cost shows unknown). The effort is part of the id, so a model declares no `efforts` and the picker hides the control. */
 export const antigravityModels = (): ModelInfo[] => ["high", "xhigh", "medium", "low"].map((e, i) => ({ match: `gemini-4-hydrogen-${e}`, id: `gemini-4-hydrogen-${e}`, label: `Gemini 4 Hydrogen (${e === "xhigh" ? "XHigh" : e[0]!.toUpperCase() + e.slice(1)})`, family: "hydrogen", vendor: "google", slot: i }));
@@ -215,7 +217,9 @@ export function antigravityProtocolStart(argv: string[], env: Record<string, str
     else if (a === "--dangerously-skip-permissions") skip = true;
     else if (ONE.has(a)) i++;
   }
-  return { resume, prompt, model, agent: make({ argv: acpArgv({ bin: argv[0] || bin(env), geminiDir: dir, skipPermissions: skip }), model }) };
+  const home = dir ? dirname(dir) : env.HOME ?? "";
+  const sync = home && existsSync(home) ? () => syncLogin(home, accountHome()) : undefined;
+  return { resume, prompt, model, agent: make({ argv: acpArgv({ bin: argv[0] || bin(env), geminiDir: dir, skipPermissions: skip }), model }), ...(sync ? { onTurnEnd: sync, onStop: sync } : {}) };
 }
 
 export function antigravityRuntime(): Runtime {

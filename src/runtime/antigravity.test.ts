@@ -1,8 +1,8 @@
 // The Antigravity adapter: argv, the fake-CLI round trip, the parsers (fixtures recorded from a signed-in agy 1.5.31) and the config files. `agy` is never run: a fake script stands in.
 import { expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { antigravityConnect, antigravityRuntime, freshArgv, keptArgs, launch, MODE_FLAGS, prepareConfig, recordFiles, resumeArgv, transcriptOf } from "./antigravity";
 import { HOOK_NAME, linkLogin, markAccount, onboardingFile, settingsFile, writeConfig } from "./antigravityConfig";
 import { parseAntigravityLine, readRecords, streamEvent } from "./antigravityTranscript";
@@ -205,6 +205,54 @@ test("linkLogin: links exactly the 3 login files of antigravity-cli, never the o
   const home2 = mkdtempSync(join(tmpdir(), "an-agy-home-"));
   linkLogin(home2, mkdtempSync(join(tmpdir(), "an-agy-acc-")));
   expect(existsSync(join(home2, cli))).toBe(false);
+});
+
+test("syncLogin copies a renamed login file back to the account and relinks it", async () => {
+  const home = mkdtempSync(join(tmpdir(), "an-agy-home-")), account = mkdtempSync(join(tmpdir(), "an-agy-acc-"));
+  const rel = join(".gemini", "antigravity-cli", "antigravity-oauth-token-unified"), homeFile = join(home, rel), accountFile = join(account, rel);
+  mkdirSync(dirname(accountFile), { recursive: true });
+  writeFileSync(accountFile, "old-token");
+  utimesSync(accountFile, new Date(1_000), new Date(1_000));
+  linkLogin(home, account);
+  const replacement = `${homeFile}.replacement`;
+  writeFileSync(replacement, "refreshed-token");
+  utimesSync(replacement, new Date(2_000), new Date(2_000));
+  renameSync(replacement, homeFile); // the CLI atomically replaces the symlink with a real file
+
+  const { syncLogin } = await import("./antigravityConfig");
+  await syncLogin(home, account);
+
+  expect(readFileSync(accountFile, "utf8")).toBe("refreshed-token");
+  expect(statSync(accountFile).mode & 0o777).toBe(0o600);
+  expect(lstatSync(homeFile).isSymbolicLink()).toBe(true);
+  expect(readlinkSync(homeFile)).toBe(accountFile);
+});
+
+test("syncLogin keeps the newest of two agents syncing at once", async () => {
+  const account = mkdtempSync(join(tmpdir(), "an-agy-acc-"));
+  const rel = join(".gemini", "antigravity-cli", "antigravity-oauth-token-unified"), accountFile = join(account, rel);
+  mkdirSync(dirname(accountFile), { recursive: true });
+  writeFileSync(accountFile, "old-token");
+  utimesSync(accountFile, new Date(1_000), new Date(1_000));
+  const agents = ["older", "newer"].map((name) => {
+    const home = mkdtempSync(join(tmpdir(), `an-agy-${name}-`)), homeFile = join(home, rel);
+    linkLogin(home, account);
+    const replacement = `${homeFile}.replacement`;
+    writeFileSync(replacement, `${name}-token`);
+    const timestamp = name === "newer" ? 4_000 : 3_000;
+    utimesSync(replacement, new Date(timestamp), new Date(timestamp));
+    renameSync(replacement, homeFile);
+    return { home, homeFile };
+  });
+  const { syncLogin } = await import("./antigravityConfig");
+
+  await Promise.all(agents.map(({ home }) => syncLogin(home, account)));
+
+  expect(readFileSync(accountFile, "utf8")).toBe("newer-token");
+  for (const { homeFile } of agents) {
+    expect(lstatSync(homeFile).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(homeFile)).toBe(accountFile);
+  }
 });
 
 test("onboarding and trust: the first-run menu and the trust question are answered by our own files; foreign keys stay; nothing is linked to the account", () => {
