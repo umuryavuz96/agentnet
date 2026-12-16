@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { DEFAULT_PROVIDER, providerOf, readRuntime, type Runtime } from "../runtime";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { API_KIND } from "../runtime/api";
+import { labelOf } from "../runtime/providerMeta";
 import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
 import { agentsDir, BROWSER_ITEM, isAgentFile, namedIn, readDef, standingDir, typeDir } from "./agentEnv";
 import { configDirOf, usesOwnDir } from "./agent-config";
@@ -34,11 +35,11 @@ const MCP_TODO: Todo = { action: "Open the agent's terminal, run /mcp and sign i
 const WHY = { browser: "The browser is not signed in to this service: its pages do not work for the agent.", none: "Claude Code has no valid sign-in for this agent.", refused: "Claude refused the sign-in in the last turn.", mcp: "The server wants a sign-in before its tools work.", connection: "The connection waits for a sign-in before its tools work." };
 
 /** Open a need (`todo`) or clear it (null). Says nothing when it is so already. */
-export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Todo & { why: string; connect?: NeedConnect }) | null, by: Need["by"] = "check") {
+export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Todo & { why: string; connect?: NeedConnect; until?: number }) | null, by: Need["by"] = "check") {
   const had = get(id)?.needs?.find((x) => x.kind === kind && x.what === what), same = (a?: NeedConnect, b?: NeedConnect) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   if (!had && !todo) return;
-  if (had && todo && had.button === todo.button && had.why === todo.why && same(had.connect, todo.connect)) return;
-  emit({ agent: id, type: "NeedChanged", data: { kind, what, ...(todo ? { why: todo.why, action: todo.action, button: todo.button, ...(todo.connect ? { connect: todo.connect } : {}) } : { action: null }), by }, source: "service" }); flush(); // the next question reads the row
+  if (had && todo && had.button === todo.button && had.why === todo.why && had.until === todo.until && same(had.connect, todo.connect)) return;
+  emit({ agent: id, type: "NeedChanged", data: { kind, what, ...(todo ? { why: todo.why, action: todo.action, button: todo.button, ...(todo.connect ? { connect: todo.connect } : {}), ...(todo.until ? { until: todo.until } : {}) } : { action: null }), by }, source: "service" }); flush(); // the next question reads the row
 }
 
 // ---------- the Claude sign-in ----------
@@ -131,6 +132,25 @@ export function apiTurnOver(id: string, reason: string, text: string) {
   if (providerOf(id) !== API_KIND) return;
   if (reason === "answer") setNeed(id, "api-turn", ENDPOINT, null, "turn");
   else if (reason === "error") setNeed(id, "api-turn", ENDPOINT, { action: "Check the endpoint address and its key variable in runtimes.json, then send the agent a message.", button: null, why: `The endpoint failed in the last turn: ${text.slice(0, 200)}.` }, "turn");
+}
+
+// ---------- a provider's usage limit ----------
+/** A turn ended (routes.ts /events): `limit` is what the runtime said of a usage or spend limit (protocolAgent.ts UsageLimit, or the plugin's
+ *  TurnFailed), null for a good turn, which clears it. The need names the runtime's label, never a provider word of the core. */
+export function limitTurnOver(id: string, limit: { text: string; resetsAt?: number } | null) {
+  const what = labelOf(readRuntime({ provider: providerOf(id) }));
+  for (const x of (get(id)?.needs ?? []).filter((n) => n.kind === "usage-limit" && (limit === null || n.what !== what))) setNeed(id, x.kind, x.what, null, "turn");
+  if (limit) setNeed(id, "usage-limit", what, { action: "Wait for the reset, or pick another model, then send the agent a message.", button: null, why: sentence(limit.text), ...(Number(limit.resetsAt) > 0 ? { until: Number(limit.resetsAt) } : {}) }, "turn");
+}
+
+/** The provider's words as one sentence of at most 200 characters: the action text follows it. */
+const sentence = (t: string) => { const s = t.replace(/\s+/g, " ").trim().slice(0, 200); return /[.!?]$/.test(s) ? s : `${s}.`; };
+/** One event of /events (routes.ts): a TurnEnded or TurnFailed with `data.limit` opens the need; a TurnEnded answer clears it. */
+export function limitEvent(id: string, e: { type?: unknown; data?: unknown }) {
+  if (e.type !== "TurnEnded" && e.type !== "TurnFailed") return;
+  const d = (e.data ?? {}) as { reason?: unknown; limit?: { text?: unknown; resetsAt?: unknown } | null };
+  if (d.limit && typeof d.limit.text === "string" && d.limit.text) limitTurnOver(id, { text: d.limit.text, ...(Number(d.limit.resetsAt) > 0 ? { resetsAt: Number(d.limit.resetsAt) } : {}) });
+  else if (e.type === "TurnEnded" && d.reason === "answer") limitTurnOver(id, null);
 }
 
 // ---------- MCP servers ----------

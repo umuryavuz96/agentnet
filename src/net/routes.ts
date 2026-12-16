@@ -71,7 +71,7 @@ import { setupLine } from "../runtime/setup";
 import { checkEnv, envDefOf, envOfBody, extrasOf, prepareEnv, signInFirst, type EnvDef } from "./agentStart";
 import { aboveSaid, readReport } from "./loaded";
 import { sessionList, sessionRead, sessionSearch } from "./sessions";
-import { apiTurnOver, restarted, serversSaid, turnOver } from "./needs";
+import { apiTurnOver, limitEvent, restarted, serversSaid, turnOver } from "./needs";
 import { showThinking } from "../runtime/thinking";
 import { activeStep, addError, briefSteps, cleanSteps, currentJob, isCeremony, jobCounts, jobsOf, openAsks, openJob, openSteps, planError, planSummary, PLAN_MAX, STEPS_MAX, type Job, type Origin } from "./jobs";
 import { artifactPosted, bindArtifact, bindEvidence, prepareEvidence } from "./artifacts/bind";
@@ -1106,6 +1106,7 @@ export function agentnetRoutes(api: Hono<Env>) {
     for (const e of list as Record<string, unknown>[]) {
       const how = answered(e); if (how !== undefined) turnOver(a.id, how); // needs.ts: a refused sign-in, or one that works
       if (e.type === "TurnEnded") { const d = (e.data ?? {}) as Record<string, unknown>; apiTurnOver(a.id, String(d.reason ?? ""), String(d.text ?? "")); } // needs.ts: an api endpoint that failed, or a good api turn
+      limitEvent(a.id, e); // needs.ts: a provider's usage limit, or a good turn after it
       if (!EVENT_TYPES.has(String(e.type)) || (!mirror && /^Task(Added|Started|Done)$/.test(String(e.type)))) continue;
       emit({ agent: a.id, type: String(e.type), data: (e.data ?? {}) as Record<string, unknown>, source: (typeof e.source === "string" ? e.source : "mod") as Source, ts: Number(e.ts) || undefined, dedup: typeof e.dedup === "string" ? `${a.id}:${e.dedup}`.slice(0, 200) : undefined, transient: e.type === "ToolStarted" }); n++;
     }

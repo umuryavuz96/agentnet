@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// "Needs you: sign in": one need of one agent (needs.ts), the same part on the map, the card, the chat and the details panel.
+// "Needs you: sign in" (or wait for a usage limit, with an hourglass): one need of one agent (needs.ts), the same part on the map, the card, the chat and the details panel.
 // A key and the lock colour: amber is a question and red is blocked, and an agent can have those at the same time. On the map
 // and in Cards only the first agent with a need says the whole sentence; the others name it in one line. The button is the one
 // the service gives. `compact` (map, card) has no room for the token field: its button asks for the panel, where the field is.
@@ -8,7 +8,7 @@
 // A question of agentnet's browser ("X wants to sign in to Y") has its answer here: Allow opens the sign-in sheet, No tells the agent.
 import { computed, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
-import { actionParts, alsoLine, askToken, holdersOf, needTitle, savedAt, saysAll, tokenFocus, tokenSaved, type Need } from "../needs";
+import { actionParts, alsoLine, needIcon, askToken, holdersOf, needTitle, savedAt, saysAll, tokenFocus, tokenSaved, type Need } from "../needs";
 import { useTokenSave } from "../tokenSave";
 import { director, openTerminal } from "../next/agents/actions";
 import { can, startWord } from "../next/agents/agent";
@@ -62,7 +62,7 @@ onMounted(focusField);
 
 <template>
   <section class="nsi" :class="{ compact }" :aria-label="`${agent} needs you: ${title}`" :data-need="need.kind">
-    <p class="nt"><Icon name="key-round" :size="compact ? 13 : 15" class="nk" /><b>{{ title }}</b></p>
+    <p class="nt"><Icon :name="needIcon([need])" :size="compact ? 13 : 15" class="nk" /><b>{{ title }}</b></p>
     <template v-if="whole">
       <p v-if="saved" class="nx">{{ connects ? `${need.connect!.label} is connected.` : "The token is saved." }} {{ word }} it to use it.</p>
       <p v-else-if="ask" class="nx">{{ need.why }}</p>

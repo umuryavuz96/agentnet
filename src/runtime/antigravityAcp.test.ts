@@ -252,3 +252,25 @@ describe("model", () => {
     await expect(p).rejects.toThrow(/Unknown model ID/);
   });
 });
+
+// AGENT-1279: agy says a usage limit only in words (strings of the agy 1.5.31 binary).
+describe("usage limit", () => {
+  test("a prompt error with agy's limit text ends the turn with a limit", async () => {
+    const { a, f, events } = await boot();
+    await a.deliver("hi");
+    f.push({ id: f.method("session/prompt")[0]!.id, error: { code: -32603, message: "You have exhausted your quota on this model." } });
+    await f.settle();
+    expect(events.at(-1)).toMatchObject({ type: "turnEnded", reason: "error", limit: { text: "You have exhausted your quota on this model." } });
+  });
+  test("the 5-hour limit and RESOURCE_EXHAUSTED count; another error does not", async () => {
+    for (const [msg, want] of [["5-hour usage limit reached", true], ["429 RESOURCE_EXHAUSTED", true], ["internal error", false]] as const) {
+      const { a, f, events } = await boot();
+      await a.deliver("hi");
+      f.push({ id: f.method("session/prompt")[0]!.id, error: { code: -32603, message: msg } });
+      await f.settle();
+      const end = events.at(-1) as any;
+      expect(end.type).toBe("turnEnded");
+      if (want) expect(end.limit).toEqual({ text: msg }); else expect(end.limit).toBeUndefined();
+    }
+  });
+});

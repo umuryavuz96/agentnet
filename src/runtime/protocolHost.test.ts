@@ -121,3 +121,13 @@ test("after polls fail (a server restart) the host says hello again, with the sa
   expect(n.calls.filter((c) => c.path === "/hello").map((c) => c.body.pid)).toEqual([77, 77]);
   await h.stop();
 });
+
+test("a turn end with a usage limit posts TurnEnded with its limit (AGENT-1279)", async () => {
+  const n = net(), f = fake(), h = await runProtocolHost(f.a, opts(n));
+  f.emit({ type: "turnStarted", turn: "t1" });
+  f.emit({ type: "turnEnded", turn: "t1", reason: "error", detail: "limit", limit: { text: "limit", resetsAt: 5 } });
+  await wait(() => n.calls.some((c) => c.body?.events?.[0]?.type === "TurnEnded"));
+  const ev = n.calls.find((c) => c.body?.events?.[0]?.type === "TurnEnded")!.body.events[0];
+  expect(ev.data).toMatchObject({ reason: "error", limit: { text: "limit", resetsAt: 5 } });
+  await h.stop();
+});

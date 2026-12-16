@@ -24,6 +24,9 @@ const MIN_VERSION = "2.1.293", RECOMMENDED_VERSION = "2.1.318";
 // Caps come from what the host offers (capsOf), never from a version number: versions only drive the "older than recommended" line.
 /** This plugin's own version (plugin.json, package.json): hello reports it so the server can say which sessions run an old one. A test keeps it equal. */
 const PLUGIN_VERSION = "0.8.21";
+/** The words of a StopFailure `rate_limit`: Claude Code's last message or its error details when they are text ("You've hit your limit · resets 3pm"), else a fixed line. */
+export const limitText = (e: { last_assistant_message?: unknown; error_details?: unknown }): string =>
+  [e.last_assistant_message, e.error_details].find((x): x is string => typeof x === "string" && x.trim() !== "")?.trim().slice(0, 300) ?? "Claude usage limit reached";
 const olderThan = (v: string, min: string) => { const a = (/\d+(?:\.\d+){0,2}/.exec(v)?.[0] ?? "").split(".").map(Number), b = min.split(".").map(Number); for (let i = 0; i < 3; i++) { const x = a[i] ?? 0; if (x !== b[i]) return x < b[i]!; } return false; };
 /** Does this host offer an event? Call it once with an argument that names nothing: a host without it throws a TypeError, and any other answer or error means it is there. (The engine only lets $ be spelled $.noun.event(...) at a call site, so a typeof read is refused.) */
 const offered = async (call: () => unknown) => { try { await call(); return true; } catch (e) { return !(e instanceof TypeError); } };
@@ -930,7 +933,8 @@ export const register: Register = (on) => {
   on("classic.PostToolUseFailure", ($, e, next) => timed($, "PostToolUseFailure", e, () => next(e)));
   on("classic.Stop", ($, e, next) => timed($, "Stop", e, () => next(e)));
   // A turn that ended in an API error, in Claude Code's own word: a refused sign-in is something only a person can fix (src/net/needs.ts).
-  on("classic.StopFailure", ($, e, next) => { if (!e.agent_id) post($, [{ type: "TurnFailed", data: { error: e.error } }]); return next(e); });
+  // A usage limit (`rate_limit`) also carries a limit: the server shows it on the card and in the chat (AGENT-1279). The text is Claude Code's own when it gives one.
+  on("classic.StopFailure", ($, e, next) => { if (!e.agent_id) post($, [{ type: "TurnFailed", data: { error: e.error, ...(e.error === "rate_limit" ? { limit: { text: limitText(e) } } : {}) } }]); return next(e); });
   on("state.set", { plugin: "engine", key: "servers" }, ($, e, next) => { signInsWanted($, e.value ?? []); return next(e); });
   on("classic.SubagentStop", ($, e, next) => timed($, "SubagentStop", e, () => next(e)));
   on("classic.PreCompact", ($, e, next) => timed($, "PreCompact", e, () => next(e)));

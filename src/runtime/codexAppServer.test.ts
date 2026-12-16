@@ -144,3 +144,28 @@ test("the start's MCP servers go in as thread config mcp_servers; no policy give
   await a.start({ ...start, mcp: [{ name: "agentnet", command: "bun", args: ["mcp.ts"], env: { AGENTNET_URL: "u" } }] });
   expect(s.got[2].params).toEqual({ cwd: "/w", config: { mcp_servers: { agentnet: { command: "bun", args: ["mcp.ts"], env: { AGENTNET_URL: "u" } } } } });
 });
+
+// AGENT-1279: a recorded usage-limit answer (TurnError of generate-ts 0.177; the message as Orca's codex-usage-limits.test.ts has it).
+const LIMIT_MSG = "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:05 PM.";
+const failed = (info: unknown) => ({ method: "turn/completed", params: { threadId: "th1", turn: { id: "tu1", status: "failed", error: { message: LIMIT_MSG, codexErrorInfo: info, additionalDetails: null } } } });
+
+test("a usage-limit turn ends with a limit: the provider's text and the reset of the full window", async () => {
+  const s = server(basic), a = mk(s), ev = events(a);
+  await a.start(start); await a.deliver("go");
+  s.push({ method: "turn/started", params: { threadId: "th1", turn: { id: "tu1" } } });
+  s.push({ method: "account/rateLimits/updated", params: { rateLimits: { limitId: "codex", primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1797366300 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1797900000 } } } });
+  s.push(failed("usageLimitExceeded"));
+  await Bun.sleep(10);
+  expect(ev.at(-1)).toMatchObject({ type: "turnEnded", reason: "error", limit: { text: LIMIT_MSG, resetsAt: 1797366300_000 } });
+});
+
+test("a spend limit is a limit too; a short throttle or another failure is not", async () => {
+  for (const [info, want] of [["apiKeySpendLimitExceeded", true], ["organizationSpendLimitExceeded", true], ["rateLimitExceeded", false], ["serverOverloaded", false]] as const) {
+    const s = server(basic), a = mk(s), ev = events(a);
+    await a.start(start); await a.deliver("go");
+    s.push(failed(info)); await Bun.sleep(10);
+    const end = ev.at(-1) as any;
+    expect(end.type).toBe("turnEnded");
+    if (want) expect(end.limit).toEqual({ text: LIMIT_MSG }); else expect(end.limit).toBeUndefined();
+  }
+});

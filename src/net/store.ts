@@ -140,7 +140,7 @@ export interface ChannelView { id: string; server: string; state: "ok" | "down" 
  *  agent whose own file names the server: the move goes there (PUT /v1/panel/who/agent/{agent}), not to the type. */
 /** `given`: that setup has the connection now in place of the server (needs.ts givenOf); what is left is a start, and a new process clears the need. */
 export interface NeedConnect { service: string; label: string; type: string; agent?: string; given?: true }
-export interface Need { kind: "claude-sign-in" | "mcp-sign-in" | "connection-sign-in" | "browser-sign-in" | "browser-ask" | "api-turn"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | "open-connections" | "connect" | null; connect?: NeedConnect; at: number; by: "check" | "turn" }
+export interface Need { kind: "claude-sign-in" | "mcp-sign-in" | "connection-sign-in" | "browser-sign-in" | "browser-ask" | "api-turn" | "usage-limit"; what: string; why: string; action: string; button: "save-token" | "open-terminal" | "open-connections" | "connect" | null; connect?: NeedConnect; /** usage-limit: the reset the provider gave (ms) */ until?: number; at: number; by: "check" | "turn" }
 const connectOf = (x: unknown): { connect?: NeedConnect } => {
   const c = x && typeof x === "object" ? x as Record<string, unknown> : null;
   return c && typeof c.service === "string" && typeof c.label === "string" && typeof c.type === "string" ? { connect: { service: c.service, label: c.label, type: c.type, ...(typeof c.agent === "string" ? { agent: c.agent } : {}), ...(c.given === true ? { given: true as const } : {}) } } : {};
@@ -310,7 +310,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     case "EventRouted": n.lastEvent = { event: Number(d.event), source: str(d.source) ?? "", kind: str(d.kind) ?? "", subject: str(d.subject) ?? "", title: str(d.title) ?? "", at }; break;
     case "NeedChanged": {
       const rest = (s.needs ?? []).filter((x) => x.kind !== d.kind || x.what !== d.what), action = str(d.action);
-      n.needs = action ? [...rest, { kind: d.kind as Need["kind"], what: String(d.what), why: str(d.why) ?? "", action, button: (str(d.button) ?? null) as Need["button"], ...connectOf(d.connect), at, by: d.by === "turn" ? "turn" : "check" }] : rest; break;
+      n.needs = action ? [...rest, { kind: d.kind as Need["kind"], what: String(d.what), why: str(d.why) ?? "", action, button: (str(d.button) ?? null) as Need["button"], ...connectOf(d.connect), ...(num(d.until) ? { until: num(d.until)! } : {}), at, by: d.by === "turn" ? "turn" : "check" }] : rest; break;
     }
     case "WindowChanged": n.window = { open: d.open === true }; break;
     case "ActivityReconciled": state((str(d.state) as Activity) ?? "idle"); if (n.state === "idle") { n.turn = null; n.action = null; } break;

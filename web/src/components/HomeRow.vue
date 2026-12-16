@@ -19,7 +19,7 @@ import { isBypass, modeText } from "../permissionMode";
 import { brk, crewState } from "../crewTree";
 import { restWord } from "../cardline";
 import { costText, marksOf, runText } from "../cardParts";
-import { needKey } from "../needs";
+import { needChip as needChipOf, needIcon, needKey } from "../needs";
 import { idleEpicMark, needsOwner, stateWordShown } from "../homeTree";
 import { vFit } from "../next/pagekit/fitText";
 import { can, finishLeft, freshView, runsNow } from "../next/agents/agent";
@@ -100,7 +100,7 @@ const cost = computed(() => costText(props.row?.cost));
 const since = computed(() => { const r = props.row, t0 = r?.spawnedAt; return t0 ? (gone.value ? r.lifeSince : net.now) - t0 : null; });
 const needs = computed(() => (props.row && props.row.life !== "gone" ? props.row.needs ?? [] : []));
 const check = computed(() => (props.row ? pendingChecks.value.find((c) => c.agent === props.row!.name) ?? null : null));
-const needChip = computed(() => (needs.value.length ? (needs.value.length > 1 ? `${needs.value.length} sign-ins` : "Sign in") : check.value ? "Question" : st.value === "waiting" ? "Needs you" : ""));
+const needChip = computed(() => (needs.value.length ? needChipOf(needs.value) : check.value ? "Question" : st.value === "waiting" ? "Needs you" : ""));
 
 const idleMark = computed(() => { const i = props.row && !gone.value ? props.row.idle_epic : null; return i ? idleEpicMark(i, short(net.now - i.since)) : null; });
 const folder = computed(() => props.last?.dir?.replace(/^\/Users\/[^/]+/, "~") ?? null);
@@ -124,7 +124,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
       <span class="hr-need"><span v-if="idleMark" v-fit="{ text: idleMark.text, on: true, room: 'max' }" class="hr-chip warn hr-idle" :title="idleMark.tip" /><span v-if="offer && !detailed" class="hr-offer" @click.stop @keydown.stop>
           <button v-if="can(row, 'resume')" type="button" class="hr-btn first sm" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')">{{ boot ? launch.word.value : "Resume director" }}</button>
           <button type="button" class="hr-btn sm" :disabled="boot" @click="emit('fresh')">Start fresh</button>
-        </span><span v-else-if="needChip" class="hr-chip warn" :title="needs.map((n) => n.what).join(', ') || check?.question || word"><Icon name="key-round" v-if="needs.length" :size="11" />{{ needChip }}</span><span v-else-if="under" class="hr-chip warn" title="Fold open to see who">{{ under }} below need{{ under === 1 ? "s" : "" }} you</span></span>
+        </span><span v-else-if="needChip" class="hr-chip warn" :title="needs.map((n) => n.what).join(', ') || check?.question || word"><Icon :name="needIcon(needs)" v-if="needs.length" :size="11" />{{ needChip }}</span><span v-else-if="under" class="hr-chip warn" title="Fold open to see who">{{ under }} below need{{ under === 1 ? "s" : "" }} you</span></span>
       <span class="hr-md"><ProviderModel :row="row" /></span>
       <span class="hr-t num" :title="since != null ? `Running for ${runText(since)}` : undefined">{{ since != null ? short(since) : "" }}</span>
       <button v-if="row" type="button" class="hr-det" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop><Icon name="panel-right" :size="14" /></button>

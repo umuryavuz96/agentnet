@@ -1,7 +1,11 @@
 // The Antigravity ProtocolAgent: `agy acp` as a stdio child, JSON-RPC (Agent Client Protocol, newline-delimited). No terminal.
 // Turn end = the session/prompt response (stopReason). agy STEERS on a second session/prompt, so only steer() sends one mid-turn; the server queue calls deliver() when idle.
 // Stop = session/cancel only. A permission is a client request: no answer is never an allow (a stop or a closed pipe answers "cancelled").
-import type { ProtocolAgent, ProtocolEvent } from "./protocolAgent";
+import type { ProtocolAgent, ProtocolEvent, UsageLimit } from "./protocolAgent";
+
+/** agy says a usage or quota limit only in words: "5-hour usage limit reached", "5-hour third-party usage limit reached", "Usage limit reached",
+ *  "You have exhausted your quota on this model.", RESOURCE_EXHAUSTED, NON_RETRYABLE_QUOTA_EXCEEDED (strings of the agy 1.5.31 binary). */
+const LIMIT_TEXT = /usage limit reached|exhausted your quota|RESOURCE_EXHAUSTED|QUOTA_EXCEEDED/i;
 
 type Json = Record<string, unknown>;
 /** The child as the client needs it: a line writer, a line reader and an exit signal. Tests give a fake; real runs give Bun.spawn. */
@@ -134,17 +138,17 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
     if (!session || exited) throw new Error("agy acp is not running");
     if (open === 0) { turn = `t${++turnSeq}`; cancelled = false; emit({ type: "turnStarted", turn }); }
     open++;
-    const done = (reason: "done" | "interrupted" | "error", detail?: string) => {
+    const done = (reason: "done" | "interrupted" | "error", detail?: string, limit?: UsageLimit) => {
       if (exited) return;
       open = Math.max(0, open - 1);
       if (open > 0) return; // a steered turn ends when its last prompt answers
       flushText(); cancelAsks();
-      emit({ type: "turnEnded", turn, reason: cancelled && reason === "done" ? "interrupted" : reason, ...(detail ? { detail } : {}) });
+      emit({ type: "turnEnded", turn, reason: cancelled && reason === "done" ? "interrupted" : reason, ...(detail ? { detail } : {}), ...(limit ? { limit } : {}) });
     };
     // The prompt answer comes at the end of the turn: no timer. deliver() returns when the line is written.
     void request("session/prompt", { sessionId: session, prompt: [{ type: "text", text: t }] }, false).then(
       (r) => { const s = String(r.stopReason ?? "end_turn"); done(s === "cancelled" ? "interrupted" : s === "end_turn" || s === "max_turn_requests" ? "done" : "error", s === "end_turn" || s === "cancelled" ? undefined : s); },
-      (e: Error) => done("error", e.message),
+      (e: Error) => done("error", e.message, LIMIT_TEXT.test(e.message) ? { text: e.message } : undefined),
     );
   };
 

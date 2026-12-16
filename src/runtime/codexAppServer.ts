@@ -27,9 +27,11 @@ export function spawnTransport(bin: string, cwd: string, env: Record<string, str
 const text = (t: string) => [{ type: "text", text: t, text_elements: [] }];
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
+/** The codexErrorInfo values that stop the account until a reset or a top-up (CodexErrorInfo.ts). rateLimitExceeded is a short throttle Codex retries itself: not one. */
+const LIMIT_INFOS = new Set(["usageLimitExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded"]);
 const ELICIT_YES = { action: "accept", content: {}, _meta: null }, ELICIT_NO = { action: "decline", content: null, _meta: null };
 export function codexAppServer(o: CodexOpts): ProtocolAgent & { threadId: string | null } {
-  let tp: Transport | null = null, id = 0, thread: string | null = null, turn: string | null = null, busy = false, usageBase = { i: 0, o: 0 }, usageNow = { i: 0, o: 0 };
+  let tp: Transport | null = null, id = 0, thread: string | null = null, turn: string | null = null, busy = false, resetAt: number | undefined, usageBase = { i: 0, o: 0 }, usageNow = { i: 0, o: 0 };
   const pending = new Map<number, { ok: (v: any) => void; no: (e: Error) => void; t: ReturnType<typeof setTimeout> }>();
   const asks = new Map<string, { rpc: number; method: string; params: Json }>();
   const own = new Set<string>(); // MCP server names of the start (the agentnet bridge, protocolRun.ts bridgeMcp)
@@ -58,10 +60,15 @@ export function codexAppServer(o: CodexOpts): ProtocolAgent & { threadId: string
       const id0 = String(p.turn?.id ?? turn ?? ""), s = p.turn?.status;
       turn = null; busy = false;
       emit({ type: "usage", input: Math.max(0, usageNow.i - usageBase.i), output: Math.max(0, usageNow.o - usageBase.o) });
-      emit({ type: "turnEnded", turn: id0, reason: s === "interrupted" ? "interrupted" : s === "failed" ? "error" : "done", ...(s === "failed" ? { detail: String(p.turn?.error?.message ?? "the turn failed") } : {}) });
+      const err = p.turn?.error, detail = String(err?.message ?? "the turn failed"), limit = s === "failed" && LIMIT_INFOS.has(err?.codexErrorInfo) ? { text: detail, ...(resetAt ? { resetsAt: resetAt } : {}) } : null;
+      emit({ type: "turnEnded", turn: id0, reason: s === "interrupted" ? "interrupted" : s === "failed" ? "error" : "done", ...(s === "failed" ? { detail } : {}), ...(limit ? { limit } : {}) });
     }
     else if (method === "item/started") item(true, p.item ?? {});
     else if (method === "item/completed") item(false, p.item ?? {});
+    else if (method === "account/rateLimits/updated") { // the reset of a window that is full: the latest such report wins
+      const full = [p.rateLimits?.primary, p.rateLimits?.secondary].filter((w: Json | null) => w && Number(w.usedPercent) >= 100 && Number(w.resetsAt) > 0).map((w: Json) => Number(w.resetsAt) * 1000);
+      resetAt = full.length ? Math.max(...full) : undefined;
+    }
     else if (method === "thread/tokenUsage/updated") { const t = p.tokenUsage?.total; if (t) usageNow = { i: Number(t.inputTokens) || 0, o: Number(t.outputTokens) || 0 }; }
   }
 

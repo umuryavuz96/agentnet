@@ -79,7 +79,7 @@ export async function runProtocolHost(agent: ProtocolAgent, o: HostOpts): Promis
     else if (e.type === "permissionAsk") void ask(e);
     else if (e.type === "turnEnded") {
       const reason = e.reason === "done" ? "answer" : e.reason === "interrupted" ? "interrupted-by-owner" : "error";
-      void events([{ type: "TurnEnded", data: { turn: e.turn, reason, text: e.reason === "error" ? e.detail ?? "" : text, usage: { model: o.model, prompt_tokens: usage.input, completion_tokens: usage.output } }, dedup: `turn:${e.turn}:end` }]);
+      void events([{ type: "TurnEnded", data: { turn: e.turn, reason, text: e.reason === "error" ? e.detail ?? "" : text, ...(e.limit ? { limit: e.limit } : {}), usage: { model: o.model, prompt_tokens: usage.input, completion_tokens: usage.output } }, dedup: `turn:${e.turn}:end` }]);
       if (mail.length) mailTimer = setTimeout(flushMail, o.mailGapMs ?? 500);
     }
     else if (e.type === "exit") ac.abort();
