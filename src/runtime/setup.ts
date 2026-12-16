@@ -64,7 +64,6 @@ export function unwrittenReport(b: SetupBundle, visible: string[] = []): SetupRe
 const BUILTINS = "built-in tools and slash commands (no CLI switch)";
 const fullCaps = (): SetupCaps => ({ skills: "full", mcpServers: "full", plugins: "full", rules: "full", permissions: "full", hooks: "full",
   visible: [
-    "start-folder .mcp.json servers and .claude/skills: shown today, the launch has no --setting-sources user (proof: AGENT-1262 B0 PROOF.md)",
     "16 built-in skills and 5 built-in plugins", BUILTINS,
   ] });
 /** The default runtime: buildEnv writes its whole setup, so every part is full and applySetup has nothing to do. */
