@@ -257,7 +257,8 @@ describe("no API key anywhere", () => {
   test("the Claude login is read in one place, only to read usage, and never sent as Claude Code", () => {
     // The owner (15 Dec 2026): read usage through the provider's API, as usage apps do (CodexBar, Claudius). The login stays in one file,
     // goes only to the usage URL, and the request names agentnet, not Claude Code (faking the client is what Anthropic blocks).
-    const re = ["find-generic" + "-password", "Claude Code" + "-credentials", "claudeAi" + "Oauth", "oauth" + "/usage"].join("|");
+    // Claude Code's own login (its keychain item, its credentials JSON, the usage URL); agentnet's own account items (src/runtime/accountStore.ts) are not it
+    const re = ["Claude Code" + "-credentials", "claudeAi" + "Oauth", "oauth" + "/usage"].join("|");
     const p = Bun.spawnSync(["git", "grep", "-lE", re, "--", "src", "plugin", "web/src", "desktop/src", "hooks", "scripts"], { cwd: REPO });
     expect(p.stdout.toString().trim().split("\n").filter(Boolean).filter((f) => !f.endsWith(".test.ts"))).toEqual(["src/runtime/claudeUsageApi.ts"]);
     const ua = Bun.spawnSync(["git", "grep", "-nE", "User-Agent.{0,6}claude" + "-code", "--", "src", "plugin"], { cwd: REPO });
