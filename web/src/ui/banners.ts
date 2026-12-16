@@ -82,7 +82,7 @@ export function bannerList(i: BannerInputs): Banner[] {
   if (i.postUpdate) {
     const n = i.postUpdate;
     out.push({ kind: "setup", key: `setup:${n.changes.length}:${n.director?.dir ?? ""}`, tone: "info", dismissible: true, dismissUrl: "v1/panel/post-update/dismiss",
-      title: n.changes.length ? "agentnet moved your setup to the new brains" : "The director runs outside its own folder", ...(n.director ? { text: n.director.text } : {}), ...(n.changes.length ? { details: n.changes } : {}),
+      icon: "info", title: n.changes.length ? "The update changed your setup" : "The director runs outside its own folder", ...(n.director ? { text: n.director.text } : n.changes.length === 1 ? { text: n.changes[0] } : {}), ...(n.changes.length > 1 || (n.changes.length && n.director) ? { details: n.changes } : {}),
       ...(n.director ? { action: { id: "move-director" as const, label: n.director.button } } : {}) });
   }
   if (i.setupMove) out.push({ kind: "setup-move", key: "setup-move", tone: "info", icon: "info", dismissible: true, dismissLabel: "Not now", dismissUrl: "v1/panel/setup-move/dismiss", title: i.setupMove.title, text: i.setupMove.text, action: { id: "preview-setup-move", label: "Review" } });

@@ -310,7 +310,7 @@
    "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
   },
   "web/src/components/AgentnetImportAccount.vue": {
-   "count": 8,
+   "count": 7,
    "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
   },
   "web/src/components/AgentnetImportRun.vue": {
