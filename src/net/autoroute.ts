@@ -29,13 +29,12 @@ async function run(script: string, args: string[], pickId?: string): Promise<{ c
 const alias = (model?: string | null) => MODELS.find((m) => (model ?? "").includes(m));
 
 /** The model alias of an agent's newest run, finished or not. No answer is an error: `unlike` never falls back in silence. */
-function modelOf(name: string): string {
+function modelOf(name: string): string | null {
   ensureSchema();
   const row = db().query("SELECT model FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(name) as { model: string | null } | null;
   if (!row) throw new Error(`unlike: no agent named ${name}`);
-  const m = alias(row.model);
-  if (!m) throw new Error(`unlike: agent ${name} has no model that agentnet knows (${row.model ?? "none"})`);
-  return m;
+  if (!row.model) throw new Error(`unlike: agent ${name} has no model that agentnet knows (none)`);
+  return alias(row.model) ?? null; // another provider's model (no alias): the spawn route skips it among the router's suggestions (routes.ts)
 }
 
 /** Roles to try in order: the name, the name with trailing dash parts dropped (web-dev-brains-1 → web-dev → web; the name itself already covers web-dev-brains),

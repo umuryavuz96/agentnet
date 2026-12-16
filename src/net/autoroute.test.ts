@@ -292,3 +292,9 @@ test("unlike: a named model that is weaker than that agent's stays, with a warni
   const stronger = await routeSpawn({ name: "backend-1", model: "opus", unlike: "builder-1" });
   expect(stronger.warnings.join("\n")).not.toContain("weaker");
 });
+
+test("unlike an agent on another provider's model does not refuse (the spawn route skips that model among the suggestions)", async () => {
+  usage(10);
+  agents(["cx-builder", "gpt-6.1-terra"]);
+  await expect(routeSpawn({ name: "verifier-1", unlike: "cx-builder" })).resolves.toBeTruthy();
+});

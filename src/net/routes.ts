@@ -1312,6 +1312,11 @@ export function agentnetRoutes(api: Hono<Env>) {
       if (plan && !str(b.model) && plan.model && !modelFits(prt, plan.model)) plan = { ...plan, model: undefined, warnings: [...plan.warnings, `routed model ${plan.model} is not a ${prt.label ?? provider} model: its CLI default applies`] }; // the router knows one catalogue; the kind decides what it runs
       let ranked: Suggestion[] | RouteBlocked | null = null; // AGENT-1289: read before the last await below; the choice itself is made after the setup is known
       if (plan?.tier && !str(b.model)) { try { ranked = await suggest(plan.tier, plan.effort ?? null, undefined, plan.standardTier); } catch (e) { if (e instanceof RouteBlocked) ranked = e; } }
+      if (Array.isArray(ranked) && str(b.unlike)) { // a verifier: never the model of the agent it checks, whatever the provider
+        const own = (db().query("SELECT model FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(str(b.unlike)!) as { model: string | null } | null)?.model;
+        const other = own ? ranked.filter((s) => s.model !== own) : ranked;
+        if (other.length && other.length < ranked.length) ranked = other.map((s, i) => (i ? s : { ...s, reason: `${s.reason}; unlike ${str(b.unlike)}: not ${own}` }));
+      }
       const reading = plan ? await spawnReading() : null; // the last await: from the limit check to createAgent nothing else runs
       if (plan && !str(b.name) && !cp) plan = freshName(plan);
       const sf0 = env ? startFields(env.def) : null; if (plan && sf0) plan = { ...plan, ...(sf0.context_window ? { compactWindow: sf0.context_window } : {}), ...(plan.brain ? { brain: { ...plan.brain, text: "" } } : {}) }; // a standing agent's file: its window; the identity text goes into its CLAUDE.md, not into the system prompt too
