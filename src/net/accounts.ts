@@ -104,6 +104,8 @@ export interface AccountUsage { plan: string | null; readAt: number | null; stop
 /** The accounts with each one's own usage reading (the router's snapshot). A read that fails gives usage null, never a number made up. */
 export async function accountsWithUsage(now = Date.now(), rts: Runtime[] = runtimes()): Promise<(AccountInfo & { usage: AccountUsage | null })[]> {
   const list = listAccounts(); let by = new Map<string, AccountUsage>();
+  // read each account now (the reader keeps a reading 5 minutes, so a page load costs at most one call per account): a new account shows its numbers at once
+  await Promise.all(rts.filter((r) => r.kind === DEFAULT_PROVIDER && r.refreshAccount).map((r) => r.refreshAccount!(list.map((a) => a.id)).catch(() => {})));
   try {
     const { providerSnapshot } = await import("./providerSnapshot"), rt = rts.filter((r) => r.kind === DEFAULT_PROVIDER);
     by = new Map(providerSnapshot(now, rt).providers.flatMap((p) => p.accounts).map(({ id, ...u }) => [id, u]));

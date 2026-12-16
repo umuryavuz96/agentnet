@@ -43,6 +43,8 @@ export async function startAccountSignin(id: string): Promise<View> {
         const output = snapshot(screen), url = adapter.link(output);
         if (url && l.view.state === "starting") { l.view.url = url; l.view.state = "waiting"; }
         if (!l.codeSent && adapter.needsCode(output) && l.view.state === "waiting") l.view.needsCode = true;
+        // after the code: a line the CLI shows as an error ends the sign-in with that line, so the owner sees why (never a token: none was printed)
+        if (l.codeSent && !adapter.token(output)) { const bad = output.split("\n").map((x) => x.trim()).find((x) => /\b(error|invalid|failed|expired)\b/i.test(x)); if (bad) { end(l, "failed", bad.slice(0, 200)); return; } }
         const token = adapter.token(output);
         if (token) { try { if (accountFile(id)) throw new Error(); addAccount(id, { token }); end(l, "done"); } catch { end(l, "failed", "could not store the account"); } }
       }, 300);
@@ -60,5 +62,5 @@ export async function startAccountSignin(id: string): Promise<View> {
   return view(l);
 }
 export function accountSignin(id: string): View { const l = running.get(id); if (!l) throw new AccountError("no sign-in", 404); return view(l); }
-export function accountSigninCode(id: string, code: unknown): View { const l = running.get(id); if (!l) throw new AccountError("no sign-in", 404); if (!live(l.view) || !l.view.needsCode || typeof code !== "string" || !code.trim() || /[\r\n]/.test(code)) throw new AccountError("code is not expected", 422); l.view.needsCode = false; l.codeSent = true; l.tty.write(code.trim() + "\r"); return view(l); }
+export function accountSigninCode(id: string, code: unknown): View { const l = running.get(id); if (!l) throw new AccountError("no sign-in", 404); if (!live(l.view) || !l.view.needsCode || typeof code !== "string" || !code.trim() || /[\r\n]/.test(code)) throw new AccountError("code is not expected", 422); l.view.needsCode = false; l.codeSent = true; l.tty.write(code.trim()); setTimeout(() => { try { l.tty.write("\r"); } catch { /* ended */ } }, 400); return view(l); } // the code, then Enter on its own: a terminal app reads one write as a paste and does not submit it
 export function cancelAccountSignin(id: string): View { const l = running.get(id); if (!l) throw new AccountError("no sign-in", 404); end(l, "cancelled"); return view(l); }
