@@ -50,7 +50,7 @@ export async function readLimits(bin: string, home: string, timeoutMs = 20_000):
   finally { clearTimeout(timer); try { p?.kill(); } catch { /* gone */ } }
 }
 
-export const REFRESH_S = 15 * 60, RETRY_S = 30;
+export const REFRESH_S = 5 * 60, RETRY_S = 30;
 let kept: Limits | null = null, tried = 0, reading: Promise<unknown> | null = null;
 /** The kept reading when it is younger than REFRESH_S. An old one, or none, starts one read in the background (a failure waits RETRY_S).
  *  No account home, or no login file in it: no read (the CLI would only say it is signed out). */

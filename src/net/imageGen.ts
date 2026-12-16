@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { runtimes, type ImageResult } from "../runtime";
+import { providerSnapshot } from "./providerSnapshot";
 import { agentHome, agentRoot } from "./agentHome";
 import { emit } from "./store";
 
@@ -36,6 +37,16 @@ function real(p: string): string {
 const firstMaker = (): ((prompt: string, timeoutMs: number, images: string[]) => Promise<ImageResult>) | null => {
   const rt = runtimes().find((r) => r.generateImage); return rt ? (p, t, i) => rt.generateImage!({ prompt: p, timeoutMs: t, images: i }) : null;
 };
+/** Why the image maker's account may not run now (its windows are at the stop line), else null: no run starts past the line. */
+export function makerStopped(now = Date.now()): string | null {
+  const rt = runtimes().find((r) => r.generateImage); if (!rt) return null;
+  const p = providerSnapshot(now).providers.find((x) => x.kind === rt.kind);
+  const open = p?.accounts.filter((a) => !a.stopped) ?? [];
+  if (!p || !p.accounts.length || open.length) return null;
+  const a = p.accounts[0]!, full = a.windows.filter((w) => w.resetsAt && w.pct >= 90).map((w) => w.resetsAt!).sort((x, y) => x - y)[0];
+  const at = full ? ` It resets at ${new Date(full).toTimeString().slice(0, 5)}.` : "";
+  return `${a.stopped ?? "the account is at its stop line"}${at}`;
+}
 
 export async function generateImage(agent: { id: string; name: string }, input: { prompt?: unknown; path?: unknown; images?: unknown }, deps: ImageDeps = seam): Promise<ImageAnswer> {
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "", path = typeof input.path === "string" ? input.path.trim() : "";
@@ -55,6 +66,7 @@ export async function generateImage(agent: { id: string; name: string }, input: 
     images.push(f);
   }
   const make = deps.make === undefined ? firstMaker() : deps.make;
+  if (deps.make === undefined) { const why = makerStopped(); if (why) return { ok: false, status: 429, error: `agentnet: quota reached: ${why}` }; }
   if (!make) return { ok: false, status: 409, error: "agentnet: no image tool: no runtime on this machine makes images." };
   const day = new Date((deps.now ?? Date.now)()).toISOString().slice(0, 10);
   if (today.day !== day) today = { day, n: 0 };

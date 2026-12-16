@@ -62,7 +62,7 @@ export async function readLimits(bin: string, timeoutMs = 20_000, env: Record<st
   finally { clearTimeout(timer); try { p?.kill(); } catch { /* gone */ } }
 }
 
-export const REFRESH_S = 15 * 60, RETRY_S = 30;
+export const REFRESH_S = 5 * 60, RETRY_S = 30;
 let kept: Limits | null = null, tried = 0, reading: Promise<unknown> | null = null;
 /** The kept reading when it is younger than REFRESH_S. An old or missing one starts one read in the background (a failure waits RETRY_S). */
 export function keptLimits(bin: string, now = Date.now() / 1000, env: Record<string, string> = {}, read = true): Limits | null {
