@@ -19,7 +19,7 @@ function fake() {
   const settle = () => new Promise((r) => setTimeout(r, 0));
   return { child, written, push, method, settle, killed: () => killed, exit: (c: number | null) => exit(c) };
 }
-async function boot(resume: string | null = null, f = fake()) {
+async function boot(resume: string | null = null, f = fake(), sessionCaps: Json = {}) {
   const a = createAcpAgent({ argv: ["agy", "acp"], spawn: () => f.child, timeoutMs: 500 });
   const events: ProtocolEvent[] = [];
   a.on((e) => events.push(e));
@@ -28,9 +28,9 @@ async function boot(resume: string | null = null, f = fake()) {
   f.push({ id: f.method("initialize")[0]!.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
   await f.settle();
   if (resume) {
-    f.push({ id: f.method("session/load")[0]!.id, result: {} });
+    f.push({ id: f.method("session/load")[0]!.id, result: sessionCaps });
   } else {
-    f.push({ id: f.method("session/new")[0]!.id, result: { sessionId: "S1" } });
+    f.push({ id: f.method("session/new")[0]!.id, result: { sessionId: "S1", ...sessionCaps } });
   }
   const r = await started;
   return { a, f, events, r };
@@ -250,6 +250,82 @@ describe("model", () => {
     const { f, p } = await start("gemini-4-hydrogen-low", { models: MODELS });
     f.push({ id: f.method("session/set_model")[0]!.id, error: { code: -32602, message: "Unknown model ID: gemini-4-hydrogen-low" } });
     await expect(p).rejects.toThrow(/Unknown model ID/);
+  });
+});
+
+describe("live settings", () => {
+  const caps = {
+    modes: { currentModeId: "ask", availableModes: [{ id: "ask" }, { id: "plan" }] },
+    models: { currentModelId: "gemini-4-hydrogen-high", availableModels: [{ modelId: "gemini-4-hydrogen-high" }, { modelId: "gemini-4-hydrogen-low" }] },
+    configOptions: [{ id: "thinking_level", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "high" }, { value: "low" }] }],
+  };
+  test("mode, model and effort use the session's listed setters before the next prompt", async () => {
+    const { a, f } = await boot(null, fake(), caps);
+    a.setSettings!({ mode: "plan", model: "gemini-4-hydrogen-low", effort: "low" });
+    const prompt = a.deliver("next turn");
+    await f.settle();
+    const mode = f.method("session/set_mode")[0]!;
+    expect(mode.params).toEqual({ sessionId: "S1", modeId: "plan" });
+    f.push({ id: mode.id, result: {} }); await f.settle();
+    const model = f.method("session/set_model")[0]!;
+    expect(model.params).toEqual({ sessionId: "S1", modelId: "gemini-4-hydrogen-low" });
+    f.push({ id: model.id, result: {} }); await f.settle();
+    const effort = f.method("session/set_config_option")[0]!;
+    expect(effort.params).toEqual({ sessionId: "S1", configId: "thinking_level", value: "low" });
+    f.push({ id: effort.id, result: { configOptions: caps.configOptions } }); await f.settle();
+    expect(f.method("session/prompt")[0]!.params).toEqual({ sessionId: "S1", prompt: [{ type: "text", text: "next turn" }] });
+    expect(f.written.filter((x) => x.method).map((x) => x.method)).toEqual([
+      "initialize", "session/new", "session/set_mode", "session/set_model", "session/set_config_option", "session/prompt",
+    ]);
+    f.push({ id: f.method("session/prompt")[0]!.id, result: { stopReason: "end_turn" } });
+    await prompt;
+  });
+  test("a value the session did not list is refused with a plain reason and no setter", async () => {
+    const { a, f, events } = await boot(null, fake(), {
+      modes: { currentModeId: "ask", availableModes: [{ id: "ask" }] },
+      models: { currentModelId: "m1", availableModels: [{ modelId: "m1" }] },
+      configOptions: [{ id: "thinking_level", category: "thought_level", type: "select", options: [{ value: "high" }] }],
+    });
+    a.setSettings!({ mode: "plan", model: "m2", effort: "low" });
+    await expect(a.deliver("next turn")).rejects.toThrow("Cannot change mode to plan");
+    expect([...f.method("session/set_mode"), ...f.method("session/set_model"), ...f.method("session/set_config_option")]).toHaveLength(0);
+    expect(events.filter((e) => e.type === "message").map((e) => e.type === "message" ? e.text : "")).toEqual([
+      "Cannot change mode to plan: the session lists ask.",
+      "Cannot change model to m2: the session lists m1.",
+      "Cannot change effort to low: the session lists high.",
+    ]);
+    expect(f.method("session/prompt")).toHaveLength(0);
+  });
+  test("a setter error is a plain error and the stale-settings prompt does not run", async () => {
+    const { a, f, events } = await boot(null, fake(), caps);
+    a.setSettings!({ mode: "plan" });
+    const prompt = a.deliver("next turn");
+    await f.settle();
+    const mode = f.method("session/set_mode")[0]!;
+    f.push({ id: mode.id, error: { code: -32602, message: "mode write rejected" } });
+    await expect(prompt).rejects.toThrow("Cannot change mode to plan: mode write rejected.");
+    expect(f.method("session/prompt")).toHaveLength(0);
+    expect(events.find((e) => e.type === "message")).toMatchObject({ type: "message", role: "agent", text: "Cannot change mode to plan: mode write rejected." });
+  });
+  test("settings received during a turn wait until the next turn", async () => {
+    const { a, f } = await boot(null, fake(), caps);
+    await a.deliver("first");
+    const first = f.method("session/prompt")[0]!;
+    a.setSettings!({ mode: "plan" });
+    await a.steer("steer");
+    const steer = f.method("session/prompt")[1]!;
+    expect(f.method("session/set_mode")).toHaveLength(0);
+    f.push({ id: first.id, result: { stopReason: "end_turn" } });
+    f.push({ id: steer.id, result: { stopReason: "end_turn" } });
+    await f.settle();
+    const next = a.deliver("after turn");
+    await f.settle();
+    const mode = f.method("session/set_mode")[0]!;
+    expect(mode.params).toEqual({ sessionId: "S1", modeId: "plan" });
+    f.push({ id: mode.id, result: {} }); await f.settle();
+    expect(f.method("session/prompt").at(-1)!.params.prompt).toEqual([{ type: "text", text: "after turn" }]);
+    f.push({ id: f.method("session/prompt").at(-1)!.id, result: { stopReason: "end_turn" } });
+    await next;
   });
 });
 

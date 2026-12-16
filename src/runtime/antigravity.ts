@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { startMode } from "./permissionModes";
+import { EFFORTS } from "../core/efforts";
 import { useAgentd } from "../agentd/host";
 import { ROOT } from "../core/config";
 import { accountDir, bridgeDir, providerDir } from "../core/layout";
@@ -201,8 +202,8 @@ export async function stop(h: Handle, deps: unknown, parts: AgyParts = agyParts)
   if (stopped) await syncLogin(homeOf(h.agent), accountHome());
   return stopped;
 }
-/** Google's Gemini models of the CLI, from `agy models` (the list has no prices: the cost shows unknown). The effort is part of the id, so a model declares no `efforts` and the picker hides the control. */
-export const antigravityModels = (): ModelInfo[] => ["high", "xhigh", "medium", "low"].map((e, i) => ({ match: `gemini-4-hydrogen-${e}`, id: `gemini-4-hydrogen-${e}`, label: `Gemini 4 Hydrogen (${e === "xhigh" ? "XHigh" : e[0]!.toUpperCase() + e.slice(1)})`, family: "hydrogen", vendor: "google", size: "small", slot: i }));
+/** Google's Gemini models of the CLI, from `agy models` (the list has no prices: the cost shows unknown). ACP validates the selected effort against each session's thought-level option. */
+export const antigravityModels = (): ModelInfo[] => ["high", "xhigh", "medium", "low"].map((e, i) => ({ match: `gemini-4-hydrogen-${e}`, id: `gemini-4-hydrogen-${e}`, label: `Gemini 4 Hydrogen (${e === "xhigh" ? "XHigh" : e[0]!.toUpperCase() + e.slice(1)})`, family: "hydrogen", vendor: "google", size: "small", efforts: EFFORTS, slot: i }));
 
 /** The agent of a start command as resumeArgv makes it (`agy [--conversation <id>] <flags> [-i <prompt>]`), run as `agy acp`.
  *  follows orca main/antigravity/antigravity-acp-launch-spec.ts: the same command (`agy acp`), its own home, the skip flag only for full access.
@@ -233,6 +234,14 @@ export function antigravityRuntime(): Runtime {
     cmd: antigravityCommand,
     connect: antigravityConnect,
     launch,
+    liveSettings: { mode: true, model: true, effort: true },
+    liveWire(patch) {
+      const wire: Record<string, string> = {};
+      if (patch.mode) wire.mode = patch.mode;
+      if (patch.model) wire.model = patch.model;
+      if (patch.effort) wire.effort = patch.effort;
+      return { ok: true, wire };
+    },
     /** No hooks file: the runner reports turns and permissions itself, and a hook would poll the queue too. The workspace is still trusted.
      *  No agentnet entry in mcp_config.json: the runner passes it in session/new (follows orca main/antigravity/antigravity-acp-launch-spec.ts, own MCP servers in the session only). */
     prepareConfig: (agent, setup) => { const p = prepareConfig(agent, { ...setup, project: null }, { bridgeMcp: false }); if (setup.project) markOnboarded(p.dir, setup.project); return p; },

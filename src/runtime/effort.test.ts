@@ -29,8 +29,9 @@ describe("the catalog: efforts per model", () => {
     expect(ids.length).toBeGreaterThan(0);
     for (const m of ids) expect(modelEfforts(rt, m.id!)!.length).toBeGreaterThan(0);
   });
-  test("antigravity: no model has an effort", () => {
-    for (const k of ["antigravity"]) { const rt = kind(k); for (const m of rt.models().filter((x) => x.id)) expect(modelEfforts(rt, m.id!)).toEqual([]); }
+  test("antigravity: model variants allow the session's thought-level effort", () => {
+    const rt = kind("antigravity");
+    for (const m of rt.models().filter((x) => x.id)) expect(modelEfforts(rt, m.id!)).toEqual(["low", "medium", "high", "xhigh", "max"]);
   });
   test("an unknown model or no model is null: the router decides", () => {
     expect(modelEfforts(kind("claude-code"), "")).toBeNull(); expect(modelEfforts(kind("claude-code"), "gpt-9")).toBeNull();
@@ -41,9 +42,10 @@ describe("the catalog: efforts per model", () => {
 });
 describe("effortError and effortFor", () => {
   const rt = kind("antigravity"), cl = kind("claude-code");
-  test("a model with none refuses any effort", () => {
-    expect(effortError(rt, "gemini-4-hydrogen-high", "high")).toContain("no effort");
-    expect(effortFor(rt, "gemini-4-hydrogen-high", "high")).toBe("");
+  test("Antigravity exposes effort values for the ACP thought-level option", () => {
+    expect(effortError(rt, "gemini-4-hydrogen-high", "high")).toBeNull();
+    expect(effortFor(rt, "gemini-4-hydrogen-high", "high")).toBe("high");
+    expect(modelEfforts(rt, "gemini-4-hydrogen-high")).toEqual(["low", "medium", "high", "xhigh", "max"]);
   });
   test("a level the model lacks is refused with the list; a listed level and no effort pass", () => {
     const own = { ...cl, models: () => [{ match: "m", id: "m", efforts: ["low", "high"] }] };
@@ -71,10 +73,10 @@ describe("the launch line", () => {
     const r = await startFirst({ id: "a#1", name: "a", tokenFile: "/t", job: "j", boss: "root", model: "gpt-6-luna", effort: "xhigh", cwd: "/p", by: "t" }, rt as never);
     expect(r).toEqual({ state: "done" }); expect(got).toBe("xhigh");
   });
-  test("startFirst passes no effort for a model with none (antigravity)", async () => {
+  test("startFirst passes the picked effort for Antigravity's thought-level setting", async () => {
     let got = "x";
     const rt = { ...kind("antigravity"), prepareConfig: async () => ({ dir: "/c", own: true, enabled: [], mcpServers: [] }), launch: (p: { effort: string }) => { got = p.effort; return { argv: ["agy"], env: {} }; }, start: async () => ({ state: "done" as const }) };
     await startFirst({ id: "b#1", name: "b", tokenFile: "/t", job: "j", boss: "root", model: "gemini-4-hydrogen-high", effort: "high", cwd: "/p", by: "t" }, rt as never);
-    expect(got).toBe("");
+    expect(got).toBe("high");
   });
 });

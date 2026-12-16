@@ -18,6 +18,8 @@ test("the runtime is registered with probe-settled caps", async () => {
   expect(rt.kind).toBe("antigravity");
   expect(rt.dirs).toEqual({ agent: "antigravity", home: "antigravity-config" });
   expect(rt.caps).toMatchObject({ transcript: true, accountWindows: true, permissions: true, resume: true });
+  expect(rt.liveSettings).toEqual({ mode: true, model: true, effort: true });
+  expect(rt.liveWire?.({ mode: "plan", model: "gemini-4-hydrogen-low", effort: "low" })).toEqual({ ok: true, wire: { mode: "plan", model: "gemini-4-hydrogen-low", effort: "low" } });
   expect(rt.mark?.paths[0]?.d.length).toBeGreaterThan(50);
   const { runtimes, connectProviders } = await import("./index");
   expect(runtimes().map((r) => r.kind)).toContain("antigravity");

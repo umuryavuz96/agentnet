@@ -73,6 +73,7 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
   const own = new Set<string>(); // MCP server names of the start (the agentnet bridge, protocolRun.ts bridgeMcp)
   const tools = new Map<string, { title: string; input?: unknown }>();
   let child: AcpChild | null = null, session = "", nextId = 1, open = 0, turnSeq = 0, turn = "", cancelled = false, exited = false;
+  let sessionCaps: Json = {}, pendingSettings: Record<string, string> = {};
   let thought = "", text = "";
   let answer: string | null = ""; // Keep short replies across flushText calls. A long reply cannot be a limit notice.
 
@@ -154,6 +155,7 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
 
   const prompt = async (t: string): Promise<void> => {
     if (!session || exited) throw new Error("agy acp is not running");
+    if (open === 0) await applySettings();
     if (open === 0) { turn = `t${++turnSeq}`; cancelled = false; answer = ""; emit({ type: "turnStarted", turn }); }
     open++;
     const done = (reason: "done" | "interrupted" | "error", detail?: string, limit?: ProviderLimit) => {
@@ -187,6 +189,59 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
     else await request("session/set_model", { sessionId: session, modelId: want });
   };
 
+  const configOptions = () => (sessionCaps.configOptions as Json[] | undefined) ?? [];
+  const optionValues = (o: Json | undefined) => ((o?.options as Json[] | undefined) ?? []).map((v) => String(v.value));
+  const refusalReasons: string[] = [];
+  const reportRefusal = (reason: string) => { refusalReasons.push(reason); emit({ type: "message", role: "agent", text: reason }); };
+  const refuse = (field: string, value: string, values: string[]) => reportRefusal(`Cannot change ${field} to ${value}: the session lists ${values.join(", ") || "no values"}.`);
+  const failed = (field: string, value: string, e: unknown) => reportRefusal(`Cannot change ${field} to ${value}: ${(e as Error).message}.`);
+  /** Apply only after the previous prompt has ended. Capabilities come from this session's own new/load response. */
+  const applySettings = async () => {
+    const changes = pendingSettings; pendingSettings = {};
+    if (!Object.keys(changes).length) return;
+    refusalReasons.length = 0;
+    if (changes.mode) {
+      const modesState = sessionCaps.modes as Json | undefined;
+      const values = ((modesState?.availableModes as Json[] | undefined) ?? []).map((m) => String(m.id));
+      if (!values.includes(changes.mode)) refuse("mode", changes.mode, values);
+      else if (modesState && modesState.currentModeId !== changes.mode) {
+        try { await request("session/set_mode", { sessionId: session, modeId: changes.mode }); modesState.currentModeId = changes.mode; }
+        catch (e) { failed("mode", changes.mode, e); }
+      }
+    }
+    if (changes.model) {
+      const models = (sessionCaps.models ?? {}) as Json;
+      const values = ((models.availableModels as Json[] | undefined) ?? []).map((m) => String(m.modelId));
+      const option = configOptions().find((o) => o.type === "select" && (o.category === "model" || o.id === "model"));
+      const modelValues = optionValues(option);
+      if (models.currentModelId === changes.model || option?.currentValue === changes.model) { /* already active */ }
+      else if (values.includes(changes.model)) {
+        try { await request("session/set_model", { sessionId: session, modelId: changes.model }); models.currentModelId = changes.model; }
+        catch (e) { failed("model", changes.model, e); }
+      } else if (option && modelValues.includes(changes.model)) {
+        try {
+          const result = await request("session/set_config_option", { sessionId: session, configId: String(option.id), value: changes.model });
+          sessionCaps.configOptions = result.configOptions ?? sessionCaps.configOptions;
+          if (!result.configOptions) option.currentValue = changes.model;
+        } catch (e) { failed("model", changes.model, e); }
+      } else refuse("model", changes.model, [...new Set([...values, ...modelValues])]);
+    }
+    if (changes.effort) {
+      const option = configOptions().find((o) => ["thought_level", "effort"].includes(String(o.category)) || ["thought_level", "thinking_level", "effort"].includes(String(o.id)));
+      const values = optionValues(option);
+      if (!option || !values.includes(changes.effort)) refuse("effort", changes.effort, values);
+      else if (option.currentValue !== changes.effort) {
+        try {
+          const result = await request("session/set_config_option", { sessionId: session, configId: String(option.id), value: changes.effort });
+          sessionCaps.configOptions = result.configOptions ?? sessionCaps.configOptions;
+          if (!result.configOptions) option.currentValue = changes.effort;
+        } catch (e) { failed("effort", changes.effort, e); }
+      }
+    }
+    emit({ type: "settingsApplied" }); // consume the revision after every requested field was applied or plainly refused
+    if (refusalReasons.length) throw new Error(refusalReasons.join("\n")); // never run the next prompt with stale values
+  };
+
   const api: ProtocolAgent = {
     async start(o) {
       child = spawn(opt.argv, { cwd: o.cwd, env: o.env });
@@ -204,11 +259,12 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
       if (o.resume && canLoad) {
         let loaded: Json | null = null;
         try { loaded = await request("session/load", { sessionId: o.resume, cwd: o.cwd, mcpServers }); } catch { /* the conversation is gone: a new one */ }
-        if (loaded) { session = o.resume; await applyModel(loaded); return { session }; }
+        if (loaded) { session = o.resume; sessionCaps = loaded; await applyModel(loaded); return { session }; }
       }
       const r = await request("session/new", { cwd: o.cwd, mcpServers });
       session = String(r.sessionId ?? "");
       if (!session) throw new Error("agy acp gave no session id");
+      sessionCaps = r;
       await applyModel(r);
       return { session };
     },
@@ -220,6 +276,7 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
       asks.delete(permissionId);
       answerAsk(rid, optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" });
     },
+    setSettings(wire) { pendingSettings = { ...pendingSettings, ...wire }; },
     on(cb) { subs.add(cb); return () => { subs.delete(cb); }; },
     idle: () => !exited && open === 0,
     async stop() { cancelAsks(); child?.kill(); },
