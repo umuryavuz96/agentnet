@@ -255,6 +255,31 @@ describe("model", () => {
 
 // AGENT-1279: agy says a usage limit only in words (strings of the agy 1.5.31 binary).
 describe("usage limit", () => {
+  test("a quota answer followed by end_turn limits only that turn", async () => {
+    const { a, f, events } = await boot();
+    async function answer(text: string) {
+      await a.deliver("hello");
+      f.push(chunk(text));
+      f.push({ method: "session/update", params: { update: { sessionUpdate: "usage_update", used: 0 } } });
+      f.push({ id: f.method("session/prompt").at(-1)!.id, result: { stopReason: "end_turn" } });
+      await f.settle();
+      const end = events.at(-1);
+      if (end?.type !== "turnEnded" || end.reason !== "done") throw new Error("expected a completed turn");
+      return end.limit;
+    }
+    const text = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 161h36m55s.";
+    const duration = (161 * 3600 + 36 * 60 + 55) * 1000;
+    const before = Date.now();
+    const limit = await answer(text);
+    expect(limit?.text).toBe(text);
+    expect(limit?.resetsAt).toBeGreaterThanOrEqual(before + duration);
+    expect(limit?.resetsAt).toBeLessThanOrEqual(Date.now() + duration);
+    const days = await answer("Quota reached. Resets in 1d2h3m4s.");
+    expect(days?.resetsAt).toBeGreaterThanOrEqual(before + (26 * 3600 + 3 * 60 + 4) * 1000);
+    expect(days?.resetsAt).toBeLessThanOrEqual(Date.now() + (26 * 3600 + 3 * 60 + 4) * 1000);
+    expect(await answer("Hello!")).toBeUndefined();
+    expect(await answer(text.repeat(20))).toBeUndefined();
+  });
   test("a prompt error with agy's limit text ends the turn with a limit", async () => {
     const { a, f, events } = await boot();
     await a.deliver("hi");

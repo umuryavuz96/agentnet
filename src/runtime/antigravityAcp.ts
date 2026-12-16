@@ -5,7 +5,18 @@ import type { ProtocolAgent, ProtocolEvent, UsageLimit } from "./protocolAgent";
 
 /** agy says a usage or quota limit only in words: "5-hour usage limit reached", "5-hour third-party usage limit reached", "Usage limit reached",
  *  "You have exhausted your quota on this model.", RESOURCE_EXHAUSTED, NON_RETRYABLE_QUOTA_EXCEEDED (strings of the agy 1.5.31 binary). */
-const LIMIT_TEXT = /usage limit reached|exhausted your quota|RESOURCE_EXHAUSTED|QUOTA_EXCEEDED/i;
+const LIMIT_TEXT = /usage limit reached|quota reached|exhausted your quota|RESOURCE_EXHAUSTED|QUOTA_EXCEEDED/i;
+
+const MAX_LIMIT_ANSWER = 512;
+
+function usageLimit(text: string): UsageLimit | undefined {
+  if (!LIMIT_TEXT.test(text)) return;
+  const reset = /resets in (?:(\d+)d)?(\d+)h(\d+)m(\d+)s\b/i.exec(text);
+  if (!reset) return { text };
+  const [, days = "0", hours, minutes, seconds] = reset;
+  const duration = Number(days) * 86400 + Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+  return { text, resetsAt: Date.now() + duration * 1000 };
+}
 
 type Json = Record<string, unknown>;
 /** The child as the client needs it: a line writer, a line reader and an exit signal. Tests give a fake; real runs give Bun.spawn. */
@@ -62,6 +73,7 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
   const tools = new Map<string, { title: string; input?: unknown }>();
   let child: AcpChild | null = null, session = "", nextId = 1, open = 0, turnSeq = 0, turn = "", cancelled = false, exited = false;
   let thought = "", text = "";
+  let answer: string | null = ""; // Keep short replies across flushText calls. A long reply cannot be a limit notice.
 
   const send = (m: Json) => { if (!child || exited) throw new Error("agy acp is not running"); child.write(JSON.stringify({ jsonrpc: "2.0", ...m })); };
   const request = (method: string, params: Json, wait = true): Promise<Json> => new Promise((resolve, reject) => {
@@ -80,7 +92,12 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
   const onUpdate = (u: Json) => {
     const kind = String(u.sessionUpdate ?? "");
     const content = u.content as Json | undefined;
-    if (kind === "agent_message_chunk" && typeof content?.text === "string") { if (thought) flushText(); text += content.text; return; }
+    if (kind === "agent_message_chunk" && typeof content?.text === "string") {
+      if (thought) flushText();
+      text += content.text;
+      if (open && answer !== null) answer = answer.length + content.text.length <= MAX_LIMIT_ANSWER ? answer + content.text : null;
+      return;
+    }
     if (kind === "agent_thought_chunk" && typeof content?.text === "string") { if (text) flushText(); thought += content.text; return; }
     flushText();
     if (kind === "tool_call" || kind === "tool_call_update") {
@@ -136,19 +153,21 @@ export function createAcpAgent(opt: AcpOptions): ProtocolAgent {
 
   const prompt = async (t: string): Promise<void> => {
     if (!session || exited) throw new Error("agy acp is not running");
-    if (open === 0) { turn = `t${++turnSeq}`; cancelled = false; emit({ type: "turnStarted", turn }); }
+    if (open === 0) { turn = `t${++turnSeq}`; cancelled = false; answer = ""; emit({ type: "turnStarted", turn }); }
     open++;
     const done = (reason: "done" | "interrupted" | "error", detail?: string, limit?: UsageLimit) => {
       if (exited) return;
       open = Math.max(0, open - 1);
       if (open > 0) return; // a steered turn ends when its last prompt answers
       flushText(); cancelAsks();
-      emit({ type: "turnEnded", turn, reason: cancelled && reason === "done" ? "interrupted" : reason, ...(detail ? { detail } : {}), ...(limit ? { limit } : {}) });
+      if (cancelled && reason === "done") reason = "interrupted";
+      if (reason === "done" && answer) limit = usageLimit(answer);
+      emit({ type: "turnEnded", turn, reason, ...(detail ? { detail } : {}), ...(limit ? { limit } : {}) });
     };
     // The prompt answer comes at the end of the turn: no timer. deliver() returns when the line is written.
     void request("session/prompt", { sessionId: session, prompt: [{ type: "text", text: t }] }, false).then(
       (r) => { const s = String(r.stopReason ?? "end_turn"); done(s === "cancelled" ? "interrupted" : s === "end_turn" || s === "max_turn_requests" ? "done" : "error", s === "end_turn" || s === "cancelled" ? undefined : s); },
-      (e: Error) => done("error", e.message, LIMIT_TEXT.test(e.message) ? { text: e.message } : undefined),
+      (e: Error) => done("error", e.message, usageLimit(e.message)),
     );
   };
 
