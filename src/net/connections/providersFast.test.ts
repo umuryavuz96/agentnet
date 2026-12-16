@@ -1,5 +1,5 @@
 // The providers list answers fast (AGENT-1231): a status program that hangs gives unknown, then the cached answer.
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, jest, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,8 +49,16 @@ test("a late provider shows its last status; the background run ends and keeps t
 
 test("a timeout is unknown, not missing", async () => {
   writeFileSync(slow(), "");
-  const t = Date.now(), s = await p.statusOf((await import("../../runtime")).connectProviders().find((x) => x.kind === "codex")!);
-  expect(Date.now() - t).toBeLessThan(4_500);
+  jest.useFakeTimers();
+  let s: Awaited<ReturnType<typeof p.statusOf>>, elapsed: number;
+  const t = Date.now();
+  try {
+    const pending = p.statusOf((await import("../../runtime")).connectProviders().find((x) => x.kind === "codex")!);
+    jest.advanceTimersByTime(3_000);
+    s = await pending;
+    elapsed = Date.now() - t;
+  } finally { jest.useRealTimers(); }
+  expect(elapsed!).toBeLessThan(4_500);
   expect(s.connected).toBeNull();
   expect(s.missing).toBeFalsy();
 }, 10_000);

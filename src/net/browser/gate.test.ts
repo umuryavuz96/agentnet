@@ -2,7 +2,7 @@
 // into one signed-in browser. Each agent gets only the sites of its grant; every call that is not on the list is refused; the way out
 // holds for what a page does by itself. Made-up sites only (*.test on a local port). Skipped with no Chrome; the Playwright part also
 // with no Playwright MCP: set PLAYWRIGHT_MCP to its cli.js (`npm i @playwright/mcp` in a folder of your own) to run it.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, jest, test } from "bun:test";
 import { createSocket } from "node:dgram";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -316,8 +316,12 @@ test("a tab that holds an open page stays open past HOP_MS, its init script does
   const nav = await c.send("Page.navigate", { url: "https://www.amazon.nl/" }, agentSession);
   expect(nav.error).toBeUndefined();
   // the page lands: the gate's guard hears of it, as Chrome says it
-  fake.tell({ method: "Page.frameNavigated", sessionId: `G-${targetId}`, params: { frame: { id: "main", url: "https://www.amazon.nl/" } } });
-  await Bun.sleep(2 * g.HOP_MS + 500);
+  jest.useFakeTimers();
+  try {
+    fake.tell({ method: "Page.frameNavigated", sessionId: `G-${targetId}`, params: { frame: { id: "main", url: "https://www.amazon.nl/" } } });
+    jest.advanceTimersByTime(2 * g.HOP_MS + 500);
+    await Promise.resolve();
+  } finally { jest.useRealTimers(); }
   expect(fake.sent.slice(from).some((x) => x.method === "Page.navigate" && x.sessionId === `G-${targetId}` && x.params.url === "about:blank")).toBe(false);
   expect(fake.sent.slice(from).some((x) => x.method === "Target.closeTarget" && x.params.targetId === targetId)).toBe(false);
   // the agent's init script reaches Chrome as it is: no gate line in front of it that throws on this page

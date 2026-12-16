@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,9 @@ afterAll(() => { for (const k of ENV) { if (old[k] === undefined) delete process
 const { buildApp, makeFetch } = await import("../server");
 { const { Database } = await import("bun:sqlite"); const { useDatabase } = await import("../core/db"); useDatabase(new Database(":memory:")); (await import("./store"))._reset(); }
 const { seams, loadState, setState } = await import("./adopt");
+beforeEach(() => setSystemTime(new Date("2026-12-15T12:00:00Z")));
+afterEach(() => setSystemTime());
+const nextRunId = async () => { setSystemTime(Date.now() + 1_100); await Promise.resolve(); };
 const started: unknown[] = [];
 seams.startDirector = ((dir: string, _r: unknown, _t: unknown, _e: unknown, opts: unknown) => { started.push({ dir, opts }); return { ok: true, session: "x", attach: "tmux a" }; }) as never;
 seams.killScanSession = () => false; seams.hasRoot = () => false; seams.hasSession = () => false;
@@ -68,7 +71,7 @@ test("scan (static) -> plan -> apply -> rollback restores every byte", async () 
 });
 
 test("the report the page gets explains each finding and the planned structure", async () => {
-  await Bun.sleep(1100);
+  await nextRunId();
   await call("/v1/panel/adopt/scan", { dir: ws, mode: "static" });
   const v = (await (await call("/v1/panel/adopt")).json()) as { report: { findings: { id: string; kind: string; change: { before: string; after: string } }[]; after: { director: { name: string }; messaging: string; agents: { name: string; soul: string }[]; stay: { kind: string }[]; off: { kind: string; findingId: string; actionId: string; optional: boolean }[] } } };
   for (const x of v.report.findings) { expect(x.change.before.length).toBeGreaterThan(5); expect(x.change.after.length).toBeGreaterThan(5); }
@@ -84,11 +87,11 @@ test("the report the page gets explains each finding and the planned structure",
 });
 
 test("answering the MCP dialog backs up settings.local.json first, Rollback undoes what Claude Code wrote (new and existing file)", async () => {
-  await Bun.sleep(1100);
+  await nextRunId();
   const { markLaunch, answerDialog, clearLaunch } = await import("./launch");
   const local = join(ws, ".claude", "settings.local.json");
   for (const existing of [false, true]) {
-    await Bun.sleep(1100);
+    await nextRunId();
     if (existing) writeFileSync(local, '{"mine":1}\n');
     const before = snap(ws);
     await call("/v1/panel/adopt/scan", { dir: ws, mode: "static" });
@@ -110,7 +113,7 @@ test("answering the MCP dialog backs up settings.local.json first, Rollback undo
 
 test("the CLI rollback path (doRollback) also moves the panel state to rolledback (D2)", async () => {
   const { doRollback } = await import("./adopt");
-  await Bun.sleep(1100); // run ids are timestamped to the second
+  await nextRunId(); // run ids are timestamped to the second
   await call("/v1/panel/adopt/scan", { dir: ws, mode: "static" });
   const st = (await (await call("/v1/panel/adopt")).json()) as { scanId: string; report: { findings: { id: string; kind: string }[] } };
   const picks = Object.fromEntries(st.report.findings.filter((x) => x.kind !== "scheduled-runner").map((x) => [x.id, "apply"]));

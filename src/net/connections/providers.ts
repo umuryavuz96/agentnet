@@ -19,6 +19,7 @@ export interface LoginView { id: string; method: LoginMethod; state: LoginState;
 export interface ProviderView { kind: string; label: string; method: ConnectMethod; localBrowser: boolean; /** the hint of the local-browser start; null: none */ localBrowserHint: string | null; methods: ConnectMethod[]; status: ConnectStatus; login: LoginView | null; disconnect: boolean; install: { command: string; url: string } | null; mark: Mark | null }
 
 const CHECK_MS = 3_000, LIST_MS = 800, SHOW_MS = 12_000, DEFAULT_MIN = 15, BROWSER_MIN = 10;
+let showClock = { now: Date.now, sleep: (ms: number) => Bun.sleep(ms) };
 const dirOf = (c: Connect): string => c.home();
 const find = (kind: string): Connect => {
   const c = connectProviders().find((x) => x.kind === kind);
@@ -110,6 +111,9 @@ let opener: UrlOpener = openUrl;
 let psReader: PsReader | undefined;
 /** For tests: the process list reader. Call with no argument to restore `ps`. */
 export function _setPs(f?: PsReader): void { psReader = f; }
+export function _setShowClock(clock?: { now?: () => number; sleep?: (ms: number) => Promise<void> }): void {
+  showClock = { now: clock?.now ?? Date.now, sleep: clock?.sleep ?? ((ms) => Bun.sleep(ms)) };
+}
 /** For tests: the function that opens a link. Call with no argument to restore the OS default. */
 export function _setOpener(f?: UrlOpener): void { opener = f ?? openUrl; }
 /** The sign-in link of a browser sign-in is known: show it, start the wait, and open it once with the OS default handler. */
@@ -171,10 +175,10 @@ async function startDevice(c: Connect, method: "device-code" | "oauth-browser" |
     l.secret = null;
     endLogin(l, s.connected ? "done" : "failed", s.connected ? null : why ?? (code === 0 ? "the sign-in ended without a login" : `${c.label} ended the sign-in`));
   });
-  const until = Date.now() + SHOW_MS; // the first answer carries the code, or the sign-in link
-  while (l.state === "starting" && Date.now() < until) {
+  const until = showClock.now() + SHOW_MS; // the first answer carries the code, or the sign-in link
+  while (l.state === "starting" && showClock.now() < until) {
     const u = method === "oauth-browser" ? l.grab?.url() : null; // a CLI with no parse: the link it passed to `open`
-    if (u) browserLink(l, u); else await Bun.sleep(100);
+    if (u) browserLink(l, u); else await showClock.sleep(100);
   }
   if (l.state === "starting") endLogin(l, "failed", `${c.label} printed no ${method === "device-code" ? "code" : "sign-in link"} in ${SHOW_MS / 1000} seconds`);
   logEvent("info", "provider login started", { kind: c.kind, method, state: l.state });

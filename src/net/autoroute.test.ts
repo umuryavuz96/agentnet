@@ -1,17 +1,19 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 
-let d = "";
+const d = mkdtempSync(join(tmpdir(), "autoroute-"));
 beforeEach(() => {
-  d = mkdtempSync(join(tmpdir(), "autoroute-"));
+  rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true });
+  setSystemTime(new Date("2026-12-15T12:00:00Z"));
   process.env.AGENTNET_HOME = d;
   process.env.AGENTNET_USAGE_FILE = join(d, "usage.json"); process.env.USAGE_GUARD_FILE = join(d, "none"); process.env.USAGE_OVERRIDE_FILE = join(d, "none2");
   process.env.AGENTNET_USAGE_LIMIT_FILE = join(d, "none3");
 });
-afterEach(() => { process.env.AGENTNET_CLAUDE_BIN = NO_READER; for (const k of ["AGENTNET_HOME", "AGENTNET_USAGE_FILE", "USAGE_GUARD_FILE", "USAGE_OVERRIDE_FILE", "AGENTNET_USAGE_LIMIT_FILE"]) delete process.env[k]; rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { setSystemTime(); process.env.AGENTNET_CLAUDE_BIN = NO_READER; for (const k of ["AGENTNET_HOME", "AGENTNET_USAGE_FILE", "USAGE_GUARD_FILE", "USAGE_OVERRIDE_FILE", "AGENTNET_USAGE_LIMIT_FILE"]) delete process.env[k]; rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true }); });
+afterAll(() => rmSync(d, { recursive: true, force: true }));
 const usage = (pct: number) => writeFileSync(join(d, "usage.json"), JSON.stringify({ last: { fetchedAt: Date.now() / 1000, windows: [{ key: "five_hour", pct, resetsAt: Date.now() / 1000 + 2.5 * 3600, hours: 5 }] } }));
 const { routeSpawn, RouteBlocked, roleCandidates } = await import("./autoroute");
 // No test calls the real reader (test/preload.ts): without reader() it fails and the config's default tier runs.

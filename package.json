@@ -20,6 +20,7 @@
     "start": "bun run src/server.ts",
     "cli": "bun run src/cli.ts",
     "test": "bun test",
+    "test:radius": "RADIUS_AUDIT=1 bun test web/src/radiusAudit.test.ts",
     "typecheck": "tsc --noEmit",
     "web:dev": "vite --config web/vite.config.ts",
     "web:build": "vite build --config web/vite.config.ts",
