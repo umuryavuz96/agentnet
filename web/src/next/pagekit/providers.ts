@@ -32,7 +32,8 @@ export function leftText(at: number | null, now: number): string {
 /** True when the list has rows and none of them is signed in: the page shows the empty state above the rows. */
 export const noneConnected = (list: readonly Pick<ProviderView, "status">[] | null | undefined): boolean => !!list && list.length > 0 && !list.some((p) => p.status.connected === true);
 /** The line under a provider's name: the hint of its one method, else the method's label. */
-export const hintOf = (p: Pick<ProviderView, "method">): string => p.method.hint ?? p.method.label;
+export const hintOf = (p: Pick<ProviderView, "method"> & Partial<Pick<ProviderView, "localBrowser" | "localBrowserHint">>, host = ""): string =>
+  p.localBrowserHint && startFor({ method: p.method, localBrowser: !!p.localBrowser }, host)?.start === "oauth-browser" ? p.localBrowserHint : (p.method.hint ?? p.method.label);
 /** The words above the sign-in link of a browser sign-in. A window is claimed only when the server's open answered ok. */
 /** The reason a failed request shows in the row: the server's words as a sentence, or a fixed line when there are none (a network error). */
 export const failWords = (msg: string | undefined): string => {

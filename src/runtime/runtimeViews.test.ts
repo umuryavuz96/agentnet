@@ -122,3 +122,15 @@ describe("runtimeViews", () => {
     expect(views.filter((v) => v.mark).every((v) => v.models.every((m) => JSON.stringify(m.mark) === JSON.stringify(v.mark)))).toBe(true); // each listed model carries its runtime's mark
   });
 });
+
+describe("Connect.method on the view (AGENT-1258)", () => {
+  test("each view carries the kind of its declared method, null with no connect; paysPerToken splits key from plan", async () => {
+    const { paysPerToken } = await import("./connect");
+    for (const v of runtimeViews()) {
+      const rt = runtimes().find((r) => r.kind === v.kind)!;
+      expect(v.connectKind).toBe(rt.connect?.method.kind ?? null);
+    }
+    expect(["key", "endpoint"].map((k) => paysPerToken(k as never))).toEqual([true, true]);
+    expect(["paste-code", "device-code", "redirect-to-server"].map((k) => paysPerToken(k as never))).toEqual([false, false, false]);
+  });
+});

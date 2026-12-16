@@ -43,3 +43,10 @@ test("the row names no provider and reads method.kind (no p.methods list)", () =
   const vue = readFileSync(new URL("./Providers.vue", import.meta.url), "utf8");
   expect(vue).toContain("p.method.kind");
 });
+
+test("a loopback host that starts the local browser shows the local-browser hint, not the paste hint (AGENT-1258)", () => {
+  const v = p("paste-code", { localBrowser: true, localBrowserHint: "A browser opens on this Mac." });
+  expect(hintOf(v, "localhost")).toBe("A browser opens on this Mac.");
+  expect(hintOf(v, "mini.local")).toBe("H");
+  expect(hintOf(p("paste-code", { localBrowser: true }), "localhost")).toBe("H"); // no own hint: the method's hint stays
+});
