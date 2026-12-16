@@ -26,7 +26,7 @@ runtime.registerRuntime({ ...apiRuntime({ config: () => null }), kind: LOOPKIND,
 let inAgentdAtStart: boolean | null = null;
 let startedIn = "";
 runtime.registerRuntime({ ...apiRuntime({ config: () => null }), kind: "fake-cwd", async start(spec) { startedIn = spec.launch.cwd; return { state: "done" }; } });
-runtime.registerRuntime({ ...runtime.resolveRuntime({ provider: "gemini" }), kind: "fake-host", async prepareConfig() { return { dir: home, own: true, account: "main", enabled: [], mcpServers: [] }; }, async start(spec) { inAgentdAtStart = (await import("../src/agentd/host")).inAgentd(spec.session); return { state: "done" }; } });
+runtime.registerRuntime({ ...runtime.resolveRuntime({ provider: "codex" }), kind: "fake-host", async prepareConfig() { return { dir: home, own: true, account: "main", enabled: [], mcpServers: [] }; }, async start(spec) { inAgentdAtStart = (await import("../src/agentd/host")).inAgentd(spec.session); return { state: "done" }; } });
 runtime.registerRuntime({ ...apiRuntime({ config: () => null }), kind: FAILKIND, async start() { return { state: "failed", detail: "Executable not found in $PATH: \"fake\"" }; } });
 afterAll(() => { for (const k of ENV) delete process.env[k]; runtime.unregisterRuntime(CLI); runtime.unregisterRuntime(LOOPKIND); runtime.unregisterRuntime(FAILKIND); runtime.unregisterRuntime("fake-cwd"); runtime.unregisterRuntime("fake-host"); });
 const f = makeFetch(buildApp());
@@ -64,7 +64,7 @@ describe("provider on POST /spawn", () => {
     for (let i = 0; i < 20 && store.get(id)?.life === "starting"; i++) await Bun.sleep(10);
     expect(store.get(id)?.life).toBe("failed"); expect(store.get(id)?.goneReason).toContain("Executable not found");
   });
-  test("an agent with no project starts in its own work folder, never in / (live run: the Gemini CLI started in the root directory)", async () => {
+  test("an agent with no project starts in its own work folder, never in / (live run: a CLI started in the root directory)", async () => {
     const r = await spawn({ name: "prov-cwd", provider: "fake-cwd" }); expect(r.status).toBe(201);
     for (let i = 0; i < 20 && !startedIn; i++) await Bun.sleep(10);
     expect(startedIn).not.toBe(""); expect(startedIn).not.toBe("/");

@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { redactText, stepTitle } from "./feed";
 import { externalHooks, listHooks, scriptOf } from "./hooks";
+import { runtimeOfName } from "../runtime";
 import { nameOf, noteRun, usualOf } from "../runtime/hookRuns";
 import { noteSpanRun } from "../runtime/hookSpans";
 
@@ -70,6 +71,11 @@ export function turnEnded(agent: string) {
 /** The plugin took a prompt (owner chat). The plugin's own hook span comes 156-507 ms later and ends before TurnStarted
  *  (G567 round 2): from this moment until the turn starts the agent runs its prompt hooks. */
 export function promptTaken(agent: string, at = Date.now()) { taken.set(agent, at); tell(agent); }
+/** Only a turn at or after delivery can retire the prompt and wake its listeners. */
+export function turnStarted(agent: string, startedAt: number) {
+  const at = taken.get(agent);
+  if (at !== undefined && startedAt >= at) promptDropped(agent);
+}
 /** Claude Code dropped the prompt: no turn comes. */
 export function promptDropped(agent: string) { if (taken.delete(agent)) tell(agent); }
 export function onActivity(agent: string, f: () => void): () => void {
@@ -176,16 +182,19 @@ function psAll(): string {
 
 /** A taken prompt speaks from its delivery until its turn starts, unless a newer span speaks: the configured prompt hooks, or "Sending" with none. Clears the prompt when `turnAt` is its turn. Shared by the chat line and the map card. */
 function takenLine(agent: string, spans: Span[], turnAt: number | null, project: string | null, hooks: (p: string | null) => KnownHook[]): Line | null {
+  if (turnAt !== null) turnStarted(agent, turnAt);
   const at = taken.get(agent);
-  if (at !== undefined && turnAt !== null && turnAt >= at) taken.delete(agent);
-  if (taken.get(agent) === undefined || spans.some((s) => s.kind !== "block" && s.since >= at!)) return null;
+  if (at === undefined || spans.some((s) => s.kind !== "block" && s.since >= at)) return null;
   const names = configuredFor("UserPromptSubmit", undefined, hooks(project));
-  if (!names.length) return { kind: "send", text: "Sending", since: at!, turn: true };
-  const line = lineOf([{ id: "prompt", kind: "hook", event: "UserPromptSubmit", since: at! }], () => names);
+  if (!names.length) return { kind: "send", text: "Sending", since: at, turn: true };
+  const line = lineOf([{ id: "prompt", kind: "hook", event: "UserPromptSubmit", since: at }], () => names);
   return line && { ...line, turn: true };
 }
+/** The hook list a card of `agent` may name: Claude settings hooks only for a runtime whose hooks come from them (caps.settingsHooks), else none. */
+const hooksOf = (agent: string, hooks: (p: string | null) => KnownHook[]): ((p: string | null) => KnownHook[]) => (runtimeOfName(agent).caps.settingsHooks ? hooks : () => []);
 /** The agent's line now, or null when nothing runs. `turnAt`: when the agent's latest turn started. */
-export function activityOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, hooks: (p: string | null) => KnownHook[] = knownHooks, turnAt: number | null = null): Line | null {
+export function activityOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, all: (p: string | null) => KnownHook[] = knownHooks, turnAt: number | null = null): Line | null {
+  const hooks = hooksOf(agent, all);
   const spans = state.get(agent)?.spans.filter((s) => s.kind !== "hook" || namesNow(agent, s, pid, project, ps, hooks).length) ?? [];
   const prompt = takenLine(agent, spans, turnAt, project, hooks);
   if (prompt) return prompt;
@@ -207,7 +216,8 @@ function namesNow(agent: string, span: Span, pid: number | null, project: string
   return names;
 }
 /** The hook part of an agent's card: the newest running hook, else the last "no". null: nothing about hooks to say. */
-export function mapHookOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, hooks: (p: string | null) => KnownHook[] = knownHooks, turnAt: number | null = null): MapHook | null {
+export function mapHookOf(agent: string, pid: number | null, project: string | null, ps: () => string = psAll, all: (p: string | null) => KnownHook[] = knownHooks, turnAt: number | null = null): MapHook | null {
+  const hooks = hooksOf(agent, all);
   const spans = state.get(agent)?.spans ?? [];
   // a taken prompt: the same hook line the chat shows, from the delivery (G568 round 2); no configured hook, no map hook
   // the plugin's own prompt hook span is part of it and does not end it (G576): the card holds the line until the turn

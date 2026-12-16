@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { redact } from "../core/redact";
+import { SCAN_DENY_DIRS as DENY_HOME_DIRS, SCAN_DENY_FILES as DENY_HOME_FILES, SCAN_DENY_NAMES as DENY_NAMES } from "../../plugin/shared/scanDeny";
 
 export const MAX_READ_BYTES = 200 * 1024;
 /** ~/.claude.json grows with every project and chat. It is read only for its MCP server entries, so it gets a bigger cap than other files. */
@@ -12,15 +13,8 @@ export const MAX_CLAUDE_JSON_BYTES = 16 * 1024 * 1024;
 export const userClaudeJson = () => join(process.env.HOME ?? homedir(), ".claude.json");
 export const capFor = (path: string) => (resolve(path) === userClaudeJson() ? MAX_CLAUDE_JSON_BYTES : MAX_READ_BYTES);
 
-/** File names that are never read, whatever the folder. Compared against the base name, case-insensitive. */
-export const DENY_NAMES: RegExp[] = [
-  /^\.env(\..*)?$/i, /\.pem$/i, /\.key$/i, /\.p12$/i, /^id_rsa/i, /^id_ed25519/i, /\.kdbx$/i,
-  /credentials/i, /secret/i, /token/i,
-];
-/** Folders (relative to home) that are never read. */
-export const DENY_HOME_DIRS = [".ssh", ".aws", ".gnupg", "Library/Keychains", ".config/gcloud"];
-/** Files (relative to home) that are never read. */
-export const DENY_HOME_FILES = [".docker/config.json", ".npmrc", ".netrc"];
+// The deny lists live once in plugin/shared/scanDeny.ts (the plugin hook reads the same file).
+export { DENY_HOME_DIRS, DENY_HOME_FILES, DENY_NAMES };
 
 const home = () => process.env.HOME ?? homedir();
 const inside = (p: string, root: string) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);

@@ -14,6 +14,8 @@ import "./director"; // load order: director first (routes <-> director import c
 import * as st from "./store";
 import { buildEnv, chromeSeat } from "./agent-config";
 import { defaultDef } from "./agentEnv";
+import { markLogin } from "../runtime/claudeLogin";
+import { authCommand, directorCommand } from "./director";
 import { postUpdateNotice, runPostUpdate } from "./postUpdate";
 import { layoutNotice, upgradeLayout } from "./layoutUpgrade";
 
@@ -41,7 +43,7 @@ test("a home with no account secret: no type setup, safe defaults on the shared 
   expect(upgradeLayout().ran).toBe(true);
   const m = JSON.parse(readFileSync(join(ROOT, "data", "layout-v2.json"), "utf8"));
   expect(m.signin).toBe(false);
-  expect(layoutNotice()).toBe(`2 agents move to the new layout after you sign in (Settings, Accounts). Until then they use the shared setup with safe defaults. Backup: ${m.backup}. Your old shared settings file is kept and not used for new agents.`);
+  expect(layoutNotice()).toBe(`2 agents move to the new layout after you sign in to Claude (Connections). Until then they use the shared setup with safe defaults. Backup: ${m.backup}. Your old shared settings file is kept and not used for new agents.`);
   rmSync(join(ROOT, "data", "layout-v2.json")); rmSync(join(ROOT, "backups"), { recursive: true }); for (const d of ["base", "types", "library"]) rmSync(join(agents, d), { recursive: true }); // the later tests run the step again, with an account
   put(join(ROOT, "accounts", "main", "oauth-token"), "made-up\n");
 });
@@ -78,4 +80,32 @@ test("a second run changes nothing", () => {
   const before = [...tree(ROOT), ...tree(agents), ...tree(homes)].filter((l) => !l.includes("/logs/") && !l.endsWith(".db d") && !/agentnet\.db/.test(l));
   expect(upgradeLayout().ran).toBe(false);
   expect([...tree(ROOT), ...tree(agents), ...tree(homes)].filter((l) => !l.includes("/logs/") && !l.endsWith(".db d") && !/agentnet\.db/.test(l))).toEqual(before);
+});
+
+// Root #20500: a spawn that names an account never runs on another one. No secret for "work": refused, not the owner's own sign-in.
+test("a spawn that names an account with no secret is refused and the error says to connect it", () => {
+  expect(existsSync(join(ROOT, "accounts", "work", "oauth-token"))).toBe(false);
+  let msg = ""; try { defaultDef("web-dev", "work"); } catch (e) { msg = (e as Error).message; }
+  expect(msg).toContain('"work"'); expect(msg).toContain("connect it in Connections");
+});
+test("an account with a secret gives its setup, and a spawn that names no account still uses the default", () => {
+  put(join(ROOT, "accounts", "work", "oauth-token"), "made-up\n");
+  expect(defaultDef("web-dev", "work")).toBe(join(agents, "types", "web-dev", "setup.json"));
+  expect(defaultDef("web-dev")).toBe(join(agents, "types", "web-dev", "setup.json"));
+  rmSync(join(ROOT, "accounts", "work"), { recursive: true });
+});
+// 16 Dec: main became a normal sign-in (no stored token) and each default spawn lost its setup and went to ~/.claude.
+test("a normal sign-in counts: a default spawn gets its setup, and the director is asked about the login folder", () => {
+  const main = join(ROOT, "accounts", "main"), work = join(ROOT, "accounts", "work"), cfg = join(ROOT, "config", "director.json");
+  rmSync(main, { recursive: true, force: true }); expect(defaultDef("web-dev")).toBeNull();
+  try {
+    for (const [id, d] of [["main", main], ["work", work]] as const) { mkdirSync(join(d, "claude"), { recursive: true }); markLogin(id); }
+    for (const id of ["main", "work"]) expect(defaultDef("web-dev", id)).toBe(join(agents, "types", "web-dev", "setup.json"));
+    // no setup: the director keeps the shared folder and takes only the login of the connected account
+    const login = `CLAUDE_SECURESTORAGE_CONFIG_DIR='${join(main, "claude")}' `;
+    expect(authCommand()).toBe(`${login}claude auth status`); expect(directorCommand("/tmp/x")).toContain(`&& ${login}claude --plugin-dir`);
+    const def = join(agents, "types", "root", "setup.json"); put(def, JSON.stringify({ account: "main" })); put(cfg, JSON.stringify({ def }));
+    expect(directorCommand("/tmp/x")).not.toContain("SECURESTORAGE"); // its setup names the account
+    expect(authCommand()).toBe(`CLAUDE_CONFIG_DIR='${join(main, "claude")}' claude auth status`);
+  } finally { for (const p of [main, work, cfg]) rmSync(p, { recursive: true, force: true }); }
 });

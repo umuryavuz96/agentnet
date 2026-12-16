@@ -71,7 +71,7 @@ function ownServices(): Service[] {
     return [{
       id, label: typeof e.label === "string" ? e.label : id, url: e.url, from: "own" as const, ...(typeof e.label === "string" ? {} : { unnamed: true }),
       ...(isObj(e.scopes) ? { scopes: e.scopes as Service["scopes"] } : {}), ...(isWeb(e.clientHelp) ? { clientHelp: e.clientHelp } : {}),
-      ...(start ? { start } : {}), ...(browserOf(e.browser) ? { browser: browserOf(e.browser)! } : {}),
+      ...(typeof e.card === "string" ? { card: e.card } : {}), ...(start ? { start } : {}), ...(browserOf(e.browser) ? { browser: browserOf(e.browser)! } : {}),
       ...(k ? { auth: "key" as const, key: { header: k.header, prefix: k.prefix }, keyFrom: { name: k.name } } : e.auth === "none" ? { auth: "none" as const } : {}),
     }];
   });
@@ -107,10 +107,11 @@ export function panelServices(): ServiceView[] {
   const built = builtinServices(), mine = new Set(built.map((s) => s.id)), list = cards("services").filter((c) => !mine.has(c.id)), keys = ownServices().some((s) => s.keyFrom) ? ownKeys() : {};
   // an own entry that the list has takes its card (line, maker, logo; the label when it has none); its address and sign-in stay its own
   const own = ownServices().filter((s) => !mine.has(s.id)).map(({ unnamed, start: _program, ...s }): Service => {
-    const k = cardOf(s, list), found = s.keyFrom ? { keyFrom: { name: s.keyFrom.name, found: !!keys[s.keyFrom.name] } } : {};
-    return k ? { ...s, ...found, ...(unnamed ? { label: k.label } : {}), about: k.about, category: k.category, maker: k.maker, ...pictureOf(k), ...(k.home ? { home: k.home } : {}), ...(k.id !== s.id ? { card: k.id } : {}) } : { ...s, ...found };
+    const k = cardOf(s, list), named = k ? undefined : list.find((c) => c.id === s.card), found = s.keyFrom ? { keyFrom: { name: s.keyFrom.name, found: !!keys[s.keyFrom.name] } } : {};
+    return k ? { ...s, ...found, ...(unnamed ? { label: k.label } : {}), about: k.about, category: k.category, maker: k.maker, ...pictureOf(k), ...(k.home ? { home: k.home } : {}), ...(k.id !== s.id ? { card: k.id } : {}) } : { ...s, ...found, ...(named ? { category: named.category, ...pictureOf(named) } : {}) };
   });
-  const ids = new Set([...mine, ...own.map((s) => s.id), ...own.flatMap((s) => s.card ?? [])]);
+  // an entry that only names a card borrows its picture (a second mailbox of Gmail): the list's own service stays in the list
+  const ids = new Set([...mine, ...own.map((s) => s.id), ...ownServices().flatMap((s) => cardOf(s, list)?.id ?? [])]);
   const browsers = Object.entries(library()).flatMap(([id, e]) => {
     const browser = isObj(e) && !ids.has(id) && !isWeb(e.url) && !e.keys ? browserOf(e.browser) : null;
     return browser ? [{ id, label: typeof (e as Record<string, unknown>).label === "string" ? (e as { label: string }).label : id, url: null, from: "own" as const, browser }] : [];

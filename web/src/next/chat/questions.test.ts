@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import "../../testPage";
 import { effect } from "vue";
 import { route } from "../../router";
 import { jumpTo, openOn, panelOf, questionsOpen, toggleQuestions } from "./questions";

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "sd-agentnet-"));
+delete process.env.AGENTNET_SWEEP; // CI and the release scripts set it to 0 for a whole run; these tests are about the sweep itself
 const { Database } = await import("bun:sqlite");
 const { db, useDatabase } = await import("../core/db");
 const { ROOT } = await import("../core/config");

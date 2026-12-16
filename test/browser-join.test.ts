@@ -89,7 +89,7 @@ test("a setup names browsers apart from connections: <service> is in main, <brow
 test("the folder holds one Playwright entry per browser with the gate's address, and no token, cookie or folder path", () => {
   const a = agent({ browser: ["shop"], servers: ["docs"] }), b = prepareEnv(row(a.id), project), d = cfg.ownConfigDir(a.name);
   const e = json(join(d, ".claude.json")).mcpServers["browser-main"];
-  expect(e).toEqual({ type: "stdio", command: "/bin/sh", args: ["-c", expect.stringContaining("$AGENTNET_TOKEN_FILE"), "npx", "@playwright/mcp@latest", "--cdp-endpoint", expect.stringMatching(/^ws:\/\/[^/]+:\d+\/browsers\/main\/cdp$/)] });
+  expect(e).toEqual({ type: "stdio", command: "/bin/sh", args: ["-c", expect.stringContaining("$(cat '"), "npx", "@playwright/mcp@latest", "--cdp-endpoint", expect.stringMatching(/^ws:\/\/[^/]+:\d+\/browsers\/main\/cdp$/)] });
   expect(e.args[1]).toContain("PLAYWRIGHT_MCP_CDP_HEADERS"); // the header goes in the program's environment, never on its command line
   expect(e.args).not.toContain("--isolated"); // a new context would be a new empty profile: the gate refuses it
   expect(b.mcpServers.sort()).toEqual(["browser-main", "docs"]);
@@ -103,11 +103,11 @@ test("the folder holds one Playwright entry per browser with the gate's address,
 test("the started browser tool gets the agent's token as its header, and the token is on no command line of its process tree", async () => {
   const lib = json(join(t, "agents", "library", "servers.json")), mark = join(t, "mark");
   // a stand-in for Playwright: it says whether it got the header, and stays a moment so that its command line can be read
-  lib.playwright = { type: "stdio", command: "/bin/sh", args: ["-c", `[ "$PLAYWRIGHT_MCP_CDP_HEADERS" = "Authorization: Bearer $(cat "$AGENTNET_TOKEN_FILE")" ] && echo header > "${mark}"; sleep 3`] };
+  lib.playwright = { type: "stdio", command: "/bin/sh", args: ["-c", `[ "$PLAYWRIGHT_MCP_CDP_HEADERS" = "Authorization: Bearer $(cat "$WANT_FILE")" ] && echo header > "${mark}"; sleep 3`] };
   put(join(t, "agents", "library", "servers.json"), lib);
   const a = agent({ browser: ["shop"] }); prepareEnv(row(a.id), project);
   const e = json(join(cfg.ownConfigDir(a.name), ".claude.json")).mcpServers["browser-main"], tokenFile = put(join(t, "token"), a.token);
-  const p = Bun.spawn([e.command, ...e.args], { env: { PATH: process.env.PATH!, AGENTNET_TOKEN_FILE: tokenFile }, stdout: "ignore", stderr: "ignore" });
+  const p = Bun.spawn([e.command, ...e.args], { env: { PATH: process.env.PATH!, WANT_FILE: tokenFile }, stdout: "ignore", stderr: "ignore" });
   try {
     await Bun.sleep(1000);
     const all = (await new Response(Bun.spawn(["ps", "-axww", "-o", "pid=,ppid=,command="]).stdout).text()).split("\n").map((l) => /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(l)).filter((m) => m !== null);

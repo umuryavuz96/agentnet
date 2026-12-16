@@ -2,11 +2,13 @@
 // seam existed (agentRestart.ts, launch.ts, feed.ts). Typing, interrupting and answering a prompt are here, on the tmux helpers of terminal.ts.
 // The transcript path is the exception: where Claude Code keeps a session's file is Claude's own rule, so the rule lives here.
 // The pieces that are pure data mapping live here, moved from their callers: the usage keys, the price table, the account windows.
+import { PERMISSION_MODE_VIEWS } from "./permissionModes";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import PRICES from "../core/modelPrices.json";
 import { readUsage } from "./claudeUsage";
+import { refreshUsage } from "./claudeUsageApi";
 import { developmentAsk, pressPermission } from "./paneDialog";
 import type { AgentDeps } from "../net/agentRestart";
 import { bin as claudeBin, claudeCommand, launch, transcriptSlug } from "./claudeStart";
@@ -14,8 +16,10 @@ import { firstUrl, plain, type Connect, type PastePrompts } from "./connect";
 import { defaultConfigDir } from "../core/layout";
 import { CONFIG_DIR_ENV } from "./claudeEnv";
 import { claudeJsonPath, preAnswerProject } from "./claude-trust";
+import { look } from "./claudeLive";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
 import type { AccountState, Caps, Handle, Mark, ModelInfo, Runtime, Tok, Usage } from "./types";
+import { CLAUDE_SETUP } from "./setup";
 
 /** The modules the adapter delegates to, loaded on the first call. A test hands in fakes; the real set is `claudeParts`. */
 export interface ClaudeParts {
@@ -46,10 +50,7 @@ const CLAUDE_PROMPTS: PastePrompts = {
 export const claudeConnect: Connect = {
   kind: CLAUDE_KIND,
   label: "Claude",
-  methods: [
-    { kind: "paste-code", label: "Sign in with Claude", hint: "A sign-in page opens in your browser. Copy the code it shows and paste it here." },
-    { kind: "oauth-browser", label: "Sign in with Claude (this Mac only)", hint: "A browser window opens on this Mac. Sign in there." },
-  ],
+  method: { kind: "paste-code", label: "Sign in with Claude", hint: "A sign-in page opens in your browser. Copy the code it shows and paste it here." },
   sharedHome: true,
   home: () => process.env[CONFIG_DIR_ENV] || defaultConfigDir(homedir()),
   env: () => ({}),
@@ -64,10 +65,16 @@ export const claudeConnect: Connect = {
       return { connected: null, account: null };
     },
   },
-  browser: { argv: (env) => [claudeBin(env), "auth", "login"] },
-  paste: { argv: (env) => [claudeBin(env), "auth", "login"], parse: (screen) => { const s = plain(screen), at = s.search(/visit:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: CLAUDE_PROMPTS }, // "If the browser didn't open, visit:" then the link; it reads the code on stdin
+  paste: { argv: (env) => [claudeBin(env), "auth", "login"], localBrowser: { argv: (env) => [claudeBin(env), "auth", "login"], hint: "A sign-in page opens in a browser on this Mac. Sign in there." }, parse: (screen) => { const s = plain(screen), at = s.search(/visit:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: CLAUDE_PROMPTS }, // "If the browser didn't open, visit:" then the link; it reads the code on stdin
   disconnect: false,
 };
+
+/** The permission mode the footer of the pane shows. No mode line: the default mode. */
+export function modeOf(shown: string): string {
+  const foot = shown.replace(ANSI, "").split("\n").slice(-4).join("\n").toLowerCase();
+  return /bypass permissions on/.test(foot) ? "bypassPermissions" : /accept edits on/.test(foot) ? "acceptEdits" : /plan mode on/.test(foot) ? "plan" : /auto mode on/.test(foot) ? "auto" : "default";
+}
+const MODE_PRESSES = PERMISSION_MODE_VIEWS.length; // one full cycle at most: the modes of the list
 
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 /** Does the pane (`capture-pane -e`) show an empty input box? Keys typed over a dialog would answer it, and over a draft
@@ -86,7 +93,7 @@ const targetOf = (h: Handle): string => h.terminal ?? sessionTarget(h.session);
 const PRESS_PAUSE_MS = 250;
 /** The command menu opens first: the Enter that runs a typed command waits for it. */
 const MENU_MS = 300;
-const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: true, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true };
+const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: true, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true, settingsHooks: true };
 
 /** The mark of the maker of Claude models: one path, drawn by the web (VendorMark.vue). */
 export const CLAUDE_MARK: Mark = { viewBox: "0 0 24 24", paths: [{ d: "m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z", fill: "#D97757" }] };
@@ -144,7 +151,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
     label: "Claude Code",
     mark: CLAUDE_MARK,
     maker: "anthropic",
-    caps: CAPS,
+    caps: CAPS, ...CLAUDE_SETUP,
     cmd: claudeCommand,
     connect: claudeConnect,
     launch,
@@ -174,7 +181,7 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
     },
     refusePermission(h) {
       const t = targetOf(h), shown = screen(t);
-      if (shown === null || !/Esc to cancel/.test(shown)) return { ok: false, reason: "no-prompt" };
+      if (shown === null || !/Esc to cancel/i.test(shown)) return { ok: false, reason: "no-prompt" };
       return press(t, ["Escape"]) ? { ok: true } : { ok: false, reason: "refused" };
     },
     confirmStart(h) {
@@ -200,8 +207,51 @@ export function claudeRuntime(parts: ClaudeParts = claudeParts): Runtime {
       return tokOf(source === "event" ? { ...raw, cache_creation: { ephemeral_5m_input_tokens: raw.ephemeral_5m_input_tokens, ephemeral_1h_input_tokens: raw.ephemeral_1h_input_tokens } } : raw);
     },
     models: () => claudeModels(),
+    startModes: () => PERMISSION_MODE_VIEWS,
+    // Model and effort: the CLI's own /model and /effort, typed into the session between turns (Claude Code queues a line typed mid-turn until the turn ends).
+    // Mode has no slash command: Shift+Tab presses go through setMode until the footer shows it.
+    liveSettings: { mode: true, model: true, effort: true },
+    async liveType(h, key, line) {
+      const t = targetOf(h), shown = screen(t, { codes: true });
+      if (shown === null || !inputReady(shown)) return { ok: false, reason: `${h.agent}'s terminal shows a dialog or typed text, so nothing was typed. Open its window.` };
+      const before = screen(t, { history: 2000 });
+      if (before === null || !typeText(t, line)) return { ok: false, reason: "tmux refused the command." };
+      await wait(MENU_MS);
+      if (!press(t, ["Enter"])) return { ok: false, reason: "tmux refused the keys." };
+      return look(t, key, line.slice(line.indexOf(" ") + 1), before);
+    },
+    async setMode(h, mode) {
+      const t = targetOf(h), read = () => { const s = screen(t, { codes: true }); return s === null ? null : { ready: inputReady(s), mode: modeOf(s) }; };
+      let now = read();
+      if (!now) return { ok: false, reason: "tmux refused to show the session" };
+      if (now.mode === mode) return { ok: true };
+      if (!now.ready) return { ok: false, reason: `${h.agent}'s terminal shows a dialog or typed text, so no key was pressed.` };
+      const start = now.mode; // one full cycle: stop when the footer is back at the mode it began with (the cap is for a footer that never changes)
+      for (let i = 0; i < MODE_PRESSES; i++) { if (!press(t, ["BTab"])) return { ok: false, reason: "tmux refused the keys." }; await wait(MENU_MS); now = read(); if (now?.mode === mode || now?.mode === start) break; }
+      return now?.mode === mode ? { ok: true } : { ok: false, reason: `The mode ${mode} did not show after one full cycle of Shift+Tab. Claude Code may not offer it in this session.` };
+    },
+    liveVia: "terminal",
+    liveWire(p) {
+      const w: Record<string, string> = {}, safe = /^[A-Za-z0-9._:[\]-]+$/;
+      for (const [k, v] of [["model", p.model], ["effort", p.effort]] as const) {
+        if (!v) continue;
+        if (!safe.test(v)) return { ok: false, reason: `${k} ${JSON.stringify(v)} has characters a command cannot carry` };
+        w[k] = `/${k} ${v}`;
+      }
+      if (p.mode) w.mode = p.mode; // a start mode of the list (the route checked it); setMode presses the keys
+      return { ok: true, wire: w };
+    },
+    tokenAccounts: { setupHint: "claude setup-token", signin: {
+      argv: (env) => [claudeBin(env), "setup-token"],
+      env: (dir) => ({ HOME: dir, [CONFIG_DIR_ENV]: dir, BROWSER: "/usr/bin/false" }),
+      link: (screen) => firstUrl(screen),
+      needsCode: (screen) => /paste\s+code\s+here/i.test(screen),
+      token: (screen) => /\bsk-ant-oat01-[A-Za-z0-9_-]+\b/.exec(screen)?.[0] ?? null,
+      hint: "Sign in with the account you want here. If this browser is signed in to another account, open the link in a private window.",
+    } },
     priceDoc: () => (PRICES as { _doc?: string })._doc ?? null,
-    account(now): AccountState { return readUsage(now); },
+    async refreshAccount(ids): Promise<void> { await Promise.all([...new Set(["main", ...(ids ?? [])])].map((account) => refreshUsage({ account }))); },
+    account(now, id): AccountState { return readUsage(now, undefined, id); },
   };
 }
 

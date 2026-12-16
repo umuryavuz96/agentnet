@@ -1,3 +1,5 @@
+Gemini was removed on 2026-12-15 (AGENT-1280).
+
 # How agentnet stays provider-agnostic
 
 This doc describes the code at base `0e78362b`. Each claim names its file. Check a claim in its file before you rely on it.

@@ -22,7 +22,7 @@ Body: `name`, `job`, `boss`, `project`, `team`, and optional `model`, `effort`, 
 `risk` (0-3, default 1), `need` (persona keywords) and `ask` (the owner's words; they can name a model). When `model`, `effort` or `soul`
 is missing, the service picks it: the estimated hours of the brief, or of `job` and `goal` with no brief, pick the model ([model-routing.md](model-routing.md)); a value you give always wins. The 201 reply adds
 `model`, `effort`, `soul`, `audit` (`mode=… model=… effort=… hours=… pct=… reason=…` and `soul=…` lines) and `warnings`. The audit line is kept on the
-agent record. In reserve mode (a usage window at or above its own stop line, 95% by default) the spawn is refused with 409 `Reserve mode`. Members (`kind: "member"`) are not routed.
+agent record. In reserve mode (a usage window at or above its own stop line, 95% by default) a spawn goes to another provider or account that has room; with none it is refused with 429 and the reason of each provider, and a spawn that names a model of the default provider with 409 `Reserve mode`. Members (`kind: "member"`) are not routed.
 `name`, `boss`, `team` and `project` are placed the same way (see "Where a new agent lands" in docs/director.md); the reply adds `name`, `boss`, `team`, `compact_window` (tokens) and `reasons`.
 **Goal.** `goal` (8+ characters) is required for a new agent: the outcome that means it is done, not what it does (that is `job`). A missing or short goal
 is refused with 422 `goal is required: what does done look like?`. Exempt: root, channel bots joining as `kind: "member"` (`agentnet-join.sh`), and the auto team
@@ -83,6 +83,7 @@ A check is a thing only the owner can verify in the real world. It outlives the 
 - `GET /v1/agent/checks?state=pending|answered`: root sees all, an agent its own (MCP tool `list_checks`, root).
 - `GET /v1/panel/checks?state=`: the list for the page.
 - `POST /v1/panel/checks/{id}/resolve {option, note?}` (the label or index of one of the check's options; note is optional on every answer): a panel write (root only). It sends root a `report` from `owner`, subject `Owner answered "<label>": <question>`, with the note. It never spawns or closes anything: root decides. 409 when already resolved.
+- `POST /v1/panel/checks/{id}/close {reason}`: a panel write (root only). A pending check closes with the reason (state `closed`, `closeReason`). A check also closes by itself when its asker is despawned or gone, and after 24 h (`expire_h` in config/checks.json). 409 when not pending. CLI: `agentnet check close <id> --reason "..."`.
 - The panel stream sends a `check` frame (whole row) on every create and resolve; the snapshot carries `checks` (pending plus those answered in the last 30 s).
 
 ## Connections
@@ -144,6 +145,8 @@ on every address. The return page on agentnet's own address shows a touch screen
 **Files:** `$AGENTNET_HOME/connections/<name>/` (0700) holds `connection.json` and `secret.json` (0600). No answer, frame or log line carries
 anything of `secret.json`, and the chat's file route refuses the folder. An agent runs as the same user, so its shell can still open the file.
 
+**A borrowed logo:** an own entry can hold `card: "<id>"`, the id of a service of the public list. Its row then shows that service's logo (for example a second mailbox of Gmail). Nothing else is taken, and the list keeps its own service.
+
 **A program as the service** (`src/net/connections/local.ts`): an own entry with `auth` `key` or `none` and a loopback `url` (127.0.0.1, ::1, localhost) can hold `start: {command, args?, env?}`. `command` is an absolute path; `args` and `env` hold strings only. An entry with `start` and another address, or a bad `start`, is no service. At the first call to `/connections/{name}/mcp`, agentnet starts the program, waits up to 20 s for its port and goes on as for any key service. One process runs for a connection; the next calls reuse it. After a crash the next call starts it again, with a pause that grows while it keeps failing (1 s, 2 s, ... 30 s). Removing the connection or stopping the server stops it. The program gets `PATH`, `HOME` and `start.env` only; the key goes in each request. Its output goes to `logs/local-<name>.log`. The connection row holds `program`: `running`, `starting`, `stopped` or `failed: <reason>`. `GET /v1/panel/connections` never lists `start`.
 
 **Built-in services** (`src/net/connections/builtin/`): agentnet serves some services itself, with no outside MCP server. `GET /v1/panel/connections` lists them in `services` with `from: "builtin"`, `auth: "key"` and `url: ""`. An entry of the registry has `id`, `label`, `about`, `auth`, `checkKey(key)` (answers the account's label), `tools` and `call(name, args, {key, conn})`. The first entry is `telegram`: one connection is one bot.
@@ -166,14 +169,22 @@ when the owner has signed in. `usedBy` lists each type whose setup names the con
 
 ### Providers (a provider's own CLI)
 
-The registry of runtimes says what each provider offers (`Runtime.connect`, `src/runtime/connect.ts`): its methods (`device-code`, `api-key`, `oauth-browser`) and how its sign-in is read. The page draws a card for each. The secret stays in `accounts/<folder>/` (0700, files 0600); no answer, event or log holds a key or a token. Owner only. Code: `src/net/connections/providers.ts`.
+The registry of runtimes says what each provider offers (`Runtime.connect`, `src/runtime/connect.ts`): its one method (`method`, AGENT-1244: `key`, `device-code`, `paste-code`, `redirect-to-server` or `endpoint`) and how its sign-in is read. A `paste-code` provider may also declare a local browser (`localBrowser: true`): the page offers it only to a viewer on the machine of the server, and starts it with `method: "oauth-browser"`. Today's kinds: Claude and Antigravity `paste-code`, Codex `device-code`, the API provider `endpoint`. See "Connect methods" in docs/architecture/accounts.md. The page draws a card for each. The secret stays in `accounts/<folder>/` (0700, files 0600); no answer, event or log holds a key or a token. Owner only. Code: `src/net/connections/providers.ts`.
+
+For providers with `multiAccount`, send the account id in `account`. An absent id means `main`. For example, start `work` with `POST /v1/panel/connections/providers/codex/start` and `{"account":"work"}`. Use the same `account` in `/code`, `/choice`, `/finish`, and `/disconnect`. For example, send `{"account":"work","code":"example"}` to `/code`, `{"account":"work","n":1}` to `/choice`, and `{"account":"work"}` to `/finish` or `/disconnect`. The main account keeps a configured account home.
+
 
 | Route | Does |
 |---|---|
-| `GET /v1/panel/connections/providers` | `{providers: [{kind, label, methods: [{kind, label, hint?}], status: {connected: boolean or null, account}, login}]}`. `connected: null`: cannot tell, never blocks. `account`: a fixed word (`ChatGPT`, `API key`, `Google login`). `login`: the sign-in that runs or ran last, `{id, method, state, url, code, expiresAt, reason}`, else null |
-| `POST /v1/panel/connections/providers/:kind/start {method, key?, from?, env?}` | `device-code`: starts the CLI's sign-in and answers when the link and one-time code are known (`login.state` `waiting`). `api-key`: writes `key`, or the variable `env` of the owner's env file with `from: "env"`, and answers the status. 404 unknown provider, 422 unknown method or a bad key |
-| `POST /v1/panel/connections/providers/:kind/finish` | Reads the state again; a waiting login ends as `done` when the account folder says signed in. The page calls it every 2 s while a login waits |
-| `POST /v1/panel/connections/providers/:kind/disconnect` | Cancels a login that runs, asks the CLI to sign out and removes the account's secret files |
+| `GET /v1/panel/connections/providers` | `{providers: [{kind, label, method: {kind, label, hint?, manual?}, localBrowser, methods: [method], status: {connected: boolean or null, account}, login}]}`. `methods` is `[method]`, kept for one release for a page that is still cached; read `method`. `connected: null`: cannot tell, never blocks. `account`: a fixed word (`ChatGPT`, `API key`, `Google login`). `login`: the sign-in that runs or ran last, `{id, method, state, url, code, expiresAt, reason}`, else null |
+| `GET /v1/panel/connections/providers/:kind/accounts` | Lists named accounts with their sign-in state, agent count, and usage windows. For example, `GET /v1/panel/connections/providers/codex/accounts` returns `{accounts: [{id: "main", connected: true, usage: {...}}]}`. |
+| `DELETE /v1/panel/connections/providers/:kind/accounts/:id` | Signs out and removes an account. A live agent using it gives 409. For example, `DELETE /v1/panel/connections/providers/codex/accounts/work` returns `{removed: "work"}`. |
+| `POST /v1/panel/connections/providers/:kind/start {method?, account?, key?, from?, env?}` | `method` is the provider's own kind, else `oauth-browser` for a provider with a local browser; the old word `api-key` is read as `key` for one release. `device-code`: starts the CLI's sign-in and answers when the link and one-time code are known (`login.state` `waiting`). `paste-code`: starts the CLI's remote sign-in and answers with the sign-in page link (`login.needsCode`); the code follows on `/code`. `key`: writes `key`, or the variable `env` of the owner's env file with `from: "env"`, and answers the status. 404 unknown provider, 422 unknown method or a bad key |
+| `POST /v1/panel/connections/providers/:kind/code {code, account?}` | `paste-code`: the code goes to the CLI's stdin once and is never logged. 409 when a code went already, 422 for an empty or too long code |
+| `POST /v1/panel/connections/providers/:kind/choice {n, account?}` | `paste-code`: the answer to a numbered prompt the CLI asks after the code (`login.state` `waiting-choice`, `login.choices`). One answer for each prompt. 409 when none waits, 422 when `n` is not a whole number from 1 to the highest option |
+| `POST /v1/panel/connections/providers/:kind/finish {account?}` | Reads the state again; a waiting login ends as `done` when the account folder says signed in. The page calls it every 2 s while a login waits |
+| `POST /v1/panel/connections/providers/:kind/cancel {account?}` | Stops a sign-in that runs. A login that is there stays; only a folder that this sign-in made, with no login in it, goes |
+| `POST /v1/panel/connections/providers/:kind/disconnect {account?}` | Cancels a login that runs, asks the CLI to sign out and removes the account's secret files. The main account of a provider with no Disconnect keeps its login: there it only stops a running sign-in |
 
 ## Public catalog
 
@@ -748,3 +759,15 @@ Admin (root agent token, scan phase only): `GET /v1/admin/adopt/facts`, `POST /v
 First-run checklist (panel, this machine only, owner only): `GET /v1/panel/setup` answers `{platform, home, firstRun, rows, ready, busy}` from read-only checks (`xcode-select -p`, the search path, `claude auth status`). `POST /v1/panel/setup/install {id}` runs the one fixed command of a row (`clt`, `brew`, `tmux`, `claude`, `signin`); any other id is 400 and no text of the request reaches a shell. One install runs at a time and rows go in order (409). Output is read as it comes; `GET` carries each row's last lines, so the page polls it. Homebrew (it asks for the Mac password) and the sign-in open a Terminal window.
 
 Director launch (panel): `GET /v1/panel/director` and `GET /v1/panel/adopt` carry `launch {state: idle|starting|waiting|connected|failed, startedAt, deadlineAt, stage: session|claude|trust|hello, error?, sessionName, attach, pane?, dialog?}`. `connected` only for a root hello after `startedAt`; the deadline is 300 s. `dialog {kind: trust|mcp, title, options[{id,label,selected}]}` is set while Claude Code waits at a trust or MCP-approval dialog; `POST /v1/panel/director/answer {option}` (root only) moves the cursor to that option and presses Enter, only when the pane shows exactly that dialog (409 otherwise). Option ids: trust `yes|no`, mcp `use|all|skip`. Retry a failed start with `POST /v1/panel/director/start {dir, restart:true}`. Sign-in: `GET /v1/panel/director` carries `auth {signedIn, authMethod, loginExpiresAt, error}`, the answer of `claude auth status` for the director's config folder (`null` before the first check; `signedIn: null` = could not check, which blocks nothing). `?check=1` asks again; without it the answer is the cached one (checked at server start, before each director start, and every 60 s while not signed in). While `signedIn` is `false` a start answers 422 `not-signed-in` and opens no terminal. `root` is false for a director that is only starting while its launch failed. The adopt view also adds `report.findings[].change {before, after}` and `report.after {director, agents, stay, off, messaging}`.
+
+## Bring your own setup (after an update)
+
+An install that used `~/.claude` for its agents can copy that setup into `~/.agents`, so new agents get it. Copy only: nothing in `~/.claude` changes. Owner only.
+
+| Route | What it does |
+| --- | --- |
+| `GET /v1/panel/setup-move/offer` | The offer the page shows after the Claude sign-in, or none |
+| `GET /v1/panel/setup-move/preview` | `{id, items: [{id, kind, name, canMove, why?, keys?}], undo}`. Key names only, never a value |
+| `POST /v1/panel/setup-move/apply {id, items}` | Copies the items. Key values go to `config/agent-keys.env` (0600) in the data folder. 409 when the setup changed since the preview |
+| `POST /v1/panel/setup-move/undo` | Takes the last copy back. `kept` names the files that were changed since and stay |
+| `POST /v1/panel/setup-move/dismiss` | Hides the offer. Settings, Agent setup opens the list again |

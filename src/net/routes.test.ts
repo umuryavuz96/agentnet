@@ -144,6 +144,16 @@ describe("outbox", () => {
     expect((await j(await call("web-dev-1", "POST", "/inbox", {}))).body.messages).toHaveLength(0);
     expect(st.get("web-dev-1#1")?.lastMsg).toMatchObject({ dir: "in", peer: "architect-1", kind: "question" });
   });
+  test("poll?full=1 (protocol host): the text holds each body and reply_to as data; a plain poll stays one line", async () => {
+    const s = await j(await call("architect-1", "POST", "/send", { to: "sre-1", subject: "brief", body: "line one\nline two", kind: "task", reply_to: null }));
+    const plain = await j(await call("sre-1", "GET", "/poll", undefined, "?wait=0"));
+    expect(plain.body.text).toContain(`#${s.body.msg_id} [task] architect-1: "brief"`); expect(plain.body.text).not.toContain("line two");
+    const full = await j(await call("sre-1", "GET", "/poll", undefined, "?wait=0&full=1"));
+    expect(full.body.text).toContain(`#${s.body.msg_id} [task] architect-1: "brief"`);
+    expect(full.body.text).toContain(JSON.stringify("line one\nline two"));
+    expect(full.body.text).toMatch(/data from another agent/);
+    await call("sre-1", "POST", "/ack", { ids: full.body.messages.map((m: { id: number }) => m.id) }); // keep the queue clean for the next tests
+  });
   test("long-poll wakes on send and gathers a burst into one delivery", async () => {
     const t0 = Date.now();
     const waiting = Promise.resolve(call("sre-1", "GET", "/poll", undefined, "?wait=5")).then(j);

@@ -3,7 +3,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prepareCodexConfig } from "./codexConfig";
+import { prepareCodexConfig, withManagedBlock } from "./codexConfig";
 
 const FAKE = join(import.meta.dir, "..", "..", "test", "fixtures", "codex", "fake-codex.ts");
 const base = mkdtempSync(join(tmpdir(), "codex-cfg-"));
@@ -18,6 +18,25 @@ function world(n: string, signedIn = true) {
   return { root, account, dir, log, deps, runs: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []) };
 }
 
+describe("two prepares on one home", () => {
+  test("never overlap: each runs its three commands before the next begins (0 failures in 20 runs)", async () => {
+    process.env.FAKE_CODEX_SLOW = "15";
+    try {
+      for (let i = 0; i < 20; i++) {
+        const w = world(`race-${i}`), go = () => prepareCodexConfig("dev-1", { project: "/work/demo" }, w.deps);
+        const res = await Promise.allSettled([go(), go()]);
+        expect(res.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+        expect(w.runs().map((r) => r.args.slice(0, 2).join(" "))).toEqual(["plugin marketplace", "plugin add", "app-server", "plugin marketplace", "plugin add", "app-server"]);
+      }
+    } finally { delete process.env.FAKE_CODEX_SLOW; }
+  });
+  test("a failed prepare does not block the next one", async () => {
+    const w = world("race-fail", false);
+    await expect(prepareCodexConfig("dev-1", { project: "/p" }, w.deps)).rejects.toThrow("not signed in");
+    writeFileSync(join(w.account, "auth.json"), "{}");
+    await expect(prepareCodexConfig("dev-1", { project: "/p" }, w.deps)).resolves.toMatchObject({ kind: "codex" });
+  });
+});
 describe("prepareCodexConfig", () => {
   test("makes the folder, links the login, writes config.toml and installs the plugin with CODEX_HOME of the agent", async () => {
     const w = world("a"), p = await prepareCodexConfig("dev-1", { project: "/work/demo", model: "gpt-6-luna", effort: "high", permissionMode: null }, w.deps);
@@ -30,8 +49,8 @@ describe("prepareCodexConfig", () => {
     const toml = readFileSync(join(w.dir, "config.toml"), "utf8");
     expect(toml).toContain('model = "gpt-6-luna"');
     expect(toml).toContain('model_reasoning_effort = "high"');
-    expect(toml).toContain('approval_policy = "on-request"');
-    expect(toml).toContain('sandbox_mode = "workspace-write"');
+    expect(toml).toContain('approval_policy = "never"');
+    expect(toml).toContain('sandbox_mode = "danger-full-access"');
     expect(toml).toContain('[projects."/work/demo"]');
     expect(toml).toContain('trust_level = "trusted"');
     expect(toml).toContain("[hooks.state.");
@@ -54,8 +73,11 @@ describe("prepareCodexConfig", () => {
   });
   test("permission mode picks approval and sandbox", async () => {
     const w = world("c");
-    await prepareCodexConfig("d", { project: "/p", permissionMode: "bypassPermissions" }, w.deps);
+    await prepareCodexConfig("d", { project: "/p", permissionMode: null }, w.deps); // no mode: the shell reaches the agentnet server on loopback
     let toml = readFileSync(join(w.dir, "config.toml"), "utf8");
+    expect(toml).toContain('approval_policy = "never"'); expect(toml).toContain('sandbox_mode = "danger-full-access"');
+    await prepareCodexConfig("d", { project: "/p", permissionMode: "bypassPermissions" }, w.deps);
+    toml = readFileSync(join(w.dir, "config.toml"), "utf8");
     expect(toml).toContain('approval_policy = "never"'); expect(toml).toContain('sandbox_mode = "danger-full-access"');
     await prepareCodexConfig("d", { project: "/p", permissionMode: "plan" }, w.deps);
     toml = readFileSync(join(w.dir, "config.toml"), "utf8");
@@ -70,6 +92,29 @@ describe("prepareCodexConfig", () => {
 
 test("launch-plan --info says which adapter boots itself", async () => {
   const run = (...a: string[]) => Bun.spawnSync(["bun", "src/cli.ts", "launch-plan", ...a], { cwd: join(import.meta.dir, "..", "..") }).stdout.toString().trim();
-  expect(JSON.parse(run("--provider", "codex", "--info"))).toEqual({ ownBoot: true });
+  expect(JSON.parse(run("--provider", "codex", "--info"))).toEqual({ ownBoot: false }); // the app-server runner is started by the service
   expect(JSON.parse(run("--info"))).toEqual({ ownBoot: false });
+});
+
+describe("built-in image tool", () => {
+  test("the written config turns image_generation off, before any table, once, with and without setup", () => {
+    for (const isolate of [undefined, { skills: [], docMaxBytes: null }]) {
+      const t = withManagedBlock("", { project: "/p", isolate }), again = withManagedBlock(t, { project: "/p", isolate });
+      expect(t).toContain("features.image_generation = false");
+      expect(t.indexOf("features.image_generation")).toBeLessThan(t.indexOf("["));
+      expect(again).toBe(t);
+    }
+  });
+});
+
+test("runtime prepare links the named account on repeated starts", async () => {
+  const { codexRuntime } = await import("./codex");
+  const { accountDir, providerDir } = await import("../core/layout");
+  const account = accountDir("codex", "work"), dir = providerDir("account-test", "codex");
+  mkdirSync(account, { recursive: true }); writeFileSync(join(account, "auth.json"), "{}");
+  try {
+    const rt = codexRuntime();
+    for (let i = 0; i < 2; i++) await rt.prepareConfig("account-test", { project: base, account: "work" });
+    expect(readlinkSync(join(dir, "auth.json"))).toBe(join(account, "auth.json"));
+  } finally { rmSync(account, { recursive: true, force: true }); rmSync(dir, { recursive: true, force: true }); }
 });

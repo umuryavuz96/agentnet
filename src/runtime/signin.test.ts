@@ -71,7 +71,7 @@ describe("the command asks about the director's config folder", () => {
   test("own config dir: the dir and the secret file are passed through the shell, the secret never read", async () => {
     const t = mkdtempSync(join(tmpdir(), "own-auth-")), f = join(t, "oauth-token");
     writeFileSync(f, "tok-secret", { mode: 0o600 });
-    const cmd = dr.authCommand({ dir: join(t, "claude"), env: "CLAUDE_CODE_OAUTH_TOKEN", file: f });
+    const cmd = dr.authCommand({ dir: join(t, "claude"), env: "CLAUDE_CODE_OAUTH_TOKEN", read: `cat ${dr.sq(f)}` });
     expect(cmd).not.toContain("tok-secret");
     const seen = stub('{"loggedIn": true}', 0);
     writeFileSync(join(seen, "claude"), `#!/bin/sh\nprintf '{"loggedIn": true, "authMethod": "%s|%s"}' "$CLAUDE_CONFIG_DIR" "\${CLAUDE_CODE_OAUTH_TOKEN:+set}"\n`);

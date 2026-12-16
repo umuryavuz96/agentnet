@@ -33,8 +33,8 @@ export interface Capability {
   since: string;
   /** The retired name this one replaces. */
   replaces?: string;
-  /** Registered only when the agent has a line (hello says `lines`). */
-  needs?: "line";
+  /** `line`: registered only when the agent has a line (hello says `lines`). `grant`: registered only when the agent's setup lists the tool (hello says `grants`). */
+  needs?: "line" | "grant";
   /** Where it exists: the tool name, the chat kind id or the route. */
   surface: string;
 }
@@ -63,13 +63,13 @@ export const CAPABILITIES: Capability[] = [
   t({ id: "team_tasks", group: "messaging", load: "start", reason: "the team board is the team's task list", summary: "The shared team board: list the team, its tasks and channel; add, claim, start or finish a team task.",
     when: "You work in a team and need its tasks. The lead and root may move any task.", example: { call: { team: "t1", action: "list" } } }),
   // ---- plan
-  t({ id: "plan_set", group: "plan", load: "start", reason: "the job plan is the first thing an agent sets", summary: "Set the plan of your job: at most 7 steps, each an outcome the brief asks for.",
+  t({ id: "plan_set", group: "plan", load: "start", reason: "the job plan is the first thing an agent sets", summary: "Plan: one short outcome title per step, under 80 characters; checks go in the brief's Details, not the step line.",
     when: "You start a job and the brief has no `## Steps` section. Allowed until your first step is closed, and once more to adjust.", not_when: "Not 'read the brief', 'commit' or 'report' as steps.", replaces: "task_add",
     example: { call: { steps: ["Write the failing test", "Fix it", "Run the full suite"] } } }),
   t({ id: "step_done", group: "plan", load: "start", reason: "each step closes with proof", summary: "Close your active step with proof; the next step becomes active by itself.",
     when: "A step is finished. evidence lines: commit: <hash> | file: <path> | check: <PASS line> | shot: <path> | msg: <id> | none: <why>.", replaces: "task_done",
     detail: "The server checks what it can and shows the rest as not verified. For real work, fill the decision fields too: they become a trail the next agent finds.", example: { call: { evidence: ["check: bun test 12 pass 0 fail"] } } }),
-  t({ id: "step_add", group: "plan", load: "start", reason: "scope grows during a job", summary: "Add one step to your plan when the scope grew; it runs after the active step.",
+  t({ id: "step_add", group: "plan", load: "start", reason: "scope grows during a job", summary: "Add a short outcome title under 80 characters; checks go in the brief's Details, not the step line.",
     when: "Your boss or root asked for more. because is that message id, or \"self\". A job holds 12 steps at most, dropped ones not counted, and 2 of your own.", example: { call: { text: "Fix the lint errors", because: "self" } } }),
   t({ id: "step_drop", group: "plan", load: "start", reason: "a plan step can stop applying", summary: "Drop an open step that no longer applies; the reason shows on your plan and in the report.",
     when: "A step is not needed any more.", example: { call: { n: 3, reason: "the brief changed" } } }),
@@ -82,8 +82,11 @@ export const CAPABILITIES: Capability[] = [
   t({ id: "task_done", group: "plan", summary: "Old name, kept for running agents: use step_done, which takes the proof.", when: "Never in new work.", replaces: "step_done", example: { call: { id: 1 } } }),
   t({ id: "keep", group: "plan", summary: "Keep a process running after you finish, by pid or port, with the reason it must stay up.",
     when: "You started a server or watcher that must outlive your done report (a verifier: also its failed report), which stops your processes and background jobs.", example: { call: { port: 4100, reason: "the preview server stays up for review" } } }),
+  t({ id: "generate_image", group: "chat", needs: "grant", summary: "Make one image, or edit or combine reference images, and save it in your own agent folder; the answer is the full path.",
+    when: "The owner or your job asks for a picture. One image at a time. Only an agent whose setup lists this tool has it.", not_when: "Do not call it for a screenshot or a chart: draw those with code.", detail: "A relative path starts in your agent folder. A path outside it is refused. A refusal says why: quota reached, no image tool, timeout or path outside your folder.",
+    example: { call: { prompt: "make the lemon green and put it on a blue plate", path: "images/lime.png", images: ["images/lemon.png"] } } }),
   // ---- trail, owner, chat, sidekick
-  t({ id: "trail_search", group: "trail", load: "start", reason: "past decisions save re-exploring code", summary: "Search past work: agent decision notes, checkpoints, past Claude sessions. At most 3 compact hits.",
+  t({ id: "trail_search", group: "trail", load: "start", reason: "past decisions save re-exploring code", summary: "Search past work: agent decision notes, checkpoints, past agent sessions. At most 3 compact hits.",
     when: "Call before your first Read, Grep or Bash on code, with what you are about to do in a few words.", not_when: "Hits may be stale: verify them.", example: { call: { query: "capability registry tool descriptions" } } }),
   t({ id: "session_list", group: "trail", load: "deferred", reason: "your earlier sessions hold what you did before", summary: "List your own earlier sessions as a compact table: name, start, end, goal, which handoff files exist.",
     when: "You need to know which earlier sessions of yours exist, before session_search or session_read.", not_when: "Only your own history: there is no agent argument, the server finds you by your token.", example: { call: {} } }),
@@ -92,7 +95,7 @@ export const CAPABILITIES: Capability[] = [
   t({ id: "session_read", group: "trail", load: "deferred", reason: "read a hit in its place", summary: "Read one search hit with the turns around it, or the handoff of one session. At most 4 KB a call; offset pages.",
     when: "A session_search hit looks right and you need its context: give `hit`. Or give `session` (a name from session_list) for its handoff files.", not_when: "Only your own history. A hit id of another agent opens nothing.", example: { call: { hit: 42 } } }),
   t({ id: "ask_owner_check", group: "owner", load: "start", reason: "only the owner can see the real world", summary: "Ask the owner to check something only they can see, with 2-4 answer buttons, then stop.",
-    when: "A result needs the owner's eyes (a device, a screen, a real account). Do not idle waiting: the check stays until they tap.", detail: "Write `question` as a plain question. Without options the buttons are Works / Not yet. The answer reaches root.",
+    when: "A result needs the owner's eyes (a device, a screen, a real account). Do not idle waiting: the check stays until they tap. It closes with a reason when you finish or after 24 h.", detail: "Write `question` as a plain question. Without options the buttons are Works / Not yet. The answer reaches root.",
     example: { call: { question: "Do you see a Voice button in the bot header?", options: [{ label: "Yes, it's there", tone: "good" }, { label: "No button", tone: "bad" }] } } }),
   t({ id: "agentnet_chat_guide", group: "chat", load: "start", reason: "the chat draws blocks agents must know", summary: "How your replies show in the agentnet chat: every `ui` block, `ui-html`, text markers, link rules.",
     when: "Once, before your first rich reply to the owner.", example: { call: {} } }),
@@ -137,8 +140,8 @@ export const CAPABILITIES: Capability[] = [
     when: "The auto grade of a finished job is right.", example: { call: { agent: "web-dev-1", gen: 1 } } }),
   t({ id: "ask_close", group: "agents", roles: DIR, summary: "Root: close an open ask of an agent (a boss message it answered without reply_to, or one that no longer matters).",
     when: "An ask stays open that no longer matters.", example: { call: { agent: "web-dev-1", id: 12 } } }),
-  t({ id: "list_checks", group: "owner", roles: DIR, summary: "Root: owner checks (question, options, state pending|answered, answer). Default pending only, 25 per call.",
-    when: "You look for the owner's answers to checks agents asked.", example: { call: { state: "pending" } } }),
+  t({ id: "list_checks", group: "owner", roles: DIR, summary: "Root: owner checks (state pending|answered|closed, answer, close_reason). Default pending only, 25 per call.",
+    when: "You look for the owner's answers to checks agents asked. A check closes by itself when its asker ends or after 24 h.", example: { call: { state: "pending" } } }),
   t({ id: "owner_goals", group: "owner", roles: DIR, summary: "Root: the owner's goals (messages that ask for work) with items, links and proof. 8 per call.",
     when: "You map the owner's asks to agents' jobs. goal=N gives one whole.", example: { call: { limit: 8 } } }),
   t({ id: "owner_goal_link", group: "owner", roles: DIR, summary: "Root: link an agent's current job to owner goal G<n>; its plan steps become the goal's items.",
@@ -187,18 +190,20 @@ export function descriptionOf(id: string): string {
   return [c.summary, c.when.startsWith("Use ") || /^[A-Z]/.test(c.when) ? `Use when: ${c.when}` : `Use when ${c.when}`, c.not_when ? `Not: ${c.not_when}` : "", c.detail ?? "", c.example ? `Example: ${JSON.stringify(c.example.call)}` : ""].filter(Boolean).join(" ");
 }
 export const isDeferredOf = (id: string): boolean => capabilityOf(id).load === "deferred";
+/** A tool that needs a grant shows only for an agent whose setup lists it. */
+const allowed = (c: Capability, grants: readonly string[]): boolean => c.needs !== "grant" || grants.includes(c.id);
 /** The tools a role gets (lines: only for an agent that has a line). */
-export const toolsFor = (role: CapRole, line = true): Capability[] => ALL_CAPABILITIES.filter((c) => c.kind === "tool" && c.roles.includes(role) && (line || !c.needs));
+export const toolsFor = (role: CapRole, line = true, grants: readonly string[] = []): Capability[] => ALL_CAPABILITIES.filter((c) => c.kind === "tool" && c.roles.includes(role) && (line || c.needs !== "line") && allowed(c, grants));
 const roleOfTools = (role: CapRole) => (role === "director" || role === "lead" ? ["worker", role] : [role]) as CapRole[];
 /** What a caller sees: its own role's capabilities. A director holds the worker set too. */
-export const visibleTo = (role: CapRole): Capability[] => { const rs = roleOfTools(role); return ALL_CAPABILITIES.filter((c) => c.roles.some((r) => rs.includes(r)) && c.kind !== "route"); };
+export const visibleTo = (role: CapRole, grants: readonly string[] = []): Capability[] => { const rs = roleOfTools(role); return ALL_CAPABILITIES.filter((c) => c.roles.some((r) => rs.includes(r)) && c.kind !== "route" && allowed(c, grants)); };
 
 export interface CapQuery { query?: string; group?: string; id?: string; cursor?: string }
 export const CAP_PAGE = 12;
 const row = (c: Capability) => ({ id: c.id, group: c.group, summary: c.summary, when: c.when, ...(c.not_when ? { not_when: c.not_when } : {}), ...(c.example ? { example: c.example.call } : {}), load: c.load, since: c.since, ...(c.replaces ? { replaces: c.replaces } : {}) });
 /** The `capabilities` answer for a role: the group map with no input, one whole entry for an id, else up to CAP_PAGE matching rows and a next_cursor. */
-export function answerCapabilities(role: CapRole, q: CapQuery = {}): Record<string, unknown> {
-  const list = visibleTo(role);
+export function answerCapabilities(role: CapRole, q: CapQuery = {}, grants: readonly string[] = []): Record<string, unknown> {
+  const list = visibleTo(role, grants);
   if (q.id) { const c = list.find((x) => x.id === q.id); return c ? { capability: { ...row(c), ...(c.detail ? { detail: c.detail } : {}), surface: c.surface } } : { error: `no capability ${q.id} for your role`, hint: "call capabilities with no input for the groups" }; }
   const qu = (q.query ?? "").trim().toLowerCase(), g = (q.group ?? "").trim().toLowerCase();
   if (!qu && !g) {
@@ -217,6 +222,8 @@ export function answerCapabilities(role: CapRole, q: CapQuery = {}): Record<stri
 const newest = () => ALL_CAPABILITIES.map((c) => c.since).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1)!;
 /** The manual's file name. It is written beside the plugin (plugin/AGENTNET-MANUAL.md) by scripts/sync-capabilities.ts, so a fresh install has it. */
 export const MANUAL_FILE = "AGENTNET-MANUAL.md";
+/** The short manual for protocol agents: the tools and three rules, written beside the full manual by scripts/sync-capabilities.ts. */
+export const MANUAL_SHORT_FILE = "MANUAL-SHORT.md";
 /** The one rule every agent gets, in its instructions file, the director prompt, the first prompt and the plugin start note. */
 export function readRule(manualPath: string): string {
   return `Before your first reply, read ${manualPath} whole and follow it. It overrides your guesses about agentnet tools.`;
@@ -306,5 +313,18 @@ export function renderManual(version: string, chatBrief: string, flows: string, 
     section("Tools every agent has", worker),
     `## Director only\n\nThe director (root) also has these tools. A lead has spawn, get_status, grade, ticket_split and goal_switch, for its own work. Only an agent that leads a team spawns: otherwise ask your boss.\n\n${LEAD_GOAL_RULE}\n\n${section("Director tools", dir).replace(/^## Director tools\n\n/, "")}`,
     `## Roles\n\n- **Director:** the owner's single point of contact. Answers chat and small jobs, sends code jobs to spawned agents, grades and retires them.\n- **Worker:** a spawned agent with a boss, a job and a plan. Does the job, reports to the boss, spawns only when it leads a team.`,
+  ].join("\n\n") + "\n";
+}
+
+/** The short manual: three rules, one line per worker tool, and how to load one section of the full manual. Built from the same registry. */
+export function renderManualShort(): string {
+  const tools = toolsFor("worker", false).filter((c) => c.kind === "tool" && !/^Old name/.test(c.summary));
+  const lines = tools.map((c) => `- \`${c.id}\`${c.load === "deferred" ? " (deferred)" : ""}: ${c.summary.split(/(?<=\.)\s/)[0]}`);
+  return [
+    "# The agentnet short manual",
+    "You are an agentnet agent. Tool names are `mcp__agentnet__<name>`; some CLIs show them as `agentnet/<name>`. These three rules override your guesses about agentnet tools.",
+    "## Three rules\n1. **Plan first.** Your job has a plan of at most 7 outcome steps. It comes from the `## Steps` section of your brief, else call `plan_set` before other work. Close each step with `step_done` and its proof (commit, file, check, shot, msg or none).\n2. **Search before code.** Before your first Read, Grep or Bash on code, call `trail_search` once. Hits may be stale: verify them.\n3. **Talk through the tools.** Send messages with `send`, read them with `inbox`. Report to your boss with `report`. The `done` report closes the job and is refused while a step is open.",
+    `## Your tools\n${lines.join("\n")}\n\nUnsure which tool fits: call \`capabilities\`.`,
+    `## The full manual\nRead one section only when you need it. Do not read the whole file.\nFile: ${MANUAL_FILE}, in the same folder as this file.\nSections: Work rules, Writing, Features and how they connect, Sidekick: showing your work, Chat: how your replies to the owner are drawn, Tools every agent has (one \`### \`name\`\` entry per tool).\nFind a section: grep -n "^## \\|^### " ${MANUAL_FILE}, then read only those lines.`,
   ].join("\n\n") + "\n";
 }

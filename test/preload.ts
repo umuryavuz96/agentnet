@@ -60,3 +60,8 @@ const NO_LIMITS = join(mkdtempSync(join(tmpdir(), "an-hier-nolimits-")), "hierar
 writeFileSync(NO_LIMITS, JSON.stringify({ ...JSON.parse(readFileSync(join(import.meta.dir, "..", "config", "hierarchy.example.json"), "utf8")), leads: { max_parallel: 1e6, max_agents: 1e6, min_free_gb: 0, fix_rounds: 2 } }));
 process.env.AGENTNET_HIERARCHY_FILE = NO_LIMITS;
 beforeEach(() => { process.env.AGENTNET_HIERARCHY_FILE ??= NO_LIMITS; });
+// Tests never run the real Antigravity CLI: a spawn now reads every provider's usage (src/net/providerSnapshot.ts), and `agy usage` would
+// write into accounts/antigravity-main. A test of that adapter points these variables at its own stub and folder.
+const NO_AGY = "/nonexistent/agentnet-test-agy";
+process.env.AGENTNET_ANTIGRAVITY_BIN ??= NO_AGY;
+beforeEach(() => { process.env.AGENTNET_ANTIGRAVITY_BIN ??= NO_AGY; });

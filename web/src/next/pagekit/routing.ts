@@ -2,25 +2,26 @@
 // band their hours asked for, the mode ladder, and the rules form. GET/PUT v1/panel/routing.
 import { lists } from "../../lists";
 import { pickCounts } from "../../pickCounts";
+import { SIZES } from "../../../../src/runtime/types";
 
 export interface Field { path: string; group: string; label: string; hint?: string; type: "int" | "float" | "bool" | "enum" | "string[]"; value: any; min?: number; max?: number; options?: string[]; locked?: string }
 /** One range of job hours and the model and effort it asks for; the service works the ranges out (the picker's --mode-json). */
-export interface Band { max_hours: number | null; model: string; effort: string }
+export interface Band { max_hours: number | null; tier: string; effort: string }
 export interface Win { key: string; pct: number; resetsAt: number | null; hours: number }
 export type ModeName = "normal" | "careful" | "eco" | "reserve";
 /** One window's pace ratio H = (stop - used%) / (stop x hours left / window hours); 1 = exactly on pace to reach the stop line at the reset. null: no reset time to judge. */
 export interface Pace { key: string; pct: number; hoursLeft: number | null; stop: number; h: number | null; mode: ModeName; carefulAt: number | null; ecoAt: number | null }
 export interface Mode { mode: ModeName; usagePct: number; windows: Win[]; paces: Pace[]; cuts: { careful: number; eco: number }; source: string; override: boolean; thresholds: { careful: number; eco: number; reserve: number }; priority?: string; bands?: Band[]; limits?: Record<string, Band[]>; stop?: { five_hour: number; seven_day: number; source: "config" | "override" } }
 /** `override`: "<routed> -> <explicit>" when an explicit model replaced the routed one. */
-export interface Decision { ts: string; agent: string; job: string; mode: string; usage: number | null; model: string; routed?: string | null; override?: string | null; effort: string; hours: number | null; pct?: number | null; priority?: string | null; pieces?: Piece[]; like?: string[]; time_band?: string; reason: string; status: string; warnings: string[] }
+export interface Decision { ts: string; agent: string; job: string; mode: string; usage: number | null; model: string; tier?: string | null; provider?: string | null; from?: string | null; routed?: string | null; override?: string | null; effort: string; hours: number | null; pct?: number | null; priority?: string | null; pieces?: Piece[]; like?: string[]; time_band?: string; reason: string; status: string; warnings: string[] }
 /** One step of the brief as the reader estimated it, with its place among the public tasks. */
 export interface Piece { n: number; text?: string; minutes: number; time_band?: string; pct?: number; like?: string[] }
 /** The router's own words for what a mode caps (the routing config names these families, not the adapter's catalog). */
-export const MODE_CAPS = { careful: "Effort drops one level and Fable falls back to Opus unless asked for.", eco: "Builders run on Sonnet at most, light roles on Haiku, one job team of up to 3 agents." };
-export interface Routing { models: string[]; efforts: string[]; fields: Field[]; mode: Mode; decisions: Decision[]; backups: string[]; error: string | null }
+export const MODE_CAPS = { careful: "Effort drops one level and the top tier falls back to big unless asked for.", eco: "Builders run on the medium tier at most, light roles on small, one job team of up to 3 agents." };
+export interface Routing { tierModels?: Record<string, { provider: string; model: string }[]>; models: string[]; efforts: string[]; fields: Field[]; mode: Mode; decisions: Decision[]; backups: string[]; error: string | null }
 export interface Compact { default: string; roles: Record<string, string>; min: string; max: string }
 
-export const MODE_NOTE: Record<string, string> = { normal: "Every agent gets the model its hours ask for.", careful: "One effort level lower, and the limits of the careful priority.", eco: "Builders max Sonnet, light roles Haiku, one team of at most three agents.", reserve: "No new heavy work. Chat and light checks only." };
+export const MODE_NOTE: Record<string, string> = { normal: "Every agent gets the model its hours ask for.", careful: "One effort level lower, and the limits of the careful priority.", eco: "Builders max medium, light roles small, one team of at most three agents.", reserve: "No new heavy work. Chat and light checks only." };
 
 const value = (r: Routing, path: string) => r.fields.find((f) => f.path === path)?.value;
 export const bandList = (r: Routing) => r.mode.bands ?? [];
@@ -28,16 +29,18 @@ export const bandIndex = (bands: Band[], hours: number | null) => (hours == null
 /** Hours as the page writes them: "0.96 h". */
 export const hoursOf = (h: number | null | undefined) => (h == null ? "n/a" : `${h} h`);
 /** Eco is the only mode with a model ceiling, read from the saved rules. */
-export const ceiling = (r: Routing) => (r.mode.mode === "eco" ? { model: String(value(r, "usage.modes.eco.builder_max_model") ?? "sonnet"), effort: String(value(r, "usage.modes.eco.max_effort") ?? "medium") } : null);
+export const ceiling = (r: Routing) => (r.mode.mode === "eco" ? { model: String(value(r, "usage.modes.eco.builder_max_model") ?? "medium"), effort: String(value(r, "usage.modes.eco.max_effort") ?? "medium") } : null);
 
+const TIERS: readonly string[] = SIZES; // one source: src/runtime/types.ts
+export const finalText = (d: Decision) => d.provider && d.model ? `${d.provider}/${d.model}` : "unknown";
 export interface Pick { id: string; d: Decision; band: Band | null; changed: boolean; owner: boolean; tag: string }
 export function picks(r: Routing, limit = 30): Pick[] {
   return r.decisions.slice(0, limit).map((d, i) => {
     const bands = r.mode.limits?.[d.priority ?? ""] ?? bandList(r); // the limits of the priority that pick ran under
     const band = bands[bandIndex(bands, d.hours)] ?? null, owner = /explicit:/.test(d.reason);
-    const changed = !!band && (band.model !== d.model || band.effort !== d.effort);
-    const lower = !!band && lists.models.indexOf(d.model) < lists.models.indexOf(band.model);
-    const tag = owner ? `owner asked ${d.model}` : changed ? (/floor:risk/.test(d.reason) && !lower ? "risk floor" : `${d.mode} ${lower ? "capped" : "lowered effort"}`) : "";
+    const changed = !!band && (band.tier !== d.tier || band.effort !== d.effort);
+    const lower = !!band && TIERS.indexOf(d.tier ?? "") < TIERS.indexOf(band.tier);
+    const tag = owner ? `owner asked ${finalText(d)}` : changed ? (/floor:risk/.test(d.reason) && !lower ? "risk floor" : `${d.mode} ${lower ? "capped" : "lowered effort"}`) : "";
     return { id: `${d.ts}:${d.agent}:${i}`, d, band, changed, owner, tag };
   });
 }
@@ -51,11 +54,11 @@ export function bypassText(list: Pick[]) {
 /** Ladder rows, top band first: the range of hours, whether the mode's ceiling strikes it, and how many picks fell in it. */
 export function ladder(r: Routing, list: Pick[]) {
   const bands = bandList(r), c = ceiling(r);
-  const above = (b: Band) => !!c && (lists.models.indexOf(b.model) > lists.models.indexOf(c.model) || (b.model === c.model && lists.efforts.indexOf(b.effort) > lists.efforts.indexOf(c.effort)));
+  const above = (b: Band) => !!c && (TIERS.indexOf(b.tier) > TIERS.indexOf(c.model) || (b.tier === c.model && lists.efforts.indexOf(b.effort) > lists.efforts.indexOf(c.effort)));
   return bands.map((b, i) => {
     const lo = i === 0 ? null : bands[i - 1]!.max_hours;
     const range = b.max_hours === null ? `${lo ?? 0} h +` : lo === null ? `up to ${b.max_hours} h` : `${lo} to ${b.max_hours} h`;
-    return { range, model: b.model, effort: b.effort, struck: above(b), n: list.filter((p) => bandIndex(bands, p.d.hours) === i).length };
+    return { range, model: b.tier, effort: b.effort, struck: above(b), n: list.filter((p) => bandIndex(bands, p.d.hours) === i).length };
   }).reverse();
 }
 /** The four steps of the mode track for the week: where each starts now (they move up as the week runs out) and how wide it is. */
@@ -132,7 +135,7 @@ export function ceilingTile(r: Routing): { n: string; small: string; foot: strin
   const m = r.mode.mode, c = ceiling(r);
   if (c) {
     const teams = Number(value(r, "usage.modes.eco.max_active_teams") ?? 1), size = Number(value(r, "usage.modes.eco.max_agents_per_team") ?? 3);
-    return { n: c.model, small: `${c.effort} effort`, foot: `Builders up to ${c.model}, light roles ${value(r, "usage.modes.eco.light_model") ?? "haiku"}, ${word(teams)} team${teams === 1 ? "" : "s"} of ${word(size)}` };
+    return { n: c.model, small: `${c.effort} effort`, foot: `Builders up to ${c.model}, light roles ${value(r, "usage.modes.eco.light_model") ?? "small"}, ${word(teams)} team${teams === 1 ? "" : "s"} of ${word(size)}` };
   }
   if (m === "careful") { const drop = Number(value(r, "usage.modes.careful.effort_drop") ?? 1); return { n: `−${drop}`, small: `effort level${drop === 1 ? "" : "s"}`, foot: MODE_NOTE.careful! }; }
   if (m === "reserve") return { n: "Stopped", small: "heavy work", foot: MODE_NOTE.reserve! };
@@ -143,14 +146,14 @@ export const pickWord = (p: Pick) => (p.owner ? "You asked" : p.changed ? upper(
 /** One line when every listed pick's hours asked for the same model and effort. */
 export function askedText(list: Pick[]) {
   const a = list[0]?.band;
-  return a && list.length > 1 && list.every((p) => p.band?.model === a.model && p.band.effort === a.effort) ? `Every pick asked for ${a.model} ${a.effort}` : "";
+  return a && list.length > 1 && list.every((p) => p.band?.tier === a.tier && p.band.effort === a.effort) ? `Every pick asked for ${a.tier} ${a.effort}` : "";
 }
 const low = (bands: Band[], i: number) => (i === 0 ? 0 : bands[i - 1]!.max_hours ?? 0);
 /** The hours that ask for each model: "up to 0.96 h", "0.96 to 2.86 h", "2.86 h +". */
 export function modelRanges(bands: Band[]): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const m of lists.models) {
-    const at = bands.map((b, i) => (b.model === m ? i : -1)).filter((i) => i >= 0);
+  for (const m of TIERS) {
+    const at = bands.map((b, i) => (b.tier === m ? i : -1)).filter((i) => i >= 0);
     if (!at.length) continue;
     const first = at[0]!, hi = bands[at.at(-1)!]!.max_hours;
     out[m] = hi === null ? `${low(bands, first)} h +` : first === 0 ? `up to ${hi} h` : `${low(bands, first)} to ${hi} h`;
@@ -180,8 +183,8 @@ export function stepChart(r: Routing, list: Pick[]) {
 /** The last picks oldest to newest in a 621 x 250 box, one row per model. */
 export function dotChart(list: Pick[], count = 20) {
   const shown = list.slice(0, count).reverse(), X0 = 178, X1 = 593;
-  const rowY = (model: string) => 191 - Math.max(0, lists.models.indexOf(model)) * 50;
-  const dots = shown.map((p, i) => ({ p, x: Math.round((shown.length < 2 ? (X0 + X1) / 2 : X0 + (i * (X1 - X0)) / (shown.length - 1)) * 10) / 10, y: rowY(p.d.model) }));
+  const rowY = (model: string) => 191 - Math.max(0, TIERS.indexOf(model)) * 50;
+  const dots = shown.map((p, i) => ({ p, x: Math.round((shown.length < 2 ? (X0 + X1) / 2 : X0 + (i * (X1 - X0)) / (shown.length - 1)) * 10) / 10, y: rowY(p.d.tier ?? "") }));
   const marks = [...new Set([0, 1, 2, 3].map((k) => Math.round((k * (dots.length - 1)) / 3)))].filter((i) => i >= 0 && i < dots.length);
   return { dots, line: dots.map((d, i) => `${i ? "L" : "M"}${d.x} ${d.y}`).join(" "), marks: marks.map((i, k) => ({ ...dots[i]!, anchor: k === 0 ? "start" : k === marks.length - 1 ? "end" : "middle" })), rowY };
 }

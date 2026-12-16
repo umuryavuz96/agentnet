@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ASK_HOOK_TIMEOUT_S, TABLES } from "./hook";
 
@@ -36,25 +36,8 @@ describe("codex plugin package", () => {
   });
 });
 
-describe("gemini extension package", () => {
-  test("manifest: MCP server with env, context file", () => {
-    const m = json("gemini/gemini-extension.json");
-    expect(m).toMatchObject({ name: "agentnet", contextFileName: "GEMINI.md" });
-    expect(m.mcpServers.agentnet).toEqual({ command: "__BUN__", args: ["__BRIDGE__/mcp.ts"], env: { AGENTNET_URL: "$AGENTNET_URL", AGENTNET_TOKEN_FILE: "$AGENTNET_TOKEN_FILE" }, trust: true });
-    expect(existsSync(join(root, "gemini/GEMINI.md"))).toBe(true);
-  });
-  test("hooks: bridge hook for every table event, BeforeTool waits ASK_HOOK_TIMEOUT_S (ms), the rest are short", () => {
-    const hs = flat(json("gemini/hooks/hooks.json").hooks);
-    expect(new Set(hs.map((h) => h.ev))).toEqual(new Set(Object.keys(TABLES.gemini.events)));
-    for (const h of hs) {
-      expect(h.command).toBe("__BUN__ __BRIDGE__/hook.ts gemini");
-      expect(h.timeout).toBe(h.ev === "BeforeTool" ? ASK_HOOK_TIMEOUT_S * 1000 : 5000);
-    }
-  });
-});
-
-test("no file of either package holds a home folder path or a secret", () => {
-  for (const f of [...walk(join(root, "codex")), ...walk(join(root, "gemini"))]) {
+test("no file of the package holds a home folder path or a secret", () => {
+  for (const f of [...walk(join(root, "codex"))]) {
     const t = readFileSync(f, "utf8");
     expect(t).not.toMatch(/\/Users\/|\/home\/|token\s*[:=]\s*"?[A-Za-z0-9]{20,}/);
   }

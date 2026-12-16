@@ -3,7 +3,7 @@
 // is the same stop, and wake is the same start. All act only on the tmux session that holds the agent's own process.
 import { mkdirSync, chmodSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { leaveAgentd, useAgentd } from "../agentd/host";
+import { inAgentd, leaveAgentd, useAgentd } from "../agentd/host";
 import { autoPrompt } from "../core/autoPrompts";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
@@ -17,6 +17,8 @@ import { channelOf, holderOf, withChannelEnv } from "./channels";
 import { holdUnread } from "./liveness";
 import { ownsRow, ownsSession } from "./owns";
 import { resolveRuntime, runsNoProcess, runtimeFor } from "../runtime";
+import type { LiveQuestion, Runtime } from "../runtime/types";
+import { runnerArgv, runnerInner } from "../runtime/protocolRun";
 import { newSession } from "../runtime/terminal";
 import { clearPermits } from "./permits";
 import { holdAgent, isHeld, releaseHold } from "./restartHold";
@@ -26,6 +28,7 @@ import { emit, flush, get } from "./store";
 import { isDirector, stays } from "./roles";
 import { paneByPid, paneOf } from "./paneOf";
 import { cleanOutput, cwdOf, parentOf, realTmux, type Tmux } from "./windows";
+import { prepareWithSetup } from "./setupApply";
 
 /** The first prompt of a restarted agent. It must be there: resumed without one, Claude Code can stop at a question about
  *  the old, large context, and nobody sits at an agent's terminal. */
@@ -70,6 +73,24 @@ export async function typeCommand(name: string, command: string, deps: Partial<A
   logEvent("info", `agentnet: ${command} typed`, { agent: name, session: t.session });
   return { ok: true, session: t.session };
 }
+/** Change model or effort of the running session by its runtime's own way (type, answer its question, check it shows); a runtime with none: the line is typed as it is. */
+export async function typeLive(name: string, key: "model" | "effort", line: string, deps: Partial<AgentDeps> = {}): Promise<{ ok: true; session: string; asked?: LiveQuestion } | Refusal> {
+  const d: AgentDeps = { ...realDeps, ...deps }, t = target(name, d);
+  if (!t.ok) return t;
+  const rt = runtimeFor(t.id);
+  if (!rt.liveType) return typeCommand(name, line, deps);
+  const r = await rt.liveType({ agent: name, session: t.session, pid: t.pid, conversation: null, project: null, terminal: t.pane }, key, line);
+  return r.ok ? { ok: true, session: t.session, ...(r.asked ? { asked: r.asked } : {}) } : no("failed", r.reason);
+}
+/** Put the agent's running session in a permission mode with keys, through its runtime. Not every runtime can: then it is refused with the reason. */
+export async function setLiveMode(name: string, mode: string, deps: Partial<AgentDeps> = {}): Promise<{ ok: true } | Refusal> {
+  const d: AgentDeps = { ...realDeps, ...deps }, t = target(name, d);
+  if (!t.ok) return t;
+  const rt = runtimeFor(t.id);
+  if (!rt.setMode) return no("failed", `${rt.label ?? rt.kind} has no way to change the mode in a running session.`);
+  const r = await rt.setMode({ agent: name, session: t.session, pid: t.pid, conversation: null, project: null, terminal: t.pane }, mode);
+  return r.ok ? { ok: true } : no("failed", r.reason);
+}
 export const reloadPlugins = (name: string, deps: Partial<AgentDeps> = {}) => typeCommand(name, "/reload-plugins", deps);
 
 const STOP_MS = 15_000, FORCED_MS = 3_000, HELLO_MS = 120_000, POLL_MS = 500, CHANNEL_MS = 10_000;
@@ -86,6 +107,14 @@ export function resumable(name: string, d: AgentDeps, needConversation = true) {
   if (!proc || !cwd) return no("failed", "Could not read how the agent was started. Nothing was stopped.");
   if (needConversation && (!conversation || !d.transcript(proc.env, cwd, conversation, t.id))) return no("no-conversation", `${name} has no saved conversation to resume yet. Nothing was stopped.`);
   return { ...t, conversation: conversation as string, launch: { argv: proc.argv, env: proc.env, cwd } as Launch };
+}
+
+/** The owner's pick for the director (row property `director`): its row's model, effort and mode go into the start command, so the restart
+ *  starts with them and the same conversation. The row is the one place the pick lives; a row that is no director keeps its launch. */
+export function pickedLaunch(row: { director?: unknown; model?: string | null; effort?: string | null; permission_mode?: string | null } | null, launch: Launch, cmd: Pick<Runtime["cmd"], "pickFlags">): { launch: Launch; model: string | null } {
+  if (!row?.director) return { launch, model: null };
+  const argv = cmd.pickFlags(launch.argv, { model: row.model, effort: row.effort, mode: row.permission_mode });
+  return { launch: { ...launch, argv }, model: row.model ?? null };
 }
 
 /** Stop the agent's session and wait until its process is gone. False: it did not stop. */
@@ -111,16 +140,17 @@ export async function channelTaken(name: string, d: AgentDeps): Promise<string |
  *  `conversation` (null: a new one), and wait for its hello. The caller holds the agent (restartHold.ts); this releases the hold. */
 export async function startSession(o: { id: string; name: string; session: string; tokenFile: string; conversation: string | null; model: string | null; launch: Launch; prompt?: string; by: string }, d: AgentDeps): Promise<Restarted> {
   const { id, name, session, by } = o;
+  const restart = isHeld(id); // only a restart holds the agent first; a first start (spawn route, startFirst) has no hold and is no restart
   const end = (detail?: string): Restarted => {
     releaseHold(id); wakeByName(name);
-    logEvent(detail ? "error" : "info", detail ? "agentnet: agent restart failed" : "agentnet: agent restarted", { by, agent: name, session, ...(detail ? { detail } : {}) });
+    logEvent(detail ? "error" : "info", detail ? `agentnet: agent ${restart ? "restart" : "start"} failed` : `agentnet: agent ${restart ? "restarted" : "started"}`, { by, agent: name, session, ...(detail ? { detail } : {}) });
     return detail ? { state: "failed", detail } : { state: "done" };
   };
   /** The old process is stopped and no new one runs: the card goes, unread mail waits for a respawn. One that stays is asleep: sleep.ts tries again. */
   const lost = (detail: string): Restarted => {
     if (stays(byName(name))) { emit({ agent: id, type: "AgentSlept", data: {}, source: "service", ts: d.now() }); flush(); return end(detail); }
     holdUnread(id, d.now());
-    emit({ agent: id, type: "AgentGone", data: { reason: "restart_failed" }, source: "service", ts: d.now() }); flush();
+    emit({ agent: id, type: "AgentGone", data: { reason: "restart_failed", detail }, source: "service", ts: d.now() }); flush();
     return end(detail);
   };
   try {
@@ -131,16 +161,22 @@ export async function startSession(o: { id: string; name: string; session: strin
     const from = next ? { ...o.launch, argv: withChannelArgv(o.launch.argv, was, next) } : o.launch;
     const built = startFromDef(next ? { ...row!, channel: JSON.stringify(next) } : row, from), launch = built?.launch ?? from;
     if (next) keepChannel(id, was, next); // after the start was made: a refusal above leaves the old record // an agent with a setup of its own: its folder is made again (agentStart.ts)
+    if (built?.setup) await runtimeFor(id).applySetup(name, built.setup); // AGENT-1262: another kind writes its setup again at every start, as the default kind builds its folder
     if (built?.missing.length) (await import("./sleep")).tellBoss(byName(name)!, `${name} starts with its last good folder, because its setup cannot be used now: ${built.missing.join(", ")}`);
-    const had = channel && !built && !next ? withChannelEnv(channel, launch.env) : launch.env;
+    const had = channel && !(built && !built.setup) && !next ? withChannelEnv(channel, launch.env) : launch.env;
     const env = had.AGENTNET_MOD ? { ...had, AGENTNET_MOD: outOfBundle(had.AGENTNET_MOD) } : had; // the manual is read from there
-    const cmd = runtimeFor(id).cmd, launcher = o.conversation == null ? launcherOf(row) : null; // a start of the same conversation replays the command; a fresh one may run the owner's own start command
+    const rt = runtimeFor(id), cmd = rt.cmd;
+    if (restart && row && rt.caps.protocol) await prepareWithSetup(row, launch.cwd, rt, { project: launch.cwd, account: row.account, model: row.model, effort: row.effort, permissionMode: row.permission_mode });
+    const pick = pickedLaunch(row as Parameters<typeof pickedLaunch>[0], launch, cmd); if (row?.director && row.effort && get(id)?.effort !== row.effort) { emit({ agent: id, type: "EffortMeasured", data: { effort: row.effort }, source: "service", ts: d.now() }); flush(); } // the fold reads the effort at the next start
+    const launcher = o.conversation == null && !rt.caps.protocol ? launcherOf(row) : null; // a start of the same conversation replays the command; a fresh one may run the owner's own start command
     let command: string;
     if (launcher) { // it sets its own environment, flags and channels; it gets the old model and the prompt
-      const rest = cmd.launcherArgs(launch.argv, o.prompt ?? RESUME_PROMPT, cmd.statusSettings());
+      const rest = cmd.launcherArgs(pick.launch.argv, o.prompt ?? RESUME_PROMPT, cmd.statusSettings());
       command = built ? scriptCommand(script, [launcher, ...built.args, ...rest], env) : launcherCommand(launcher, rest);
     } else {
-      writeFileSync(script, cmd.startScript(cmd.withStatus(cmd.resumeArgv(launch.argv, o.conversation, o.model, o.prompt ?? RESUME_PROMPT, get(id)?.effort ?? null), env), env), { mode: 0o600 });
+      const argv = cmd.withStatus(cmd.resumeArgv(rt.caps.protocol ? runnerInner(pick.launch.argv) : pick.launch.argv, o.conversation, pick.model ?? o.model, o.prompt ?? RESUME_PROMPT, get(id)?.effort ?? null), env);
+      writeFileSync(script, cmd.startScript(rt.caps.protocol ? runnerArgv(rt.kind, argv) : argv, env), { mode: 0o600 }); // a protocol adapter: the runner drives the child over stdio
+      if (rt.caps.protocol) useAgentd(session); // no terminal program: agentd hosts the runner, so a server restart does not end it
       command = `exec env -i TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" TERM="$TERM" /bin/sh '${script.replace(/'/g, `'\\''`)}'`;
     }
     // A folder the agent never ran in stops at Claude Code's trust question: answer it ahead, in the config dir the process uses
@@ -152,7 +188,12 @@ export async function startSession(o: { id: string; name: string; session: strin
     const r = newSession(d.tmux, { session, name, cwd: launch.cwd, command, token: o.tokenFile });
     if (row?.director) markLaunch(session, d.now(), undefined, [launch.cwd]); // the launch view of the page, and the watcher that answers the questions agentnet can answer
     const drop = () => { try { unlinkSync(script); } catch { /* it removed itself */ } };
-    if (r.code !== 0) { drop(); return lost("tmux could not start the session."); }
+    if (r.code !== 0) {
+      drop();
+      // Another start of this agent holds the session name and its process runs: this start lost the race. The agent is alive: never mark it gone for it.
+      const held = d.tmux.run(["has-session", "-t", `=${session}`]).code === 0 && !d.tmux.run(["display-message", "-p", "-t", target, "#{pane_dead}"]).out.startsWith("1");
+      return held ? end(`another start of ${name} already holds the session ${session} (${inAgentd(session) ? "agentd" : "tmux"})`) : lost(`${inAgentd(session) ? "agentd" : "tmux"} could not start the session${r.out.trim() ? `: ${r.out.trim().slice(0, 200)}` : "."}`);
+    }
 
     // back when it says hello
     for (const until = d.now() + HELLO_MS; d.now() < until; ) {
@@ -180,7 +221,7 @@ export const moveTo = (session: string, host: Host): void => (host === "agentd" 
 export function requeueUnhandled(id: string) {
   flush();
   db().run(`UPDATE messages SET state = 'queued' WHERE to_agent = ? AND state = 'delivered'
-    AND NOT EXISTS (SELECT 1 FROM agent_events e WHERE e.agent_id = messages.to_agent AND e.type = 'TurnEnded' AND e.ts > messages.delivered_at)`, [id]);
+    AND COALESCE(delivered_at >= (SELECT MAX(ts) FROM agent_events WHERE agent_id = ? AND type = 'TurnEnded'), 1)`, [id, id]); // the last turn's end is read once: per message it held the service for 25 s
 }
 
 /** Check that the agent can be restarted, then do it in the background. `by` goes into the log; `host` moves it there. A running turn is cut only with `force`. */
@@ -212,7 +253,7 @@ export function restartAgent(name: string, by: string, deps: Partial<AgentDeps> 
     clearActivity(name); clearPermits(name);
     emit({ agent: id, type: "AgentRestarted", data: { by }, source: "service", ts: d.now() }); flush();
 
-    // 3. the same command again, through the agent's runtime: its start adds what the provider needs (a Gemini home and key), as a wake does (sleep.ts)
+    // 3. the same command again, through the agent's runtime: its start adds what the provider needs (an own home and key), as a wake does (sleep.ts)
     return runtimeFor(id).start({ id, name, session, tokenFile, conversation, model: t.snap.model, launch, by }, d);
   };
   return { ok: true, session, done: run().catch((e) => stay((e as Error).message)) };

@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// agentnet-mcp: a stdio MCP server that gives Codex and Gemini the agentnet tools. Claude gets them from the plugin; this is the same
+// agentnet-mcp: a stdio MCP server that gives Codex and Antigravity the agentnet tools. Claude gets them from the plugin; this is the same
 // set for the CLIs that have no plugin API. tools/list comes from SCHEMAS (plugin/shared/tools.ts), tools/call runs ROUTES[name]
 // against the service with the agent's token (AGENTNET_TOKEN_FILE, read on every call, never logged).
 // Wire: newline-delimited JSON-RPC 2.0 on stdin/stdout (MCP stdio transport), written by hand: the three methods an agent needs
@@ -66,7 +66,7 @@ export async function handle(d: Deps, msg: Json): Promise<Json | null> {
 }
 
 async function main() {
-  const url = (process.env.AGENTNET_URL ?? "").replace(/\/$/, ""), tokenFile = process.env.AGENTNET_TOKEN_FILE ?? "";
+  const url = (process.env.AGENTNET_URL ?? "").replace(/\/$/, ""), tokenFile = process.env.AGENTNET_TOKEN_FILE || (process.env.AGENTNET_AGENT && process.env.AGENTNET_HOME ? `${process.env.AGENTNET_HOME}/agents/${process.env.AGENTNET_AGENT}/token` : ""); // the env scrub may strip the first
   if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url + "/") || !tokenFile) { process.stderr.write("agentnet-mcp: set AGENTNET_URL (a local address) and AGENTNET_TOKEN_FILE\n"); process.exit(1); }
   const d: Deps = { url, tokenFile }, dec = new TextDecoder();
   let buf = "";

@@ -75,6 +75,7 @@ condition = "AND"
 paths = ['''^src/net/catalog/catalog\.test\.ts$''']
 regexes = ['''^(wrong|revoked)-key-0123456789$''']
 
+# The file is gone from main (Gemini removed, AGENT-1280), but older commits the public sync scans still hold it.
 [[allowlists]]
 targetRules = ["generic-api-key"]
 condition = "AND"

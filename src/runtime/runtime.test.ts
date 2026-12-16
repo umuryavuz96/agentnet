@@ -166,7 +166,7 @@ test("caps: the Claude adapter has the flags the UI reads; interrupt, answer and
 });
 
 test("the event vocabulary is the one the events route accepts", async () => {
-  expect([...NEUTRAL_EVENT_TYPES]).toEqual(["TurnStarted", "ToolStarted", "ToolFinished", "TurnEnded", "AwaitingInput", "ContextMeasured", "CostMeasured", "RateWindow", "TaskAdded", "TaskStarted", "TaskDone", "SubagentStarted", "SubagentFinished"]);
+  expect([...NEUTRAL_EVENT_TYPES]).toEqual(["TurnStarted", "ToolStarted", "ToolFinished", "TurnEnded", "AwaitingInput", "ContextMeasured", "CostMeasured", "RateWindow", "TaskAdded", "TaskStarted", "TaskDone", "SubagentStarted", "SubagentFinished", "AgentMessage"]);
 });
 
 // ---- registry ----
@@ -198,7 +198,7 @@ test("a row with no provider value resolves to the default; an unknown provider 
 });
 
 test("the registry lists adapters, takes a second one, and allModels joins their tables", () => {
-  expect(runtimes().map((r) => r.kind)).toEqual(["claude-code", "api", "codex", "gemini", "antigravity"]);
+  expect(runtimes().map((r) => r.kind)).toEqual(["claude-code", "api", "codex", "antigravity"]);
   const other: Runtime = { ...claudeRuntime(fakes().parts), kind: "other", models: () => [{ match: "o-1", in: 1, out: 2 }] };
   registerRuntime(other);
   try {
@@ -206,7 +206,7 @@ test("the registry lists adapters, takes a second one, and allModels joins their
     expect(allModels().some((m) => m.match === "o-1")).toBe(true);
     expect(allModels().some((m) => m.match === "opus-5-5")).toBe(true);
   } finally { unregisterRuntime("other"); }
-  expect(runtimes().map((r) => r.kind)).toEqual(["claude-code", "api", "codex", "gemini", "antigravity"]);
+  expect(runtimes().map((r) => r.kind)).toEqual(["claude-code", "api", "codex", "antigravity"]);
   expect(() => unregisterRuntime("claude-code")).toThrow();
 });
 

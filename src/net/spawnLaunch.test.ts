@@ -27,6 +27,7 @@ describe("launchArgs", () => {
       .toEqual(["web-dev-1", "--no-wait", "--project", "/p", "--job", "ui", "--goal", "the page passes the gate", "--brief", "/b.md", "--max-steps", "9", "--permission-mode", "plan"]);
     expect(launchArgs({ role: "backend", goal: "x" }).slice(0, 2)).toEqual(["@backend", "--no-wait"]);
     expect(launchArgs({ name: "c-1", provider: "codex" })).toEqual(["c-1", "--no-wait", "--provider", "codex"]);
+    expect(launchArgs({ name: "c-2", provider: "codex", model: "gpt-6-luna", effort: "high" })).toEqual(["c-2", "--no-wait", "--model", "gpt-6-luna", "--effort", "high", "--provider", "codex"]); // AGENT-1260
     expect(launchArgs({ name: "qa-1", unlike: "web-dev-1" })).toEqual(["qa-1", "--no-wait", "--unlike", "web-dev-1"]);
   });
   test("the brain and the setup reach the launcher: a type of a team pack starts with both (team packs, line L3)", () => {

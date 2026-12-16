@@ -3,7 +3,7 @@
 import { computed } from "vue";
 import UsageGauge from "./UsageGauge.vue";
 import VendorMark from "./VendorMark.vue";
-import { costWords, gaugesOf, tokenWords, type ProviderUsage } from "../next/pagekit/providerUsage";
+import { costLine, gaugesOf, tokenWords, type ProviderUsage } from "../next/pagekit/providerUsage";
 const props = defineProps<{ p: ProviderUsage }>();
 const gauges = computed(() => gaugesOf(props.p));
 </script>
@@ -20,9 +20,9 @@ const gauges = computed(() => gaugesOf(props.p));
       <div><dt>Input</dt><dd>{{ tokenWords(p.tokens.input) }}</dd></div>
       <div><dt>Cached</dt><dd>{{ tokenWords(p.tokens.cachedInput) }}</dd></div>
       <div><dt>Output</dt><dd>{{ tokenWords(p.tokens.output) }}</dd></div>
-      <div><dt>Cost</dt><dd>{{ costWords(p.costUsd) }}</dd></div>
       <div><dt>Agents live</dt><dd>{{ p.agents }}</dd></div>
     </dl>
+    <p class="cs"><span>Cost</span><b>{{ costLine(p) }}</b></p>
   </section>
 </template>
 
@@ -34,8 +34,10 @@ h3{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margi
 .gs{display:flex;flex-direction:column;gap:10px;min-height:44px}
 .none{margin:0;font:500 12.5px var(--body);color:var(--muted)}
 .pd{margin:0;font:500 11.5px var(--mono);color:var(--muted)}
-.tk{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0}
+.tk{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0}
 .tk div{min-width:0}
+.cs{display:flex;flex-wrap:wrap;gap:4px 8px;margin:0;font:500 11px var(--body);color:var(--muted)}
+.cs b{font:600 13px var(--mono);font-variant-numeric:tabular-nums;color:var(--ink)}
 dt{font:500 11px var(--body);color:var(--muted)}
 dd{margin:2px 0 0;font:600 13px var(--mono);font-variant-numeric:tabular-nums;color:var(--ink)}
 </style>

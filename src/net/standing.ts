@@ -1,3 +1,4 @@
+import { varsWithShared } from "./sharedKeys";
 // Standing agents made from an identity (docs/api.md "Standing agents and identities"). An identity is a type with a text (its brain) and
 // what every agent of it gets (types/<id>/setup.json). A standing agent is a file agents/<name>/setup.json with its identity and what it
 // gets on top; readDef (agentEnv.ts) merges the two, so a start, wake, restart and reboot build its folder as for any setup.
@@ -102,7 +103,7 @@ function effectiveOf(merged: Def, identity: Def | null, own: Json | null, vars: 
 const emptyDef = (id: string): Def => ({ file: identitySetup(id), name: id, skills: [], servers: [], plugins: [], keys: [], hooks: {}, permissions: {}, settings: {}, chrome: false, common: true, account: "main", connections: {}, browser: [] });
 const identityDef = (id: string) => (existsSync(identitySetup(id)) ? readDef(identitySetup(id)) : emptyDef(id));
 const envFileOf = (own: Json) => (typeof own.env_file === "string" ? own.env_file : typeof obj(own.channel).env_file === "string" ? obj(own.channel).env_file as string : null);
-const varsOf = (own: Json): Record<string, string> => { const f = envFileOf(own); try { return f && existsSync(f) ? readEnvFile(f) : {}; } catch { return {}; } };
+const varsOf = (own: Json): Record<string, string> => { try { return varsWithShared(envFileOf(own)); } catch { return {}; } };
 
 // ---- the checked start ----------------------------------------------------------------------------------------------------------
 

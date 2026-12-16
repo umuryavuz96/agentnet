@@ -1,6 +1,92 @@
 {
   "version": 2,
   "description": "Agent model routing. Read by agentnet pick-model; rules in docs/model-routing.md. A user's file is laid over this one key by key, so a key it does not hold takes the value here.",
+  "provider_order": {
+    "value": [],
+    "type": "string[]",
+    "description": "Provider kinds in the order the router tries them when their modes are equal (first = preferred). A kind not in the list comes after the listed ones; an empty list puts the default provider first"
+  },
+  "plans": {
+    "value": {
+      "unit": "1 = one Codex Plus week. week = the plan's weekly usage in that unit; five_hour = the share of the week one 5-hour window holds. From public pages and community measurements, 15 Dec 2026 (sources in docs/provider-plans.md)",
+      "default": {
+        "week": 1,
+        "five_hour": 0.16
+      },
+      "claude-code": {
+        "free": {
+          "week": 0.6
+        },
+        "pro": {
+          "week": 3
+        },
+        "max": {
+          "week": 15
+        },
+        "max 5x": {
+          "week": 15
+        },
+        "max 20x": {
+          "week": 30
+        },
+        "ultra": {
+          "week": 30
+        },
+        "team": {
+          "week": 3.75
+        },
+        "team premium": {
+          "week": 18.75
+        }
+      },
+      "codex": {
+        "free": {
+          "week": 0.2
+        },
+        "go": {
+          "week": 0.4
+        },
+        "plus": {
+          "week": 1,
+          "five_hour": 0.16
+        },
+        "business": {
+          "week": 1,
+          "five_hour": 0.16
+        },
+        "pro": {
+          "week": 5
+        },
+        "pro 5x": {
+          "week": 5
+        },
+        "pro 20x": {
+          "week": 20
+        }
+      },
+      "antigravity": {
+        "free": {
+          "week": 0.3
+        },
+        "pro": {
+          "week": 1
+        },
+        "ultra": {
+          "week": 5
+        }
+      }
+    },
+    "description": "Each provider's plans as the router sizes them: an account's real room is week x the room under the stop line, per window; the tightest window counts. A plan not listed uses default"
+  },
+  "size_min_room": {
+    "value": {
+      "small": 0,
+      "medium": 0.05,
+      "big": 0.4,
+      "top": 2
+    },
+    "description": "The real room (in plan units) an account needs left to run a model of each size; below it the account runs the next size down"
+  },
   "roles": {
     "lookup": {
       "light": true,
@@ -98,7 +184,7 @@
     },
     "default": {
       "value": {
-        "model": "sonnet",
+        "tier": "medium",
         "effort": "medium"
       },
       "description": "The tier of a job the reader could not read (the audit line then says 'reader failed: default')"
@@ -116,19 +202,19 @@
     },
     "fail_rate": {
       "value": {
-        "haiku": 0.96,
-        "sonnet": 0.78,
-        "opus": 0.61
+        "small": 0.96,
+        "medium": 0.78,
+        "big": 0.61
       },
-      "description": "Failures per hour of estimated work, per model: pass chance = exp(-rate x hours), fitted on public paired runs (scripts/router-complexity.py rates prints them). A model with no rate here has no hour band: it runs when it is named. Not a hand setting"
+      "description": "Failures per hour of estimated work, per tier: pass chance = exp(-rate x hours), fitted on public paired runs (scripts/router-complexity.py rates prints them). A tier with no rate here has no hour band: it runs when it is named. Not a hand setting"
     },
     "cost": {
       "value": {
-        "haiku": 0.5,
-        "sonnet": 1.0,
-        "opus": 2.41
+        "small": 0.5,
+        "medium": 1.0,
+        "big": 2.41
       },
-      "description": "Price of an hour of work per model, the middle tier = 1 (docs/model-routing.md says where each number comes from)"
+      "description": "Price of an hour of work per tier, the medium tier = 1 (docs/model-routing.md says where each number comes from)"
     },
     "fail_cost": {
       "value": {
@@ -193,25 +279,25 @@
           "max": 5
         },
         "builder_max_model": {
-          "value": "sonnet",
-          "description": "Highest model for a role that is not light",
+          "value": "medium",
+          "description": "Highest tier for a role that is not light, on a provider in eco mode",
           "type": "enum",
           "options": [
-            "haiku",
-            "sonnet",
-            "opus",
-            "fable"
+            "small",
+            "medium",
+            "big",
+            "top"
           ]
         },
         "light_model": {
-          "value": "haiku",
-          "description": "Model for light roles (qa/research/lookup/doc)",
+          "value": "small",
+          "description": "Tier for light roles (qa/research/lookup/doc), on a provider in eco mode",
           "type": "enum",
           "options": [
-            "haiku",
-            "sonnet",
-            "opus",
-            "fable"
+            "small",
+            "medium",
+            "big",
+            "top"
           ]
         },
         "max_effort": {

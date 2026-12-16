@@ -4,13 +4,13 @@
 // session.measure figure arrives only at the end of a turn: the store keeps it as `ccCost`, a check, never the shown number.
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { costUsd, priceFor, type ModelPrice, type Tok } from "../core/prices";
-import { allModels, providerOf, resolveRuntime, transcriptFileOf, type Runtime } from ".";
+import { allModels, providerOf, readRuntime, resolveRuntime, transcriptFileOf, type Runtime } from ".";
 import { EFFORTS } from "../net/routing";
 import { emit, live, type Snapshot } from "../net/store";
 
 /** A model call: what it read and wrote, and which model ran it. */
 interface Call { model: string; tok: Tok; side: boolean }
-export interface Reading { usd: number | null; tokens: number; context: number | null; model: string | null; calls: number; /** The context window the transcript states (another kind's), else null. */ window?: number | null; /** The effort the session had at its last reply. */ effort: string | null }
+export interface Reading { usd: number | null; tokens: number; context: number | null; model: string | null; calls: number; /** The context window the transcript states (another kind's), else null. */ window?: number | null; /** The context window declared by this model's runtime, when known. */ declaredWindow?: number | null; /** The effort the session had at its last reply. */ effort: string | null }
 
 /** Follows one transcript by byte offset and keeps the model calls it has seen. */
 export class UsageScan {
@@ -41,7 +41,7 @@ export class UsageScan {
     const r = this.rt.parseTranscript!(l);
     if (r?.model) this.model = r.model;
     if (!r?.tok) return false;
-    let id = r.key ? `k${r.key}` : `n${this.calls.size}`; // a record the adapter keys (Gemini rewrites one id up to 3 times) counts once
+    let id = r.key ? `k${r.key}` : `n${this.calls.size}`; // a record the adapter keys (a provider may rewrite one id more than once) counts once
     if (!r.key && l.includes("total_token_usage")) { try { const i = JSON.parse(l)?.payload?.info, t = i?.total_token_usage?.total_tokens; if (t != null) id = `t${t}`; if (typeof i?.model_context_window === "number" && i.model_context_window > 0) this.window = i.model_context_window; } catch { /* keep the counter id */ } }
     this.calls.set(id, { model: this.model, tok: r.tok, side: false }); this.lastMain = id;
     return true;
@@ -64,12 +64,16 @@ export class UsageScan {
       const p = priceFor(c.model, this.prices); if (p) { usd += costUsd(c.tok, p); priced++; }
     }
     const last = this.lastMain ? this.calls.get(this.lastMain) ?? null : null;
-    return { usd: priced ? usd : null, tokens, context: last ? last.tok[0] + last.tok[1] + last.tok[2] + last.tok[3] + last.tok[4] : null, model: last?.model ?? null, calls: this.calls.size, window: this.window, effort: this.effort };
+    const declaredWindow = last ? this.rt.models().find((m) => last.model.includes(m.match))?.contextWindow ?? null : null;
+    return { usd: priced ? usd : null, tokens, context: last ? last.tok[0] + last.tok[1] + last.tok[2] + last.tok[3] + last.tok[4] : null, model: last?.model ?? null, calls: this.calls.size, window: this.window, declaredWindow, effort: this.effort };
   }
 }
 
-/** The window a context figure is measured against: the one Claude Code reported, else 200k, or 1M when the figure is already past 200k. */
-export const windowOf = (s: Pick<Snapshot, "context">, tokens: number) => (s.context?.window ? s.context.window : tokens > 200_000 ? 1_000_000 : 200_000);
+/** The context window: the live reading, then the model row, then the kept window and old fallback. If tokens exceed it, grow by 100k steps. */
+export function windowOf(s: Pick<Snapshot, "context">, tokens: number, sources: { live?: number | null; declared?: number | null } = {}): number {
+  const kept = sources.live || sources.declared || s.context?.window || (tokens > 200_000 ? 1_000_000 : 200_000);
+  return tokens > kept ? Math.ceil((tokens + 1) / 100_000) * 100_000 : kept;
+}
 
 const scans = new Map<string, UsageScan>(), sent = new Map<string, string>();
 const EVERY_MS = 3_000;
@@ -88,17 +92,17 @@ export function liveCostSync(now = Date.now(), agents: Snapshot[] = live(), forc
     ids.add(s.id);
     const path = transcriptFileOf(s);
     if (!path) continue;
-    let sc = scans.get(s.id); if (!sc || sc.path !== path) scans.set(s.id, (sc = new UsageScan(path, undefined, resolveRuntime({ provider: providerOf(s.id) }))));
+    let sc = scans.get(s.id); if (!sc || sc.path !== path) scans.set(s.id, (sc = new UsageScan(path, undefined, readRuntime({ provider: providerOf(s.id) }))));
     if (sc.update(left)) unsent.add(s.id);
     left -= sc.took;
     if (sc.behind) { behind = true; continue; } // a part of a transcript gives a cost that is too low: wait for the whole
     if (!unsent.delete(s.id) && sent.has(s.id)) continue;
-    const r = sc.read(), key = `${r.usd}|${r.context}`;
+    const r = sc.read(), w = r.context != null ? windowOf(s, r.context, { live: r.window, declared: r.declaredWindow }) : null, key = `${r.usd}|${r.context}|${w}`;
     if (r.effort && r.effort !== s.effort) { emit({ agent: s.id, type: "EffortMeasured", data: { effort: r.effort }, source: "service", ts: now }); n++; } // changed in the session: a later start keeps it
     if (sent.get(s.id) === key) continue;
     sent.set(s.id, key);
     if (r.usd != null) { emit({ agent: s.id, type: "CostMeasured", data: { usd: r.usd, src: "tokens", calls: r.calls }, source: "service", ts: now }); n++; }
-    if (r.context != null) { const w = r.window ?? windowOf(s, r.context); emit({ agent: s.id, type: "ContextMeasured", data: { tokens: r.context, window: w, pct: Math.min(100, (r.context / w) * 100), src: "tokens" }, source: "service", ts: now }); n++; }
+    if (r.context != null && w != null) { emit({ agent: s.id, type: "ContextMeasured", data: { tokens: r.context, window: w, pct: Math.min(100, (r.context / w) * 100), src: "tokens" }, source: "service", ts: now }); n++; }
   }
   for (const id of [...scans.keys()]) if (!ids.has(id)) { scans.delete(id); sent.delete(id); unsent.delete(id); }
   if (behind) at = 0; // the next tick reads on

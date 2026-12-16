@@ -1,10 +1,14 @@
 // Owner checks: a thing only the owner can verify in the real world ("the iPad shows a Voice button"). The row outlives the agent that
-// asked: the agent may be despawned while the check stays pending. Data only; routes live in routes.ts (create, list) and checksPanel.ts (resolve).
+// asked: the agent may be despawned while the check stays on the row. A pending check closes with a reason when its asker ends (retireAgent),
+// when it is older than the expiry, or when root closes it (AGENT-1267): all through closeChecks. Data only; routes live in routes.ts (create, list) and checksPanel.ts (resolve, close).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { db } from "../core/db";
+import { dir } from "../core/config";
 import { ensureSchema } from "./store";
 import { teamsOf } from "./teams";
 
-export type CheckState = "pending" | "answered";
+export type CheckState = "pending" | "answered" | "closed";
 export type Tone = "good" | "bad" | "neutral";
 /** One answer button the asker wrote: a short label and how it is coloured. */
 export interface CheckOption { label: string; tone: Tone }
@@ -27,14 +31,20 @@ export function parseOptions(x: unknown): CheckOption[] | string {
   }
   return out;
 }
-export interface Check { id: number; project: string | null; team: string | null; agent: string; question: string; detail: string | null; createdBy: string; createdAt: number; state: CheckState; options: CheckOption[]; answer: string | null; answerTone: Tone | null; note: string | null; resolvedAt: number | null }
-interface Row { id: number; project: string | null; team: string | null; agent: string; question: string; detail: string | null; created_by: string; created_at: number; state: string; note: string | null; resolved_at: number | null; options: string | null; answer: string | null; answer_tone: string | null }
+export interface Check { id: number; project: string | null; team: string | null; agent: string; question: string; detail: string | null; createdBy: string; createdAt: number; state: CheckState; options: CheckOption[]; answer: string | null; answerTone: Tone | null; note: string | null; resolvedAt: number | null; closeReason: string | null }
+interface Row { id: number; project: string | null; team: string | null; agent: string; question: string; detail: string | null; created_by: string; created_at: number; state: string; note: string | null; resolved_at: number | null; options: string | null; answer: string | null; answer_tone: string | null; close_reason: string | null }
 export const QUESTION_MAX = 300, DETAIL_MAX = 2000, NOTE_MAX = 500, PENDING_CAP = 10;
-/** A resolved check stays in the snapshot this long, so the page can show it green or red before it leaves. */
+/** A pending check older than this closes ("expired after 24 h"). `expire_h` in config/checks.json, 1-720, else this default. */
+export const CHECK_EXPIRE_MS = 24 * 3600_000;
+export function checkExpireMs(): number {
+  try { const v = (JSON.parse(readFileSync(join(dir("config"), "checks.json"), "utf8")) as { expire_h?: unknown }).expire_h; if (typeof v === "number" && v >= 1 && v <= 720) return v * 3600_000; } catch { /* default */ }
+  return CHECK_EXPIRE_MS;
+}
+/** A resolved or closed check stays in the snapshot this long, so the page can show it green or red before it leaves. */
 export const SHOW_RESOLVED_MS = 30_000;
 
 const opts = (j: string | null): CheckOption[] => { try { const v = JSON.parse(j ?? ""); return Array.isArray(v) && v.length ? v : DEFAULT_OPTIONS; } catch { return DEFAULT_OPTIONS; } };
-const toCheck = (r: Row): Check => ({ id: r.id, project: r.project, team: r.team, agent: r.agent, question: r.question, detail: r.detail, createdBy: r.created_by, createdAt: r.created_at, state: r.state === "pending" ? "pending" : "answered", options: opts(r.options), answer: r.answer, answerTone: r.answer_tone as Tone | null, note: r.note, resolvedAt: r.resolved_at });
+const toCheck = (r: Row): Check => ({ id: r.id, project: r.project, team: r.team, agent: r.agent, question: r.question, detail: r.detail, createdBy: r.created_by, createdAt: r.created_at, state: r.state === "pending" || r.state === "closed" ? r.state : "answered", options: opts(r.options), answer: r.answer, answerTone: r.answer_tone as Tone | null, note: r.note, resolvedAt: r.resolved_at, closeReason: r.close_reason });
 const subs = new Set<(c: Check) => void>();
 /** Every create and resolve, as the whole row (the stream's `check` frame). */
 export function onCheck(fn: (c: Check) => void) { subs.add(fn); return () => subs.delete(fn); }
@@ -45,7 +55,7 @@ export function listChecks(state?: CheckState): Check[] {
   const rows = (state ? db().query("SELECT * FROM checks WHERE state = ? ORDER BY id").all(state) : db().query("SELECT * FROM checks ORDER BY id").all()) as Row[];
   return rows.map(toCheck);
 }
-/** Pending ones plus the ones answered in the last 30 s: what the page draws. */
+/** Pending ones plus the ones answered or closed in the last 30 s: what the page draws. */
 export function visibleChecks(now = Date.now()): Check[] {
   ensureSchema();
   return (db().query("SELECT * FROM checks WHERE state = 'pending' OR resolved_at > ? ORDER BY id").all(now - SHOW_RESOLVED_MS) as Row[]).map(toCheck);
@@ -83,9 +93,29 @@ export function resolveCheck(id: number, choice: unknown, note: unknown, now = D
   if (typed.length > NOTE_MAX) return { error: `answer over ${NOTE_MAX} characters`, status: 422 };
   const opt = typeof choice === "number" ? cur.options[choice] : typeof choice === "string" ? cur.options.find((o) => o.label.toLowerCase() === choice.trim().toLowerCase()) ?? (typed ? { label: typed, tone: "neutral" as const } : undefined) : undefined;
   if (!opt) return { error: `option must be one of: ${cur.options.map((o) => o.label).join(", ")}`, status: 422 };
-  if (cur.state !== "pending") return { error: `check ${id} is already answered`, status: 409 };
+  if (cur.state !== "pending") return { error: `check ${id} is already ${cur.state}`, status: 409 };
   db().run("UPDATE checks SET state = 'answered', answer = ?, answer_tone = ?, note = ?, resolved_at = ? WHERE id = ? AND state = 'pending'", [opt.label, opt.tone, n, now, id]);
   const check = getCheck(id)!;
   for (const f of subs) f(check);
   return { check };
 }
+
+/** The one way a check closes: every pending check that matches `filter` gets state closed, the reason and the time (so visibleChecks shows it 30 s). An answered check never matches. Returns the closed rows. */
+export function closeChecks(filter: { id?: number; agent?: string; createdBefore?: number; agentNotIn?: string[] }, reason: string, now = Date.now()): Check[] {
+  ensureSchema();
+  const where = ["state = 'pending'"], args: (string | number)[] = [];
+  if (filter.id !== undefined) { where.push("id = ?"); args.push(filter.id); }
+  if (filter.agent !== undefined) { where.push("agent = ?"); args.push(filter.agent); }
+  if (filter.createdBefore !== undefined) { where.push("created_at < ?"); args.push(filter.createdBefore); }
+  if (filter.agentNotIn) { where.push(`agent NOT IN (${filter.agentNotIn.map(() => "?").join(",") || "''"})`); args.push(...filter.agentNotIn); }
+  const ids = (db().query(`SELECT id FROM checks WHERE ${where.join(" AND ")} ORDER BY id`).all(...args) as { id: number }[]).map((r) => r.id);
+  const out: Check[] = [];
+  for (const id of ids) {
+    if (!db().run("UPDATE checks SET state = 'closed', close_reason = ?, resolved_at = ? WHERE id = ? AND state = 'pending'", [reason, now, id]).changes) continue;
+    const check = getCheck(id)!; out.push(check);
+    for (const f of subs) f(check);
+  }
+  return out;
+}
+export const askerGone = (name: string) => `asker gone: ${name} finished`;
+export const expiredReason = (ms = checkExpireMs()) => `expired after ${Math.round(ms / 3600_000)} h`;

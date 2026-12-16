@@ -1,3 +1,4 @@
+import { displayStep } from "../../plan";
 // One chat's live data: the feed, older pages and every send. The rows come from the pure modules in web/src
 // (chatFeed and friends), so every screen reads one agent the same way.
 //   the feed: topic feed:<name> of the page's one panel stream (net.ts watchFeed; sites, reset, items, pending, job, activity, permits, answers, answered)
@@ -96,6 +97,7 @@ export function useChat(name: string) {
       const wait = showWait(a, Date.now());
       if (wait > 0) early = setTimeout(() => { activity.value = a; }, wait); else activity.value = a;
     },
+    permitError: (data) => { error.value = String(data); },
     permits: (data) => { permits.value = data as Permit[]; },
     answers: (data) => { answers.value = { ...answers.value, ...(data as Record<string, string>) }; },
     answered: (data) => { kept.value = data as Answered[]; },
@@ -125,7 +127,7 @@ export function useChat(name: string) {
   // ---------- rows ----------
   const plan = computed<PlanBit[]>(() => {
     const j = job.value;
-    return j && !j.legacy ? planSteps(j).all.map((s) => ({ n: s.n, job: j.id, text: s.text, status: s.status, ...(s.activatedAt != null ? { at: s.activatedAt } : {}), ...(s.closedAt != null ? { end: s.closedAt } : {}), proofs: [] })) : [];
+    return j && !j.legacy ? planSteps(j).all.map((s) => ({ n: s.n, job: j.id, text: displayStep(s), status: s.status, ...(s.activatedAt != null ? { at: s.activatedAt } : {}), ...(s.closedAt != null ? { end: s.closedAt } : {}), proofs: [] })) : [];
   });
   // While older pages are still to come, a message from before the oldest loaded item waits for its page.
   const floor = computed(() => (older.value === "none" ? -Infinity : (items.value.values().next().value as FeedItem | undefined)?.ts ?? -Infinity));

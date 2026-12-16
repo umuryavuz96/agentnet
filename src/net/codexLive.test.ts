@@ -17,7 +17,7 @@ const { useDatabase, db } = await import("../core/db");
 const store = await import("./store");
 useDatabase(new Database(":memory:")); store._reset();
 const routes = await import("./routes");
-const { codexRuntime } = await import("../runtime/codex");
+const { codexRuntime, codexProtocolStart } = await import("../runtime/codex");
 const { setTerminal } = await import("../runtime/terminal");
 const ar = await import("./agentRestart");
 const agent = routes.createAgent({ name: "cx-1", job: "j", boss: "root", by: "t" });
@@ -46,18 +46,17 @@ describe("start and resume", () => {
   };
   const ENV = { CODEX_HOME: join(top, "agents", "cx-1", "codex"), AGENTNET_AGENT: "cx-1", AGENTNET_URL: "http://127.0.0.1:1/api/v1/agentnet", AGENTNET_TOKEN_FILE: "/h/token", PATH: "/bin" };
   const spec = (conversation: string | null, extra = {}) => ({ id: agent.id, name: "cx-1", session: "agentnet-cx-1", tokenFile: "/h/token", conversation, model: null, launch: { argv: ["codex", "-m", "gpt-6-luna", "--no-alt-screen"], env: ENV, cwd: top }, by: "t", ...extra });
-  test("a restart runs `codex resume <id>` with the same flags and CODEX_HOME, and no Claude word", async () => {
-    const w = world();
-    expect((await rt.start(spec(H.conversation, { prompt: "go on" }), w.deps)).state).toBe("done");
-    expect(w.made.script).toContain(`exec 'codex' 'resume' '${H.conversation}' '-m' 'gpt-6-luna' '--no-alt-screen' 'go on'`);
-    expect(w.made.script).toContain(`export CODEX_HOME='${ENV.CODEX_HOME}'`);
-    expect(w.made.script).not.toMatch(/CLAUDE|--plugin-dir|--settings/);
+  test("a restart builds `codex resume <id>` with the same flags; the runner reads the thread and the prompt back from it", () => {
+    const argv = rt.cmd.resumeArgv(["codex", "-m", "gpt-6-luna", "--no-alt-screen"], H.conversation, null, "go on");
+    expect(argv.slice(0, 3)).toEqual(["codex", "resume", H.conversation]);
+    const s = codexProtocolStart(argv, {}, (() => ({})) as never);
+    expect([s.resume, s.model, s.prompt]).toEqual([H.conversation, "gpt-6-luna", "go on"]);
   });
-  test("a fresh start runs `codex` with the first prompt last", async () => {
-    const w = world();
-    expect((await rt.start(spec(null, { prompt: "first" }), w.deps)).state).toBe("done");
-    expect(w.made.script).toContain("exec 'codex' '-m' 'gpt-6-luna' '--no-alt-screen' 'first'");
-    expect(w.made.script).not.toContain("resume");
+  test("a fresh start builds `codex` with the first prompt last, and the runner has no thread to resume", () => {
+    const argv = rt.cmd.freshArgv(["codex", "-m", "gpt-6-luna", "--no-alt-screen"], "first");
+    expect(argv[argv.length - 1]).toBe("first"); expect(argv).not.toContain("resume");
+    const s = codexProtocolStart(argv, {}, (() => ({})) as never);
+    expect([s.resume, s.prompt]).toEqual([null, "first"]);
   });
   test("the session is made with the agentd word new-session", async () => {
     const seen: string[][] = [];
@@ -76,30 +75,16 @@ describe("start and resume", () => {
 });
 
 describe("send, nudge, interrupt, answer", () => {
-  test("send queues the fixed text on the thread of the agent's own CODEX_HOME and types nothing", async () => {
+  test("send takes nothing from the adapter: the runner polls the mail, no `codex queue` runs and nothing is typed", async () => {
     const r = await rt.send(H, { text: "SECRET BODY of the message" });
     expect(r).toEqual({ ok: true, session: H.session });
-    const q = runs();
-    expect(q.length).toBe(1);
-    expect(q[0].args).toEqual(["queue", "--thread", H.conversation, "--message", "agentnet: new message"]);
-    expect(q[0].codexHome).toContain(join("agents", "cx-1"));
-    expect(JSON.stringify(q)).not.toContain("SECRET BODY");
-    expect(words.filter((w) => w[0] === "send-keys")).toEqual([]);
-  });
-  test("send with no thread yet is refused with a code, and nothing runs", async () => {
-    const r = await rt.send({ ...H, conversation: null }, { text: "x" });
-    expect(r).toMatchObject({ ok: false, code: "no-conversation" });
     expect(runs()).toEqual([]);
-  });
-  test("a failing queue gives failed, still no typing", async () => {
-    process.env.FAKE_CODEX_QUEUE_FAIL = "1";
-    expect(await rt.send(H, { text: "x" })).toMatchObject({ ok: false, code: "failed" });
     expect(words.filter((w) => w[0] === "send-keys")).toEqual([]);
+    expect(await rt.send({ ...H, conversation: null }, { text: "x" })).toMatchObject({ ok: true }); // no thread check: the host holds the thread
   });
-  test("nudge is the same queue call and answers a flag", async () => {
+  test("nudge is true and runs nothing: the runner starts the turn itself", async () => {
     expect(await rt.nudge!(H)).toBe(true);
-    process.env.FAKE_CODEX_QUEUE_FAIL = "1";
-    expect(await rt.nudge!(H)).toBe(false);
+    expect(runs()).toEqual([]);
   });
   test("interrupt presses Escape once in the session", async () => {
     expect(await rt.interrupt!(H)).toBe(true);

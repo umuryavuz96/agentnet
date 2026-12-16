@@ -67,7 +67,6 @@ describe("the order: argument, definition, router", () => {
     expect(defaultModelOf(other.kind)).toBe(otherModel);
   });
   test("a definition with a provider and no model gets that provider's own default id, not the first row", () => {
-    expect(choose({}, { provider: "gemini" })).toMatchObject({ provider: "gemini", model: "gemini-3-flash-preview", modelFrom: "provider default" });
     const codex = choose({}, { provider: "codex" }).model!;
     expect(runtimeViews().find((r) => r.kind === "codex")!.models.map((m) => m.id)).toContain(codex);
   });

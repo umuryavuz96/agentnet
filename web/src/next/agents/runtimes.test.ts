@@ -16,7 +16,7 @@ plugin({
   },
 });
 (globalThis as { location?: URL }).location ??= new URL("http://page.test/");
-const { defaultModel, firstSpawnable, modelsOf, spawnFields, providerChoices, modelChoices, modelValue, priceText, priceDates, keepModel, startsOn, kindOf } = await import("./runtimes");
+const { defaultModel, firstSpawnable, modelsOf, spawnFields, providerChoices, modelChoices, modelValue, priceText, priceDates, keepModel, startsOn, kindOf, modelHint } = await import("./runtimes");
 const { providerModelText } = await import("./agent");
 const ProviderModel = (await import("../../components/ProviderModel.vue")).default;
 
@@ -164,5 +164,80 @@ describe("prices with source and date (AGENT-1226 P-3)", () => {
   test("the read date of each kind with a priced model; a kind with none is left out", () => {
     expect(priceDates([priced, { ...LIST[1]!, priceNote: { source: null, readAt: "2026-10-06" } }])).toBe("Kind A Dec 15, 2026");
     expect(priceDates([])).toBe("");
+  });
+});
+
+describe("the picker price line follows Connect.method (AGENT-1258)", () => {
+  const priced = { price: { in: 3, out: 15, source: null, readAt: null } }, none = { price: null };
+  test("a plan method shows 'included in plan' for each model, priced or not", () => {
+    for (const k of ["paste-code", "device-code", "redirect-to-server"] as const) {
+      expect(modelHint(priced, k), k).toBe("included in plan");
+      expect(modelHint(none, k), k).toBe("included in plan");
+    }
+  });
+  test("a key method shows the price as today; with no price it shows nothing", () => {
+    for (const k of ["key", "endpoint"] as const) {
+      expect(modelHint(priced, k), k).toBe("$3.00 / $15.00 per 1M");
+      expect(modelHint(none, k), k).toBe("");
+    }
+  });
+  test("a kind with no declared method keeps the price text; the Usage page price text is unchanged", () => {
+    expect(modelHint(priced, null)).toBe("$3.00 / $15.00 per 1M");
+    expect(priceText(priced)).toBe("$3.00 / $15.00 per 1M");
+  });
+});
+
+// AGENT-1260: the effort picker's rules (ModelEffortPicker.vue): only the model's levels, hidden for none, reset when the model changes.
+describe("effort per model", () => {
+  const { effortsOf, effortValue, spawnFields: sf } = require("./runtimes") as typeof import("./runtimes");
+  const withEf = (id: string, efforts: string[]) => ({ ...m(id, id, id), efforts });
+  const L = [
+    { kind: "kind-a", label: "A", caps, spawn: { ok: true, reason: null }, models: [withEf("hi", ["low", "high"]), withEf("mid", ["low"]), withEf("none", [])] },
+    { kind: "kind-b", label: "B", caps, spawn: { ok: true, reason: null }, models: [withEf("hi", ["medium", "max"])] },
+  ] as never;
+  test("only the model's levels; none for a model with none, an unknown model and the automatic pick", () => {
+    expect(effortsOf(L, "kind-a", "hi")).toEqual(["low", "high"]); expect(effortsOf(L, "kind-a", "none")).toEqual([]);
+    expect(effortsOf(L, "kind-a", "")).toEqual([]); expect(effortsOf(L, "kind-a", "ghost")).toEqual([]); expect(effortsOf(L, "nope", "hi")).toEqual([]);
+  });
+  test("the pick resets to automatic when the new model lacks it", () => {
+    expect(effortValue(L, "kind-a", "hi", "high")).toBe("high"); expect(effortValue(L, "kind-a", "mid", "high")).toBe(""); expect(effortValue(L, "kind-a", "none", "low")).toBe("");
+    expect(effortValue(L, "kind-b", "hi", "high")).toBe("");
+  });
+  test("the spawn body carries the effort only when the model lists it", () => {
+    expect(sf(L, "kind-a", "hi", "high")).toEqual({ provider: "kind-a", model: "hi", effort: "high" });
+    expect(sf(L, "kind-a", "none", "high")).toEqual({ provider: "kind-a", model: "none" });
+    expect(sf(L, "kind-a", "mid", "high")).toEqual({ provider: "kind-a", model: "mid" });
+  });
+  test("the picker renders the model's levels, and nothing for a model with none", async () => {
+    const P = (await import("./ModelEffortPicker.vue")).default;
+    const html = (model: string) => renderToString(createSSRApp(P, { runtimes: L, kind: "kind-a", model, effort: "", "onUpdate:model": () => {}, "onUpdate:effort": () => {} }));
+    const a = await html("hi"); expect(a).toContain("Effort");
+    expect(await html("none")).not.toContain("Effort");
+  });
+});
+test("the agent card shows the effort next to the model (map peek, agents list)", () => {
+  const read = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
+  expect(read("../../components/AgentnetFiberMap.vue")).toMatch(/rows\.push\(\["Model", r\.effort \?/);
+  expect(read("../../pages/Agents.vue")).toContain("effort ${r.effort}");
+});
+
+describe("start mode of the create dialog (AGENT-1282)", () => {
+  const modes = [{ value: "default", label: "Ask", hint: "h" }, { value: "plan", label: "Plan", hint: "h" }, { value: "bypassPermissions", label: "Bypass", hint: "h", danger: true }];
+  const L = [{ ...LIST[0]!, permissionModes: modes }, LIST[1]!];
+  test("the modes come from the server list, none for a kind without", async () => {
+    const { modesOf } = await import("./runtimes");
+    expect(modesOf(L, "kind-a").map((x) => x.value)).toEqual(["default", "plan", "bypassPermissions"]);
+    expect(modesOf(L, "kind-b")).toEqual([]);
+  });
+  test("the body carries the pick; the default and an unlisted mode send nothing", () => {
+    expect(spawnFields(L, "kind-a", "", "", "plan")).toEqual({ provider: "kind-a", permissionMode: "plan" });
+    expect(spawnFields(L, "kind-a", "", "", "bypassPermissions")).toEqual({ provider: "kind-a", permissionMode: "bypassPermissions" });
+    expect(spawnFields(L, "kind-a", "", "", "default")).toEqual({ provider: "kind-a" });
+    expect(spawnFields(L, "kind-a", "", "", "")).toEqual({ provider: "kind-a" });
+    expect(spawnFields(L, "kind-b", "", "", "plan")).toEqual({ provider: "kind-b" });
+  });
+  test("the dialog names no mode itself", () => {
+    const src = readFileSync(new URL("../../components/MapCreate.vue", import.meta.url), "utf8");
+    expect(src).not.toMatch(/acceptEdits|bypassPermissions/);
   });
 });

@@ -2,20 +2,26 @@
 // The login is a file store in the agentnet account folder (AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1, HOME=accounts/antigravity-main); an agent's own home links it (antigravityConfig.ts linkLogin). A start runs the interactive TUI in
 // agentd (`agy -i <prompt>`); mail reaches the model through the PreInvocation hook (plugin/bridge/hook.ts). NOT run live: the interactive start, the
 // idle nudge text, the token file name and the args of `call_mcp_tool`.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { startMode } from "./permissionModes";
+import { EFFORTS } from "../core/efforts";
 import { useAgentd } from "../agentd/host";
 import { ROOT } from "../core/config";
 import { accountDir, bridgeDir, providerDir } from "../core/layout";
-import { linkLogin, markAccount, writeConfig } from "./antigravityConfig";
+import { linkLogin, LOGIN_FILES, MARKER, markAccount, markOnboarded, syncLogin, writeConfig } from "./antigravityConfig";
+import { acpArgv, createAcpAgent } from "./antigravityAcp";
+import type { ProtocolStart } from "./protocolRun";
 import { parseAntigravityLine, readRecords } from "./antigravityTranscript";
-import { keptLimits, usageOf } from "./antigravityUsage";
+import { freshLimits, keptLimits, usageOf } from "./antigravityUsage";
 import { firstUrl, plain, type Connect, type PastePrompts } from "./connect";
-import { argvHead, setFlag, startScript } from "./gemini";
-import * as gstart from "./geminiStart";
+import { argvHead, pickFlagsOf, setFlag, startScript } from "./argv";
 import { press, screen, sessionTarget, typeText, wait } from "./terminal";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Prepared, Runtime, SendResult, StartResult, StartSpec } from "./types";
+import { ensureAgentHome } from "./agentHome";
+import { AGY_VISIBLE, applyAntigravitySetup } from "./antigravitySetup";
+import { AGY_SETUP } from "./setup";
 
 export const ANTIGRAVITY_KIND = "antigravity";
 export const ANTIGRAVITY_BIN = "agy";
@@ -25,7 +31,8 @@ export const bin = (env: Record<string, string | undefined>): string => env.AGEN
 export const ANTIGRAVITY_ENV = { AGY_CLI_DISABLE_AUTO_UPDATE: "true", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" } as const;
 /** The account folder of the login: the HOME of `agy login` and of the status check. Agent homes link into it. */
 export const ACCOUNT = "antigravity-main";
-export const accountHome = (): string => process.env.AGENTNET_ANTIGRAVITY_ACCOUNT_HOME || accountDir(ACCOUNT);
+export const accountHome = (id = "main"): string => id === "main" ? process.env.AGENTNET_ANTIGRAVITY_ACCOUNT_HOME || accountDir(ACCOUNT) : accountDir(ANTIGRAVITY_KIND, id);
+const accountOfHome = (home: string): string => { try { const id = readFileSync(join(home, ".agentnet-account"), "utf8").trim(); return /^[a-z0-9-]{1,32}$/.test(id) ? id : "main"; } catch { return "main"; } };
 
 /** `agy login --status`: exit 0 and `Signed in as <account> (Google OAuth).`; exit 1 and `Error: not signed in` otherwise. The account name is an e-mail: never kept, the badge says the method. */
 export const antigravityAccount = (out: string): string | null => (/Signed in as/i.test(out) ? (/google/i.test(out) ? "Google login" : "Signed in") : null);
@@ -46,12 +53,10 @@ const AGY_PROMPTS: PastePrompts = {
 export const antigravityConnect: Connect = {
   kind: ANTIGRAVITY_KIND,
   label: "Antigravity",
+  multiAccount: true,
   program: ANTIGRAVITY_BIN,
   install: { command: "brew install --cask antigravity-cli", url: "https://antigravity.google/docs/getting-started" },
-  methods: [
-    { kind: "paste-code", label: "Sign in with Google", hint: "A sign-in page opens in your browser. Copy the code it shows and paste it here. The login stays in an agentnet folder, not in your Keychain." },
-    { kind: "oauth-browser", label: "Sign in with Google (this Mac only)", hint: "A browser window opens on this Mac. Sign in there." },
-  ],
+  method: { kind: "paste-code", label: "Sign in with Google", hint: "A sign-in page opens in your browser. Copy the code it shows and paste it here. The login stays in an agentnet folder, not in your Keychain." },
   home: accountHome,
   remember: markAccount,
   env: (dir) => ({ ...ANTIGRAVITY_ENV, HOME: dir }),
@@ -59,12 +64,12 @@ export const antigravityConnect: Connect = {
     argv: (env) => [bin(env), "login", "--status"],
     parse: (out, exit) => (exit === 0 ? { connected: true, account: antigravityAccount(out) ?? "Signed in" } : exit === 1 ? { connected: false, account: null } : { connected: null, account: null }),
   },
-  browser: { argv: (env) => [bin(env), "login"], parse: (screen) => (/visit:/i.test(plain(screen)) ? firstUrl(plain(screen).slice(plain(screen).search(/visit:/i))) : null) }, // "If the browser doesn't open automatically, visit: <url>"
-  paste: { argv: (env) => [bin(env), "login", "--no-browser"], parse: (screen) => { const s = plain(screen), at = s.search(/sign in with Google:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: AGY_PROMPTS }, // "Open this URL in a browser to sign in with Google:" then the link
+  paste: { argv: (env) => [bin(env), "login", "--no-browser"], localBrowser: { argv: (env) => [bin(env), "login"], hint: "A sign-in page opens in a browser on this Mac. Sign in there.", parse: (screen) => (/visit:/i.test(plain(screen)) ? firstUrl(plain(screen).slice(plain(screen).search(/visit:/i))) : null) }, parse: (screen) => { const s = plain(screen), at = s.search(/sign in with Google:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: AGY_PROMPTS }, // "Open this URL in a browser to sign in with Google:" then the link
+  logout: { files: [...LOGIN_FILES, MARKER] },
   disconnect: false,
 };
 
-const CAPS: Caps = { resume: true, interrupt: false, screen: false, permissions: true, mcp: true, plugin: false, channels: false, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true, interruptHook: false };
+const CAPS: Caps = { resume: true, interrupt: false, screen: false, permissions: true, mcp: true, plugin: false, channels: false, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true, interruptHook: false, protocol: "acp" };
 const REPO = join(import.meta.dir, "..", "..");
 /** The mark of Antigravity: its peak silhouette in one flat fill. Source: the mask path of Lobe Icons antigravity.svg (also in T3 apps/marketing/public/harnesses/antigravity.svg).
  *  The official icon is a gradient under a filter; a Mark has flat fills only, so the colour is the icon's blue.  Not compared with the brand kit. */
@@ -122,76 +127,129 @@ export function recordFiles(home: string): string[] {
 }
 
 const antigravityCommand: Command = {
-  bin, passEnv: [], argvHead, keptArgs, freshArgv, resumeArgv, setFlag, startScript, authStatus: "agy login --status",
+  bin, passEnv: [], argvHead, keptArgs, freshArgv, resumeArgv, setFlag, pickFlags: pickFlagsOf(setFlag), startScript, authStatus: "agy login --status",
   withStatus: (a) => a, statusSettings: () => "", launcherArgs: (a, p) => { const i = a.indexOf("--model"); return [...(i >= 0 && a[i + 1] ? ["--model", a[i + 1]!] : []), ...prompt(p)]; }, directorFlags: () => [],
   directorCommand: () => { throw new Error("antigravity directorCommand: unsupported. The director stays on Claude Code."); },
   hasConversation: (env, _cwd, id) => transcriptOf(env.HOME || homedir(), id) !== null,
   ensureConversation: (_dir, id, own, home) => transcriptOf(own ?? home ?? homedir(), id) !== null,
 };
 
-/** `--mode` of the CLI (accept-edits, auto, plan) and `--dangerously-skip-permissions`, from the permission mode of the spawn. */
-const modeFlags = (m: string): string[] => (m === "bypassPermissions" ? ["--dangerously-skip-permissions"] : m === "plan" ? ["--mode", "plan"] : m === "acceptEdits" ? ["--mode", "accept-edits"] : m === "auto" ? ["--mode", "auto"] : []);
+/** The approval flags of `agy`, by the permission mode of the spawn (`--mode` accept-edits|auto|plan, `--dangerously-skip-permissions`). One table, no branches.
+ *  The default mode skips the CLI's own prompts: an agent runs in agentd with no human at its terminal, and the agentnet hook is the gate (it asks the owner through agentnet).
+ *  An unknown mode takes the default row, never a prompt. */
+export const MODE_FLAGS: Readonly<Record<string, readonly string[]>> = {
+  "": ["--dangerously-skip-permissions"], default: ["--dangerously-skip-permissions"], bypassPermissions: ["--dangerously-skip-permissions"],
+  plan: ["--mode", "plan"], acceptEdits: ["--mode", "accept-edits"], auto: ["--mode", "auto"],
+};
+/** The modes with a distinct effect in MODE_FLAGS: bypassPermissions has the row of default, so it is not offered twice. */
+export const AGY_START_MODES = [
+  startMode("default", "Skip the CLI prompts", "The agentnet hook asks the owner; the CLI itself never prompts (--dangerously-skip-permissions).", true),
+  startMode("acceptEdits", "Accept edits", "agy --mode accept-edits: edits go through; other tools ask."),
+  startMode("auto", "Auto", "agy --mode auto: a check decides what runs."),
+  startMode("plan", "Plan only", "agy --mode plan: reads and plans; changes nothing."),
+] as const;
+const modeFlags = (m: string): string[] => [...(MODE_FLAGS[m] ?? MODE_FLAGS[""]!)];
+/** `--gemini_dir=<abs>` (a flag `agy --help` does not list): the default is the relative ".gemini", which the CLI refuses and logs as an error. */
+const geminiDir = (home: string): string[] => (home ? [`--gemini_dir=${join(home, ".gemini")}`] : []);
 
 /** The first start: flags in a fixed order, the prompt last. Pure. */
 export function launch(p: LaunchPlan): LaunchOut {
   const argv = [ANTIGRAVITY_BIN];
   if (p.model) argv.push("--model", p.model);
   if (p.effort) argv.push("--effort", p.effort);
-  argv.push(...p.extraArgs, ...modeFlags(p.permissionMode), ...prompt(p.firstPrompt));
+  argv.push(...p.extraArgs, ...geminiDir(p.configDir), ...modeFlags(p.permissionMode), ...prompt(p.firstPrompt));
   const env: Record<string, string> = { ...ANTIGRAVITY_ENV, AGENTNET_AGENT: p.name, AGENTNET_JOB: p.job, AGENTNET_BOSS: p.boss, AGENTNET_URL: p.url, AGENTNET_TOKEN_FILE: p.tokenFile, AGENTNET_MOD: p.mod, LANG: p.lang };
   if (p.configDir) env.HOME = p.configDir;
   return { argv, env, files: [] };
 }
 
 /** The agent's home: the login links and marker, mcp_config.json; the workspace gets .agents/hooks.json. A missing login is not an error here: the Connections row shows it. */
-export function prepareConfig(agent: string, setup: { account?: string | null; project?: string | null }, o: { home?: string; account?: string; bun?: string; repo?: string } = {}): Prepared {
+/** bridgeMcp false: the agentnet server comes from session/new only (a protocol agent). */
+export function prepareConfig(agent: string, setup: { account?: string | null; project?: string | null }, o: { home?: string; account?: string; bun?: string; repo?: string; bridgeMcp?: boolean } = {}): Prepared {
   const home = o.home ?? homeOf(agent);
-  linkLogin(home, o.account ?? accountHome());
-  writeConfig(home, { bun: o.bun ?? process.execPath, bridge: bridgeDir(o.repo ?? REPO) }, setup.project);
+  ensureAgentHome(home); // the agent's own HOME: owner-level skills, MCP and plugins under the real HOME are not read (design 12.1)
+  writeFileSync(join(home, ".agentnet-account"), setup.account || "main", { mode: 0o600 });
+  linkLogin(home, o.account ?? accountHome(setup.account || undefined));
+  writeConfig(home, { bun: o.bun ?? process.execPath, bridge: bridgeDir(o.repo ?? REPO) }, setup.project, o.bridgeMcp ?? true);
   return { dir: home, own: true, account: setup.account || "main", enabled: [], mcpServers: ["agentnet"] };
 }
 
 /** The environment of a start: the record's variables and the agent's own home. */
 export const startEnv = (spec: Pick<StartSpec, "name" | "tokenFile" | "launch">): Record<string, string> => ({ ...ANTIGRAVITY_ENV, ...spec.launch.env, AGENTNET_AGENT: spec.name, AGENTNET_TOKEN_FILE: spec.tokenFile, HOME: homeOf(spec.name) });
 
-export async function start(spec: StartSpec, deps: unknown, parts: gstart.GeminiParts = gstart.geminiParts): Promise<StartResult> {
+/** The modules a start uses, loaded on the first call (net/ imports runtime/ at load). A test hands in fakes. */
+export interface AgyParts {
+  agentRestart: () => Promise<Pick<typeof import("../net/agentRestart"), "startSession" | "stopSession" | "realDeps">>;
+  enqueue: (agent: string, text: string) => Promise<boolean>;
+}
+export const agyParts: AgyParts = {
+  agentRestart: () => import("../net/agentRestart"),
+  async enqueue(agent, text) {
+    const r = await import("../net/routes"), to = r.byName(agent);
+    if (!to) return false;
+    return r.enqueueMessage({ ...r.ADMIN, id: "@agentnet", name: "agentnet" }, to, text, "info", null).state !== "gone";
+  },
+};
+
+export async function start(spec: StartSpec, deps: unknown, parts: AgyParts = agyParts): Promise<StartResult> {
   try {
     useAgentd(spec.session); // an Antigravity agent lives in agentd, never in tmux
     const m = await parts.agentRestart();
     return await m.startSession({ ...spec, launch: { ...spec.launch, env: startEnv(spec) } }, (deps as typeof m.realDeps | undefined) ?? m.realDeps);
   } catch (e) { return { state: "failed", detail: (e as Error).message }; }
 }
-export async function stop(h: Handle, deps: unknown, parts: gstart.GeminiParts = gstart.geminiParts): Promise<boolean> {
+export async function stop(h: Handle, deps: unknown, parts: AgyParts = agyParts): Promise<boolean> {
   if (!h.pid) return false;
   const m = await parts.agentRestart();
-  return m.stopSession(h.session, h.pid, (deps as typeof m.realDeps | undefined) ?? m.realDeps);
+  const stopped = await m.stopSession(h.session, h.pid, (deps as typeof m.realDeps | undefined) ?? m.realDeps);
+  if (stopped) { const home = homeOf(h.agent); await syncLogin(home, accountHome(accountOfHome(home))); }
+  return stopped;
 }
-/** Tell an idle session that mail waits: type the fixed text and Enter. A busy session gets nothing: the PreInvocation hook hands over the mail. Never the message text.
- *  Not run live: the idle test is only "a terminal shows and no turn is open". */
-export async function nudge(h: Handle, parts: gstart.GeminiParts = gstart.geminiParts): Promise<SendResult> {
-  const t = h.terminal ?? sessionTarget(h.session);
-  if (screen(t) === null) return { ok: false, code: "failed", detail: `${h.agent} has no terminal to type into.` };
-  if (await parts.busy(h.agent)) return { ok: true, session: h.session };
-  if (!typeText(t, gstart.NUDGE)) return { ok: false, code: "failed", detail: "the terminal refused the keys." };
-  await wait(gstart.ENTER_MS);
-  if (!press(t, ["Enter"])) return { ok: false, code: "failed", detail: "the terminal refused the keys." };
-  return { ok: true, session: h.session };
-}
+/** Google's Gemini models of the CLI, from `agy models` (the list has no prices: the cost shows unknown). ACP validates the selected effort against each session's thought-level option. */
+export const antigravityModels = (): ModelInfo[] => ["high", "xhigh", "medium", "low"].map((e, i) => ({ match: `gemini-4-hydrogen-${e}`, id: `gemini-4-hydrogen-${e}`, label: `Gemini 4 Hydrogen (${e === "xhigh" ? "XHigh" : e[0]!.toUpperCase() + e.slice(1)})`, family: "hydrogen", vendor: "google", size: "small", efforts: EFFORTS, slot: i }));
 
-/** Google's Gemini models of the CLI, from `agy models` (the list has no prices: the cost shows unknown). The effort is part of the id. */
-export const antigravityModels = (): ModelInfo[] => ["high", "xhigh", "medium", "low"].map((e, i) => ({ match: `gemini-4-hydrogen-${e}`, id: `gemini-4-hydrogen-${e}`, label: `Gemini 4 Hydrogen (${e === "xhigh" ? "XHigh" : e[0]!.toUpperCase() + e.slice(1)})`, family: "hydrogen", vendor: "google", slot: i }));
+/** The agent of a start command as resumeArgv makes it (`agy [--conversation <id>] <flags> [-i <prompt>]`), run as `agy acp`.
+ *  follows orca main/antigravity/antigravity-acp-launch-spec.ts: the same command (`agy acp`), its own home, the skip flag only for full access.
+ *  Different: one child for each agent, under agentd. `agy acp` has no model flag: the model goes to the ACP agent, which writes it as a session option (AGENT-1281). */
+export function antigravityProtocolStart(argv: string[], env: Record<string, string>, make = createAcpAgent): ProtocolStart {
+  let resume: string | null = null, model: string | null = null, prompt: string | null = null, dir = "", skip = false;
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--conversation") resume = argv[++i] ?? null;
+    else if (a === "--model") model = argv[++i] ?? null;
+    else if (a === "-i" || a === "--prompt-interactive") prompt = argv[++i] ?? null;
+    else if (a.startsWith("--gemini_dir=")) dir = a.slice("--gemini_dir=".length);
+    else if (a === "--dangerously-skip-permissions") skip = true;
+    else if (ONE.has(a)) i++;
+  }
+  const home = dir ? dirname(dir) : env.HOME ?? "";
+  const sync = home && existsSync(home) ? () => syncLogin(home, accountHome(accountOfHome(home))) : undefined;
+  return { resume, prompt, model, agent: make({ argv: acpArgv({ bin: argv[0] || bin(env), geminiDir: dir, skipPermissions: skip }), model }), ...(sync ? { onTurnEnd: sync, onStop: sync } : {}) };
+}
 
 export function antigravityRuntime(): Runtime {
   const rt: Runtime = {
     kind: ANTIGRAVITY_KIND,
+    routingPriority: "balance",
     label: "Antigravity",
     mark: ANTIGRAVITY_MARK,
     dirs: { agent: "antigravity", home: "antigravity-config" },
-    caps: CAPS,
+    caps: CAPS, setup: { ...AGY_SETUP, visible: [...AGY_VISIBLE] }, applySetup: (agent, bundle) => applyAntigravitySetup(homeOf(agent), bundle, { bun: process.execPath, bridge: bridgeDir(REPO) }),
     cmd: antigravityCommand,
     connect: antigravityConnect,
     launch,
-    prepareConfig: (agent, setup) => prepareConfig(agent, setup),
+    liveSettings: { mode: true, model: true, effort: true },
+    liveWire(patch) {
+      const wire: Record<string, string> = {};
+      if (patch.mode) wire.mode = patch.mode;
+      if (patch.model) wire.model = patch.model;
+      if (patch.effort) wire.effort = patch.effort;
+      return { ok: true, wire };
+    },
+    /** No hooks file: the runner reports turns and permissions itself, and a hook would poll the queue too. The workspace is still trusted.
+     *  No agentnet entry in mcp_config.json: the runner passes it in session/new (follows orca main/antigravity/antigravity-acp-launch-spec.ts, own MCP servers in the session only). */
+    prepareConfig: (agent, setup) => { const p = prepareConfig(agent, { ...setup, project: null }, { bridgeMcp: false }); if (setup.project) markOnboarded(p.dir, setup.project); return p; },
+    protocolStart: (argv, env) => antigravityProtocolStart(argv, env),
     beforeStart: () => ({}),
     env: () => ({ ...ANTIGRAVITY_ENV }),
     start: (spec, deps) => start(spec, deps),
@@ -201,10 +259,10 @@ export function antigravityRuntime(): Runtime {
       const r = m.restartAgent(agent, o.by, {}, "agentd", o.force ?? false);
       return r.ok ? { ok: true, session: r.session, done: r.done } : r;
     },
-    /** A message is queued in agentnet; the PreInvocation hook delivers it. An idle session gets the fixed nudge. */
+    /** A message waits in the agentnet queue; the runner takes it from /poll (protocolHost.ts). Nothing is typed anywhere. */
     async send(h, msg) {
-      if (!msg.queued && !(await gstart.geminiParts.enqueue(h.agent, msg.text))) return { ok: false, code: "not-found", detail: `no agent ${h.agent}.` };
-      return nudge(h);
+      if (!msg.queued && !(await agyParts.enqueue(h.agent, msg.text))) return { ok: false, code: "not-found", detail: `no agent ${h.agent}.` };
+      return { ok: true, session: h.session };
     },
     /** A permission asks the owner through the PreToolUse hook, never through the terminal. */
     async answer() { return { ok: false, reason: "antigravity asks permission through its PreToolUse hook, not a dialog." }; },
@@ -221,11 +279,13 @@ export function antigravityRuntime(): Runtime {
     usage: usageOf,
     tokens: (raw) => { const u = usageOf(raw); return [u.input, u.output, u.cacheRead, 0, 0, u.turns]; },
     models: antigravityModels,
+    startModes: () => AGY_START_MODES,
     parseTranscript: parseAntigravityLine,
     /** The account windows of `agy usage --json`, kept 15 minutes (no model turn). */
-    account(now = Date.now() / 1000): AccountState {
+    async refreshAccount(ids = ["main"]): Promise<void> { await Promise.all(ids.map((id) => freshLimits(bin(process.env), { ...ANTIGRAVITY_ENV, HOME: accountHome(id) }))); },
+    account(now = Date.now() / 1000, id?: string, peek = false): AccountState {
       const base = { readAt: null as number | null, source: "agy usage", plan: null as string | null, noSessionLimit: false };
-      const found = keptLimits(bin(process.env), now, { ...ANTIGRAVITY_ENV, HOME: accountHome() });
+      const found = keptLimits(bin(process.env), now, { ...ANTIGRAVITY_ENV, HOME: accountHome(id) }, !peek);
       if (!found) return { ...base, windows: [], reason: "No Antigravity usage reading yet. It arrives within a minute." };
       const live = found.windows.filter((w) => !(w.resetsAt && w.resetsAt < now));
       return { ...base, readAt: found.at, plan: found.plan, windows: live, reason: live.length ? null : "The usage window reset after the last reading." };

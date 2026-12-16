@@ -1,7 +1,7 @@
 // What lies on the shelf over the composer, as pure rules (agentnet-mac Sources/Chat/Shelf.swift): the permission
 // prompts, the open asks, the sign-ins the agent needs, then the background work that runs (and shell jobs that ended since the owner spoke), then the plan's progress. Also how deep each sheet of the stack sits.
 import type { BgRow, Check, Job, Step } from "../../net";
-import { activeStep, planSteps } from "../../plan";
+import { activeStep, planSteps, displayStep } from "../../plan";
 import { needKey, type Need } from "../../needs";
 import { shelfRows, type ShellJob } from "./tail";
 
@@ -37,7 +37,7 @@ export function jobPin(job: Job | null, asks: number, working: boolean, ownerAt:
   const cur = stoppedAt ?? active ?? steps.find((s) => s.status !== "done") ?? steps[steps.length - 1]!;
   const at = steps.indexOf(cur);
   const number = state === "done" ? steps.length : at + 1;
-  const title = state === "done" ? "Done" : state === "stopped" ? `Step ${at + 1} stopped: ${cur.reason || cur.text}` : cur.text;
+  const title = state === "done" ? "Done" : state === "stopped" ? `Step ${at + 1} stopped: ${cur.reason || displayStep(cur)}` : displayStep(cur);
   return {
     state, title, number, total: steps.length,
     fill: state === "done" ? 1 : Math.min(1, (done + (active || state === "stopped" ? 0.5 : 0)) / steps.length),
@@ -48,7 +48,7 @@ export function jobPin(job: Job | null, asks: number, working: boolean, ownerAt:
 }
 
 /** A permission prompt of the session, as the server sends it (src/net/permits.ts). */
-export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: { id: string; label: string }[]; terminal?: true; pane?: true; ask?: string; since: number }
+export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: { id: string; label: string }[]; terminal?: true; pane?: true; nopane?: true; ask?: string; since: number }
 
 /** A terminal prompt whose choices are not read: it holds no answer but a No. The card says so and opens the terminal. */
 export const choicesUnread = (p: Pick<Permit, "terminal" | "options">): boolean => !!p.terminal && p.options.every((o) => /^no\b/i.test(o.label));

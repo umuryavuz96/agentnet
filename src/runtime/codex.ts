@@ -1,44 +1,38 @@
 // The Codex adapter (X1+X4 of docs/plans/codex-gemini-adapters.md §4.1): the command line, the launch record, the rollout file
 // (history, tokens, price rows) and the account window. X2 (config folder) is codexConfig.ts. X3: start, stop and restart are the shared
 // ones of net/agentRestart.ts (the same script and session as Claude, through agentd words); send, nudge and interrupt are here.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { ROOT } from "../core/config";
-import { providerDir } from "../core/layout";
+import { accountDir, providerDir } from "../core/layout";
 import { codexAccount, codexDeviceScreen, type Connect } from "./connect";
 import MODELS from "./codexModels.json";
 import type { AgentDeps } from "../net/agentRestart";
-import { codexBinary, configuredAccountHome, prepareCodexConfig, rememberCodexMachine } from "./codexConfig";
-import { keptLimits } from "./codexLimits";
+import { CODEX_START_MODES, codexBinary, configuredAccountHome, policyOf, prepareCodexConfig, rememberCodexMachine } from "./codexConfig";
+import { freshLimits, keptLimits } from "./codexLimits";
 import { parseRolloutLine, tokOf, windowsOf } from "./codexTranscript";
 import { press, sessionTarget, typeText } from "./terminal";
+import { pickFlagsOf } from "./argv";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Runtime, Usage } from "./types";
+import { CODEX_SETUP } from "./setup";
+import { applyCodexSetup, type SetupDeps } from "./codexSetup";
+import { codexGenerateImage } from "./codexImage";
+import { codexAppServer, spawnTransport } from "./codexAppServer";
+import type { ProtocolStart } from "./protocolRun";
 
 export const CODEX_KIND = "codex";
-const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: false, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true };
+const CAPS: Caps = { resume: true, interrupt: true, screen: true, permissions: true, mcp: true, plugin: false, channels: true, sleep: true, ownDir: true, transcript: true, accountWindows: true, process: true, protocol: "app-server" };
 /** The modules the adapter delegates to, loaded on the first call (the same shape as the Claude adapter's). A test hands in fakes. */
 export interface CodexParts { agentRestart: () => Promise<Pick<typeof import("../net/agentRestart"), "startSession" | "stopSession" | "restartAgent" | "realDeps">> }
 export const codexParts: CodexParts = { agentRestart: () => import("../net/agentRestart") };
 
-/** The fixed text `codex queue` carries to wake an idle agent. The message itself reaches it through its hooks (plugin/bridge/hook.ts): never typed. */
-export const NUDGE_TEXT = "agentnet: new message";
 const targetOf = (h: Handle): string => h.terminal ?? sessionTarget(h.session);
 /** Bracketed paste: the bytes a terminal sends for pasted text, so a long first prompt is one paste and its newlines do not submit. */
 export const pasteBytes = (text: string): string => `\x1b[200~${text}\x1b[201~`;
 /** Paste text into the pane as one paste, then Enter. False: the terminal refused. */
 export function pasteText(target: string, text: string): boolean { return typeText(target, pasteBytes(text)) && press(target, ["Enter"]); }
 
-/** Run `codex queue --thread <id> --message <fixed text>` on the agent's own CODEX_HOME (it opens a turn in the open session). */
-async function queueNudge(h: Handle): Promise<{ ok: boolean; detail: string }> {
-  if (!h.conversation) return { ok: false, detail: "no thread yet" };
-  const p = Bun.spawn([bin(process.env), "queue", "--thread", h.conversation, "--message", NUDGE_TEXT], { env: { ...process.env, CODEX_HOME: codexHome(h.agent) } as Record<string, string>, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const timer = setTimeout(() => p.kill(), 20_000);
-  try {
-    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-    return { ok: (await p.exited) === 0, detail: `${out}\n${err}`.trim().slice(0, 200) };
-  } finally { clearTimeout(timer); }
-}
 /** End the app-server daemons Codex left in an agent's CODEX_HOME (their pid files): they outlive the TUI. */
 function endDaemons(home: string): void {
   for (const f of ["daemon.pid", "daemon-updater.pid"]) {
@@ -80,6 +74,26 @@ export function resumeArgv(argv: string[], conversation: string | null, model: s
   if (effort) setKept(args, "-c", `${EFFORT}${effort}`, EFFORT);
   return [argv[0] ?? bin(process.env), ...(conversation ? ["resume", conversation] : []), ...args, ...(prompt ? [prompt] : [])];
 }
+/** The agent of a start command as resumeArgv makes it (`<bin> [resume <thread>] <flags> [prompt]`), for `codex <-c flags> app-server`.
+ *  follows orca main/codex/structured/launch/codex-structured-launch-args.ts: only root `-c` options reach the app-server; the model goes on
+ *  the thread; approval and sandbox come from the agent's config.toml (codexConfig.ts), as Orca sets them on the thread RPC and drops -a/-s. */
+export function codexProtocolStart(argv: string[], env: Record<string, string>, make = codexAppServer): ProtocolStart {
+  let i = 1, resume: string | null = null, model: string | null = null, prompt: string | null = null;
+  if (argv[1] === "resume" && argv[2] && !argv[2].startsWith("-")) { resume = argv[2]; i = 3; }
+  const root: string[] = [];
+  for (; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--") break;
+    if (!a.startsWith("-")) { prompt = a; continue; }
+    if (!ONE.has(a)) continue;
+    const v = argv[++i] ?? "";
+    if (a === "-m" || a === "--model") model = v; else if (a === "-c" || a === "--config") root.push("-c", v);
+  }
+  const b = argv[0] || bin(env), cwd = env.PWD || process.cwd();
+  let accountHome: string | null = null;
+  try { accountHome = dirname(readlinkSync(join(env.CODEX_HOME!, "auth.json"))); } catch { /* an unlinked home has no shared account */ }
+  return { resume, prompt, model, agent: make({ transport: () => spawnTransport(b, cwd, env, root), model, accountHome }) };
+}
 export function setFlag(x: string[], flag: string, v?: string): string[] {
   if (!v) return x;
   const i = x.indexOf(flag);
@@ -119,7 +133,7 @@ export function rolloutOf(home: string, id: string | null): string | null {
 const hasConversation = (env: Record<string, string>, _cwd: string, id: string): boolean => rolloutOf(env.CODEX_HOME || join(env.HOME || homedir(), ".codex"), id) !== null;
 
 const codexCommand: Command = {
-  bin, passEnv: ["CODEX_HOME", "CODEX_API_KEY"], argvHead, keptArgs, freshArgv, resumeArgv, setFlag, startScript, authStatus: "codex login status",
+  bin, passEnv: ["CODEX_HOME", "CODEX_API_KEY"], argvHead, keptArgs, freshArgv, resumeArgv, setFlag, pickFlags: pickFlagsOf(setFlag), startScript, authStatus: "codex login status",
   withStatus: (a) => a, statusSettings: () => "", launcherArgs: (a, p) => { const i = a.indexOf("-m"); return [...(i >= 0 && a[i + 1] ? ["-m", a[i + 1]!] : []), p]; }, directorFlags: () => [],
   directorCommand: () => { throw new Error("codex directorCommand: unsupported. The director stays on Claude Code."); },
   hasConversation, ensureConversation: (_dir, id, own) => (own ? rolloutOf(own, id) !== null : rolloutOf(codexHome(), id) !== null),
@@ -133,7 +147,7 @@ export function launch(p: LaunchPlan): LaunchOut {
   argv.push(...p.extraArgs, "--no-alt-screen");
   if (p.firstPrompt) argv.push(p.firstPrompt);
   const env: Record<string, string> = { AGENTNET_AGENT: p.name, AGENTNET_JOB: p.job, AGENTNET_BOSS: p.boss, AGENTNET_URL: p.url, AGENTNET_TOKEN_FILE: p.tokenFile, AGENTNET_MOD: p.mod, LANG: p.lang };
-  if (p.configDir) env.CODEX_HOME = p.configDir;
+  if (p.configDir) { env.CODEX_HOME = p.configDir; env.HOME = join(p.configDir, "home"); } // the agent's own HOME (agentHome.ts): the owner's ~/.agents/skills is not read
   return { argv, env, files: [] };
 }
 
@@ -160,7 +174,7 @@ export function codexModels(): ModelInfo[] {
   const priced = rows.map(({ id: _id, ...r }) => r as ModelInfo);
   const own = listed.map((l) => {
     const p = priced.find((r) => l.id.includes(r.match)), { match: _m, label: _l, ...price } = p ?? { match: "" };
-    return { ...price, vendor: "openai", match: l.id, id: l.id, label: l.label, family: p?.family ?? l.id } as ModelInfo;
+    return { effortTop: "xhigh", ...price, vendor: "openai", match: l.id, id: l.id, label: l.label, family: p?.family ?? l.id } as ModelInfo; // size comes from the family row (codexModels.json); an id of no family has none
   });
   return [...own, ...priced];
 }
@@ -198,9 +212,10 @@ export const CODEX_MARK: Mark = { viewBox: "0 0 24 24", paths: [{ d: "M22.2819 9
 export const codexConnect: Connect = {
   kind: CODEX_KIND,
   label: "Codex",
-  methods: [{ kind: "device-code", label: "Sign in with ChatGPT", hint: "Open the link on any device and enter the code. No key is typed here." }],
-  home: () => configuredAccountHome() ?? join(ROOT, "accounts", "codex-main"),
-  remember: (home) => rememberCodexMachine(home, process.env.AGENTNET_CODEX_BIN || Bun.which("codex")),
+  multiAccount: true,
+  method: { kind: "device-code", label: "Sign in with ChatGPT", hint: "Open the link on any device and enter the code. No key is typed here." },
+  home: (id = "main") => id === "main" ? configuredAccountHome() ?? accountDir(CODEX_KIND, id) : accountDir(CODEX_KIND, id),
+  remember: (home, id) => { if (!id || id === "main") rememberCodexMachine(home, process.env.AGENTNET_CODEX_BIN || Bun.which("codex")); },
   env: (dir) => ({ CODEX_HOME: dir }),
   status: {
     argv: (env) => [bin(env), "login", "status"],
@@ -213,15 +228,26 @@ export const codexConnect: Connect = {
 export function codexRuntime(parts: CodexParts = codexParts): Runtime {
   const rt: Runtime = {
     kind: CODEX_KIND,
+    routingPriority: "balance",
     mark: CODEX_MARK,
     maker: "openai",
     dirs: { agent: "codex", home: "codex-config" },
-    caps: CAPS,
-    ownBoot: true,
+    caps: CAPS, setup: CODEX_SETUP, applySetup: (agent, bundle, deps) => applyCodexSetup(agent, bundle, { plugin: !CAPS.protocol, ...(deps as SetupDeps | undefined) }),
+    // no ownBoot: a protocol runtime is started by the service (providerStart.ts), so the runner, not spawn-agent.sh, runs under agentd
     cmd: codexCommand,
     connect: codexConnect,
     launch,
-    prepareConfig: (agent, setup) => prepareCodexConfig(agent, setup),
+    generateImage: codexGenerateImage,
+    prepareConfig: (agent, setup) => prepareCodexConfig(agent, setup, { plugin: false, accountHome: codexConnect.home(setup.account || undefined) }), // the runner reports turns itself: hooks would poll too
+    protocolStart: (argv, env) => codexProtocolStart(argv, env),
+    liveSettings: { mode: true, model: true, effort: true },
+    liveWire(p) {
+      const w: Record<string, string> = {};
+      if (p.model) w.model = p.model;
+      if (p.effort) w.effort = p.effort;
+      if (p.mode) { const ok = CODEX_START_MODES.map((m) => m.value as string); if (!ok.includes(p.mode)) return { ok: false, reason: `Codex takes the modes ${ok.join(", ")}, not ${p.mode}` }; const m = policyOf(p.mode); w.approval = m.approval; w.sandbox = m.sandbox; }
+      return { ok: true, wire: w };
+    },
     beforeStart: () => ({}),
     env: () => ({}),
     async start(spec, deps) { const m = await parts.agentRestart(); return m.startSession(spec, (deps as AgentDeps | undefined) ?? m.realDeps); },
@@ -232,13 +258,9 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
       return ok;
     },
     async restart(agent, o) { const m = await parts.agentRestart(); return m.restartAgent(agent, o.by, {}, o.host as "tmux" | "agentd" | undefined, o.force ?? false); },
-    // Delivery is by hooks. This wakes an idle session: it never types the text of the message.
-    async send(h) {
-      if (!h.conversation) return { ok: false, code: "no-conversation", detail: `${h.agent} has no thread yet, so nothing can be queued.` };
-      const r = await queueNudge(h);
-      return r.ok ? { ok: true, session: h.session } : { ok: false, code: "failed", detail: `codex queue failed: ${r.detail}` };
-    },
-    async nudge(h) { return (await queueNudge(h)).ok; },
+    // The runner takes mail on its poll (protocolHost.ts) and starts the turn itself. `codex queue` would open a second process on the thread.
+    async send(h) { return { ok: true, session: h.session }; },
+    async nudge() { return true; },
     // One Escape ends the turn; the Interrupt hook tells the server.
     async interrupt(h) { return press(targetOf(h), ["Escape"]); },
     // A permission is answered through the bridge (the PermissionRequest hook), never by a key press.
@@ -248,8 +270,10 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
       if (!path) return [];
       const byId = new Map<string, HistoryItem>();
       for (const line of readFileSync(path, "utf8").split("\n")) {
-        const item = parseRolloutLine(line)?.history;
-        if (item) byId.set(item.id, { ...byId.get(item.id), ...item }); // a tool output closes the step of its call
+        const parsed = parseRolloutLine(line);
+        for (const item of [parsed?.history, ...(parsed?.more ?? [])]) {
+          if (item) byId.set(item.id, { ...byId.get(item.id), ...item });
+        }
       }
       const all = [...byId.values()];
       return o?.max ? all.slice(-o.max) : all;
@@ -267,15 +291,18 @@ export function codexRuntime(parts: CodexParts = codexParts): Runtime {
     },
     tokens: (raw) => tokOf(raw),
     models: codexModels,
+    startModes: () => CODEX_START_MODES,
     priceDoc: () => (MODELS as { _doc?: string })._doc ?? null,
     defaultModel: codexDefaultModel,
     parseTranscript: parseRolloutLine,
-    account(now = Date.now() / 1000): AccountState {
+    async refreshAccount(ids = ["main"]): Promise<void> { await Promise.all(ids.map((id) => freshLimits(bin(process.env), codexConnect.home(id)))); },
+    account(now = Date.now() / 1000, id?: string, peek = false): AccountState {
       const base = { readAt: null as number | null, source: "rollout", plan: null as string | null, noSessionLimit: false };
       // first the CLI's own answer (app-server account/rateLimits/read, kept 15 min), else the rollout lines of every home
-      const asked = keptLimits(bin(process.env), configuredAccountHome()), lines = newestLimits(allCodexHomes());
+      const home = codexConnect.home(id), homes = allCodexHomes().filter((dir) => { if (dir === home || ((!id || id === "main") && dir === process.env.AGENTNET_CODEX_HOME)) return true; try { return readlinkSync(join(dir, "auth.json")) === join(home, "auth.json"); } catch { return false; } });
+      const asked = keptLimits(bin(process.env), home, now, !peek), lines = newestLimits(homes);
       const found = asked && (!lines || asked.at >= lines.at) ? asked : lines;
-      if (found === asked && asked) base.source = "app-server";
+      if (found === asked && asked) base.source = asked.source ?? "app-server";
       if (!found) return { ...base, windows: [], reason: "No Codex usage reading yet. The numbers arrive with the first reply of a Codex session." };
       const live = found.windows.filter((w) => !(w.resetsAt && w.resetsAt < now));
       const common = { ...base, readAt: found.at, plan: found.plan };

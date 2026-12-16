@@ -8,6 +8,7 @@ import { pictureLink } from "./shared/pictures";
 import { detectArtifacts } from "./shared/artifacts";
 import { descriptionOf, isDeferredOf, readRule, MANUAL_FILE, type CapRole } from "./shared/capabilities.gen";
 import { providerById } from "./shared/providers";
+import { SCAN_DENY_HOME, SCAN_DENY_NAMES } from "./shared/scanDeny";
 import { partsOf } from "./shared/ctxparts";
 import { ROUTES, SCHEMAS, WORK_KINDS, guardAnswer } from "./shared/tools";
 import { apiBlocks, applyToolsets, heldName } from "./toolsets";
@@ -23,6 +24,9 @@ const MIN_VERSION = "2.1.293", RECOMMENDED_VERSION = "2.1.318";
 // Caps come from what the host offers (capsOf), never from a version number: versions only drive the "older than recommended" line.
 /** This plugin's own version (plugin.json, package.json): hello reports it so the server can say which sessions run an old one. A test keeps it equal. */
 const PLUGIN_VERSION = "0.8.21";
+/** The words of a StopFailure `rate_limit`: Claude Code's last message or its error details when they are text ("You've hit your limit · resets 3pm"), else a fixed line. */
+export const limitText = (e: { last_assistant_message?: unknown; error_details?: unknown }): string =>
+  [e.last_assistant_message, e.error_details].find((x): x is string => typeof x === "string" && x.trim() !== "")?.trim().slice(0, 300) ?? "Claude usage limit reached";
 const olderThan = (v: string, min: string) => { const a = (/\d+(?:\.\d+){0,2}/.exec(v)?.[0] ?? "").split(".").map(Number), b = min.split(".").map(Number); for (let i = 0; i < 3; i++) { const x = a[i] ?? 0; if (x !== b[i]) return x < b[i]!; } return false; };
 /** Does this host offer an event? Call it once with an argument that names nothing: a host without it throws a TypeError, and any other answer or error means it is there. (The engine only lets $ be spelled $.noun.event(...) at a call site, so a typeof read is refused.) */
 const offered = async (call: () => unknown) => { try { await call(); return true; } catch (e) { return !(e instanceof TypeError); } };
@@ -39,12 +43,14 @@ const NOTE = "Messages from other agents arrive as one line each: `#id [kind] fr
 const toolOf = (name: string): ToolSpec => ({ name, description: descriptionOf(name).replace("{{kinds}}", () => Object.entries(WORK_KINDS).map(([k, v]) => `${k} ${v}`).join("; ")), isDeferred: isDeferredOf(name), inputSchema: SCHEMAS[name]! });
 const WORKER_TOOLS: ToolSpec[] = ["capabilities", "send", "inbox", "report", "plan_set", "step_done", "step_add", "step_drop", "job_open", "task_add", "task_start", "task_done", "team_send", "team_tasks", "trail_search", "session_list", "session_search", "session_read", "ask_owner_check", "agentnet_chat_guide", "work_draft", "set_status", "keep", "work_plan"].map(toolOf);
 const LINE_TOOLS: ToolSpec[] = ["propose_skill", "propose_rule"].map(toolOf);
+/** Tools of the registry with `needs: "grant"`: registered only for an agent whose setup lists them (hello answers `grants`). */
+const GRANT_TOOLS: ToolSpec[] = ["generate_image"].map(toolOf);
 const ROOT_TOOLS: ToolSpec[] = ["owner_goals", "owner_goal_link", "owner_goal_drop", "ticket_split", "goal_switch", "owner_item_link", "owner_item_done", "list_checks", "list_agents", "get_status", "spawn", "plan_spawn", "grade", "ask_close", "review_list", "confirm", "despawn", "propose_lesson"].map(toolOf);
 const SCAN_TOOLS: ToolSpec[] = ["adopt_facts", "adopt_report", "adopt_apply"].map(toolOf);
 /** A lead row (lead-layer spec 2): spawn, get_status and grade, scoped by the server to the members of its own work. */
 const LEAD_TOOLS: ToolSpec[] = ["spawn", "get_status", "grade", "ticket_split", "goal_switch"].map(toolOf);
 /** The four tool lists, for the registry test. */
-export const TOOL_LISTS = { worker: WORKER_TOOLS, line: LINE_TOOLS, root: ROOT_TOOLS, scan: SCAN_TOOLS, lead: LEAD_TOOLS };
+export const TOOL_LISTS = { worker: WORKER_TOOLS, line: LINE_TOOLS, root: ROOT_TOOLS, scan: SCAN_TOOLS, lead: LEAD_TOOLS, grant: GRANT_TOOLS };
 /** Tools the work gate never asks about: they only read. */
 const GATE_FREE = new Set(["ToolSearch", "Read", "Grep", "Glob"]);
 /** Secrets typed in a command must not reach the event log: blank values after token/key/secret/password/authorization words and long hex or base64 runs. */
@@ -500,7 +506,7 @@ async function hello($: $): Promise<boolean> {
   if (!h.ok) { status($, `agentnet: hello failed (${h.status || "no service"})`); return false; }
   LINES.on = h.json?.lines === true;
   S.main = typeof h.json?.main_checkout === "string" ? h.json.main_checkout : "";
-  if (!S.registered) { S.registered = true; const root = h.json?.root === true, scan = h.json?.scan === true, lead = !root && h.json?.lead === true; S.role = root ? "director" : scan ? "scan" : lead ? "lead" : "worker"; await Promise.all([...WORKER_TOOLS, ...(root ? ROOT_TOOLS : []), ...(scan ? SCAN_TOOLS : []), ...(lead ? LEAD_TOOLS : []), ...(LINES.on ? LINE_TOOLS : [])].map((t) => $.tool.register(t))); }
+  if (!S.registered) { S.registered = true; const root = h.json?.root === true, scan = h.json?.scan === true, lead = !root && h.json?.lead === true, grants: string[] = Array.isArray(h.json?.grants) ? h.json.grants : []; S.role = root ? "director" : scan ? "scan" : lead ? "lead" : "worker"; await Promise.all([...WORKER_TOOLS, ...(root ? ROOT_TOOLS : []), ...(scan ? SCAN_TOOLS : []), ...(lead ? LEAD_TOOLS : []), ...(LINES.on ? LINE_TOOLS : []), ...GRANT_TOOLS.filter((t) => grants.includes(t.name))].map((t) => $.tool.register(t))); }
   await applyToolsets($, h.json?.toolsets).catch(() => {}); // the built-in sets of this agent (toolsets.ts)
   status($, undefined);
   if (typeof h.json?.chat === "string") S.chat = h.json.chat;
@@ -599,9 +605,8 @@ async function poll($: $) {
   }
 }
 
-/** Adopt scan phase (env AGENTNET_ADOPT_PHASE=scan, set by the scan command): the director may only read inside the scan roots and use the adopt/task tools. A test keeps DENY equal to src/net/adopt-safe.ts. */
-export const SCAN_DENY_NAMES: RegExp[] = [/^\.env(\..*)?$/i, /\.pem$/i, /\.key$/i, /\.p12$/i, /^id_rsa/i, /^id_ed25519/i, /\.kdbx$/i, /credentials/i, /secret/i, /token/i];
-export const SCAN_DENY_HOME = [".ssh", ".aws", ".gnupg", "Library/Keychains", ".config/gcloud", ".docker/config.json", ".npmrc", ".netrc"];
+/** Adopt scan phase (env AGENTNET_ADOPT_PHASE=scan, set by the scan command): the director may only read inside the scan roots and use the adopt/task tools. The deny lists are plugin/shared/scanDeny.ts. */
+export { SCAN_DENY_NAMES, SCAN_DENY_HOME };
 const SCAN_OK = new Set(["mcp__agentnet__adopt_facts", "mcp__agentnet__adopt_report", "mcp__agentnet__adopt_apply", "mcp__agentnet__set_status", "mcp__agentnet__plan_set", "mcp__agentnet__step_done", "mcp__agentnet__step_add", "mcp__agentnet__step_drop", "mcp__agentnet__task_add", "mcp__agentnet__task_start", "mcp__agentnet__task_done", "mcp__agentnet__agentnet_chat_guide", "ToolSearch"]);
 const norm = (p: string) => { const out: string[] = []; for (const s of p.split("/")) { if (s === "..") out.pop(); else if (s && s !== ".") out.push(s); } return "/" + out.join("/"); };
 /** Null when the call may run during a scan, else the reason. Lexical on purpose: the plugin has no realpath. */
@@ -777,6 +782,7 @@ async function joinHere($: $, url: string): Promise<string | null> {
 export const register: Register = (on) => {
   on("session.start", async ($, e, next) => {
     let file = await $.env.get("AGENTNET_TOKEN_FILE");
+    if (!file) { const ag = await $.env.get("AGENTNET_AGENT"), home = await $.env.get("AGENTNET_HOME"); if (ag && home) file = `${home}/agents/${ag}/token`; } // the env scrub may strip AGENTNET_TOKEN_FILE
     const u = (await $.env.get("AGENTNET_URL")) ?? DEFAULT_URL;
     if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(u)) return next(e); // the bearer token only ever goes to this machine
     if (!file && (e as { isInteractive?: boolean }).isInteractive === true) file = await joinHere($, u); // a terminal session the owner started himself joins as one member row; a `claude -p` run (the triage hook's, a script's) never does
@@ -930,7 +936,8 @@ export const register: Register = (on) => {
   on("classic.PostToolUseFailure", ($, e, next) => timed($, "PostToolUseFailure", e, () => next(e)));
   on("classic.Stop", ($, e, next) => timed($, "Stop", e, () => next(e)));
   // A turn that ended in an API error, in Claude Code's own word: a refused sign-in is something only a person can fix (src/net/needs.ts).
-  on("classic.StopFailure", ($, e, next) => { if (!e.agent_id) post($, [{ type: "TurnFailed", data: { error: e.error } }]); return next(e); });
+  // A usage limit (`rate_limit`) also carries a limit: the server shows it on the card and in the chat (AGENT-1279). The text is Claude Code's own when it gives one.
+  on("classic.StopFailure", ($, e, next) => { if (!e.agent_id) post($, [{ type: "TurnFailed", data: { error: e.error, ...(e.error === "rate_limit" ? { limit: { text: limitText(e) } } : {}) } }]); return next(e); });
   on("state.set", { plugin: "engine", key: "servers" }, ($, e, next) => { signInsWanted($, e.value ?? []); return next(e); });
   on("classic.SubagentStop", ($, e, next) => timed($, "SubagentStop", e, () => next(e)));
   on("classic.PreCompact", ($, e, next) => timed($, "PreCompact", e, () => next(e)));

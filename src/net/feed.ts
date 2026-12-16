@@ -253,7 +253,12 @@ export class FeedParser {
   }
   private ownLine(l: string) {
     const r = this.own!(l);
-    for (const it of [r?.history, ...(r?.more ?? [])]) if (it) this.put({ ...this.get(it.id), ...it } as FeedItem);
+    for (const it of [r?.history, ...(r?.more ?? [])]) {
+      if (!it) continue;
+      const o = it as FeedItem;
+      if (o.kind === "owner" && typeof o.text === "string") { this.userText(o.text, o.id, o.ts); continue; } // as a Claude line: no chat mark, the send claimed, agentnet's own prompts a note
+      this.put({ ...this.get(it.id), ...it } as FeedItem);
+    }
   }
 
   private put(it: FeedItem) {

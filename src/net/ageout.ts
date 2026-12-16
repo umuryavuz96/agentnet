@@ -6,6 +6,7 @@ import { db } from "../core/db";
 import { logEvent } from "../core/logger";
 import { closeGoneJob, retireAgent, type AgentRow } from "./routes";
 import { ensureSchema, get } from "./store";
+import { askerGone, checkExpireMs, closeChecks, expiredReason, listChecks } from "./checks";
 
 /** Same time as the hold on unread messages (liveness.ts HOLD_MS): after it nothing waits for the agent any more. */
 export const GONE_KEEP_MS = 24 * 3600_000;
@@ -34,9 +35,21 @@ export function ageOutGone(now = Date.now(), retire: (a: AgentRow, reason: strin
   if (out.length) logEvent("info", "agentnet: aged out gone agents", { names: out });
   return out;
 }
+/** AGENT-1267: close the pending checks that are older than the expiry. `startup`: also close the ones whose asker has no live row (the dead rows from before this rule). Returns the ids. */
+export function sweepChecks(now = Date.now(), startup = false): number[] {
+  ensureSchema();
+  const out = closeChecks({ createdBefore: now - checkExpireMs() }, expiredReason(), now).map((c) => c.id);
+  if (startup) {
+    const live = new Set((db().query("SELECT name FROM agents WHERE archived_at IS NULL").all() as { name: string }[]).map((r) => r.name));
+    for (const name of new Set(listChecks("pending").map((c) => c.agent))) if (!live.has(name)) out.push(...closeChecks({ agent: name }, askerGone(name), now).map((c) => c.id));
+  }
+  if (out.length) logEvent("info", "agentnet: closed dead owner checks", { ids: out });
+  return out;
+}
 let timer: ReturnType<typeof setInterval> | null = null;
 export function startAgeOut() {
   if (timer) return;
-  const run = () => { try { closeGoneJobs(); ageOutGone(); } catch (e) { logEvent("warn", "agentnet: age-out failed", { error: String(e) }); } };
+  let first = true;
+  const run = () => { try { closeGoneJobs(); ageOutGone(); sweepChecks(Date.now(), first); first = false; } catch (e) { logEvent("warn", "agentnet: age-out failed", { error: String(e) }); } };
   run(); timer = setInterval(() => held("tick ageout", run), AGEOUT_MS); timer.unref?.();
 }

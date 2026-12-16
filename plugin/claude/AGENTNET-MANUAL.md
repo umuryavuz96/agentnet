@@ -246,7 +246,7 @@ Example: `{"team":"t1","action":"list"}`
 
 ### `plan_set`
 
-Set the plan of your job: at most 7 steps, each an outcome the brief asks for.
+Plan: one short outcome title per step, under 80 characters; checks go in the brief's Details, not the step line.
 
 **Use it when:** You start a job and the brief has no `## Steps` section. Allowed until your first step is closed, and once more to adjust.
 
@@ -266,7 +266,7 @@ Example: `{"evidence":["check: bun test 12 pass 0 fail"]}`
 
 ### `step_add`
 
-Add one step to your plan when the scope grew; it runs after the active step.
+Add a short outcome title under 80 characters; checks go in the brief's Details, not the step line.
 
 **Use it when:** Your boss or root asked for more. because is that message id, or "self". A job holds 12 steps at most, dropped ones not counted, and 2 of your own.
 
@@ -306,11 +306,33 @@ Keep a process running after you finish, by pid or port, with the reason it must
 
 Example: `{"port":4100,"reason":"the preview server stays up for review"}`
 
+#### Chat
+
+### `generate_image` (deferred: load it with ToolSearch)
+
+Make one image, or edit or combine reference images, and save it in your own agent folder; the answer is the full path.
+
+**Use it when:** The owner or your job asks for a picture. One image at a time. Only an agent whose setup lists this tool has it.
+
+**Do not:** Do not call it for a screenshot or a chart: draw those with code.
+
+A relative path starts in your agent folder. A path outside it is refused. A refusal says why: quota reached, no image tool, timeout or path outside your folder.
+
+Example: `{"prompt":"make the lemon green and put it on a blue plate","path":"images/lime.png","images":["images/lemon.png"]}`
+
+### `agentnet_chat_guide`
+
+How your replies show in the agentnet chat: every `ui` block, `ui-html`, text markers, link rules.
+
+**Use it when:** Once, before your first rich reply to the owner.
+
+Example: `{}`
+
 #### Past work
 
 ### `trail_search`
 
-Search past work: agent decision notes, checkpoints, past Claude sessions. At most 3 compact hits.
+Search past work: agent decision notes, checkpoints, past agent sessions. At most 3 compact hits.
 
 **Use it when:** Call before your first Read, Grep or Bash on code, with what you are about to do in a few words.
 
@@ -356,21 +378,11 @@ Example: `{"hit":42}`
 
 Ask the owner to check something only they can see, with 2-4 answer buttons, then stop.
 
-**Use it when:** A result needs the owner's eyes (a device, a screen, a real account). Do not idle waiting: the check stays until they tap.
+**Use it when:** A result needs the owner's eyes (a device, a screen, a real account). Do not idle waiting: the check stays until they tap. It closes with a reason when you finish or after 24 h.
 
 Write `question` as a plain question. Without options the buttons are Works / Not yet. The answer reaches root.
 
 Example: `{"question":"Do you see a Voice button in the bot header?","options":[{"label":"Yes, it's there","tone":"good"},{"label":"No button","tone":"bad"}]}`
-
-#### Chat
-
-### `agentnet_chat_guide`
-
-How your replies show in the agentnet chat: every `ui` block, `ui-html`, text markers, link rules.
-
-**Use it when:** Once, before your first rich reply to the owner.
-
-Example: `{}`
 
 #### Sidekick
 
@@ -537,9 +549,9 @@ Example: `{"agent":"web-dev-1","id":12}`
 
 ### `list_checks` (deferred: load it with ToolSearch)
 
-Root: owner checks (question, options, state pending|answered, answer). Default pending only, 25 per call.
+Root: owner checks (state pending|answered|closed, answer, close_reason). Default pending only, 25 per call.
 
-**Use it when:** You look for the owner's answers to checks agents asked.
+**Use it when:** You look for the owner's answers to checks agents asked. A check closes by itself when its asker ends or after 24 h.
 
 Example: `{"state":"pending"}`
 

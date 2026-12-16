@@ -11,7 +11,7 @@ import AgentTrail from "./AgentTrail.vue";
 import { startReason, startRows } from "../agentStartRows";
 import AgentMark from "../next/pagekit/AgentMark.vue";
 import { brk } from "../crewTree";
-import { can, modelInfoOf, modelText, providerModelText } from "../next/agents/agent";
+import { auditText, routeResult, can, modelInfoOf, modelText, providerModelText } from "../next/agents/agent";
 import TrailLine from "./TrailLine.vue";
 import Icon from "../ui/Icon.vue";
 import VendorMark from "./VendorMark.vue";
@@ -113,7 +113,7 @@ const goalReview = computed(() => !!r.value?.goal && r.value.life === "live" && 
 const idRows = computed(() => {
   const x = r.value; if (!x) return [];
   const rows: [string, string | null, string?][] = [
-    ["Reports to", x.boss], ["Model", x.model ? x.model + (x.effort ? " · " + x.effort : "") : null], ["Identity", x.soul ?? null], ["Permissions", modeText(x.permissionMode)], ["Why these", x.audit ?? null],
+    ["Reports to", x.boss], ["Model", x.model ? x.model + (x.effort ? " · " + x.effort : "") : null], ["Router", routeResult(x.audit)], ["Identity", x.soul ?? null], ["Permissions", modeText(x.permissionMode)], ["Why these", auditText(x.audit) || null],
     ...startRows(x),
     ["Project", x.project?.split("/").filter(Boolean).pop() ?? null, x.project ?? undefined], ["Up since", x.spawnedAt ? `${new Date(x.spawnedAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} (${since(x.spawnedAt)})` : null],
     ["Session", x.session ? x.session.slice(0, 8) : null, x.session ?? undefined], ["PID", x.pid ? String(x.pid) : null],

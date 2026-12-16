@@ -15,7 +15,7 @@ const tmp = mkdtempSync(join(tmpdir(), "one-source-"));
 const prevHome = process.env.AGENTNET_HOME; // later files in the run read it with ??=: give them back a folder that still exists
 process.env.AGENTNET_HOME = join(tmp, "home");
 // The routes above opened the records database under `tmp`: the folder goes, so the handle moves to memory, else a later file in the run hits SQLITE_IOERR_VNODE.
-afterAll(async () => { const { useDatabase } = await import("../src/core/db"), { Database } = await import("bun:sqlite"); useDatabase(new Database(":memory:")); rmSync(tmp, { recursive: true, force: true }); if (prevHome) process.env.AGENTNET_HOME = prevHome; else delete process.env.AGENTNET_HOME; });
+afterAll(async () => { const { useDatabase } = await import("../src/core/db"), { Database } = await import("bun:sqlite"); useDatabase(new Database(":memory:")); (await import("../src/net/store"))._reset(); rmSync(tmp, { recursive: true, force: true }); if (prevHome) process.env.AGENTNET_HOME = prevHome; else delete process.env.AGENTNET_HOME; });
 
 // ---------- the tree grep ----------
 const SKIP = new Set(["node_modules", "dist", "build", ".git"]);
@@ -32,13 +32,14 @@ const FILES = ["src", "plugin", "web/src", "desktop/src"].flatMap((d) => walk(jo
 const hits = (re: RegExp) => [...new Set(FILES.filter((f) => f.text.split("\n").some((l) => re.test(l))).map((f) => f.rel))].sort();
 
 // A generated copy is allowed where a bundle cannot read the owner at runtime (the plugin loads alone). A test below keeps it equal.
-test("the model list is typed once", () => { expect(hits(/\["haiku", ?"sonnet"/)).toEqual(["src/net/routing.ts"]); });
-test("the effort list is typed once", () => { expect(hits(/\["low", ?"medium", ?"high", ?"xhigh"/)).toEqual(["src/net/routing.ts"]); });
+test("the model list is typed once", () => { expect(hits(/\["haiku", ?"sonnet"/)).toEqual([]); expect(hits(/haiku: "small"/)).toEqual(["src/net/routing.ts"]); });
+test("the tier list is typed once", () => { expect(hits(/\["small", ?"medium", ?"big"/)).toEqual(["src/runtime/types.ts"]); });
+test("the effort list is typed once", () => { expect(hits(/\["low", ?"medium", ?"high", ?"xhigh"/)).toEqual(["src/core/efforts.ts"]); });
 test("the hook event list is typed once", () => { expect(hits(/"(SessionStart|UserPromptSubmit)", ?"/)).toEqual(["src/net/hook-templates.ts"]); });
 test("the matcher event list is typed once", () => { expect(hits(/"PreToolUse", ?"PostToolUse"/)).toEqual(["src/net/hook-templates.ts"]); });
 test("the default port is typed once", () => { expect(hits(/\b3096\b/)).toEqual(["plugin/claude/hooks/register.ts", "src/core/defaults.json"]); });
 test("a version string is typed only where a file cannot read package.json", () => {
-  expect(hits(/"0\.[0-9]+\.[0-9]+"/)).toEqual(["plugin/claude/.claude-plugin/plugin.json", "plugin/claude/hooks/register.ts", "plugin/codex/agentnet/.codex-plugin/plugin.json", "plugin/gemini/gemini-extension.json", "src/net/toolsets/browser-tools.json"]);
+  expect(hits(/"0\.[0-9]+\.[0-9]+"/)).toEqual(["plugin/claude/.claude-plugin/plugin.json", "plugin/claude/hooks/register.ts", "plugin/codex/agentnet/.codex-plugin/plugin.json", "src/net/toolsets/browser-tools.json"]);
 });
 test("no page or helper keeps its own copy of hook names or the sonnet cost baseline", () => {
   expect(hits(/key\.includes\("sonnet"\)/)).toEqual([]);
@@ -124,7 +125,7 @@ test("background helpers and the scores baseline read the routing config", async
 test("the shipped routing config holds no score: no points, no score bands, no model floor on a role", async () => {
   const { shippedRouting } = await import("../src/net/routing");
   const c = shippedRouting();
-  expect(Object.keys(c).sort()).toEqual(["complexity", "description", "floors", "roles", "usage", "version"]);
+  expect(Object.keys(c).sort()).toEqual(["complexity", "description", "floors", "plans", "provider_order", "roles", "size_min_room", "usage", "version"]);
   for (const r of Object.values(c.roles as Record<string, object>)) expect(Object.keys(r).sort()).toEqual(["description", "light"]);
   expect(Object.keys(c.floors)).toEqual(["risk_sonnet_high", "risk_opus"]);
 });

@@ -1,4 +1,4 @@
-// B4 + C6/C7: the transcript tailer on the Codex and Gemini fixtures, the per-provider usage answer, and the guard that stops
+// B4 + C6/C7: the transcript tailer on the Codex fixture, the per-provider usage answer, and the guard that stops
 // one provider's spawns by its own window without touching another's.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -6,13 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Every variable this file sets is put back after it: a later file in the same process must not see these folders.
-const LEAK = ["USAGE_DATA_DIR", "AGENTNET_CODEX_HOME", "AGENTNET_GEMINI_HOME", "USAGE_GUARD_FILE", "AGENTNET_USAGE_LIMIT_FILE"] as const;
+const LEAK = ["USAGE_DATA_DIR", "AGENTNET_CODEX_HOME", "USAGE_GUARD_FILE", "AGENTNET_USAGE_LIMIT_FILE"] as const;
 const was = Object.fromEntries(LEAK.map((k) => [k, process.env[k]]));
 afterAll(() => { for (const k of LEAK) { if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; } });
 process.env.AGENTNET_HOME ??= mkdtempSync(join(tmpdir(), "sd-pu-"));
 const usageDir = mkdtempSync(join(tmpdir(), "sd-pu-usage-")); process.env.USAGE_DATA_DIR = usageDir;
-const codexHome = mkdtempSync(join(tmpdir(), "sd-pu-codex-")), geminiHome = mkdtempSync(join(tmpdir(), "sd-pu-gem-"));
-process.env.AGENTNET_CODEX_HOME = codexHome; process.env.AGENTNET_GEMINI_HOME = geminiHome;
+const codexHome = mkdtempSync(join(tmpdir(), "sd-pu-codex-"));
+process.env.AGENTNET_CODEX_HOME = codexHome;
 process.env.USAGE_GUARD_FILE = join(usageDir, "none.json"); process.env.AGENTNET_USAGE_LIMIT_FILE = join(usageDir, "no-limit.json");
 const { Database } = await import("bun:sqlite");
 const { db, useDatabase } = await import("../core/db");
@@ -22,15 +22,13 @@ const { providerUsage, providerGuard, windowLabel } = await import("./providerUs
 const { registerRuntime, unregisterRuntime } = await import("../runtime");
 
 const FIX = join(import.meta.dir, "..", "..", "test", "fixtures");
-const CODEX_ID = "00000000-0000-4000-8000-000000000001", GEMINI_ID = "00000000-0000-4000-8000-000000000003";
+const CODEX_ID = "00000000-0000-4000-8000-000000000001";
 const NOW = Date.parse("2026-12-14T23:30:00Z"), H = 3600_000;
-let codexFile = "", geminiFile = "";
+let codexFile = "";
 
 function seed() {
   const d = join(codexHome, "sessions", "2026", "12", "14"); mkdirSync(d, { recursive: true });
   codexFile = join(d, `rollout-2026-12-14T21-46-42-${CODEX_ID}.jsonl`); copyFileSync(join(FIX, "codex", "rollout-1.jsonl"), codexFile);
-  const g = join(geminiHome, ".gemini", "tmp", "demo", "chats"); mkdirSync(g, { recursive: true });
-  geminiFile = join(g, "session-2026-12-14T22-29-00000000.jsonl"); copyFileSync(join(FIX, "gemini", "session-1.jsonl"), geminiFile);
 }
 function agent(name: string, provider: string | null, session: string | null) {
   const id = `${name}#1`;
@@ -65,14 +63,6 @@ test("tailer: the Codex rollout becomes token rows once, a second read adds noth
   expect(tailAgent(id, codexFile, NOW)).toBe(0);
 });
 
-test("tailer: the Gemini chat file counts each record once, with one request each", () => {
-  const id = agent("gm", "gemini", GEMINI_ID);
-  const n = tailAgent(id, geminiFile, NOW);
-  expect(n).toBeGreaterThan(0);
-  expect(rows(id).every((r) => r.requests === 1 && r.model)).toBe(true);
-  expect(tailAgent(id, geminiFile, NOW)).toBe(0);
-});
-
 test("tailer: a runtime with no parser (the plugin path) is not tailed", () => {
   const id = agent("cl", null, "s1");
   expect(tailAgent(id, codexFile, NOW)).toBe(0);
@@ -80,25 +70,20 @@ test("tailer: a runtime with no parser (the plugin path) is not tailed", () => {
 });
 
 test("providers answer: tokens, cost, windows and request counter per kind, in the contract shape", () => {
-  agent("cx", "codex", CODEX_ID); agent("gm", "gemini", GEMINI_ID); agent("cl", null, "s1");
+  agent("cx", "codex", CODEX_ID); agent("cl", null, "s1");
   st.emit({ agent: "cl#1", type: "TurnEnded", data: { usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 4, model: "claude-sonnet-5-5" } }, source: "mod", ts: NOW - H });
-  st.flush();
+  cost("cl#1", 2, NOW - H); st.flush();
   const r = providerUsage(NOW), by = Object.fromEntries(r.providers.map((p) => [p.kind, p]));
-  expect(Object.keys(by).sort()).toEqual(["claude-code", "codex", "gemini"]);
-  for (const p of r.providers) expect(Object.keys(p).sort()).toEqual(["agents", "caps", "connected", "costUsd", "kind", "label", "mark", "period", "requests", "tokens", "windows"]);
+  expect(Object.keys(by).sort()).toEqual(["claude-code", "codex"]);
+  for (const p of r.providers) expect(Object.keys(p).sort()).toEqual(["agents", "caps", "connected", "costUsd", "included", "kind", "label", "mark", "period", "removed", "requests", "tokens", "windows"]);
   expect(by["claude-code"]!.tokens).toEqual({ input: 14, cachedInput: 30, output: 20 });
-  expect(by["claude-code"]!.costUsd).toBeGreaterThan(0);
-  for (const p of r.providers) expect(p.period).toBe("today (UTC)"); // the period words the Usage tab uses
+  expect(by["claude-code"]!.costUsd).toBeCloseTo(2, 6);
+  for (const p of r.providers) expect(p.period).toBe("this week"); // the period words the Usage tab uses
   expect(by["claude-code"]!.requests).toBeNull();
   expect(by["codex"]!.caps).toEqual({ accountWindows: true, requestCounter: false });
   expect(by["codex"]!.tokens.output).toBeGreaterThan(0);
   expect(by["codex"]!.windows.length).toBeGreaterThan(0);
   expect(Object.keys(by["codex"]!.windows[0]!).sort()).toEqual(["key", "label", "pct", "resetsAt"]);
-  expect(by["gemini"]!.caps).toEqual({ accountWindows: false, requestCounter: true });
-  expect(by["gemini"]!.windows).toEqual([]);
-  expect(by["gemini"]!.requests!.cap).toBe(200);
-  expect(by["gemini"]!.requests!.today).toBeGreaterThan(0);
-  expect(by["gemini"]!.tokens.output).toBeGreaterThan(0);
   expect(by["codex"]!.agents).toBe(1);
   expect(by["codex"]!.label).toBe("Codex");
 });
@@ -128,6 +113,40 @@ test("guard: a Codex window at its line stops Codex, never Claude; the request c
     expect(providerGuard("scratch-count", NOW)).toMatchObject({ stopped: true, by: "requests" });
     expect(providerGuard("no-such-kind", NOW).stopped).toBe(false);
   } finally { for (const k of ["scratch-full", "scratch-free", "scratch-count"]) unregisterRuntime(k); }
+});
+
+const cost = (id: string, usd: number, ts: number, src: string | null = "tokens") => st.emit({ agent: id, type: "CostMeasured", data: src ? { usd, src } : { usd }, source: "mod", ts });
+
+test("total: in one window the total equals the sum of the rows, the removed-kind row and an ended agent included", () => {
+  agent("cl", null, "s1"); agent("cx", "codex", CODEX_ID);
+  const old = agent("old-gem", "gemini", null);
+  cost("cl#1", 0.5, NOW - 6 * H); cost("cl#1", 1, NOW - 3 * H); cost("cl#1", 4, NOW - H); // 5 h window: the rise from the last figure before it (0.5) is 3.5; the week: 4
+  cost("cx#1", 0.5, NOW - 2 * H);
+  cost(old, 0.1, NOW - 20 * H); // an ended agent of a removed kind: counts in the week, not in 5 hours
+  cost("cl#1", 99, NOW - H, null); // Claude Code's own figure (no src): never counted
+  st.flush();
+  for (const w of ["weekly", "five_hour"] as const) {
+    const r = providerUsage(NOW, w), by = Object.fromEntries(r.providers.map((p) => [p.kind, p]));
+    expect(r.total.usd).toBeCloseTo(r.providers.reduce((a, p) => a + (p.costUsd ?? 0), 0), 6);
+    expect(r.total.window).toBe(w);
+    expect(r.total.period).toBe(w === "weekly" ? "this week" : "last 5 hours");
+    expect(by["claude-code"]!.costUsd).toBeCloseTo(w === "weekly" ? 4 : 3.5, 6);
+    expect(by["codex"]!.costUsd).toBeCloseTo(0.5, 6);
+    if (w === "weekly") { expect(by["gemini"]).toMatchObject({ label: "Gemini (removed)", removed: true, included: false }); expect(by["gemini"]!.costUsd).toBeCloseTo(0.1, 6); expect(r.total.usd).toBeCloseTo(4.6, 6); }
+    else { expect(by["gemini"]).toBeUndefined(); expect(r.total.usd).toBeCloseTo(4, 6); }
+  }
+});
+
+test("total: included comes from the account windows (caps), and a provider with no cost reading has costUsd null, never 0", () => {
+  agent("cl", null, "s1");
+  const base = (kind: string, accountWindows: boolean) => ({ kind, caps: { accountWindows, process: true }, models: () => [], account: () => ({ windows: [{ key: "primary", pct: 10, resetsAt: NOW / 1000 + 3600, hours: 5 }], readAt: NOW / 1000, source: "t", reason: null, plan: null, noSessionLimit: false }), requestsToday: () => ({ day: "d", count: 1 }) }) as never;
+  registerRuntime(base("scratch-plan", true)); registerRuntime(base("scratch-key", false));
+  try {
+    const r = providerUsage(NOW), by = Object.fromEntries(r.providers.map((p) => [p.kind, p]));
+    expect(by["scratch-plan"]!.included).toBe(true); expect(by["scratch-key"]!.included).toBe(false);
+    expect(by["scratch-plan"]!.costUsd).toBeNull();
+    expect(r.total.usd).toBe(0);
+  } finally { unregisterRuntime("scratch-plan"); unregisterRuntime("scratch-key"); }
 });
 
 test("a window is named by its length, never by its place: 5-hour, weekly, monthly (Codex free sends 43200 minutes as primary)", () => {

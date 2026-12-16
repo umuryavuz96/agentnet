@@ -8,6 +8,7 @@
 // Fades only; reduced motion drops that too.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "./Icon.vue";
+import SetupMoveSheet from "./SetupMoveSheet.vue";
 import { arrivalOrder, dropBanner, restack, type Banner, type BannerKind } from "./banners";
 import { askMoveDirector, bannerBox, dismiss, keptBox, moveDirectorHome, useBanners } from "./useBanners";
 import Sheet from "../next/pagekit/Sheet.vue";
@@ -39,7 +40,7 @@ onBeforeUnmount(() => { ro?.disconnect(); removeEventListener("resize", measure)
   <div ref="stack" class="bs" aria-label="Notices">
     <TransitionGroup name="bn" @enter="entered" @after-leave="settle">
       <div v-for="b in drawn" :key="b.kind" class="bn" :class="b.tone" :data-kind="b.kind" role="status">
-        <Icon :name="ICON[b.tone]" :size="16" />
+        <Icon :name="b.icon ?? ICON[b.tone]" :size="16" />
         <div class="tx">
           <button v-if="b.details?.length" type="button" class="hd" :aria-expanded="open === b.key" @click="open = open === b.key ? null : b.key"><b>{{ b.title }}</b></button>
           <b v-else>{{ b.title }}</b>
@@ -47,9 +48,10 @@ onBeforeUnmount(() => { ro?.disconnect(); removeEventListener("resize", measure)
           <ul v-if="b.details?.length && open === b.key"><li v-for="d in b.details" :key="d">{{ d }}</li></ul>
         </div>
         <button v-if="b.action" type="button" class="act" :disabled="b.action.busy" @click="act(b.action.id)">{{ b.action.label }}</button>
-        <button v-if="b.dismissible" type="button" class="x" aria-label="Dismiss" @click="dismiss(b.key, b.dismissUrl)"><Icon name="x" :size="14" /></button>
+        <button v-if="b.dismissible" type="button" :class="b.dismissLabel ? 'act' : 'x'" :aria-label="b.dismissLabel ?? 'Dismiss'" @click="dismiss(b.key, b.dismissUrl)"><template v-if="b.dismissLabel">{{ b.dismissLabel }}</template><Icon v-else name="x" :size="14" /></button>
       </div>
     </TransitionGroup>
+    <SetupMoveSheet />
     <Sheet :open="askMoveDirector" :width="420" :height="210" label="Move the director to its own folder?" @close="askMoveDirector = false">
       <b>Move the director to its own folder?</b>
       <p class="q">This stops the director for about a minute and starts it in its own folder. Its handoff is saved first.</p>

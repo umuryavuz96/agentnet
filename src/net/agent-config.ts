@@ -1,19 +1,21 @@
+import { readSharedKeys } from "./sharedKeys";
 // Step 3: one Claude Code config dir per agent (docs/internal/one-folder/SPEC-step3-config-dir.md).
 // $AGENTNET_HOME/agents/<name>/claude/ is the agent's CLAUDE_CONFIG_DIR: settings, trust, history and transcripts live there.
 // It is used only when usesOwnDir(agent) holds: the agent's account has a secret file AND claude/base/.complete exists (the import
 // filled the base). Otherwise everything stays on ~/.claude as before, so an account alone never moves agents onto an empty base.
 import { constants, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, chmodSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { ROOT } from "../core/config";
 import { db } from "../core/db";
-import { DEFAULT_PROVIDER } from "../runtime";
+import { accountUsagePath, childEnvGuard, DEFAULT_PROVIDER } from "../runtime";
 import { agentRecordsDir, claudeStateFile, providerDir, transcriptsDir, type ProviderKind } from "../core/layout";
 import { assertInHome } from "../core/paths";
 import { agentHome, homeNames, homesDir, makeHome, DefError } from "./agentHome";
-import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
+import { accountToken, ACCOUNT_ENV, DEFAULT_ACCOUNT, type AccountTokenRef } from "./accounts";
+import { isLoginAccount, loginDir } from "../runtime/accountLogin";
 import { baseFile, browserText, namedBy, namesIn, readDef, resolveDef, withLinks, type Named } from "./agentEnv";
 import type { Prepared } from "../runtime/types";
-import { mcpJsonServers, preAnswerProject } from "../runtime/claude-trust";
+import { mcpJsonServers, preAnswerProject, startAnswers } from "../runtime/claude-trust";
 import { claudeHome } from "./feed";
 import { showThinking, THINKING_KEY } from "../runtime/thinking";
 import { agentTextOf } from "./standing";
@@ -25,7 +27,7 @@ export const ownConfigDir = (name: string) => providerDir(name, DEFAULT_PROVIDER
 /** The import step (or the owner, by hand) writes this marker once the base holds the owner's settings, CLAUDE.md, rules, skills and MCP. */
 export const baseComplete = () => existsSync(join(baseDir(), ".complete"));
 /** The one switch: an agent runs on its own config dir only with an account secret and a complete base. */
-export const usesOwnDir = (a: { account?: string | null } | null | undefined): boolean => !!a && !!accountFile(a.account ?? DEFAULT_ACCOUNT) && baseComplete();
+export const usesOwnDir = (a: { account?: string | null } | null | undefined): boolean => !!a && !!accountToken(a.account ?? DEFAULT_ACCOUNT) && baseComplete();
 
 /** The account of the newest row of a name (undefined: no such agent) and, for an agent with a setup of its own, the folder it was built in. */
 const rowOfName = (name: string): { account?: string; dir?: string; work?: string } => {
@@ -81,11 +83,14 @@ export const shq = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`;
 const STATUS_SCRIPT = join(import.meta.dir, "..", "..", "hooks", "agentnet-statusline.py");
 /** The agent's status line reports the usage windows to agentnet (docs/usage.md). A status line from the base still runs
  *  through it; one that already is agentnet's stays as the owner wrote it. */
-export function statusLine(theirs: unknown): Record<string, unknown> {
+export function statusLine(theirs: unknown, account?: string | null): Record<string, unknown> {
   const o = (theirs && typeof theirs === "object" && !Array.isArray(theirs) ? theirs : {}) as Record<string, unknown>;
   const cmd = o.type === "command" && typeof o.command === "string" ? o.command : "";
   if (cmd.includes("agentnet-statusline.py")) return o;
-  return { ...o, type: "command", command: `AGENTNET_HOME=${shq(ROOT)} python3 ${shq(STATUS_SCRIPT)}${cmd ? ` ${shq(cmd)}` : ""}` };
+  // an agent on another account writes that account's file: its numbers never land on the main login's reading (the runtime's accountUsagePath)
+  // and it does not run the base's own status line: that one records the main login's numbers (seen live: a second account's reading landed on main)
+  const other = !!account && account !== DEFAULT_ACCOUNT, file = other ? `AGENTNET_USAGE_FILE=${shq(accountUsagePath(account!))} ` : "", wrap = cmd && !other ? ` ${shq(cmd)}` : "";
+  return { ...o, type: "command", command: `AGENTNET_HOME=${shq(ROOT)} ${file}python3 ${shq(STATUS_SCRIPT)}${wrap}` };
 }
 
 export type { Prepared };
@@ -93,7 +98,7 @@ export type { Prepared };
  *  for the project and the base's user-scope MCP servers, and links to the base CLAUDE.md, rules, skills, agents and commands.
  *  Re-running keeps what Claude Code wrote there (projects/, history, its own .claude.json keys): only our keys are merged. */
 export function prepareConfig(name: string, o: { project: string; mcp?: string[]; account?: string | null }): Prepared {
-  const account = o.account || DEFAULT_ACCOUNT, acc = accountFile(account), dir = agentConfigDir(name);
+  const account = o.account || DEFAULT_ACCOUNT, acc = accountToken(account), dir = agentConfigDir(name);
   assertInHome(dir, "agent config dir");
   if (existsSync(join(dir, "env.json"))) clearLoaded(dir); // the name had a setup of its own before (buildEnv)
   mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
@@ -102,9 +107,10 @@ export function prepareConfig(name: string, o: { project: string; mcp?: string[]
   const perms = (s.permissions && typeof s.permissions === "object" && !Array.isArray(s.permissions) ? { ...(s.permissions as Record<string, unknown>) } : {}) as Record<string, unknown>;
   perms.deny = [...new Set([...(Array.isArray(perms.deny) ? (perms.deny as unknown[]).filter((x): x is string => typeof x === "string") : []), ...denyRules(), ...ownTranscriptDeny(name)])];
   s.permissions = perms;
+  // env scrub on: the agent's Bash, hooks and MCP servers do not inherit the account token (the Claude process keeps it).
   // auto-update off: Claude Code 2.1.x migrates the legacy autoUpdates:false preference into env DISABLE_AUTOUPDATER (checked in the binary)
-  s.env = { ...(s.env && typeof s.env === "object" && !Array.isArray(s.env) ? s.env as Record<string, unknown> : {}), DISABLE_AUTOUPDATER: "1" };
-  s.statusLine = statusLine(base.statusLine);
+  s.env = { ...(s.env && typeof s.env === "object" && !Array.isArray(s.env) ? s.env as Record<string, unknown> : {}), DISABLE_AUTOUPDATER: "1", ...childEnvGuard };
+  s.statusLine = statusLine(base.statusLine, account);
   if (showThinking()) s[THINKING_KEY] = true; // else the base or the agent's own file decides (thinking.ts)
   writeJson(sf, s);
   // .claude.json: trust + project .mcp.json answers (preAnswerProject merges), user-scope servers from the base, autoUpdates false
@@ -129,7 +135,7 @@ export function prepareConfig(name: string, o: { project: string; mcp?: string[]
     if (st) unlinkSync(dst);
     symlinkSync(src, dst);
   }
-  return { dir, own: usesOwnDir({ account }), account, ...(acc ? { kind: acc.kind, env: ACCOUNT_ENV[acc.kind], file: acc.file } : {}), enabled: tr.enabled, mcpServers: Object.keys(servers) };
+  return { dir, own: usesOwnDir({ account }), account, ...(acc ? { kind: acc.kind, env: ACCOUNT_ENV[acc.kind], read: acc.read } : {}), enabled: tr.enabled, mcpServers: Object.keys(servers) };
 }
 
 // --- AGENT-1083: the folder of an agent with a setup of its own (agentEnv.ts) ---
@@ -156,11 +162,13 @@ export interface Built {
   dir: string; def: string; name: string; chrome: boolean; account: string;
   skills: string[]; mcpServers: string[]; plugins: string[]; rules: string[]; /** the files its hooks run */ hooks: string[]; tools: string[] | null;
   /** names of the variables this start passes on */
-  env: string[];
+  env: string[]; warnings?: string[];
   /** each thing that the base, the type, the job and agentnet itself name, with its source (loaded.ts) */
   named?: Named[];
   /** the claude flags of this setup */
   args: string[];
+  /** a normal sign-in: the account's own Claude folder whose login this agent borrows (claudeLogin.ts) */
+  login?: string;
 }
 const builtFile = (name: string) => join(agentRecordsDir(name, ROOT), "env.json");
 /** The last good settings.json as it was built, whatever was changed in the folder since. */
@@ -175,18 +183,21 @@ export const builtOf = (name: string): Built | null => { const b = readJson(buil
 export const builtAt = (name: string): number | null => { try { return statSync(builtFile(name)).mtimeMs; } catch { return null; } };
 /** Build the folder of agent `name` from its setup. A setup that is broken or names something that is not there: a first start is refused
  *  and nothing is made; a restart (`again`) runs on the last good folder and says why in `missing`. A bad edit stops no running agent. */
-export function buildEnv(name: string, o: { def: string; project: string; /** where it starts; without one, the project */ work?: string;  vars: Record<string, string | undefined>; addSkills?: string[]; addServers?: string[]; again?: boolean }): Built & { missing: string[]; token: { env: string; file: string } | null } {
-  const giveUp = (why: string[], e?: unknown): Built & { missing: string[]; token: { env: string; file: string } | null } => {
-    const last = o.again ? lastGood(name) : null, acc = last && last.account !== "own" && last.dir !== chromeSeat() ? accountFile(last.account) : null;
-    if (!last || (!acc && last.account !== "own" && last.dir !== chromeSeat())) throw e ?? new DefError(`${name} cannot start from ${o.def}, missing: ${why.join(", ")}`);
-    return { ...last, missing: why, token: acc ? { env: ACCOUNT_ENV[acc.kind], file: acc.file } : null };
+export function buildEnv(name: string, o: { def: string; project: string; /** where it starts; without one, the project */ work?: string;  vars: Record<string, string | undefined>; addSkills?: string[]; addServers?: string[]; again?: boolean }): Built & { missing: string[]; token: AccountTokenRef | null } {
+  const giveUp = (why: string[], e?: unknown): Built & { missing: string[]; token: AccountTokenRef | null } => {
+    const last = o.again ? lastGood(name) : null, acc = last && last.account !== "own" && last.dir !== chromeSeat() ? accountToken(last.account) : null;
+    if (!last || (!acc && !last.login && last.account !== "own" && last.dir !== chromeSeat())) throw e ?? new DefError(`${name} cannot start from ${o.def}, missing: ${why.join(", ")}`);
+    return { ...last, missing: why, token: acc ? { env: ACCOUNT_ENV[acc.kind], account: acc.id, read: acc.read } : null };
   };
   let d: ReturnType<typeof readDef>; try { d = withLinks(readDef(o.def), name); } catch (e) { return giveUp([(e as Error).message], e); }
-  const own = d.account === "own", seat = d.chrome && !own, dir = seat ? chromeSeat() : ownConfigDir(name), root = seat ? ROOT : homesDir(), acc = own || seat ? null : accountFile(d.account);
+  // the account the spawn named wins over the type's default one: "--account work" runs on work, not on main (a setup that names its own account keeps it)
+  const made = db().query("SELECT account, token_file FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(name) as { account: string | null; token_file: string | null } | null, spawned = made?.account;
+  if (spawned && spawned !== DEFAULT_ACCOUNT && d.account === DEFAULT_ACCOUNT) d = { ...d, account: spawned };
+  const own = d.account === "own", seat = d.chrome && !own, dir = seat ? chromeSeat() : ownConfigDir(name), root = seat ? ROOT : homesDir(), acc = own || seat ? null : accountToken(d.account), login = !own && !seat && !acc && isLoginAccount(d.account) ? loginDir(d.account) : undefined;
   const { defaultMode: mode, ...rights } = d.permissions; // bypassPermissions is a flag with its own gate (agentStart.ts envOfBody), never a line in the folder
-  const token = acc ? { env: ACCOUNT_ENV[acc.kind], file: acc.file } : null, work = o.work ?? o.project;
-  const r = resolveDef({ ...d, permissions: mode === "bypassPermissions" ? { ...rights, defaultMode: undefined } : d.permissions, skills: [...d.skills, ...(o.addSkills ?? [])], servers: [...d.servers, ...(o.addServers ?? [])] }, { project: o.work ?? o.project, vars: o.vars });
-  const stop = [...(own || seat || acc ? [] : [`token of account ${d.account}`]), ...r.missing]; if (stop.length) return giveUp(stop);
+  const token = acc ? { env: ACCOUNT_ENV[acc.kind], account: acc.id, read: acc.read } : null, work = o.work ?? o.project;
+  const r = resolveDef({ ...d, permissions: mode === "bypassPermissions" ? { ...rights, defaultMode: undefined } : d.permissions, skills: [...d.skills, ...(o.addSkills ?? [])], servers: [...d.servers, ...(o.addServers ?? [])] }, { project: o.work ?? o.project, vars: { ...readSharedKeys(), ...o.vars }, tokenFile: made?.token_file });
+  const stop = [...(own || seat || acc || login ? [] : [`sign-in of account ${d.account}`]), ...r.missing]; if (stop.length) return giveUp(stop);
   const note = `Generated by agentnet at every start from ${[o.def, baseFile(), ...r.rules].join(", ")}. A change made here is gone at the next start: edit those files.`, head = `<!-- ${note} -->\n`;
 
   if (!seat) makeHome(name);
@@ -198,25 +209,36 @@ export function buildEnv(name: string, o: { def: string; project: string; /** wh
   const texts = r.rules.map((f) => readFileSync(f, "utf8")), who = agentTextOf(d); if (who) texts.splice(d.common ? 1 : 0, 0, who); // a standing agent: its identity's text after the base rules (standing.ts)
   writeFileSync(join(dir, "CLAUDE.md"), head + texts.join("\n\n") + browserText(d), { mode: 0o600 });
   const settings = {
-    $comment: note, ...ACCOUNT_DEFAULTS, ...r.settings, ...(showThinking() ? { [THINKING_KEY]: true } : {}), hooks: r.hooks, statusLine: statusLine(r.settings.statusLine), autoMemoryDirectory: r.settings.autoMemoryDirectory === "$PROJECT_MEMORY" ? memoryDir(o.project) : r.settings.autoMemoryDirectory ?? join(agentHome(name), "memory"),
+    $comment: note, ...ACCOUNT_DEFAULTS, ...r.settings, ...(showThinking() ? { [THINKING_KEY]: true } : {}), hooks: r.hooks, statusLine: statusLine(r.settings.statusLine, own || seat ? null : d.account), autoMemoryDirectory: r.settings.autoMemoryDirectory === "$PROJECT_MEMORY" ? memoryDir(o.project) : r.settings.autoMemoryDirectory ?? join(agentHome(name), "memory"),
     permissions: { ...r.permissions, deny: [...new Set([...r.permissions.deny, ...denyRules(), ...ownTranscriptDeny(name, DEFAULT_PROVIDER, relative(root, dir), root)])] },
-    env: { ...(r.settings.env as Record<string, unknown> | undefined), DISABLE_AUTOUPDATER: "1" },
+    // the scrub hides the account token from its tools, and it forces the permission mode to default: only where there is a token (a normal sign-in puts none in the env)
+    env: { ...(r.settings.env as Record<string, unknown> | undefined), DISABLE_AUTOUPDATER: "1", ...(token ? childEnvGuard : {}) },
     enableAllProjectMcpServers: true, // the repo's own .mcp.json belongs to the project; without an answer the start stops at a question
     ...offInRepo(Object.keys(d.connections).filter((n) => n in r.mcpServers), work, r.settings.disabledMcpjsonServers),
   };
   writeJson(join(dir, "settings.json"), settings, root);
   const cf = claudeStateFile(dir), { mcpServers: _, ...c } = readJson(cf);
-  writeJson(cf, { ...c, mcpServers: r.mcpServers, projects: { ...(c.projects as Record<string, unknown> | undefined), ...Object.fromEntries([work, realPath(work), projectOf(work)].map((p) => [p, { hasTrustDialogAccepted: true }])) }, hasCompletedOnboarding: true, autoUpdates: false }, root);
+  writeJson(cf, { ...c, mcpServers: r.mcpServers, projects: { ...(c.projects as Record<string, unknown> | undefined), ...Object.fromEntries([work, realPath(work), projectOf(work)].map((p) => [p, { hasTrustDialogAccepted: true }])) }, hasCompletedOnboarding: true, autoUpdates: false, ...startAnswers(seat) }, root);
   // the same list with its sources: what agentnet adds is all that stands in the folder and in no setup
   const add = { servers: (o.addServers ?? []).filter((n) => !d.servers.includes(n)), skills: (o.addSkills ?? []).filter((n) => !d.skills.includes(n)) }, names = namedBy(d, add, work), has = new Set(names.map((n) => `${n.kind} ${n.name}`));
   const named: Named[] = [...names.map((n) => (n.kind === "memory" ? { ...n, name: String(settings.autoMemoryDirectory) } : n)),
     ...namesIn({ permissions: settings.permissions, ...(r.settings.autoMemoryDirectory ? {} : { memory: settings.autoMemoryDirectory }) }, "agentnet", work).filter((n) => !has.has(`${n.kind} ${n.name}`)), { kind: "plugin", name: "agentnet", from: "agentnet" }];
   const built: Built = {
-    dir, def: o.def, name: d.name, chrome: d.chrome, account: d.account, skills: Object.keys(r.skills), mcpServers: Object.keys(r.mcpServers), plugins: Object.keys(r.plugins), rules: r.rules, hooks: r.hookFiles, tools: d.tools ?? null, env: r.env, named,
-    args: [...(d.chrome ? ["--chrome"] : []), ...(d.tools ? [`--tools=${d.tools.join(",")}`] : []), ...Object.values(r.plugins).flatMap((p) => ["--plugin-dir", p])],
+    dir, def: o.def, name: d.name, chrome: d.chrome, account: d.account, skills: Object.keys(r.skills), mcpServers: Object.keys(r.mcpServers), plugins: Object.keys(r.plugins), rules: r.rules, hooks: r.hookFiles, tools: d.tools ?? null, env: r.env, named, warnings: r.warnings,
+    ...(login ? { login } : {}),
+    args: [...(d.chrome ? ["--chrome"] : []), ...(d.tools ? [`--tools=${d.tools.join(",")}`] : []), ...onlySetup(mcpFile(name), r.mcpServers), ...Object.values(r.plugins).flatMap((p) => ["--plugin-dir", p])],
   };
   mkdirSync(agentRecordsDir(name, ROOT), { recursive: true, mode: 0o700 }); writeJson(builtFile(name), built); writeJson(goodSettings(name), settings);
   return { ...built, missing: [], token };
+}
+/** The servers of the setup as a file for `--mcp-config`. Kept beside the agent's records, never in its folder. */
+const mcpFile = (name: string) => join(agentRecordsDir(name, ROOT), "mcp.json");
+/** AGENT-1262 12.1: the agent sees only what its setup names. `--strict-mcp-config` with the setup's own `--mcp-config` shuts the work folder's .mcp.json; `--setting-sources user`
+ *  shuts the work folder's .claude/skills and settings (live, claude 2.1.346: proof/CLAUDE-LIVE.md). The user level is the agent's own folder (CLAUDE_CONFIG_DIR). `--mcp-config`
+ *  takes every word up to the next flag, so the flags that follow stay flags. */
+function onlySetup(file: string, servers: Record<string, unknown>): string[] {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); writeJson(file, { mcpServers: servers });
+  return ["--strict-mcp-config", "--mcp-config", file, "--setting-sources", "user"];
 }
 /** A server of the work folder's .mcp.json (project level) wins over the agent's own entry (user level) of the same name in Claude Code. A
  *  connection that the setup gives must win: that name of .mcp.json is switched off for this agent only, in its own settings

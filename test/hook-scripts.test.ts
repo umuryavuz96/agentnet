@@ -1,5 +1,6 @@
 // The hook scripts that ship in hooks/: each one is fed sample stdin JSON, in a temp agentnet home, and must fail open.
 import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -30,6 +31,16 @@ describe("usage-guard.py", () => {
     expect(r.err).toContain(join(home, "state", "usage-override"));
     expect(JSON.parse(readFileSync(join(home, "logs", "usage-guard.jsonl"), "utf8").trim())).toMatchObject({ agent: "backend-1", window: "five_hour", used: 95 });
     for (const s of [{ tool_name: "Bash", tool_input: { command: "bun run build" } }, { tool_name: "Read", agent_id: "sub-1", tool_input: {} }]) expect(hook("usage-guard.py", s, { AGENTNET_HOME: home }).code).toBe(2);
+  });
+  test("an agent counts only the account it runs on: not another provider's, and a second account's own file", () => {
+    const home = tmp("an-ug-"); usage(home, 99);
+    const d = new Database(join(home, "data", "agentnet.db")); d.run("CREATE TABLE agents (name TEXT, gen INTEGER, provider TEXT, account TEXT)");
+    for (const r of [["first", 1, null, "main"], ["other", 1, null, "main"], ["other", 2, "codex", "main"], ["second", 1, null, "work"]]) d.run("INSERT INTO agents VALUES (?, ?, ?, ?)", r as string[]);
+    d.close();
+    const code = (a: string) => hook("usage-guard.py", agent, { AGENTNET_HOME: home, AGENTNET_AGENT: a }).code;
+    expect([code("first"), code("other"), code("second")]).toEqual([2, 0, 0]);
+    writeFileSync(join(home, "data", "claude-usage-work.json"), readFileSync(join(home, "data", "claude-usage.json"))); usage(home, 10);
+    expect([code("first"), code("second")]).toEqual([0, 2]);
   });
   test("light work passes even at 100%", () => {
     const home = tmp("an-ug-"); usage(home, 100);
@@ -248,16 +259,20 @@ describe("triage.py through claude -p", () => {
 });
 
 describe("no API key anywhere", () => {
-  test("git grep finds no Anthropic API key, endpoint or version header outside docs/internal", () => {
-    // agentnet runs on the Claude Code subscription only. The pattern is built in parts so this file does not match itself.
-    const re = ["ANTHROPIC_API" + "_KEY", "api\\.anthropic" + "\\.com", "anthropic" + "-version"].join("|");
+  test("git grep finds no Anthropic API key or model call outside docs/internal", () => {
+    // agentnet runs on the Claude Code subscription only: no API key, no Messages API call. Parts, so this file does not match itself.
+    const re = ["ANTHROPIC_API" + "_KEY", "api\\.anthropic" + "\\.com/v1", "anthropic" + "-version"].join("|");
     const p = Bun.spawnSync(["git", "grep", "-nE", re, "--", ".", ":!docs/internal"], { cwd: REPO });
     expect(p.stdout.toString()).toBe("");
   });
-  test("nothing reads Claude Code's login token or calls the undocumented usage endpoint", () => {
-    // Apps may not collect Claude login tokens. Usage comes from the status line's rate_limits. Parts, so no self-match.
-    const re = ["oauth" + "/usage", "find-generic" + "-password", "Claude Code" + "-credentials", "\\.credentials" + "\\.json", "claudeAi" + "Oauth", "oauth" + "-2025"].join("|");
-    const p = Bun.spawnSync(["git", "grep", "--untracked", "-nE", re, "--", "."], { cwd: REPO });
-    expect(p.stdout.toString()).toBe("");
+  test("the Claude login is read in one place, only to read usage, and never sent as Claude Code", () => {
+    // The owner (15 Dec 2026): read usage through the provider's API, as usage apps do (CodexBar, Claudius). The login stays in one file,
+    // goes only to the usage URL, and the request names agentnet, not Claude Code (faking the client is what Anthropic blocks).
+    // Claude Code's own login (its keychain item, its credentials JSON, the usage URL); agentnet's own account items (src/runtime/accountStore.ts) are not it
+    const re = ["Claude Code" + "-credentials", "claudeAi" + "Oauth", "oauth" + "/usage"].join("|");
+    const p = Bun.spawnSync(["git", "grep", "-lE", re, "--", "src", "plugin", "web/src", "desktop/src", "hooks", "scripts"], { cwd: REPO });
+    expect(p.stdout.toString().trim().split("\n").filter(Boolean).filter((f) => !f.endsWith(".test.ts"))).toEqual(["src/runtime/claudeUsageApi.ts"]);
+    const ua = Bun.spawnSync(["git", "grep", "-nE", "User-Agent.{0,6}claude" + "-code", "--", "src", "plugin"], { cwd: REPO });
+    expect(ua.stdout.toString()).toBe("");
   });
 });

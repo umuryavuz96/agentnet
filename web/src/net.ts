@@ -18,7 +18,7 @@ export type EvidenceKind = "commit" | "file" | "check" | "shot" | "msg" | "none"
 /** `ok`: what the service could verify; null when it cannot be checked. */
 export interface Evidence { kind: EvidenceKind; value: string; ok: boolean | null }
 export interface Step {
-  n: number; text: string; origin: "brief" | "boss" | "self"; originMsg: number | null; status: "pending" | "active" | "done" | "dropped";
+  n: number; text: string; title?: string; origin: "brief" | "boss" | "self"; originMsg: number | null; status: "pending" | "active" | "done" | "dropped";
   /** Added after the plan was set: it does not count in the plan total. */
   added?: true; after?: number;
   evidence: Evidence[]; note?: string; /** Why it was dropped. */ reason?: string;
@@ -72,6 +72,8 @@ export interface AgentRow {
   /** When the server finishes this agent after its done report (src/net/finish.ts), ms. Absent: no wait. */
   finishAt?: number | null;
   soul?: string | null; audit?: string | null; project?: string | null; spawnedAt?: number; session?: string | null; pid?: number | null; version?: string | null; goneReason?: string | null;
+  /** Why its start failed (src/net/presence.ts startFailedOf), else null: the card stays on the map with Retry and Remove. */
+  startFailed?: string | null;
   /** The agentnet plugin version this session loaded; pluginStale: it is not the one the server ships (stream.ts row). */
   plugin?: string | null; pluginStale?: boolean; /** How it gets the new plugin (src/net/pluginStale.ts). */ pluginMove?: "reload" | "restart" | "director" | "terminal";
   turn?: { id: string; startedAt: number; snippet: string | null; tools: number } | null; turns?: number;
@@ -102,7 +104,7 @@ export interface Msg { id: number | null; from: string; to: string; kind: string
 // ---------- owner checks: a real-world question the asker wrote, with the answer buttons it chose. Pending ones stay until the owner taps; an answered one stays 10 s, coloured by the tone of the answer. ----------
 export type Tone = "good" | "bad" | "neutral";
 export interface CheckOption { label: string; tone: Tone }
-export interface Check { id: number; agent: string; team: string | null; project: string | null; question: string; detail: string | null; createdBy: string; createdAt: number; state: "pending" | "answered"; options: CheckOption[]; answer: string | null; answerTone: Tone | null; note: string | null; resolvedAt: number | null }
+export interface Check { id: number; agent: string; team: string | null; project: string | null; question: string; detail: string | null; createdBy: string; createdAt: number; state: "pending" | "answered" | "closed"; options: CheckOption[]; answer: string | null; answerTone: Tone | null; note: string | null; resolvedAt: number | null; closeReason?: string | null }
 export const ANSWER_SHOW_MS = 10_000;
 /** The sheet: `list` shows every waiting check, `id` one check (0 = none). */
 export const checkUi = reactive({ id: 0, list: false });
@@ -110,7 +112,7 @@ const leave = new Map<number, ReturnType<typeof setTimeout>>();
 function putCheck(k: Check) {
   net.checks[k.id] = k;
   clearTimeout(leave.get(k.id)); leave.delete(k.id);
-  if (k.state === "answered") {
+  if (k.state === "answered" || k.state === "closed") { // a closed check (its asker ended, or it expired) leaves like an answered one
     const left = Math.max(0, Math.min(ANSWER_SHOW_MS, ANSWER_SHOW_MS - (Date.now() - (k.resolvedAt ?? Date.now()))));
     leave.set(k.id, setTimeout(() => { delete net.checks[k.id]; leave.delete(k.id); }, left));
   }
@@ -361,7 +363,7 @@ export function watchFeed(name: string, fn: FeedHandler): () => void {
 
 // ---------- usage per agent (GET /agentnet/usage): who spent the tokens in the 5-hour and weekly windows ----------
 export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number; turns: number }
-export interface UsageAgent { agent: string; live: boolean; model: string | null; context: { tokens: number; window: number; pct: number } | null; costNow: number | null; fiveHour: Tokens; weekly: Tokens; weeklyShare: number | null; byModel: Record<string, Tokens> }
+export interface UsageAgent { agent: string; live: boolean; model: string | null; context: { tokens: number; window: number; pct: number } | null; costNow: number | null; /** USD at list price in each window (CostMeasured fold, ended agents too); absent on an older server */ cost?: { fiveHour: number | null; weekly: number | null }; fiveHour: Tokens; weekly: Tokens; weeklyShare: number | null; byModel: Record<string, Tokens> }
 export interface UsageWindow { since: number; kind: string; accountPct: number | null; resetsAt: string | null; /** false: the plan has no such window (5-hour on some plans) */ inPlan?: boolean }
 /** One model in a usage window (src/net/usage.ts ModelUse): tokens, turns and list-price dollars per part. */
 export interface ModelUse { model: string; input: number; output: number; cacheRead: number; cacheWrite: number; turns: number; cost: { input: number; output: number; cacheRead: number; cacheWrite: number } | null }

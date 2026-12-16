@@ -19,7 +19,8 @@ import { isBypass, modeText } from "../permissionMode";
 import { brk, crewState } from "../crewTree";
 import { restWord } from "../cardline";
 import { costText, marksOf, runText } from "../cardParts";
-import { needKey } from "../needs";
+import { failedFor } from "../startFailed";
+import { needChip as needChipOf, needIcon, needKey } from "../needs";
 import { idleEpicMark, needsOwner, stateWordShown } from "../homeTree";
 import { vFit } from "../next/pagekit/fitText";
 import { can, finishLeft, freshView, runsNow } from "../next/agents/agent";
@@ -55,7 +56,7 @@ const st0 = computed<St>(() => {
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
-const word = computed(() => freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
+const word = computed(() => (!props.dir && props.row?.startFailed ? "Start failed" : null) ?? freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
 const finish = computed(() => finishLeft(props.row, net.now));
 const globe = computed<MarkState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
 const launch = useDirectorLaunch(); // one start state for every card: Resume and Start fresh turn off while the director boots
@@ -97,10 +98,11 @@ const ctxv = computed(() => ctxView(props.row));
 const tok = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : Math.round(n / 1e3) + "k");
 const marks = computed(() => marksOf(props.row?.recentTools));
 const cost = computed(() => costText(props.row?.cost));
-const since = computed(() => { const r = props.row, t0 = r?.spawnedAt; return t0 ? (gone.value ? r.lifeSince : net.now) - t0 : null; });
+const sinceFail = computed(() => (props.row ? failedFor(props.row, net.now) : null)); // AGENT-1273 r3: a failed start counts from its failure
+const since = computed(() => { const r = props.row, t0 = r?.spawnedAt; if (sinceFail.value != null) return sinceFail.value; return t0 ? (gone.value ? r.lifeSince : net.now) - t0 : null; });
 const needs = computed(() => (props.row && props.row.life !== "gone" ? props.row.needs ?? [] : []));
 const check = computed(() => (props.row ? pendingChecks.value.find((c) => c.agent === props.row!.name) ?? null : null));
-const needChip = computed(() => (needs.value.length ? (needs.value.length > 1 ? `${needs.value.length} sign-ins` : "Sign in") : check.value ? "Question" : st.value === "waiting" ? "Needs you" : ""));
+const needChip = computed(() => (needs.value.length ? needChipOf(needs.value) : check.value ? "Question" : st.value === "waiting" ? "Needs you" : ""));
 
 const idleMark = computed(() => { const i = props.row && !gone.value ? props.row.idle_epic : null; return i ? idleEpicMark(i, short(net.now - i.since)) : null; });
 const folder = computed(() => props.last?.dir?.replace(/^\/Users\/[^/]+/, "~") ?? null);
@@ -110,7 +112,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
 </script>
 
 <template>
-  <div :class="['hr', 's-' + st, { det: detailed, sel, att: attention, dim: st === 'closed' || st === 'failed' || st === 'stopping' }]" :data-s="st">
+  <div :class="['hr', 's-' + st, { det: detailed, sel, att: attention, dim: (st === 'closed' || st === 'failed' || st === 'stopping') && !row?.startFailed }]" :data-s="st">
     <span class="hr-1">
       <span class="hr-st" :title="word" role="img" :aria-label="word">
         <Icon v-if="st === 'idle'" :name="asleep ? 'moon' : 'pause'" :size="12" :class="['hr-gl', { on: asleep }]" />
@@ -124,9 +126,9 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
       <span class="hr-need"><span v-if="idleMark" v-fit="{ text: idleMark.text, on: true, room: 'max' }" class="hr-chip warn hr-idle" :title="idleMark.tip" /><span v-if="offer && !detailed" class="hr-offer" @click.stop @keydown.stop>
           <button v-if="can(row, 'resume')" type="button" class="hr-btn first sm" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')">{{ boot ? launch.word.value : "Resume director" }}</button>
           <button type="button" class="hr-btn sm" :disabled="boot" @click="emit('fresh')">Start fresh</button>
-        </span><span v-else-if="needChip" class="hr-chip warn" :title="needs.map((n) => n.what).join(', ') || check?.question || word"><Icon name="key-round" v-if="needs.length" :size="11" />{{ needChip }}</span><span v-else-if="under" class="hr-chip warn" title="Fold open to see who">{{ under }} below need{{ under === 1 ? "s" : "" }} you</span></span>
+        </span><span v-else-if="needChip" class="hr-chip warn" :title="needs.map((n) => n.what).join(', ') || check?.question || word"><Icon :name="needIcon(needs)" v-if="needs.length" :size="11" />{{ needChip }}</span><span v-else-if="under" class="hr-chip warn" title="Fold open to see who">{{ under }} below need{{ under === 1 ? "s" : "" }} you</span></span>
       <span class="hr-md"><ProviderModel :row="row" /></span>
-      <span class="hr-t num" :title="since != null ? `Running for ${runText(since)}` : undefined">{{ since != null ? short(since) : "" }}</span>
+      <span class="hr-t num" :title="since != null ? `${sinceFail != null ? 'Failed' : 'Running for'} ${runText(since)}${sinceFail != null ? ' ago' : ''}` : undefined">{{ since != null ? short(since) : "" }}</span>
       <button v-if="row" type="button" class="hr-det" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop><Icon name="panel-right" :size="14" /></button>
       <span v-else class="hr-det" aria-hidden="true" />
     </span>

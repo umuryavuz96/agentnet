@@ -10,7 +10,8 @@ import { dir, ROOT } from "../core/config";
 import { db } from "../core/db";
 import { logEvent } from "../core/logger";
 import { inHome } from "../core/paths";
-import { ACCOUNT_ENV, accountFile } from "./accounts";
+import { ACCOUNT_ENV, accountToken } from "./accounts";
+import { accountStore } from "../runtime/accountStore";
 import { clearActivity } from "./activity";
 import { BASIC_ENV } from "./agentEnv";
 import { channelTaken, inTurn, no, realDeps, requeueUnhandled, RESUME_PROMPT, resumable, WAKE_PROMPT, type AgentDeps, type Launch, type Refusal, type Restarted } from "./agentRestart";
@@ -149,8 +150,8 @@ function fromRecord(id: string, account: string | null): Launch | null {
   const path = savedPath(id);
   if (path) env.PATH = path;
   else if (inAgentd(r.tmux_session ?? "")) env.PATH = `${join(import.meta.dir, "..", "..", "scripts", "shims")}:${env.PATH ?? ""}`; // its host ended and it never slept: the guard still comes first
-  const acc = r.env[CONFIG_DIR_ENV] ? accountFile(account) : null;
-  if (acc) env[ACCOUNT_ENV[acc.kind]] = readFileSync(acc.file, "utf8").trim();
+  const acc = r.env[CONFIG_DIR_ENV] ? accountToken(account) : null;
+  if (acc) env[ACCOUNT_ENV[acc.kind]] = accountStore().read(acc.id) ?? "";
   return { argv, cwd: r.cwd, env };
 }
 

@@ -2,10 +2,17 @@
 // is read from the CLI, and which secret goes where. The page and the server read this description and never name a provider.
 // A runtime carries it in its `connect` field (codex.ts `codexConnect`).
 // No function here reads or returns a secret: `parse` keeps a fixed word (a method), never the CLI's own text.
-/** `device-code`: the CLI prints a link and a one-time code. `api-key`: the owner gives a key. `oauth-browser`: a browser sign-in.
+/** The one way an owner connects a provider (AGENT-1244). A provider declares exactly one, in `Connect.method`:
+ *  `key`: the owner gives a key (agentnet keeps it and gives it to the CLI only).
+ *  `device-code`: the CLI prints a link and a one-time code; the owner opens the link on any device and types the code.
  *  `paste-code`: the CLI's own remote flow: it prints a sign-in page link, the owner signs in on any device and pastes the code the page shows.
- *  `endpoint`: the owner gives a base URL, a model id and a key for an OpenAI-compatible chat endpoint. */
-export type ConnectKind = "device-code" | "api-key" | "oauth-browser" | "endpoint" | "paste-code";
+ *  `redirect-to-server`: the provider sends the owner's browser back to agentnet (the MCP services of src/net/connections/oauth.ts work this way).
+ *  `endpoint`: the owner gives a base URL, a model id and a key for an OpenAI-compatible chat endpoint (a key with two more fields). */
+export type ConnectKind = "key" | "device-code" | "paste-code" | "redirect-to-server" | "endpoint";
+/** The words the old page and old clients sent for a method. The start route reads `api-key` as `key` for one release. */
+/** Does an account of this method pay for each token? `key` and `endpoint` do. The others sign in to a plan the owner already pays for (AGENT-1258). */
+export const paysPerToken = (kind: ConnectKind): boolean => kind === "key" || kind === "endpoint";
+export const KIND_ALIAS: Record<string, ConnectKind> = { "api-key": "key" };
 /** `manual`: agentnet cannot start this sign-in; the owner does it in Terminal and the page only checks again. */
 export interface ConnectMethod { kind: ConnectKind; label: string; hint?: string; manual?: true }
 /** `connected: null` = cannot tell (a missing program, a hang); it never blocks. `account`: what the owner sees on the badge.
@@ -20,25 +27,32 @@ export interface Connect {
   /** the provider kind (the value of agents.provider) */
   kind: string;
   label: string;
-  methods: ConnectMethod[];
+  /** the one way to connect this provider */
+  method: ConnectMethod;
   /** the folder of the account (0700); the CLI's home variable points at it. Agents of this provider read the login there. */
-  home(): string;
+  home(id?: string): string;
+  /** This provider supports separately named sign-ins. */
+  multiAccount?: true;
   /** called when a sign-in starts or a key is stored: record the folder where a spawn finds the login (never a secret) */
-  remember?(home: string): void;
+  remember?(home: string, id?: string): void;
   /** the variables the CLI gets so that it reads and writes the account folder, never the owner's own home */
   env(dir: string): Record<string, string>;
   /** the status command (program first), or null when the answer is in a file. `parse` gets its output and exit code, and the folder. */
   status: { argv: ((env: Record<string, string | undefined>) => string[]) | null; parse(out: string, exit: number | null, dir: string, files: (rel: string) => boolean): ConnectStatus };
   /** a device-code method: the command, and how its screen is read (ANSI already removed) */
   device?: { argv(env: Record<string, string | undefined>): string[]; parse(screen: string): DeviceScreen | null };
-  /** an api-key method: the file in the account folder, the variable the CLI reads, and the test of a key's form (no network) */
+  /** a key method: the file in the account folder, the variable the CLI reads, and the test of a key's form (no network) */
   key?: { file: string; env: string; accept(k: string): boolean };
-  /** an oauth-browser method: the command of the browser sign-in (program first). `parse` reads the sign-in link from its screen (ANSI removed);
-   *  null or no `parse`: the link the CLI passes to `open` is used. The server opens the link itself (openUrl.ts) and shows it with Open and Copy. */
-  browser?: { argv(env: Record<string, string | undefined>): string[]; parse?(screen: string): string | null };
   /** a paste-code method: the command (program first) and how its screen gives the sign-in page link (ANSI removed; null until it is there).
    *  The CLI reads the code from stdin. It opens no window on this machine: the server puts a shim first in its PATH (catchOpen). */
-  paste?: { argv(env: Record<string, string | undefined>): string[]; parse(screen: string): string | null; prompts?: PastePrompts };
+  paste?: {
+    argv(env: Record<string, string | undefined>): string[]; parse(screen: string): string | null; prompts?: PastePrompts;
+    /** the sign-in of a viewer on the machine of the server: the CLI opens a browser there and a loopback redirect ends the sign-in, so no code is pasted.
+     *  `argv`: the command (program first). `parse` reads the sign-in link from its screen (ANSI removed); null or no `parse`: the link the CLI passes
+     *  to `open` is used. The server opens the link itself (openUrl.ts) and shows it with Open and Copy. The page offers it to a loopback viewer only. */
+    /** `hint`: the line under the provider name while this start is the one the row offers (a loopback viewer). */
+    localBrowser?: { argv(env: Record<string, string | undefined>): string[]; parse?(screen: string): string | null; hint?: string };
+  };
   /** the program the row checks when no Runtime of the kind exists yet (a provider with a Connect row and no adapter) */
   program?: string;
   /** how to install `program` or the runtime's CLI: the command to copy and the page that explains it. The page shows it when the program is missing. */

@@ -48,7 +48,7 @@ jobs:
       - if: steps.seen.outputs.passed == '0'
         run: bun run typecheck
       - if: steps.seen.outputs.passed == '0'
-        run: bun test
+        run: bun test --isolate
       - if: steps.seen.outputs.passed == '0'
         run: bun run web:check
       - if: steps.seen.outputs.passed == '0'

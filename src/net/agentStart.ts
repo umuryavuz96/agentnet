@@ -1,7 +1,8 @@
 // AGENT-1083: the one way an agent with a setup of its own starts. Spawn (the launcher asks POST /agents/:name/prepare-config), restart,
 // wake and reboot (startSession) all come here: the folder is built again from its setup (agent-config.ts), and the start
 // gets the folder's flags and named variables only. An agent without one never comes here.
-import { accountFile } from "./accounts";
+import { varsWithShared } from "./sharedKeys";
+import { accountExists, tokenOf, type AccountTokenRef } from "./accounts";
 import { buildEnv, builtOf, chromeSeat, ownConfigDir, swapEnvArgs, type Built } from "./agent-config";
 import { BASIC_ENV, readDef, resolveDef, startFields, withLinks } from "./agentEnv";
 import { agentHome, checkPlace, DefError, isTemporary, typeOfAgent, type Place } from "./agentHome";
@@ -14,11 +15,13 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { brainNames } from "./brains";
 import { DEFAULT_PROVIDER, providerOf, runtimeOfName } from "../runtime";
-import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
+import { CONFIG_DIR_ENV, SECURE_STORAGE_ENV } from "../runtime/claudeEnv";
 import { directorName, directorRow, directorRuntime } from "./roles";
 import { inUse } from "./owned";
 import { emit, flush, get } from "./store";
 import { enqueueMessage, PANEL, resolveTo } from "./routes";
+import { bundleOf } from "./setupBundle";
+import type { SetupBundle } from "../runtime/setup";
 import { browserNeeds, connectionNeeds, hasSignIn, noSignIn } from "./needs";
 
 /** The `env_def` column. `dir`: the folder it was built in; `work`: the folder it runs in; `from`: the project. */
@@ -26,7 +29,7 @@ export interface EnvDef { def: string; env_file?: string; add_servers?: string[]
 export interface Row { id: string; name: string; env_def?: string | null; channel?: string | null }
 export const envDefOf = (raw: string | null | undefined): EnvDef | null => { try { const e = raw ? JSON.parse(raw) as EnvDef : null; return e?.def ? e : null; } catch { return null; } };
 
-const varsOf = (e: EnvDef) => { try { return e.env_file ? readEnvFile(e.env_file) : {}; } catch { return {}; } };
+const varsOf = (e: EnvDef) => { try { return varsWithShared(e.env_file); } catch { return {}; } };
 const envBody = (b: Record<string, unknown>) => (b.env && typeof b.env === "object" ? b.env : {}) as Record<string, unknown>;
 const names = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string" && !!s) : []);
 /** The setup a spawn body asks for, or null. It sets in the body what the rest of the spawn decides from: the brain of the
@@ -66,11 +69,11 @@ export function checkEnv(a: { name: string; channel?: string | null }, e: EnvDef
 /** A person has to sign in before this start: the agent shows it (needs.ts), and the start is refused before anything is made. */
 export function signInFirst(a: Row) {
   const e = envDefOf(a.env_def); let d: ReturnType<typeof readDef>; try { d = readDef(e!.def); } catch { return; /* the build says what is wrong with it */ }
-  if (d.account === "own" || d.chrome || accountFile(d.account)) return hasSignIn(a);
-  noSignIn(a); throw new DefError(`${a.name} cannot start from ${e!.def}, missing: token of account ${d.account}`);
+  if (d.account === "own" || d.chrome || accountExists(d.account)) return hasSignIn(a);
+  noSignIn(a); throw new DefError(`${a.name} cannot start from ${e!.def}, missing: sign-in of account ${d.account}`);
 }
 
-export interface Start extends Built { missing: string[]; token: { env: string; file: string } | null; /** variables that agentnet sets for the channel */ fixed: Record<string, string>; /** the folder it runs in */ work: string }
+export interface Start extends Built { missing: string[]; token: AccountTokenRef | null; /** variables that agentnet sets for the channel */ fixed: Record<string, string>; /** the folder it runs in */ work: string }
 /** Build the folder of an agent for this start and keep where it is. `again`: not its first start. `place`: made for a first start (agentHome.ts makePlace). */
 export function prepareEnv(a: Row, project: string, o: { again?: boolean; place?: Place; vars?: Record<string, string> } = {}): Start {
   const e = envDefOf(a.env_def); if (!e) throw new DefError(`${a.name} has no setup of its own`);
@@ -78,22 +81,28 @@ export function prepareEnv(a: Row, project: string, o: { again?: boolean; place?
   if (seat) seatFree(a.name);
   signInFirst(a);
   const work = o.place?.work ?? e.work ?? project, from = o.place ? project : e.from ?? project; inUse(work);
-  const b = buildEnv(a.name, { def: e.def, project: from, work, vars: o.vars ?? varsOf(e), addSkills: e.add_skills, addServers: e.add_servers, again: o.again });
+  const b = buildEnv(a.name, { def: e.def, project: from, work, vars: { ...varsOf(e), ...o.vars }, addSkills: e.add_skills, addServers: e.add_servers, again: o.again });
   db().run("UPDATE agents SET env_def = ? WHERE id = ?", [JSON.stringify({ ...e, type: e.type ?? typeOfAgent(a.name, a), temporary: e.temporary ?? isTemporary(a.name, a), dir: b.dir, work, from }), a.id]);
   connectionNeeds(a); browserNeeds(a);
   const not = channel ? channelVars(channel.spec) : [];
-  return { ...b, work, env: b.env.filter((n) => !not.includes(n)), fixed: channel ? channelEnv(channel) : {} };
+  // a normal sign-in: the agent keeps its own lean folder (CLAUDE_CONFIG_DIR) and borrows the account folder's login (Claude Code's secure-storage folder)
+  return { ...b, work, env: b.env.filter((n) => !not.includes(n)), fixed: { ...(channel ? channelEnv(channel) : {}), ...(b.login ? { [SECURE_STORAGE_ENV]: b.login } : {}) } };
 }
 
 /** agentnet's own variables that go along. Never the director's token (AGENTNET_ROOT_TOKEN_FILE). */
 const OWN_VARS = ["HOME", "BIN", "MOD", "AGENT", "JOB", "BOSS", "URL", "TOKEN_FILE"].map((k) => `AGENTNET_${k}`);
 /** The start of an agent with a setup of its own, made new from its last one; null for an agent without one. */
-export function startFromDef<L extends { argv: string[]; env: Record<string, string>; cwd: string }>(a: (Row & { director?: unknown }) | null, l: L): { launch: L; missing: string[]; /** the flags of the setup */ args: string[] } | null {
+export function startFromDef<L extends { argv: string[]; env: Record<string, string>; cwd: string }>(a: (Row & { director?: unknown }) | null, l: L): { launch: L; missing: string[]; /** the flags of the setup */ args: string[]; /** another kind: its setup as data (AGENT-1262); the caller hands it to Runtime.applySetup */ setup?: SetupBundle } | null {
   if (a && !envDefOf(a.env_def) && a.director) { // the director's setup is in config/director.json: its start is the same, from there
     const cmd = runtimeOfName(a.name).cmd, own = directorFromDef(l.env); if (!own) return null;
     return { launch: { ...l, env: own.env, cwd: own.work, argv: swapEnvArgs(l.argv, cmd.argvHead(l.argv), own.last, own.args) }, missing: own.missing, args: own.args };
   }
-  if (!a || !envDefOf(a.env_def) || providerOf(a.id) !== DEFAULT_PROVIDER) return null; // a setup is built for the default kind
+  if (!a || !envDefOf(a.env_def)) return null;
+  if (providerOf(a.id) !== DEFAULT_PROVIDER) { // another kind gets the same named keys as the bundle.
+    const e = envDefOf(a.env_def)!, setup = bundleOf(a, e.from ?? l.cwd, { kind: providerOf(a.id) })!, vars = varsOf(e);
+    const env = { ...l.env, ...Object.fromEntries(setup.keys.flatMap((k) => vars[k] === undefined ? [] : [[k, vars[k]]])) };
+    return { launch: { ...l, env }, missing: [], args: [], setup };
+  }
   const cmd = runtimeOfName(a.name).cmd, b = remake(a, l.cwd, l.env), argv = swapEnvArgs(l.argv, cmd.argvHead(l.argv), b.last, b.args), f = startFields(envDefOf(a.env_def)!.def);
   if (!f) return { launch: { ...l, env: b.env, argv }, missing: b.missing, args: b.args };
   // a standing agent's file: its model, effort, window and boss count at every start, also when the owner changed them after the last one
@@ -108,7 +117,7 @@ export function startFromDef<L extends { argv: string[]; env: Record<string, str
 /** Its folder, its flags (`last`: those of the start before) and only its own variables. `now`: the variables of the start before. */
 function remake(a: Row, project: string, now: Record<string, string | undefined>, own = OWN_VARS): Remade {
   const vars = varsOf(envDefOf(a.env_def)!), last = builtOf(a.name)?.args ?? [], b = prepareEnv(a, project, { again: true, vars }), pick = (from: Record<string, string | undefined>, names: string[]) => Object.fromEntries(names.flatMap((n) => (from[n] !== undefined ? [[n, from[n]!]] : [])));
-  const env = { ...pick(now, [...BASIC_ENV, ...own, ...runtimeOfName(a.name).cmd.passEnv]), ...pick(vars, b.env), ...b.fixed, [CONFIG_DIR_ENV]: b.dir, ...(b.token ? { [b.token.env]: readFileSync(b.token.file, "utf8").trim() } : {}) };
+  const env = { ...pick(now, [...BASIC_ENV, ...own, ...runtimeOfName(a.name).cmd.passEnv]), ...pick(vars, b.env), ...b.fixed, [CONFIG_DIR_ENV]: b.dir, ...(b.token ? { [b.token.env]: tokenOf(b.token.account) } : {}) };
   return { args: b.args, last, env, dir: b.dir, work: b.work, missing: b.missing };
 }
 export interface Remade { args: string[]; last: string[]; env: Record<string, string>; dir: string; work: string; missing: string[] }

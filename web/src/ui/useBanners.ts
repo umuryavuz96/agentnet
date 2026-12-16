@@ -1,6 +1,7 @@
 // Feeds the window's banner stack (banners.ts): the stream's state with a 1.5 s grace and a short "back" line, the
 // director's restart, sessions on an old plugin, and the desktop app's own update. One state for the whole window;
 // the new screens and the old ones mount the same stack (BannerStack.vue).
+import { moveOffer, openMove, refreshMoveOffer } from "./setupMove";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { serviceDown } from "../agentClosed";
 import { net, retryStream } from "../net";
@@ -58,8 +59,8 @@ export function useBanners(hide: () => readonly BannerKind[] = () => []) {
   watch(() => Object.values(net.agents).find((a) => a.name === directorName())?.life, (l) => { if (l === "live") void lookPost(); });
 
   onMounted(() => {
-    clock = setInterval(() => { if (restartSince.value) tick.value = Date.now(); }, 1000);
-    void lookPost();
+    clock = setInterval(() => { if (restartSince.value) tick.value = Date.now(); if (Date.now() % 10000 < 1000) void refreshMoveOffer(); }, 1000);
+    void lookPost(); void refreshMoveOffer();
     const u = bridge()?.update;
     if (!u) return;
     off = u.onChange((s) => { appUpdate.value = s; });
@@ -71,13 +72,14 @@ export function useBanners(hide: () => readonly BannerKind[] = () => []) {
     down: down.value, back: back.value, lastFrameAt: net.lastFrameAt, restarting: restarting(), restartingFor: restartSince.value ? Math.max(0, Math.floor((Math.max(tick.value, restartSince.value) - restartSince.value) / 1000)) : undefined,
     stale: { count: stale.value.length, reachable: reachable(stale.value), lines: stale.value.map((s) => `${s.name}: ${rowText(s)}`), busy: reloading.busy, words: actionWords(stale.value) },
     appUpdate: appUpdate.value?.phase === "ready" && appUpdate.value.version ? { version: appUpdate.value.version } : null,
-    postUpdate: postUpdate.value, dismissed, hide: hide(),
+    postUpdate: postUpdate.value, setupMove: moveOffer.value, dismissed, hide: hide(),
   }));
 
   function act(id: BannerAction) {
     if (id === "retry") retryStream();
     else if (id === "reload") void reloadAll();
     else if (id === "move-director") askMoveDirector.value = true;
+    else if (id === "preview-setup-move") void openMove();
     else void bridge()?.update?.restart();
   }
   return { banners, act };

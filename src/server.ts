@@ -84,8 +84,10 @@ import { directorRoutes, startAuthWatch } from "./net/director";
 import { setupRoutes } from "./net/setup";
 import { importRoutes, restartStanding } from "./net/agent-import";
 import { repoRoutes } from "./net/repos";
+import { setupMoveRoutes } from "./net/setupMoveRoutes";
 import { postUpdateRoutes, runPostUpdate } from "./net/postUpdate";
 import { upgradeLayout } from "./net/layoutUpgrade";
+import { upgradeAccountTokens } from "./net/accounts";
 import { adoptRoutes } from "./net/adopt";
 import { snapshotDiscipline } from "./net/scores";
 import { metricsRoute } from "./net/metrics";
@@ -113,7 +115,7 @@ export function buildApp(): Hono<Env> {
   // Page routes before agentnetRoutes, as in the original server.
   agentnetStreamRoutes(api); worksRoutes(api); agentnetUsageRoutes(api); providerUsageRoutes(api); agentnetPanelSendRoute(api); standingRoutes(api); agentnetTeamPanelRoutes(api); // standingRoutes first: its POST /standing hands {on} on to the switch
   trailsPanelRoute(api); trailStatsRoute(api); agentnetWindowRoutes(api); ownerChatRoutes(api); chatImageRoutes(api); chatFileRoutes(api); chatRefRoutes(api); commitRoutes(api); linkRoutes(api); avatarRoutes(api); agentControlRoutes(api); scheduleRoutes(api); eventRoutes(api); proofPanelRoutes(api); matchRoutes(api); packRoutes(api); flowRoutes(api); checksPanelRoutes(api); mapPanelRoutes(api); asksPanelRoutes(api); linesPanelRoutes(api); metricsRoute(api); workMetricsRoutes(api); planeCommentRoutes(api);
-  summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); repoRoutes(api); postUpdateRoutes(api);
+  summaryRoute(api); bgjobRoutes(api); arsenalRoutes(api); brainsRoutes(api); libraryRoutes(api); evalsRoutes(api); routingRoutes(api); compactRoutes(api); thinkingRoutes(api); hooksRoutes(api); updateRoutes(api); directorRoutes(api); setupRoutes(api); repoRoutes(api); postUpdateRoutes(api); setupMoveRoutes(api);
   // Adopt and import are off (G901): the director always runs in its own folder and nothing of ~/.claude is copied. The code stays behind a hidden switch.
   if (process.env.AGENTNET_ADOPT === "on") { adoptRoutes(api); importRoutes(api); }
   loginApiRoutes(api); accountRoutes(api); connectionRoutes(api, setupGrants); catalogRoutes(api); browserRoutes(api); joinRoutes(api); pairPanelRoutes(api);
@@ -160,6 +162,7 @@ if (import.meta.main) {
   try { const n = resumeMarking(); if (n) logEvent("info", "boot: unmarked frames queued for marking", { frames: n }); } catch (e) { logEvent("warn", "boot marking resume failed", { error: String(e) }); } // a restart ends a marking call in flight
   try { runPostUpdate(); } catch (e) { logEvent("warn", "post-update step failed", { error: String(e) }); } // once ever, before the standing agents restart (docs/director.md)
   try { upgradeLayout(); } catch (e) { logEvent("warn", "layout upgrade failed", { error: String(e) }); } // once ever: backup, data folders, marker (G1087)
+  try { upgradeAccountTokens(); } catch (e) { logEvent("warn", "account token move failed", { error: (e as Error).name }); } // macOS: old token files into the keychain, before agents start (AGENT-1311)
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
   watchLoop(); // names what holds the loop (core/slowLog.ts)
   startLiveness(); startSleep(); startPluginMove(); startChannelWatch(); startNeedsWatch(); startSchedules(); startEvents(); startGithubPoller(currentRules, handle); startFlows(); startAgeOut(); startSessionReaper(); startReviewTimer(); startIdleEpicTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc(); startConnectionCheck();

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The providers' own CLIs on Connections.vue: one card for each provider of the registry (providers.ts), with a live status badge and a
 // connect action for each method it offers. `device-code`: the link and the one-time code show here, the page asks again every 2 s until
-// the sign-in ends. `oauth-browser`: the CLI opens the browser on the service's machine; the page asks again until the login is there.
-// `api-key`: one field, sent once and cleared; or the key of the owner's env file. `endpoint`: base URL, model and key. A program that is
+// the sign-in ends. `oauth-browser` (the local browser of a paste-code provider, offered on the server's own machine): the CLI opens the browser on the service's machine; the page asks again until the login is there.
+// `key`: one field, sent once and cleared; or the key of the owner's env file. `endpoint`: base URL, model and key. A program that is
 // missing shows its install command. With no provider connected, one card says so. Nothing here names a provider.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { api, toast } from "../../ui/api";
@@ -12,9 +12,11 @@ import Icon from "../../ui/Icon.vue";
 import Logo from "../chat/Logos/Logo.vue";
 import AnButton from "../ui/AnButton.vue";
 import Confirm from "./Confirm.vue";
+import TokenAccounts from "./TokenAccounts.vue";
+import ProviderAccounts from "./ProviderAccounts.vue";
 import { sentence } from "./connections";
 import { followLogin, keepTab, openBlank, type Tab } from "./signInTab";
-import { badgeOf, browserWords, failedWhy, hintOf, leftText, methodOf, failWords, noneConnected, pasteWords, signInMethods, waiting, type ProviderView } from "./providers";
+import { badgeOf, browserWords, failedWhy, hintOf, leftText, failWords, noneConnected, pasteWords, startFor, waiting, type ProviderView } from "./providers";
 
 const list = ref<ProviderView[] | null>(null), loadErr = ref("");
 const busy = reactive<Record<string, boolean>>({}), err = reactive<Record<string, string>>({});
@@ -31,7 +33,7 @@ function take(v: ProviderView) {
   moveTab(v);
   if (v.status.connected === true && had && had.status.connected !== true) toast(`${v.label} is connected`);
 }
-async function post(kind: string, what: "start" | "finish" | "disconnect" | "code" | "choice", body: Record<string, unknown> = {}) {
+async function post(kind: string, what: "start" | "finish" | "disconnect" | "cancel" | "code" | "choice", body: Record<string, unknown> = {}) {
   busy[kind] = true; if (what !== "finish") err[kind] = ""; // the 2 s check must not wipe the reason of a failed send
   try { take((await api<{ provider: ProviderView }>(`${BASE}/${kind}/${what}`, { method: "POST", body })).provider); return true; }
   catch (e) { err[kind] = failWords(sentence((e as Error).message)); return false; } finally { busy[kind] = false; }
@@ -54,7 +56,7 @@ const keying = ref(""), key = ref("");
 function openKey(kind: string) { keying.value = kind; key.value = ""; err[kind] = ""; }
 function closeKey() { keying.value = ""; key.value = ""; }
 async function sendKey(kind: string, fromEnv: boolean) {
-  const ok = await post(kind, "start", fromEnv ? { method: "api-key", from: "env" } : { method: "api-key", key: key.value.trim() });
+  const ok = await post(kind, "start", fromEnv ? { method: "key", from: "env" } : { method: "key", key: key.value.trim() });
   key.value = ""; if (ok) closeKey();
 }
 
@@ -107,20 +109,22 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
           <div class="who">
             <VendorMark v-if="p.mark" :mark="p.mark" :size="32" />
             <Logo v-else :server="p.kind" :size="32" />
-            <div><b>{{ p.label }}</b><span class="s">{{ hintOf(p) }}</span></div>
+            <div><b>{{ p.label }}</b><span class="s">{{ hintOf(p, host) }}</span></div>
           </div>
           <div class="st"><span class="stc" :class="badgeOf(p).tone" :title="badgeOf(p).note">{{ badgeOf(p).word }}</span><span v-if="badgeOf(p).note && (p.status.connected || p.status.missing) && !p.install" class="s nt">{{ badgeOf(p).note }}</span></div>
-          <div class="do">
-            <button v-if="p.status.connected !== true && p.methods.some((x) => x.manual)" type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Check the sign-in of ${p.label} again`" @click="load">Check again</button>
+          <div v-if="!p.multiAccount" class="do">
+            <button v-if="p.status.connected !== true && p.method.manual" type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Check the sign-in of ${p.label} again`" @click="load">Check again</button>
             <template v-if="p.status.connected !== true && !p.install">
-              <button v-for="m in signInMethods(p.methods, host)" :key="m.kind" type="button" class="sx-b pri" :disabled="busy[p.kind] || !!waiting(p)" :aria-label="`Connect ${p.label}`" @click="connect(p.kind, m.kind)"><Icon name="plug" :size="14" />{{ busy[p.kind] && !waiting(p) ? "Starting…" : "Connect" }}</button>
-              <button v-if="methodOf(p, 'endpoint')" type="button" class="sx-b pri" :disabled="busy[p.kind]" :aria-label="`Add an endpoint for ${p.label}`" @click="openEndpoint(p.kind)"><Icon name="plug" :size="14" />Add endpoint</button>
-              <button v-if="methodOf(p, 'api-key')" type="button" class="sx-b pri" :disabled="busy[p.kind]" :aria-label="`Enter the API key of ${p.label}`" @click="openKey(p.kind)"><Icon name="key-round" :size="14" />Enter key</button>
+              <button v-if="startFor(p, host)" type="button" class="sx-b pri" :disabled="busy[p.kind] || !!waiting(p)" :aria-label="`Connect ${p.label}`" :title="startFor(p, host)!.label" @click="connect(p.kind, startFor(p, host)!.start)"><Icon name="plug" :size="14" />{{ busy[p.kind] && !waiting(p) ? "Starting…" : "Connect" }}</button>
+              <button v-if="p.method.kind === 'endpoint'" type="button" class="sx-b pri" :disabled="busy[p.kind]" :aria-label="`Add an endpoint for ${p.label}`" @click="openEndpoint(p.kind)"><Icon name="plug" :size="14" />Add endpoint</button>
+              <button v-if="p.method.kind === 'key'" type="button" class="sx-b pri" :disabled="busy[p.kind]" :aria-label="`Enter the API key of ${p.label}`" @click="openKey(p.kind)"><Icon name="key-round" :size="14" />Enter key</button>
             </template>
             <button v-else-if="p.status.connected === true && p.disconnect" type="button" class="sx-b rm" :disabled="busy[p.kind]" :aria-label="`Disconnect ${p.label}`" @click="asked = { p, at: $event.currentTarget as HTMLElement }">Disconnect</button>
           </div>
         </div>
 
+        <TokenAccounts v-if="p.tokenAccounts && !p.install" :label="p.label" :setup-hint="p.tokenAccounts.setupHint" :signin-hint="p.tokenAccounts.hint" />
+        <ProviderAccounts v-if="p.multiAccount && !p.install" :kind="p.kind" :label="p.label" :provider="p" @changed="load" />
         <div v-if="p.install" class="sx-r pan" role="group" :aria-label="`Install ${p.label}`">
           <span>{{ p.label }} is not installed on this machine. Install it, then reload this page.</span>
           <div class="ins"><code class="cmd">{{ p.install.command }}</code>
@@ -140,18 +144,18 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
             <input v-model="codes[p.kind]" class="sx-in" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" :aria-label="`Code from the sign-in page of ${p.label}`" placeholder="Paste the code" />
             <button type="submit" class="sx-b pri sub" :disabled="busy[p.kind] || !(codes[p.kind] ?? '').trim()" :aria-label="`Send the code of ${p.label}`">Submit</button>
           </form>
-          <div class="ft"><span class="s">Waiting for you · this ends in {{ leftText(waiting(p)!.expiresAt, now) }}</span><button type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Cancel the sign-in of ${p.label}`" @click="post(p.kind, 'disconnect')">Cancel</button></div>
+          <div class="ft"><span class="s">Waiting for you · this ends in {{ leftText(waiting(p)!.expiresAt, now) }}</span><button type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Cancel the sign-in of ${p.label}`" @click="post(p.kind, 'cancel')">Cancel</button></div>
         </div>
         <div v-else-if="waiting(p) && waiting(p)!.method === 'oauth-browser'" class="sx-r pan" role="group" :aria-label="`Sign in to ${p.label}`">
           <span class="bw">{{ browserWords(waiting(p)!) }}</span>
           <div v-if="waiting(p)!.url" class="ins"><code class="cmd" :title="waiting(p)!.url ?? ''">{{ waiting(p)!.url }}</code>
             <a class="lnk" :href="waiting(p)!.url ?? ''" target="_blank" rel="noopener noreferrer" :aria-label="`Open the sign-in link of ${p.label}`"><Icon name="external-link" :size="13" />Open</a>
             <button type="button" class="lnk" :aria-label="`Copy the sign-in link of ${p.label}`" @click="copyCode(waiting(p)!.url!)"><Icon :name="copied === waiting(p)!.url ? 'check' : 'copy'" :size="13" />{{ copied === waiting(p)!.url ? "Copied" : "Copy" }}</button></div>
-          <div class="ft"><span class="s">Waiting for you · this ends in {{ leftText(waiting(p)!.expiresAt, now) }}</span><button type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Cancel the sign-in of ${p.label}`" @click="post(p.kind, 'disconnect')">Cancel</button></div>
+          <div class="ft"><span class="s">Waiting for you · this ends in {{ leftText(waiting(p)!.expiresAt, now) }}</span><button type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Cancel the sign-in of ${p.label}`" @click="post(p.kind, 'cancel')">Cancel</button></div>
         </div>
         <div v-else-if="waiting(p) && !waiting(p)!.url" class="sx-r pan" role="group" :aria-label="`Sign in to ${p.label}`">
           <span>A browser window opened on the machine that runs agentnet. Sign in there.</span>
-          <div class="ft"><span class="s">Waiting for you · this ends in {{ leftText(waiting(p)!.expiresAt, now) }}</span><button type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Cancel the sign-in of ${p.label}`" @click="post(p.kind, 'disconnect')">Cancel</button></div>
+          <div class="ft"><span class="s">Waiting for you · this ends in {{ leftText(waiting(p)!.expiresAt, now) }}</span><button type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Cancel the sign-in of ${p.label}`" @click="post(p.kind, 'cancel')">Cancel</button></div>
         </div>
         <div v-else-if="waiting(p)" class="sx-r pan" role="group" :aria-label="`Sign in to ${p.label}`">
           <ol class="steps">
@@ -161,7 +165,7 @@ async function disconnect() { const p = asked.value!.p; asked.value = null; if (
               <button v-if="waiting(p)!.code" type="button" class="lnk" :aria-label="`Copy the code of ${p.label}`" @click="copyCode(waiting(p)!.code!)"><Icon :name="copied === waiting(p)!.code ? 'check' : 'copy'" :size="13" />{{ copied === waiting(p)!.code ? "Copied" : "Copy" }}</button>
             </li>
           </ol>
-          <div class="ft"><span class="s">Waiting for you · the code ends in {{ leftText(waiting(p)!.expiresAt, now) }}</span><button type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Cancel the sign-in of ${p.label}`" @click="post(p.kind, 'disconnect')">Cancel</button></div>
+          <div class="ft"><span class="s">Waiting for you · the code ends in {{ leftText(waiting(p)!.expiresAt, now) }}</span><button type="button" class="sx-b" :disabled="busy[p.kind]" :aria-label="`Cancel the sign-in of ${p.label}`" @click="post(p.kind, 'cancel')">Cancel</button></div>
         </div>
         <form v-else-if="adding === p.kind" class="sx-r pan key" autocomplete="off" @submit.prevent="sendEndpoint(p.kind)">
           <label class="fld"><span>Base URL</span><input v-model="ep.baseUrl" class="sx-in" type="url" name="endpoint-url" autocomplete="off" spellcheck="false" placeholder="https://host/v1" :aria-label="`${p.label} base URL`" :disabled="busy[p.kind]" /></label>

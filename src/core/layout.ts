@@ -3,7 +3,14 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./config";
-import { MANUAL_FILE } from "./capabilities";
+import { MANUAL_FILE, MANUAL_SHORT_FILE } from "./capabilities";
+
+/** The account a spawn with no account id uses, and the one account each single-account adapter reads. */
+export const DEFAULT_ACCOUNT = "main";
+
+/** The two credentials of the owner, in run/: the root token and the panel token. The only place that builds them (the plugin hook and the desktop shell cannot import this file: they keep a copy that test/token-paths-one-source.test.ts compares). */
+export const rootTokenFile = (root: string = ROOT): string => join(root, "run", "root.token");
+export const panelTokenFile = (root: string = ROOT): string => join(root, "run", "panel.token");
 
 /** agents/<name>: the agent's own folder (token, records, Claude config). */
 export const agentDir = (name: string, root: string = ROOT): string => join(root, "agents", name);
@@ -36,8 +43,16 @@ export const agentnetDir = (name: string, root: string = ROOT): string => agentD
 /** The provider's folder (for claude-code: its CLAUDE_CONFIG_DIR), named by its adapter's `dirs` (claude-code: layout B <home>/config; layout A and the director agents/<name>/claude). */
 export const providerDir = (name: string, kind: ProviderKind, o: Place & { root?: string } = {}): string =>
   o.home ? join(o.home, dirsOf(kind).home) : join(agentDir(name, o.root ?? ROOT), dirsOf(kind).agent);
-/** accounts/<name>: the account folder of one provider login (its own HOME or config home). Agents link only into it, never into the owner's home. */
-export const accountDir = (name: string, root: string = ROOT): string => join(root, "accounts", name);
+/** The one kind whose accounts keep the plain folder accounts/<id> (today's Claude token folders). The runtime registry names it; no kind is typed here. */
+let flatKind: ProviderKind | null = null;
+export const registerFlatAccountKind = (kind: ProviderKind): void => { flatKind = kind; };
+/** accounts/<folder>: the login folder of one provider account (its own HOME or config home). Agents link only into it, never into the owner's home.
+ *  accountDir(kind, id): the flat kind is accounts/<id>; every other kind is accounts/<kind>-<id>, so today's codex-main stays codex-main.
+ *  accountDir(folder): the one-argument form names the folder itself (kept for callers that hold a folder name; part 2 moves them to kind and id). */
+export function accountDir(kind: ProviderKind, id?: string, root: string = ROOT): string {
+  if (id === undefined) return join(root, "accounts", kind);
+  return join(root, "accounts", kind === flatKind ? id : `${kind}-${id}`);
+}
 /** The folder the agent starts in: <home>/repo (a git worktree) when it exists, else <home>/work. Null for layout A and the director: they start in their project. */
 export const workDir = (_name: string, o: Place = {}): string | null => o.home ? (existsSync(join(o.home, "repo")) ? join(o.home, "repo") : join(o.home, "work")) : null;
 /** <config dir>/projects: Claude Code's transcripts, one folder per start folder. */
@@ -65,3 +80,5 @@ export const sharedPluginDir = (repo: string): string => join(pluginRoot(repo), 
 export const bridgeDir = (repo: string): string => join(pluginRoot(repo), "bridge");
 /** <repo>/plugin/AGENTNET-MANUAL.md: the shared manual. Boot texts name this path. */
 export const sharedManual = (repo: string): string => join(pluginRoot(repo), MANUAL_FILE);
+/** <repo>/plugin/MANUAL-SHORT.md: the short manual of the agents that are not Claude. */
+export const sharedManualShort = (repo: string): string => join(pluginRoot(repo), MANUAL_SHORT_FILE);

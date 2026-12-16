@@ -1,12 +1,15 @@
-// What an agent needs from a person before it can go on: one list on the agent, {kind, what, why, action, button}, in its snapshot (NeedChanged in store.ts).
+// Needs and provider status on one agent: {kind, what, why, action, button}, in its snapshot (NeedChanged in store.ts).
 // Three kinds now. claude-sign-in: Claude Code has no valid sign-in in this agent's own config. mcp-sign-in: a server that its setup or its repo
 // names wants one. connection-sign-in: a connection that its setup names waits for the owner's sign-in (connections/). A row says which account or server and what to do; the words come from the kind alone. Each row clears by itself. Never a secret.
 import { existsSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { providerOf, resolveRuntime, type Runtime } from "../runtime";
+import { DEFAULT_PROVIDER, providerOf, readRuntime, type Runtime } from "../runtime";
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { API_KIND } from "../runtime/api";
-import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
+import { labelOf } from "../runtime/providerMeta";
+import { accountToken, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
+import { accountStore } from "../runtime/accountStore";
+import { isLoginAccount, LOGIN_MARKER, loginDir, loginStatusCommand } from "../runtime/accountLogin";
 import { agentsDir, BROWSER_ITEM, isAgentFile, namedIn, readDef, standingDir, typeDir } from "./agentEnv";
 import { configDirOf, usesOwnDir } from "./agent-config";
 import { tailLines } from "./bgjobs";
@@ -34,34 +37,42 @@ const MCP_TODO: Todo = { action: "Open the agent's terminal, run /mcp and sign i
 const WHY = { browser: "The browser is not signed in to this service: its pages do not work for the agent.", none: "Claude Code has no valid sign-in for this agent.", refused: "Claude refused the sign-in in the last turn.", mcp: "The server wants a sign-in before its tools work.", connection: "The connection waits for a sign-in before its tools work." };
 
 /** Open a need (`todo`) or clear it (null). Says nothing when it is so already. */
-export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Todo & { why: string; connect?: NeedConnect }) | null, by: Need["by"] = "check") {
+export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Todo & { why: string; connect?: NeedConnect; until?: number; attempt?: number }) | null, by: Need["by"] = "check") {
   const had = get(id)?.needs?.find((x) => x.kind === kind && x.what === what), same = (a?: NeedConnect, b?: NeedConnect) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   if (!had && !todo) return;
-  if (had && todo && had.button === todo.button && had.why === todo.why && same(had.connect, todo.connect)) return;
-  emit({ agent: id, type: "NeedChanged", data: { kind, what, ...(todo ? { why: todo.why, action: todo.action, button: todo.button, ...(todo.connect ? { connect: todo.connect } : {}) } : { action: null }), by }, source: "service" }); flush(); // the next question reads the row
+  if (had && todo && had.button === todo.button && had.why === todo.why && had.until === todo.until && had.attempt === todo.attempt && same(had.connect, todo.connect)) return;
+  emit({ agent: id, type: "NeedChanged", data: { kind, what, ...(todo ? { why: todo.why, action: todo.action, button: todo.button, ...(todo.connect ? { connect: todo.connect } : {}), ...(todo.until ? { until: todo.until } : {}), ...(todo.attempt ? { attempt: todo.attempt } : {}) } : { action: null }), by }, source: "service" }); flush(); // the next question reads the row
 }
 
 // ---------- the Claude sign-in ----------
 /** How this agent signs in: `what` (the account, or the agent when it signs in by itself), what a person does about it, and where it is asked. */
-function signInOf(a: Row): { what: string; todo: Todo; file: string | null; command: string; shared: string } {
+function signInOf(a: Row): { what: string; todo: Todo; account: string | null; command: string; shared: string } {
   const env = a.env_def ? JSON.parse(a.env_def) as { def: string; dir?: string } : null; let account: string | null = a.account ?? DEFAULT_ACCOUNT, seat = false;
   if (env) try { const d = readDef(env.def); account = d.account === "own" ? null : d.account; seat = d.chrome; } catch { /* the start says what is wrong with it */ }
-  const dir = env?.dir ?? configDirOf(a), acc = account && !seat && (env || usesOwnDir(a)) ? accountFile(account) : null, token = !!env && !!account && !seat;
-  const command = acc ? withConfigEnv("claude auth status", dir, ACCOUNT_ENV[acc.kind], acc.file) : isDirector(a as AgentRow) && !env ? authCommand() : env ? `${CONFIG_DIR_ENV}='${dir.replaceAll("'", "'\\''")}' claude auth status` : "claude auth status";
+  // a normal sign-in (claudeLogin.ts): one question per account, about its own folder; the owner signs in again on Connections
+  if (account && !seat && isLoginAccount(account)) {
+    const command = loginStatusCommand(account);
+    return { what: account, account, command, shared: command, todo: { action: `Sign in to account ${account} again: Connections, Sign in again.`, button: "open-connections" } };
+  }
+  const dir = env?.dir ?? configDirOf(a), acc = account && !seat && (env || usesOwnDir(a)) ? accountToken(account) : null, token = !!env && !!account && !seat;
+  const command = acc ? withConfigEnv("claude auth status", dir, ACCOUNT_ENV[acc.kind], acc.read) : isDirector(a as AgentRow) && !env ? authCommand() : env ? `${CONFIG_DIR_ENV}='${dir.replaceAll("'", "'\\''")}' claude auth status` : "claude auth status";
   return {
-    what: token || acc ? account! : env ? a.name : "claude", file: acc?.file ?? null, command, shared: acc?.file ?? command,
+    what: token || acc ? account! : env ? a.name : "claude", account: acc?.id ?? null, command, shared: acc?.read ?? command,
     todo: token || acc ? { action: "Run `claude setup-token`, save the token for this account, then start the agent again.", button: "save-token" } : env ? { action: "Open the agent's terminal and run /login.", button: "open-terminal" } : { action: "Run `claude auth login` in a terminal on this machine.", button: null },
   };
 }
+/** Only the default runtime has this sign-in: the check, a refused start and a refused turn are not for another provider's agent (its sign-in is its Connections row). */
+const ownsDefaultSignIn = (id: string): boolean => providerOf(id) === DEFAULT_PROVIDER;
 const claudeNeeds = (id: string) => (get(id)?.needs ?? []).filter((x) => x.kind === "claude-sign-in");
 const signedIn = (id: string, only: (x: Need) => boolean = () => true) => { for (const x of claudeNeeds(id).filter(only)) setNeed(id, x.kind, x.what, null); };
 
 /** Its start was refused for the sign-in. */
-export function noSignIn(a: Row) { const s = signInOf(a); setNeed(a.id, "claude-sign-in", s.what, { ...s.todo, why: WHY.none }); }
+export function noSignIn(a: Row) { if (!ownsDefaultSignIn(a.id)) return; const s = signInOf(a); setNeed(a.id, "claude-sign-in", s.what, { ...s.todo, why: WHY.none }); }
 /** Its start has a sign-in: what an earlier refused start said is over. What a turn showed stays until a newer token or a good turn. */
 export const hasSignIn = (a: Row) => signedIn(a.id, (x) => x.by === "check");
 /** A turn ended: `error` is Claude Code's word for the failure, null for an answer. */
 export function turnOver(id: string, error: string | null) {
+  if (!ownsDefaultSignIn(id)) return;
   if (error === null) signedIn(id); else if (error === REFUSED) { const a = rowOf(id); if (a) { const s = signInOf(a); setNeed(id, "claude-sign-in", s.what, { ...s.todo, why: WHY.refused }, "turn"); } }
 }
 /** A process said hello; `fresh`: a new one, not a plugin reload of the same. A token that was saved after the refusal gets a new chance; the next
@@ -69,7 +80,9 @@ export function turnOver(id: string, error: string | null) {
 export function restarted(id: string, fresh = true) {
   if (fresh) for (const x of get(id)?.needs ?? []) if (x.connect?.given) setNeed(id, x.kind, x.what, null);
   const open = claudeNeeds(id); if (!open.length) return;
-  const a = rowOf(id), f = a && signInOf(a).file; let saved = 0; try { if (f) saved = statSync(f).mtimeMs; } catch { /* gone */ }
+  const a = rowOf(id), acct = a && signInOf(a).account;
+  let saved = (acct && accountStore().savedAt(acct)) || 0;
+  if (acct && isLoginAccount(acct)) try { saved = statSync(join(dirname(loginDir(acct)), LOGIN_MARKER)).mtimeMs; } catch { /* none */ }
   signedIn(id, (x) => saved > x.at);
 }
 
@@ -83,7 +96,7 @@ function lastError(rt: Runtime, dir: string, since: number): string | null {
 function silentRefusals() {
   for (const a of db().query("SELECT * FROM agents WHERE archived_at IS NULL AND env_def IS NOT NULL").all() as AgentRow[]) {
     const s = get(a.id), dir = (JSON.parse(a.env_def!) as { dir?: string }).dir;
-    if (s && dir && !s.asleepAt && s.life !== "gone" && !polledLately(a.id) && lastError(resolveRuntime({ provider: providerOf(a.id) }), dir, s.spawnedAt) === REFUSED) turnOver(a.id, REFUSED);
+    if (s && dir && !s.asleepAt && s.life !== "gone" && !polledLately(a.id) && lastError(readRuntime({ provider: providerOf(a.id) }), dir, s.spawnedAt) === REFUSED) turnOver(a.id, REFUSED);
   }
 }
 
@@ -93,7 +106,7 @@ export async function checkSignIns(ask: (command: string) => Promise<SignIn> = c
   const groups = new Map<string, { command: string; agents: AgentRow[] }>();
   const asks = (db().query("SELECT id FROM agents WHERE archived_at IS NULL").all() as { id: string }[]).map((r) => r.id).filter((id) => claudeNeeds(id).length); // one that could not start waits here
   for (const id of new Set([...live().filter((s) => !s.asleepAt).map((s) => s.id), ...asks])) {
-    const a = rowOf(id); if (!a) continue;
+    const a = rowOf(id); if (!a || !ownsDefaultSignIn(id)) continue;
     const { command, shared } = signInOf(a), g = groups.get(shared) ?? groups.set(shared, { command, agents: [] }).get(shared)!; g.agents.push(a);
   }
   for (const [key, g] of groups) {
@@ -128,6 +141,28 @@ export function apiTurnOver(id: string, reason: string, text: string) {
   if (providerOf(id) !== API_KIND) return;
   if (reason === "answer") setNeed(id, "api-turn", ENDPOINT, null, "turn");
   else if (reason === "error") setNeed(id, "api-turn", ENDPOINT, { action: "Check the endpoint address and its key variable in runtimes.json, then send the agent a message.", button: null, why: `The endpoint failed in the last turn: ${text.slice(0, 200)}.` }, "turn");
+}
+
+// ---------- a provider's usage limit ----------
+/** A turn ended (routes.ts /events): `limit` is a runtime signal, null for a good turn, which clears it. The line uses the runtime's label. */
+export function limitTurnOver(id: string, limit: { kind?: "usage" | "busy"; text: string; resetsAt?: number } | null) {
+  const what = labelOf(readRuntime({ provider: providerOf(id) }));
+  const kind = limit?.kind === "busy" ? "busy" : "usage-limit";
+  for (const x of (get(id)?.needs ?? []).filter((n) => (n.kind === "usage-limit" || n.kind === "busy") && (limit === null || n.kind !== kind || n.what !== what))) setNeed(id, x.kind, x.what, null, "turn");
+  if (limit?.kind === "busy") {
+    const attempt = (get(id)?.needs ?? []).find((n) => n.kind === "busy" && n.what === what)?.attempt ?? 0;
+    setNeed(id, "busy", what, { action: "The provider is temporarily unavailable; retry the agent shortly.", button: null, why: sentence(limit.text), attempt: attempt + 1 }, "turn");
+  } else if (limit) setNeed(id, "usage-limit", what, { action: "Wait for the reset, or pick another model, then send the agent a message.", button: null, why: sentence(limit.text), ...(Number(limit.resetsAt) > 0 ? { until: Number(limit.resetsAt) } : {}) }, "turn");
+}
+
+/** The provider's words as one sentence of at most 200 characters: the action text follows it. */
+const sentence = (t: string) => { const s = t.replace(/\s+/g, " ").trim().slice(0, 200); return /[.!?]$/.test(s) ? s : `${s}.`; };
+/** One event of /events (routes.ts): a TurnEnded or TurnFailed with `data.limit` opens the need; a TurnEnded answer clears it. */
+export function limitEvent(id: string, e: { type?: unknown; data?: unknown }) {
+  if (e.type !== "TurnEnded" && e.type !== "TurnFailed") return;
+  const d = (e.data ?? {}) as { reason?: unknown; limit?: { kind?: unknown; text?: unknown; resetsAt?: unknown } | null };
+  if (d.limit && typeof d.limit.text === "string" && d.limit.text) limitTurnOver(id, { kind: d.limit.kind === "busy" ? "busy" : "usage", text: d.limit.text, ...(Number(d.limit.resetsAt) > 0 ? { resetsAt: Number(d.limit.resetsAt) } : {}) });
+  else if (e.type === "TurnEnded" && d.reason === "answer") limitTurnOver(id, null);
 }
 
 // ---------- MCP servers ----------

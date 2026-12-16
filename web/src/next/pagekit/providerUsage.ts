@@ -11,19 +11,26 @@ export interface ProviderUsage {
   windows: ProviderWindow[];
   requests: { today: number; cap: number | null } | null;
   tokens: { input: number; cachedInput: number; output: number };
-  costUsd: number | null; agents: number;
+  /** USD at list price from the one cost fold, in the window; null: no cost reading (never shown as $0.00). */ costUsd: number | null;
+  /** The account has limit windows (a plan): its USD is the list price of work the plan includes. */ included?: boolean;
+  /** An old row of a removed provider; its cost still counts in the total. */ removed?: boolean; agents: number;
   /** What `tokens` and `costUsd` cover ("today (UTC)"), from the server; absent on an older server. */ period?: string;
 }
 export interface Gauge { id: string; label: string; pct: number | null; text: string; reset: string | null; tone: "" | "warn" | "bad" }
 
-export const providerUsage = reactive({ list: null as ProviderUsage[] | null, err: "" });
+export interface UsageTotal { usd: number; period: string; window: "five_hour" | "weekly" }
+export const providerUsage = reactive({ list: null as ProviderUsage[] | null, total: null as UsageTotal | null, window: "weekly" as UsageTotal["window"], err: "" });
+/** Choose the window the cards and the total cover (the Usage tab's 5 hours / Week switch); asks again now. */
+export function setProviderWindow(w: UsageTotal["window"]) { if (providerUsage.window === w) return; providerUsage.window = w; void load(); }
 let timer: ReturnType<typeof setInterval> | undefined, users = 0;
 async function load() {
   if (typeof document !== "undefined" && document.hidden) return;
   try {
-    const r = await fetch(url("v1/usage/providers"));
+    const w = providerUsage.window, r = await fetch(url(`v1/usage/providers?window=${w}`));
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    providerUsage.list = ((await r.json()) as { providers: ProviderUsage[] }).providers ?? [];
+    const j = (await r.json()) as { providers: ProviderUsage[]; total?: UsageTotal };
+    if (w !== providerUsage.window) return; // the owner switched the window while this answer was on its way
+    providerUsage.list = j.providers ?? []; providerUsage.total = j.total ?? null;
     providerUsage.err = "";
   } catch (e) { providerUsage.err = (e as Error).message; }
 }
@@ -61,3 +68,10 @@ export const sideBlocksOf = (list: readonly ProviderUsage[] | null | undefined, 
 export const NO_READING = "no reading yet";
 export const tokenWords = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(2).replace(/0$/, "") + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
 export const costWords = (n: number | null) => (n == null ? "–" : "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+
+/** The cost line of a card: USD at list price, with "included in plan" beside it on a plan; no price reading on a plan says only that. */
+export function costLine(p: Pick<ProviderUsage, "costUsd" | "included">): string {
+  const inc = p.included ? "included in plan" : "";
+  if (p.costUsd == null) return inc ? "Included in plan" : "–";
+  return `${costWords(p.costUsd)} at list price${inc ? ", " + inc : ""}`;
+}

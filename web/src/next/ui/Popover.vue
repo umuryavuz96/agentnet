@@ -8,7 +8,7 @@ import { modals } from "../../ui/modal";
 import { closesOnScroll } from "./popoverScroll";
 const p = withDefaults(defineProps<{ /** a named look for the box ("soft": the Sidekick switcher, page 10) */ look?: string;
   open: boolean; anchor?: HTMLElement | null; at?: { x: number; y: number } | null;
-  place?: "below" | "right"; width?: number; label?: string;
+  place?: "below" | "right"; width?: number; /** a least width in px: the box grows to its widest row past it, so no label is cut (AGENT-1258) */ minWidth?: number; label?: string;
 }>(), { place: "below" });
 const emit = defineEmits<{ close: [] }>();
 const box = ref<HTMLElement | null>(null);
@@ -78,7 +78,7 @@ onBeforeUnmount(() => { bind(false); untie(); });
 <template>
   <Teleport :to="host">
     <Transition name="an-pop" @after-leave="untie">
-      <div v-if="open" ref="box" popover="auto" :class="['an-pop', 'an-glass', 'an-app', look, tied && 'tied', tied && place]" role="dialog" :aria-label="label" :style="{ left: pos.left === undefined ? undefined : pos.left + 'px', top: pos.top === undefined ? undefined : pos.top + 'px', width: width ? width + 'px' : undefined, transformOrigin: pos.origin }" @toggle="toggled">
+      <div v-if="open" ref="box" popover="auto" :class="['an-pop', 'an-glass', 'an-app', look, tied && 'tied', tied && place]" role="dialog" :aria-label="label" :style="{ left: pos.left === undefined ? undefined : pos.left + 'px', top: pos.top === undefined ? undefined : pos.top + 'px', width: width ? width + 'px' : undefined, minWidth: minWidth ? minWidth + 'px' : undefined, transformOrigin: pos.origin }" @toggle="toggled">
         <slot />
       </div>
     </Transition>

@@ -192,6 +192,12 @@ describe("the route and the start of the service", () => {
     expect((await post(N, { state: "asleep" })).status).toBe(422); expect((await post("nobody-1", { state: "stopped" })).status).toBe(404); expect((await post("root", { state: "stopped" })).status).toBe(403);
     expect(isPanelWrite("POST", `/api/v1/agentnet/agents/${N}/desired`)).toBe(true); expect(toLegacy(`/v1/panel/agents/${N}/desired`)).toBe(`/api/v1/agentnet/agents/${N}/desired`);
   });
+  test("AGENT-1273r3: Retry (POST restart) on a failed start starts the agent again; it does not answer 404", async () => {
+    const w = world(); w.alive = w.session = false; emit("AgentFailed", { reason: "no hello" }); expect(snap().life).toBe("failed");
+    const a = new Hono<Env>(); a.use("*", tracing); controls.agentRestartRoutes(a);
+    const r = await a.request(`/agentnet/agents/${N}/restart`, { method: "POST", body: JSON.stringify({ force: true }) });
+    expect(r.status).toBe(202); await sleep.settled(); expect(w.scripts).toHaveLength(1);
+  });
   test("after a start of the machine a standing agent goes on in its conversation; one that was stopped does not start", async () => {
     const real = { ...imp.importSeams }, spawned: string[] = []; Object.assign(imp.importSeams, { hasSession: () => false, spawn: async (d: { name: string }) => { spawned.push(d.name); return { ok: true }; } });
     try {

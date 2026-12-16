@@ -79,7 +79,9 @@ async function again(name: string, launch: { argv: string[]; env: Record<string,
 /** Its own folder, one launch for all, and nothing of the caller or of the env file that the definition did not name. */
 function isolated(s: ReturnType<typeof started>, dir: string, vars: string[]) {
   expect(s.env.CLAUDE_CONFIG_DIR).toBe(dir); expect(s.argv.filter((a) => a === "--append-system-prompt-file")).toHaveLength(1);
-  for (const f of ["--setting-sources", "--add-dir", "--mcp-config", "--strict-mcp-config", "--no-chrome", "--disallowed-tools"]) expect(s.argv.some((x) => x.startsWith(f))).toBe(false); // nothing is ignored: as any Claude session
+  for (const f of ["--add-dir", "--no-chrome", "--disallowed-tools"]) expect(s.argv.some((x) => x.startsWith(f))).toBe(false); // nothing else is ignored: as any Claude session
+  // AGENT-1262 12.1: only the setup shows. The work folder's .mcp.json and .claude/skills are shut (live proof: CLAUDE-LIVE.md).
+  expect(s.argv).toContain("--strict-mcp-config"); expect(s.argv[s.argv.indexOf("--mcp-config") + 1]).toEndWith("/records/mcp.json"); expect(s.argv.slice(s.argv.indexOf("--setting-sources"), s.argv.indexOf("--setting-sources") + 2)).toEqual(["--setting-sources", "user"]);
   const ok = /^(AGENTNET_(HOME|BIN|MOD|AGENT|JOB|BOSS|URL|TOKEN_FILE)|CLAUDE_CONFIG_DIR|CLAUDE_CODE_AUTO_COMPACT_WINDOW|HOME|USER|LOGNAME|SHELL|TERM|TMPDIR|LANG|PATH|SSH_AUTH_SOCK|PWD|OLDPWD|SHLVL|_|__CF.*)$/;
   expect(Object.keys(s.env).filter((k) => !ok.test(k)).sort()).toEqual([...vars].sort());
   expect(Object.values(s.env).join("\n")).not.toContain("leak");
@@ -111,7 +113,7 @@ describe("spawn --def", () => {
   }, 60_000);
   test("no sign-in: the start is refused, the agent says what it needs and does not count as running; with the token the same name starts", async () => {
     brain("builder"); const d = def("builder"), secret = join(ROOT, "accounts", "main", "oauth-token"); rmSync(secret);
-    const r = await spawn("b-1", "--def", d, "--print-boot"); expect(r.code).toBe(1); expect(r.err).toContain("token of account main");
+    const r = await spawn("b-1", "--def", d, "--print-boot"); expect(r.code).toBe(1); expect(r.err).toContain("sign-in of account main");
     const s = store.get(row("b-1")!.id)!; expect(s.life).toBe("failed"); expect(s.needs?.map((n) => [n.kind, n.what])).toEqual([["claude-sign-in", "main"]]);
     put(secret, "made-up-token\n"); expect((await spawn("b-1", "--def", d, "--print-boot")).code).toBe(0); expect(store.get(row("b-1")!.id)!.life).toBe("starting");
   });

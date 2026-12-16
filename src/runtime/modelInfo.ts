@@ -40,3 +40,28 @@ export function priceViewOf(rt: Runtime, id: string): PriceView | null {
   const row = modelRow(rt, id);
   return row && typeof row.in === "number" && typeof row.out === "number" ? { in: row.in, out: row.out, ...priceNote(rt.priceDoc?.()) } : null;
 }
+
+// ---- effort per model (AGENT-1260) ----
+import { EFFORTS, effortsUpTo } from "../core/efforts";
+/** The effort levels of `id`, low to high: [] for a model with none, null when no row knows the model (the router's "" pick, an unknown id). */
+export function modelEfforts(rt: Runtime, id: string | null | undefined): readonly string[] | null {
+  const row = id ? modelRow(rt, id) : null;
+  return row ? (row.efforts ? [...EFFORTS].filter((e) => row.efforts!.includes(e)) : effortsUpTo(row.effortTop)) : null;
+}
+/** Why `effort` cannot run on `model`, or null when it can (no effort, no model, an unknown model, or a listed level). */
+export function effortError(rt: Runtime, model: string | null | undefined, effort: string | null | undefined): string | null {
+  if (!effort) return null;
+  if (!EFFORTS.includes(effort)) return `effort must be one of ${EFFORTS.join(", ")}`;
+  const own = modelEfforts(rt, model);
+  if (!own || own.includes(effort)) return null;
+  return own.length ? `${model} takes effort ${own.join(", ")}, not ${effort}` : `${model} has no effort setting: leave effort out`;
+}
+/** The effort a launch passes: the pick when the model takes it, else the nearest level at or below it (the lowest when all are above), "" for a model with none. */
+export function effortFor(rt: Runtime, model: string | null | undefined, effort: string | null | undefined): string {
+  if (!effort) return "";
+  const own = modelEfforts(rt, model);
+  if (!own) return effort;
+  if (own.includes(effort)) return effort;
+  const at = EFFORTS.indexOf(effort);
+  return [...own].reverse().find((e) => EFFORTS.indexOf(e) <= at) ?? own[0] ?? "";
+}

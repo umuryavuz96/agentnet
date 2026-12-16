@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameS
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DEFAULT_HOST, DEFAULT_PORT } from "./core/defaults";
+import { panelTokenFile, rootTokenFile } from "./core/layout";
 import { serviceLabel, serviceUnit } from "./update/service";
 
 const HOME = homedir();
@@ -22,6 +23,7 @@ const HELP = `agentnet: a local network for Claude Code agents
   spawn-settings [--no-thinking]   the --settings JSON for a spawned agent: channel plugins disabled (spawn does this itself)
   trust <dir> [--enable a,b]   answer Claude Code's trust + .mcp.json questions for a folder (spawn does this itself)
   despawn <name> [--reason R]
+  check close <id> --reason R   root: close a pending owner check with a reason
   tail <name> [lines]       print the last lines of an agent's terminal (50)
   attach <name>             show an agent's terminal here; Ctrl-b d leaves it, the agent keeps running
   stop <name> [--force]     stop an agent and keep it: its conversation stays, and nothing wakes it; --force cuts a running turn
@@ -88,11 +90,14 @@ function loadEnvFile(): void {
 }
 
 const url = () => process.env.AGENTNET_URL ?? `http://127.0.0.1:${PORT}/api/v1/agentnet`;
-const ROOT_TOKEN = () => join(ROOT, "run", "root.token");
+const ROOT_TOKEN = () => rootTokenFile(ROOT);
 const readToken = (f: string): string => { try { return readFileSync(f, "utf8").trim(); } catch { return ""; } };
 /** The token file the CLI sends. Inside an agent (AGENTNET_TOKEN_FILE set) it is that agent's own token, never root.token:
  *  an agent that runs `agentnet spawn` must not act as root. Outside an agent: AGENTNET_ROOT_TOKEN_FILE, else run/root.token. */
-const tokenFile = (): string => process.env.AGENTNET_TOKEN_FILE || process.env.AGENTNET_ROOT_TOKEN_FILE || ROOT_TOKEN();
+// The agent's own file also when AGENTNET_TOKEN_FILE is missing (Claude Code's env scrub strips it from the agent's shell): <home>/agents/<agent>/token.
+// Inside an agent (AGENTNET_AGENT set) it never falls back to root's file.
+const ownTokenFile = (): string => process.env.AGENTNET_AGENT ? join(process.env.AGENTNET_HOME || ROOT, "agents", process.env.AGENTNET_AGENT, "token") : "";
+const tokenFile = (): string => process.env.AGENTNET_TOKEN_FILE || ownTokenFile() || process.env.AGENTNET_ROOT_TOKEN_FILE || ROOT_TOKEN();
 /** JSON headers plus the bearer above: the server needs a token on every API route. */
 const authed = (): Record<string, string> => { const t = readToken(tokenFile()); return { "content-type": "application/json", ...(t ? { authorization: `Bearer ${t}` } : {}) }; };
 // loaded on demand: core/config reads the env file, which the CLI loads itself first
@@ -131,6 +136,17 @@ async function despawn(args: string[]): Promise<number> {
   } catch (e) { console.error(`agentnet: despawn failed: ${(e as Error).message}`); return 1; }
 }
 
+/** `agentnet check close <id> --reason "..."`: root closes a pending owner check (AGENT-1267). */
+async function checkCmd(args: string[]): Promise<number> {
+  const id = Number(args[1]), ri = args.indexOf("--reason"), reason = ri >= 0 ? args[ri + 1] : undefined;
+  if (args[0] !== "close" || !Number.isInteger(id) || id < 1 || !reason) { console.error('usage: agentnet check close <id> --reason "why"'); return 2; }
+  try {
+    const r = await fetch(`${new URL(url()).origin}/api/v1/agentnet-panel/checks/${id}/close`, { method: "POST", headers: authed(), body: JSON.stringify({ reason }), signal: AbortSignal.timeout(5000) });
+    console.log(await r.text());
+    return r.ok ? 0 : 1;
+  } catch (e) { console.error(`agentnet: check close failed: ${(e as Error).message}`); return 1; }
+}
+
 async function planSpawn(args: string[]): Promise<number> {
   const body: Record<string, unknown> = {};
   for (let i = 0; i < args.length; i += 2) {
@@ -158,7 +174,7 @@ async function pick(args: string[]): Promise<number> {
 
 /** `agentnet login`: a one-time sign-in link for the web panel (one use, 60 s), made with run/panel.token. */
 async function login(): Promise<number> {
-  const t = readToken(join(ROOT, "run", "panel.token"));
+  const t = readToken(panelTokenFile(ROOT));
   if (!t) { console.error(`agentnet: no panel token in ${join(ROOT, "run")}: start the server once first`); return 1; }
   try {
     const r = await fetch(`${new URL(url()).origin}/api/v1/login/code`, { method: "POST", headers: { authorization: `Bearer ${t}` }, signal: AbortSignal.timeout(5000) });
@@ -691,6 +707,7 @@ async function main(): Promise<number> {
     case "install-hooks": return installHooks(rest);
     case "plan-spawn": return planSpawn(rest);
     case "despawn": return despawn(rest);
+    case "check": return checkCmd(rest);
     case "stop": case "start": case "restart": return (await import("./net/keepCommand")).keep(cmd, rest, { url: url(), headers: authed() });
     case "terminal": return (await import("./agentd/command")).terminal(rest, { url: url(), headers: authed(), local: tokenFile() === ROOT_TOKEN() });
     case "attach": {

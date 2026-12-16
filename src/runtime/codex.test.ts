@@ -94,7 +94,8 @@ test("parser: history items by kind, from the fixture", () => {
   const owner = items.find((i) => i.kind === "owner") as { text?: string };
   expect(owner.text).toBe("Run the shell command: touch /tmp/spk-probe.txt . Then say ok.");
   const call = items.find((i) => i.kind === "step") as { tool?: string; status?: string };
-  expect(call.tool).toBe("exec");
+  expect(call.tool).toBe("exec_command");
+  expect(call).toMatchObject({ title: "touch /tmp/spk-probe.txt" });
   expect(call.status).toBe("running");
   const ev = items.find((i) => i.kind === "event") as { text?: string };
   expect(ev.text).toBe("Interrupted");
@@ -239,4 +240,24 @@ test("account: the rate_limits of an agent's own home count; every agent home is
     expect(newestLimits(homes)?.windows).toEqual([{ key: "primary", pct: 0, resetsAt: 1799876804, hours: 720 }]); // live run: windows [] while the probe's own home had 11 rate_limits lines
     expect(newestLimits([join(root, "accounts", "codex-main")])).toBeNull();
   } finally { for (const [k, v] of [["AGENTNET_CODEX_HOME", old[0]], ["AGENTNET_CODEX_ACCOUNT_HOME", old[1]]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } rmSync(root, { recursive: true, force: true }); }
+});
+
+test("models: size comes from the family, an unknown id has none (AGENT-1292)", () => withHome(false, () => {
+  const slugs = ["gpt-6.3-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-9-new"];
+  writeFileSync(join(process.env.AGENTNET_CODEX_HOME!, "models_cache.json"), JSON.stringify({ models: slugs.map((slug, i) => ({ slug, display_name: slug, visibility: "list", priority: i })) }));
+  const m = rt.models();
+  expect(slugs.map((s) => m.find((r) => r.id === s)!.size)).toEqual(["big", "big", "medium", undefined]);
+  expect(m.find((r) => r.id === "gpt-6.1-terra")!.in).toBeUndefined(); // a size-only row adds no price
+}));
+
+test("history keeps all calls of a completed wrapper and merges its single output once", async () => {
+  const s = scratch();
+  try {
+    const call = readFileSync(join(import.meta.dir, "codex-exec.jsonl"), "utf8");
+    writeFileSync(s.file, call + JSON.stringify({ type: "response_item", payload: { type: "custom_tool_call_output", call_id: "batch", output: "result" } }));
+    const items = await rt.history(H);
+    expect(items).toHaveLength(4);
+    expect(items.every(i => "status" in i && i.status === "done")).toBe(true);
+    expect(items.filter(i => "out" in i)).toHaveLength(1);
+  } finally { s.restore(); }
 });

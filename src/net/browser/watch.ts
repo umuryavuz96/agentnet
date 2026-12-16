@@ -19,7 +19,7 @@ export type OwnerEvent =
   | { kind: "key"; action: "down" | "up"; key: string; code?: string; text?: string; modifiers?: number }
   | { kind: "text"; text: string };
 
-const STEPS_KEPT = 50, TYPED_JOIN_MS = 3000, QUIET_MS = 1000, QUIET_FAST_MS = 100;
+const STEPS_KEPT = 50, TYPED_JOIN_MS = 3000, QUIET_MS = 1000, QUIET_FAST_MS = 100, CAST_WAIT_MS = 200;
 /** A viewer. `paced`: it calls `sent` when the frame left its queue, and Chrome gets the next frame only then. `size`: its picture box. */
 interface Viewer { frame: (jpeg: Uint8Array, sent?: () => void) => void; end: () => void; paced: boolean; size: Size | null }
 export interface WatchOptions { paced?: boolean; size?: Size | null }
@@ -137,6 +137,10 @@ export class TabWatch {
   private quiet: ReturnType<typeof setInterval> | null = null;
   private lastFrame = 0;
   private lastSent = "";
+  private lastStill = "";
+  /** When the screencast last gave a frame, and whether the last capture brought none (then Chrome does not paint: no wait for a frame). */
+  private castAt = 0;
+  private castSilent = false;
   private shooting = false;
   private fastStills = 0;
   private back: { done: Promise<void>; go: () => void } | null = null;
@@ -165,6 +169,7 @@ export class TabWatch {
   // ---- pictures ----
   /** A frame of Chrome's screencast on the gate's session: acknowledged at once, given to each viewer, kept nowhere. */
   frame(p: Record<string, unknown>): void {
+    this.castAt = Date.now(); this.castSilent = false;
     const sid = p.sessionId, ack = () => void this.cdp.send("Page.screencastFrameAck", { sessionId: sid }, this.session).catch(() => {});
     if (!(typeof p.data === "string" && this.send(p.data, ack))) ack();
   }
@@ -196,9 +201,17 @@ export class TabWatch {
   private async still() {
     if (this.shooting || !this.viewers.size || Date.now() - this.lastFrame < QUIET_MS) return;
     this.shooting = true;
+    const from = Date.now();
     try {
       const r = await this.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: this.pace.quality }, this.session);
-      if (typeof r.data === "string") { const before = this.lastSent; this.send(r.data, () => {}); this.fastStills = this.lastSent !== before ? 30 : Math.max(0, this.fastStills - 1); }
+      // A capture makes Chrome paint, so the screencast gives the same page too, in another size. That frame is the picture then: both
+      // in turn looked like a change each time, and the picture shook between the two sizes.
+      if (!this.castSilent) { const end = Date.now() + CAST_WAIT_MS; while (this.castAt < from && Date.now() < end) await Bun.sleep(10); this.castSilent = this.castAt < from; }
+      if (typeof r.data === "string") {
+        const moved = this.castSilent && r.data !== this.lastStill; this.lastStill = r.data;
+        if (moved) this.send(r.data, () => {});
+        this.fastStills = moved ? 30 : this.castSilent ? Math.max(0, this.fastStills - 1) : 0;
+      }
     } catch { /* the tab ends; its close ends the viewers */ } finally { this.shooting = false; }
     this.again();
   }
@@ -213,7 +226,8 @@ export class TabWatch {
     if (this.closed) { end(); return () => {}; }
     const v: Viewer = { frame, end, paced: !!o.paced, size: o.size ?? null };
     this.viewers.add(v); this.noHandBack();
-    if (this.viewers.size === 1) this.cast(true); else this.recast();
+    if (this.viewers.size === 1) this.cast(true);
+    else { if (this.lastSent) frame(Buffer.from(this.lastSent, "base64")); this.recast(); } // a still page sends no new frame: the new viewer gets the one the others see
     this.changed();
     return () => {
       if (!this.viewers.delete(v)) return;
@@ -222,7 +236,7 @@ export class TabWatch {
     };
   }
   private cast(on: boolean) {
-    if (on && !this.quiet) { this.lastFrame = 0; this.lastSent = ""; this.fastStills = 0; this.pace.reset(); this.castSize = ""; this.quiet = setInterval(() => void this.still(), QUIET_MS); (this.quiet as { unref?: () => void }).unref?.(); }
+    if (on && !this.quiet) { this.lastFrame = 0; this.lastSent = ""; this.lastStill = ""; this.castAt = 0; this.castSilent = false; this.fastStills = 0; this.pace.reset(); this.castSize = ""; this.quiet = setInterval(() => void this.still(), QUIET_MS); (this.quiet as { unref?: () => void }).unref?.(); }
     if (!on && this.quiet) { clearInterval(this.quiet); this.quiet = null; }
     const size = sizeFor([...this.viewers].map((v) => v.size)), key = on ? `${this.pace.quality} ${size.w} ${size.h}` : "";
     this.castSize = key;

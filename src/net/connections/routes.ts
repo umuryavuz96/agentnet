@@ -11,7 +11,7 @@ import { builtinEntry } from "./builtin";
 import { readTools, takesAnyKey } from "./gateway";
 import { addConnection, getConnection, listConnections, onConnection, ownKeys, panelServices, removeConnection, serviceFor, updateConnection, writeSecret } from "./store";
 import { programState } from "./local";
-import { disconnectProvider, finishProvider, listProviders, sendChoice, sendCode, startProvider } from "./providers";
+import { cancelProvider, disconnectProvider, finishProvider, listProviders, providerAccounts, removeProviderAccount, sendChoice, sendCode, startProvider } from "./providers";
 import { listPrograms } from "./programs";
 import { ConnectionError, type Client, type Connection, type ConnectionView, type Grants, type Rights } from "./types";
 
@@ -45,11 +45,14 @@ export function connectionRoutes(api: Hono<Env>, grants: Grants) {
   };
   // the providers' own CLIs, from the runtime registry (providers.ts). Before the `:name` routes: "providers" is no connection.
   api.get("/connections/providers", rootOnly, guarded(async (c) => c.json({ providers: await listProviders() })));
+  api.get("/connections/providers/:kind/accounts", rootOnly, guarded(async (c) => c.json({ accounts: await providerAccounts(c.req.param("kind")!) })));
+  api.delete("/connections/providers/:kind/accounts/:id", rootOnly, guarded(async (c) => { await removeProviderAccount(c.req.param("kind")!, c.req.param("id")!); return c.json({ removed: c.req.param("id") }); }));
   api.post("/connections/providers/:kind/start", rootOnly, guarded(async (c) => c.json({ provider: await startProvider(c.req.param("kind")!, await body(c)) })));
   api.post("/connections/providers/:kind/code", rootOnly, guarded(async (c) => c.json({ provider: await sendCode(c.req.param("kind")!, await body(c)) })));
   api.post("/connections/providers/:kind/choice", rootOnly, guarded(async (c) => c.json({ provider: await sendChoice(c.req.param("kind")!, await body(c)) })));
-  api.post("/connections/providers/:kind/finish", rootOnly, guarded(async (c) => c.json({ provider: await finishProvider(c.req.param("kind")!) })));
-  api.post("/connections/providers/:kind/disconnect", rootOnly, guarded(async (c) => c.json({ provider: await disconnectProvider(c.req.param("kind")!) })));
+  api.post("/connections/providers/:kind/finish", rootOnly, guarded(async (c) => { const b = await body(c); return c.json({ provider: await finishProvider(c.req.param("kind")!, b.account) }); }));
+  api.post("/connections/providers/:kind/cancel", rootOnly, guarded(async (c) => { const b = await body(c); return c.json({ provider: await cancelProvider(c.req.param("kind")!, b.account) }); }));
+  api.post("/connections/providers/:kind/disconnect", rootOnly, guarded(async (c) => { const b = await body(c); return c.json({ provider: await disconnectProvider(c.req.param("kind")!, b.account) }); }));
   api.get("/connections", rootOnly, (c) => c.json({ connections: listConnections().map(view), services: panelServices() }));
   api.post("/connections", rootOnly, guarded(async (c) => {
     const added = addConnection(await body(c));

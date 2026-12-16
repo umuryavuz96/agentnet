@@ -135,12 +135,12 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
           </li>
         </ul>
         <textarea ref="box" v-model="c.text.value" rows="1" :disabled="!!c.off.value" :placeholder="words" :aria-label="`Message ${c.name}`" @keydown="onKey" @keyup="look" @click="look" @paste="paste" />
+        <span v-if="c.bytes.value" class="bytes" :class="{ bad: c.bytes.value > LIMIT }">{{ c.bytes.value }} of {{ LIMIT }} bytes</span>
         <div class="bar">
           <button type="button" class="ic pick" aria-label="Attach a picture" title="Attach a picture" :disabled="!!c.off.value" @click="picker?.click()"><Icon name="image" :size="16" /></button>
           <button ref="gear" type="button" class="ic" :class="{ on: settings }" aria-label="Composer settings" title="Composer settings" :aria-expanded="settings" aria-haspopup="dialog" @click="settings = !settings"><Icon name="sliders" :size="16" /></button>
           <button type="button" class="ic" :class="{ on: !!mention }" aria-label="Library: skills and prompts" title="Library: skills and prompts ($)" :aria-expanded="!!mention" aria-haspopup="dialog" :disabled="!!c.off.value" @click="dollar"><Icon name="library" :size="16" /></button>
           <input ref="picker" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden @change="picked" />
-          <span v-if="c.bytes.value" class="bytes" :class="{ bad: c.bytes.value > LIMIT }">{{ c.bytes.value }} of {{ LIMIT }} bytes</span>
           <span class="space" />
           <span v-if="hint" class="hint" title="Return queues, ⌘Return sends now">Return queues, ⌘Return sends now</span>
           <ContextRing :chat="c" />
@@ -150,7 +150,7 @@ defineExpose({ focus: () => box.value?.focus({ preventScroll: true }), openPlan:
       </div>
     </div>
     <Popover :open="settings" :anchor="gear" :width="360" label="Composer settings" @close="settings = false">
-      <ComposerSettings :agent="c.name" :is-root="c.isRoot" />
+      <ComposerSettings :chat="c" />
     </Popover>
   </div>
 </template>

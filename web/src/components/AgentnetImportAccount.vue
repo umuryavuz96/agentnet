@@ -30,21 +30,10 @@ defineExpose({ hasAccount: () => !!main() });
 <template>
   <template v-if="props.rows">
     <div class="sx-r">
-      <span class="ac-k"><span class="k">Claude token</span><span class="s">{{ list === null ? "Checking for a saved account…" : main() ? `Saved ${when(main()!.added)}${main()!.agents ? `, used by ${main()!.agents} ${main()!.agents === 1 ? "agent" : "agents"}` : ""}. It is never shown again.` : "One token signs in every agent." }}</span></span>
-      <span class="sx-v">
-        <button v-if="main()" type="button" class="sx-b dng" :disabled="removing === 'main'" @click="remove('main')">{{ removing === "main" ? "Removing…" : "Remove" }}</button>
-        <template v-else><code class="mono">claude setup-token</code><button type="button" class="sx-b ico" :aria-label="copied ? 'Copied' : 'Copy command'" @click="copy"><Icon :name="copied ? 'check' : 'copy'" :size="14" /></button></template>
-      </span>
+      <span class="ac-k"><span class="k">Claude accounts</span><span class="s">{{ list === null ? "Checking the accounts…" : list.length ? `${list.map((a) => a.id).join(", ")}. Add, sign in again or remove them on Connections.` : "No account yet. Sign in on Connections: the agents and the director use it." }}</span></span>
+      <span class="sx-v"><a class="sx-b" href="#/connections">Open Connections</a></span>
     </div>
-    <div v-for="a in (list ?? []).filter((x) => x.id !== 'main')" :key="a.id" class="sx-r">
-      <span class="ac-k"><span class="k mono">{{ a.id }}</span><span class="s">added {{ when(a.added) }}</span></span>
-      <span class="sx-v"><button type="button" class="sx-b dng" :disabled="removing === a.id" @click="remove(a.id)">Remove</button></span>
-    </div>
-    <form v-if="list !== null && !main()" class="sx-r" autocomplete="off" @submit.prevent="save">
-      <input ref="field" class="sx-in" type="password" name="ac-token" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Paste the token it prints" aria-label="Paste the token it prints" :aria-invalid="!!err" aria-describedby="ac-err" />
-      <button type="submit" class="sx-b" :disabled="saving">{{ saving ? "Saving…" : "Save" }}</button>
-    </form>
-    <p v-show="err || loadErr" id="ac-err" class="ac-err ac-pad" role="alert">{{ err || loadErr }}</p>
+    <p v-show="loadErr" class="ac-err ac-pad" role="alert">{{ loadErr }}</p>
   </template>
   <div v-else class="ac">
     <p class="ac-t">Every agent gets its own Claude settings inside the agentnet folder. They all sign in with this one token.</p>

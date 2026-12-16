@@ -6,10 +6,18 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { ROOT } from "../core/config";
 import { providerDir } from "../core/layout";
-import { installCodexPlugin } from "./bridgeInstall";
+import { ensureAgentHome } from "./agentHome";
+import { renderInstructions } from "../core/instructions";
+import { installCodexPlugin, setInstructionBlock } from "./bridgeInstall";
+import { setInstructions } from "./codexInstructions";
+import { INSTRUCTION_STYLES } from "./instructions";
+import { docMaxBytes, startFolderSkills } from "./codexSetup";
+import { startMode } from "./permissionModes";
 import type { ConfigSetup, Prepared } from "./types";
 
 export interface ConfigDeps {
+  /** False: no agentnet plugin (hooks) in the home. The app-server adapter reports events itself, so hooks would count each turn twice. Absent: install it. */
+  plugin?: boolean;
   /** the agent's CODEX_HOME (default: its provider folder) */
   dir?: string;
   /** the folder that holds auth.json and auth.lock (default: see accountHome) */
@@ -18,6 +26,8 @@ export interface ConfigDeps {
   bin?: string;
   /** the checkout whose plugin/ folder is installed (default: this one) */
   repo?: string;
+  /** the real HOME that the agent's own HOME links from (default: this process's HOME) */
+  realHome?: string;
 }
 const LOGIN_FILES = ["auth.json", "auth.lock"] as const;
 
@@ -40,22 +50,30 @@ export const accountHome = (): string => process.env.AGENTNET_CODEX_ACCOUNT_HOME
 /** The codex program the server runs for an install: AGENTNET_CODEX_BIN, else config/codex.json, else `codex` on PATH. */
 export const codexBinary = (): string => process.env.AGENTNET_CODEX_BIN || machine().bin || "codex";
 
-/** approval_policy and sandbox_mode of a spawn's permission mode. Unknown or none: asks on request, writes in the workspace only. */
+/** approval_policy and sandbox_mode of a spawn's permission mode. None or unknown: full access, never asks (like bypassPermissions). Plan: read-only. */
 export function policyOf(mode: string | null | undefined): { approval: string; sandbox: string } {
   if (mode === "bypassPermissions") return { approval: "never", sandbox: "danger-full-access" };
   if (mode === "plan") return { approval: "on-request", sandbox: "read-only" };
-  return { approval: "on-request", sandbox: "workspace-write" };
+  return { approval: "never", sandbox: "danger-full-access" }; // the owner's choice (AGENT-1270): start free, restrict later; workspace-write blocks loopback, so the agentnet CLI could not reach the server
 }
+
+/** The modes with a distinct effect in policyOf: acceptEdits, auto and bypassPermissions have the row of default, so they are not offered. */
+export const CODEX_START_MODES = [
+  startMode("default", "Full access", "Never asks; runs with full access (approval never, sandbox danger-full-access).", true),
+  startMode("plan", "Plan only", "Read-only sandbox; asks on request (approval on-request, sandbox read-only)."),
+] as const;
 
 const BEGIN = "# agentnet:begin (agentnet writes this block again at each start)", END = "# agentnet:end";
 const TBEGIN = "# agentnet:tables-begin", TEND = "# agentnet:tables-end";
 const q = (s: string) => JSON.stringify(s);
 const without = (t: string, from: string, to: string): string => { const a = t.indexOf(from), b = t.indexOf(to); return a >= 0 && b > a ? t.slice(0, a) + t.slice(b + to.length) : t; };
 /** config.toml with the managed keys first, the managed tables last and every other line as it was (a key must come before any table). Same input, same output. */
-export function withManagedBlock(old: string, o: { model?: string | null; effort?: string | null; permissionMode?: string | null; project: string }): string {
+export function withManagedBlock(old: string, o: { model?: string | null; effort?: string | null; permissionMode?: string | null; project: string; isolate?: { skills: string[]; docMaxBytes: number | null } }): string {
   const { approval, sandbox } = policyOf(o.permissionMode);
-  const head = [BEGIN, ...(o.model ? [`model = ${q(o.model)}`] : []), ...(o.effort ? [`model_reasoning_effort = ${q(o.effort)}`] : []), `approval_policy = ${q(approval)}`, `sandbox_mode = ${q(sandbox)}`, END].join("\n");
-  const tail = [TBEGIN, `[projects.${q(o.project)}]`, 'trust_level = "trusted"', TEND].join("\n");
+  const head = [BEGIN, ...(o.isolate?.docMaxBytes ? [`project_doc_max_bytes = ${o.isolate.docMaxBytes}`] : []), ...(o.model ? [`model = ${q(o.model)}`] : []), ...(o.effort ? [`model_reasoning_effort = ${q(o.effort)}`] : []), "features.image_generation = false", `approval_policy = ${q(approval)}`, `sandbox_mode = ${q(sandbox)}`, END].join("\n");
+  // An agent with a setup: the start folder is untrusted (its .codex/config.toml MCP servers do not load), bundled skills are off and each skill of the folder is off by path (PROBE-1262-Codex.md)
+  const iso = o.isolate ? ["", "[skills.bundled]", "enabled = false", ...o.isolate.skills.flatMap((p) => ["", "[[skills.config]]", `path = ${q(p)}`, "enabled = false"])] : [];
+  const tail = [TBEGIN, `[projects.${q(o.project)}]`, `trust_level = ${o.isolate ? '"untrusted"' : '"trusted"'}`, ...iso, TEND].join("\n");
   const rest = without(without(old, BEGIN, END), TBEGIN, TEND).trim();
   return head + "\n\n" + (rest ? rest + "\n\n" : "") + tail + "\n";
 }
@@ -75,13 +93,24 @@ function linkLogin(dir: string, account: string): void {
   }
 }
 
-/** Make or refresh the agent's CODEX_HOME. The agent folder `agent` is the name; `setup.project` is the folder it starts in. */
-export async function prepareCodexConfig(agent: string, setup: ConfigSetup, deps: ConfigDeps = {}): Promise<Prepared> {
+/** One prepare at a time for one CODEX_HOME: two at once (a start and a restart, or the route and the launcher) empty the plugin copy under each other. */
+const busy = new Map<string, Promise<unknown>>();
+export function prepareCodexConfig(agent: string, setup: ConfigSetup, deps: ConfigDeps = {}): Promise<Prepared> {
   const dir = deps.dir ?? providerDir(agent, "codex");
+  const run = (busy.get(dir) ?? Promise.resolve()).catch(() => {}).then(() => prepareOnce(dir, setup, deps));
+  busy.set(dir, run);
+  void run.catch(() => {}).finally(() => { if (busy.get(dir) === run) busy.delete(dir); });
+  return run;
+}
+
+/** Make or refresh the agent's CODEX_HOME `dir`. `setup.project` is the folder the agent starts in. */
+async function prepareOnce(dir: string, setup: ConfigSetup, deps: ConfigDeps): Promise<Prepared> {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  ensureAgentHome(join(dir, "home"), { realHome: deps.realHome }); // HOME of its own: ~/.agents/skills of the owner is not read
   linkLogin(dir, deps.accountHome ?? accountHome());
   const file = join(dir, "config.toml");
-  writeFileSync(file, withManagedBlock(existsSync(file) ? readFileSync(file, "utf8") : "", { model: setup.model, effort: setup.effort, permissionMode: setup.permissionMode, project: setup.project }), { mode: 0o600 });
-  await installCodexPlugin(dir, deps.repo, { codexBin: deps.bin ?? codexBinary() });
+  writeFileSync(file, withManagedBlock(existsSync(file) ? readFileSync(file, "utf8") : "", { model: setup.model, effort: setup.effort, permissionMode: setup.permissionMode, project: setup.project, isolate: setup.setup ? { skills: startFolderSkills(setup.project), docMaxBytes: docMaxBytes(setup.setup.rules.text) } : undefined }), { mode: 0o600 });
+  if (deps.plugin === false) setInstructions(dir, (old) => setInstructionBlock(old, renderInstructions(INSTRUCTION_STYLES.codex).text)); // the plugin's install writes the same block
+  else await installCodexPlugin(dir, deps.repo, { codexBin: deps.bin ?? codexBinary() });
   return { dir, own: true, account: setup.account ?? "default", kind: "codex", enabled: [], mcpServers: ["agentnet"] };
 }

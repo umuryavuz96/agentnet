@@ -6,22 +6,24 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { db } from "../core/db";
+import { accountDir } from "../core/layout";
 import { DEFAULT_HOST, PORT, ROOT } from "../core/config";
 import type { Connect } from "./connect";
 import type { Caps, Command, Handle, HistoryItem, ModelInfo, Runtime, StartResult, Tok, Usage } from "./types";
+import { API_SETUP, unwritten } from "./setup";
 
 export const API_KIND = "api";
 const CAPS: Caps = { resume: true, sleep: true, transcript: false, screen: false, permissions: false, interrupt: false, mcp: false, plugin: false, channels: false, ownDir: false, accountWindows: false, process: false };
 
 /** The one config entry: `api` in <AGENTNET_HOME>/config/runtimes.json (AGENTNET_RUNTIMES_FILE wins). */
-export interface ApiModel extends ModelInfo { id: string; window?: number }
+export interface ApiModel extends ModelInfo { id: string; /** Per-model context limit from the API runtime's own config entry. */ window?: number }
 export interface ApiConfig { baseUrl: string; keyEnv?: string; models: ApiModel[]; maxTurns?: number; tools?: string[] }
 export const runtimesFile = () => process.env.AGENTNET_RUNTIMES_FILE ?? join(ROOT, "config", "runtimes.json");
 export function apiConfig(file = runtimesFile()): ApiConfig | null {
   try { const c = (JSON.parse(readFileSync(file, "utf8")) as { api?: ApiConfig }).api; return c?.baseUrl ? { ...c, models: c.models ?? [] } : null; } catch { return null; }
 }
 /** The account folder of the API row (accounts/api-main, 0700): `api.key` holds the endpoint's key (0600). The endpoint itself is the `api` entry of runtimes.json. */
-export const apiAccountHome = (): string => join(ROOT, "accounts", "api-main");
+export const apiAccountHome = (): string => accountDir(API_KIND, "main");
 export const API_KEY_FILE = "api.key";
 /** The key of the endpoint: the variable the config names, else the account's key file. Never logged. */
 export function apiKey(c: ApiConfig, env: Record<string, string | undefined> = process.env, dir = apiAccountHome()): string | undefined {
@@ -33,7 +35,7 @@ export function apiKey(c: ApiConfig, env: Record<string, string | undefined> = p
 export const apiConnect: Connect = {
   kind: API_KIND,
   label: "API endpoint",
-  methods: [{ kind: "endpoint", label: "Add an endpoint", hint: "Any OpenAI-compatible chat endpoint." }],
+  method: { kind: "endpoint", label: "Add an endpoint", hint: "Any OpenAI-compatible chat endpoint." },
   home: apiAccountHome,
   env: () => ({}),
   status: {
@@ -177,10 +179,10 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
   };
   const handleOf = (l: Loop): Handle => ({ agent: l.name, session: "", pid: null, conversation: l.id, project: l.spec.launch.cwd });
   const none = (): never => { throw new Error("The api runtime runs no command line."); };
-  const cmd: Command = { bin: () => "", passEnv: [], withStatus: (a) => a, statusSettings: none, argvHead: () => 0, keptArgs: (a) => a, freshArgv: (a) => a, resumeArgv: (a) => a, setFlag: (a) => a, launcherArgs: (a) => a, directorFlags: () => [], startScript: none, directorCommand: none, authStatus: "", hasConversation: () => true, ensureConversation: () => true };
+  const cmd: Command = { bin: () => "", passEnv: [], withStatus: (a) => a, statusSettings: none, argvHead: () => 0, keptArgs: (a) => a, freshArgv: (a) => a, resumeArgv: (a) => a, setFlag: (a) => a, pickFlags: (a) => a, launcherArgs: (a) => a, directorFlags: () => [], startScript: none, directorCommand: none, authStatus: "", hasConversation: () => true, ensureConversation: () => true };
 
   const rt: Runtime & { loops: Map<string, Loop> } = {
-    kind: API_KIND, label: "API endpoint", caps: CAPS, cmd, loops, connect: apiConnect,
+    kind: API_KIND, label: "API endpoint", caps: CAPS, ...unwritten(API_SETUP), cmd, loops, connect: apiConnect,
     launch: none,
     prepareConfig: () => { throw new Error("The api runtime has no config folder."); },
     beforeStart: () => ({}),
@@ -224,7 +226,10 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
     transcriptFiles: () => [],
     usage: (raw) => toUsage(raw),
     tokens(raw): Tok { const u = toUsage(raw); return [u.input, u.output, u.cacheRead, 0, 0, 1]; },
-    models: () => (cfg()?.models ?? []).map(({ id, window: _w, ...m }) => ({ ...m, match: m.match ?? id })),
+    models: () => (cfg()?.models ?? []).map(({ id, window, ...m }) => {
+      const contextWindow = window ?? m.contextWindow;
+      return { ...m, match: m.match ?? id, ...(contextWindow ? { contextWindow } : {}) };
+    }),
   };
   return rt;
 }

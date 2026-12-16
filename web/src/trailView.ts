@@ -1,3 +1,4 @@
+import { displayStep } from "./plan";
 // One reading of where an agent is in its task list (map board 10-agent-trail, view()). The card line, the peek and the
 // full trail all draw from it, so the three sizes never disagree.
 import type { AgentRow, Check, Job, Step, Task } from "./net";
@@ -16,8 +17,8 @@ export interface TrailView { n: number; done: number; cur: number; count: string
 /** The rows of an agent's trail and the job they belong to. An agent folded before jobs existed has only its task list. */
 export function trailSteps(a: AgentRow): { job: Job | null; steps: TStep[] } {
   const job = curJob(a);
-  if (!job) return { job: null, steps: a.tasks ?? [] };
-  return { job, steps: (job.legacy ? job.steps : planSteps(job).all).map((s) => ({ id: s.n, text: s.text, status: s.status === "active" ? "in_progress" : s.status, step: s,
+  if (!job) return { job: null, steps: (a.tasks ?? []).map((task) => ({ ...task, text: displayStep(task) })) };
+  return { job, steps: (job.legacy ? job.steps : planSteps(job).all).map((s) => ({ id: s.n, text: displayStep(s), status: s.status === "active" ? "in_progress" : s.status, step: s,
     ...(s.activatedAt != null ? { startedAt: s.activatedAt } : {}), ...(s.status === "done" && s.closedAt != null ? { doneAt: s.closedAt } : {}) })) };
 }
 

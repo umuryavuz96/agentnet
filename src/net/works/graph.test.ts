@@ -14,6 +14,7 @@ const rt = await import("../routes");
 const { parseCode } = await import("../sources/code-parse");
 const { buildGraph } = await import("../sources/code-graph");
 const { codeSource } = await import("../sources/code");
+await import("./drafts"); // registers the work_drafts table, as the service does; status.ts reads it
 const g = await import("./graph");
 const ws = await import("./store");
 const { onWorksEvent } = await import("./events");

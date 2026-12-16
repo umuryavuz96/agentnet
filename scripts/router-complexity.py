@@ -69,6 +69,16 @@ def split(md):
 
 
 # ---------- the reader: one model call ----------
+def login_env(home=AGH, env=os.environ):
+    """The sign-in of the call: the default account's own folder (serviceLogin in src/runtime), never the owner's. {} when the
+    caller is an agent (its env names the sign-in) or the account has no normal sign-in."""
+    if env.get("CLAUDE_SECURESTORAGE_CONFIG_DIR"): return {}
+    acc = os.path.join(home, "accounts"); own = os.path.join(acc, "main", "claude")
+    try: kept = open(os.path.join(acc, "main", "claude-login")).read().strip()
+    except OSError: return {}
+    return {"CLAUDE_CONFIG_DIR": kept if kept.startswith(acc + "/") and ".." not in kept and os.path.isdir(kept) else own}
+
+
 def read(text, steps, model, timeout=120):
     """One `claude -p` call. Returns ({pieces: [{n, minutes, new_ground, ambiguity}], check}, meta) or (None, meta) when the call fails."""
     plist = "\n".join(f"{i + 1}. {s}" for i, s in enumerate(steps)) if steps else "1. The whole job."
@@ -78,7 +88,7 @@ def read(text, steps, model, timeout=120):
     t0 = time.time(); meta = {"model": model}
     try:
         p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=tempfile.gettempdir(), timeout=timeout,
-                           env={**os.environ, "AGENTNET_AGENT": "", "AGENTNET_URL": "", "AGENTNET_TOKEN_FILE": ""})  # the reader is no agent of the net
+                           env={**os.environ, **login_env(), "AGENTNET_AGENT": "", "AGENTNET_URL": "", "AGENTNET_TOKEN_FILE": ""})  # the reader is no agent of the net
         d = json.loads(p.stdout); out = d.get("structured_output"); u = d.get("usage") or {}
         meta.update(ms=int((time.time() - t0) * 1000), cost_usd=d.get("total_cost_usd"), tokens_out=u.get("output_tokens"),
                     tokens_in=(u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0))
@@ -131,25 +141,25 @@ def estimate(md, cfg=None, only=None):
     reading, meta = cached(md, parts["steps"], cfg)
     if reading is None: return {"error": "reader failed: " + str(meta.get("error", "no reading")), "reader": meta, "bands": bands, "pick": cfg["default"]}
     e = combine(reading, parts, cfg["weights"], only); place(e)
-    return {**e, "bands": bands, "pick": next({"model": b["model"], "effort": b["effort"]} for b in bands if b["max_hours"] is None or e["hours"] <= b["max_hours"]), "reader": meta, "reading": reading}
+    return {**e, "bands": bands, "pick": next({"tier": b["tier"], "effort": b["effort"]} for b in bands if b["max_hours"] is None or e["hours"] <= b["max_hours"]), "reader": meta, "reading": reading}
 
 
 # ---- the hours pick the model ----
 def bands_of(cfg):
-    """Hour bands [{max_hours, model, effort}] from the one cost formula. A job of H hours on tier t costs H x (cost_t + fail_rate_t x g x H):
+    """Hour bands [{max_hours, tier, effort}] from the one cost formula (tiers: small, medium, big, top; config keys by tier). A job of H hours on tier t costs H x (cost_t + fail_rate_t x g x H):
     the price of the run plus the failures expected in H hours times what a failure costs (g x H). The cheapest tier wins, so the limit
-    between tier a and the next tier b is (cost_b - cost_a) / ((fail_rate_a - fail_rate_b) x g). A model with no rate has no band.
+    between tier a and the next tier b is (cost_b - cost_a) / ((fail_rate_a - fail_rate_b) x g). A tier with no rate has no band.
     Effort has no public data. The rule: the lowest tier runs at EFFORTS[0]; every other tier's range is cut at its middle on the log
     scale, EFFORTS[1] below and EFFORTS[2] above; the top range has no end, so it takes the width of the range below it."""
     g = cfg["fail_cost"][cfg["priority"]]; rate, cost = cfg["fail_rate"], cfg["cost"]
     tiers = sorted((m for m in rate if m in cost), key=lambda m: cost[m])
     cuts = [(cost[b] - cost[a]) / ((rate[a] - rate[b]) * g) for a, b in zip(tiers, tiers[1:])]
     assert len(tiers) >= 2 and all(c > 0 for c in cuts) and cuts == sorted(cuts), "complexity: every dearer tier needs a lower fail_rate, and the limits must go up"
-    out = [{"max_hours": round(cuts[0], 2), "model": tiers[0], "effort": EFFORTS[0]}]; width = 4.0
+    out = [{"max_hours": round(cuts[0], 2), "tier": tiers[0], "effort": EFFORTS[0]}]; width = 4.0
     for i, m in enumerate(tiers[1:]):
         lo, hi = cuts[i], cuts[i + 1] if i + 1 < len(cuts) else None
         if hi is not None: width = hi / lo
-        out += [{"max_hours": round(lo * math.sqrt(width), 2), "model": m, "effort": EFFORTS[1]}, {"max_hours": hi and round(hi, 2), "model": m, "effort": EFFORTS[2]}]
+        out += [{"max_hours": round(lo * math.sqrt(width), 2), "tier": m, "effort": EFFORTS[1]}, {"max_hours": hi and round(hi, 2), "tier": m, "effort": EFFORTS[2]}]
     return out
 
 
@@ -185,7 +195,7 @@ def explain(e, w):
         print(f"| {r['n']}. {r['text'][:90]} | {r['reader_minutes']} | {r['new_ground']} | {r['ambiguity']} | {r['band']:.2f} | {r['minutes']:.0f} | {share} | {r.get('time_band', '-')} | {r.get('pct', '-')} | {'; '.join(r.get('like', [])) or '-'} |")
     print("\nweights: band = " + f"{w['intercept']:+.3f} " + " ".join(f"{w[k]:+.3f} x {k}" for k in FEATURES))
     print(f"job complexity = {e['hours']:.2f} h (the sum of the counted pieces; band {e['band']:.2f}); time band {e.get('time_band', '-')}; percentile {e.get('pct', '-')} of {e.get('public_tasks', 0)} public tasks; about this size: {'; '.join(e.get('like', [])) or '-'}")
-    print("limits: " + ", ".join(f"{b['model']}/{b['effort']} " + ("above" if b["max_hours"] is None else f"to {b['max_hours']:g} h") for b in e["bands"]) + f"   pick: {e['pick']['model']}/{e['pick']['effort']}")
+    print("limits: " + ", ".join(f"{b['tier']}/{b['effort']} " + ("above" if b["max_hours"] is None else f"to {b['max_hours']:g} h") for b in e["bands"]) + f"   pick: tier={e['pick']['tier']} effort={e['pick']['effort']}")
     if "pct" in e: print("\n" + LEGEND)
 
 
@@ -433,7 +443,8 @@ def replay_cmd(a):
     """The last N logged picks: the model the router of that day chose, the model the hours choose now, and the cost of both.
     Cost = hours x the config cost of the model, summed over the picks with a number; a pick whose model has no cost in the config counts apart."""
     import sqlite3
-    cfg = shipped(); order = list(cfg["cost"]) + [m for m in ("fable",) if m not in cfg["cost"]]
+    cfg = shipped(); order = ["small", "medium", "big", "top"]
+    old_tier = {"haiku": "small", "sonnet": "medium", "opus": "big", "fable": "top"}  # a log line from before the tiers names the old alias
     store = json.load(open(a.save)) if os.path.exists(a.save) else {}
     rows = [json.loads(l) for l in open(a.log or os.path.join(AGH, "logs", "model-routing.jsonl")) if l.strip()][-a.last:]
     net = sqlite3.connect(f"file:{os.path.join(AGH, 'data', 'agentnet.db')}?mode=ro", uri=True)
@@ -448,32 +459,32 @@ def replay_cmd(a):
         else: md = f"# {r['job']}\n\nGoal: {ag[3] if ag and ag[3] else ''}\n"; src = "job text"
         parts = split(md); key = "replay:" + hashlib.sha256(md.encode()).hexdigest()[:16]
         e = combine(cached_read(store, key, md, parts["steps"], cfg["reader"])["reading"], parts, cfg["weights"]); json.dump(store, open(a.save, "w"))
-        res.append({"r": r, "hours": e["hours"], "steps": len(e["pieces"]), "src": src, "old": r.get("routed") or r["model"]})
+        res.append({"r": r, "hours": e["hours"], "steps": len(e["pieces"]), "src": src, "old": r.get("routed_tier") or old_tier.get(r.get("routed") or r["model"], r.get("routed") or r["model"])})
     def run(priority):
         bands = bands_of({**cfg, "priority": priority}); out = []
         for x in res: out.append(next(b for b in bands if b["max_hours"] is None or x["hours"] <= b["max_hours"]))
         return bands, out
     bands, new = run(a.priority)
-    print(f"priority {a.priority}: " + ", ".join(f"{b['model']}/{b['effort']} " + ("above" if b["max_hours"] is None else f"to {b['max_hours']:g} h") for b in bands))
+    print(f"priority {a.priority}: " + ", ".join(f"{b['tier']}/{b['effort']} " + ("above" if b["max_hours"] is None else f"to {b['max_hours']:g} h") for b in bands))
     print("\n| time | role | read from | steps | hours | router of that day | pick by the hours | ran on | note |\n|---|---|---|---|---|---|---|---|---|")
     for x, n in zip(res, new):
-        r = x["r"]; d = order.index(n["model"]) - order.index(x["old"]) if x["old"] in order else 0
-        print(f"| {r['ts'][5:16]} | {r['inputs']['role']} | {x['src']} | {x['steps']} | {x['hours']:.2f} | {x['old']} | {n['model']}/{n['effort']}{' up' if d > 0 else ' down' if d < 0 else ''} | {r['model']}/{r['effort']} | {'named: ' + r['inputs']['explicit'] if r['inputs'].get('explicit') else ''} |")
+        r = x["r"]; d = order.index(n["tier"]) - order.index(x["old"]) if x["old"] in order else 0
+        print(f"| {r['ts'][5:16]} | {r['inputs']['role']} | {x['src']} | {x['steps']} | {x['hours']:.2f} | {x['old']} | {n['tier']}/{n['effort']}{' up' if d > 0 else ' down' if d < 0 else ''} | {r['model']}/{r['effort']} | {'named: ' + r['inputs']['explicit'] if r['inputs'].get('explicit') else ''} |")
     hs = sorted(x["hours"] for x in res); q = lambda p: hs[min(len(hs) - 1, int(p * len(hs)))]
     print(f"\n{len(res)} picks. hours: min {hs[0]:.2f}, quarter {q(.25):.2f}, median {q(.5):.2f}, three quarters {q(.75):.2f}, max {hs[-1]:.2f}")
     priced = [x for x in res if x["old"] in cfg["cost"]]; old_cost = sum(cfg["cost"][x["old"]] * x["hours"] for x in priced)
     print(f"cost of the router of that day on the {len(priced)} picks whose model has a cost in the config: {old_cost:.1f} (hours x cost of the model; {len(res) - len(priced)} picks apart)")
     print("\n| priority | g | limits | model moves up | down | same | picks per model | cost | against that day |\n|---|---|---|---|---|---|---|---|---|")
     for p in cfg["fail_cost"]:
-        bands, new = run(p); d = [order.index(n["model"]) - order.index(x["old"]) for x, n in zip(res, new) if x["old"] in order]
-        cost = sum(cfg["cost"][n["model"]] * x["hours"] for x, n in zip(res, new) if x["old"] in cfg["cost"])
+        bands, new = run(p); d = [order.index(n["tier"]) - order.index(x["old"]) for x, n in zip(res, new) if x["old"] in order]
+        cost = sum(cfg["cost"][n["tier"]] * x["hours"] for x, n in zip(res, new) if x["old"] in cfg["cost"])
         lim = " / ".join(f"{b['max_hours']:g}" for b in bands if b["max_hours"] is not None and b["effort"] != EFFORTS[1])
-        print(f"| {p} | {cfg['fail_cost'][p]:g} | {lim} h | {sum(v > 0 for v in d)} | {sum(v < 0 for v in d)} | {sum(v == 0 for v in d)} | {dict(collections.Counter(n['model'] for n in new))} | {cost:.1f} | {cost / old_cost - 1:+.0%} |")
+        print(f"| {p} | {cfg['fail_cost'][p]:g} | {lim} h | {sum(v > 0 for v in d)} | {sum(v < 0 for v in d)} | {sum(v == 0 for v in d)} | {dict(collections.Counter(n['tier'] for n in new))} | {cost:.1f} | {cost / old_cost - 1:+.0%} |")
     if a.neutral:
         lo, hi = 0.05, 200.0
         for _ in range(60):
             g = math.sqrt(lo * hi); bands = bands_of({**cfg, "priority": "x", "fail_cost": {"x": g}})
-            c = sum(cfg["cost"][next(b for b in bands if b["max_hours"] is None or x["hours"] <= b["max_hours"])["model"]] * x["hours"] for x in priced)
+            c = sum(cfg["cost"][next(b for b in bands if b["max_hours"] is None or x["hours"] <= b["max_hours"])["tier"]] * x["hours"] for x in priced)
             lo, hi = (g, hi) if c < old_cost else (lo, g)
         print(f"\ng with the cost of that day: {hi:.2f} (a higher g moves jobs to stronger models)")
 
@@ -541,7 +552,7 @@ def main():
     r.add_argument("--save", default=os.path.join(AGH, "data", "router-complexity-replay.json"))
     for name in ("rates", "spectrum"):
         q = sub.add_parser(name); q.add_argument("--readings", required=True, help="reading files of `read`, comma separated"); q.add_argument("--lab"); q.add_argument("--results"); q.add_argument("--out", default=PUBLIC)
-        q.add_argument("--tiers", default="claude_haiku_4_5_high,claude_sonnet_4_5_high,claude_opus_4_5_high"); q.add_argument("--names", default="haiku,sonnet,opus"); q.add_argument("--bins", type=int, default=5)
+        q.add_argument("--tiers", default="claude_haiku_4_5_high,claude_sonnet_4_5_high,claude_opus_4_5_high"); q.add_argument("--names", default="small,medium,big"); q.add_argument("--bins", type=int, default=5)
     a = p.parse_args()
     if a.cmd == "estimate":
         only = {int(x) for x in a.steps.split(",") if x} or None; cfg = json.loads(a.cfg) if a.cfg else shipped()

@@ -37,7 +37,7 @@ export interface Service {
   about?: string; category?: string; maker?: string; logo?: boolean; icon?: string; color?: string;
   /** the service's own page, from the public list; never made up */
   home?: string;
-  /** an own entry that the list has under another id: that id, for its logo */
+  /** an own entry that the list has under another id, or that names a card of the list (`card` in servers.json): that id, for its logo */
   card?: string;
   /** an own entry that reads its key from the owner's env file: the variable's name, and (in the page's list) whether the file sets it */
   keyFrom?: { name: string; found?: boolean };

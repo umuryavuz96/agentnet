@@ -9,6 +9,7 @@ import Icon from "../ui/Icon.vue";
 import HomeRow from "./HomeRow.vue";
 import { net, pendingChecks, placing, type AgentRow } from "../net";
 import { directorName } from "../director";
+import { oldFailedStarts } from "../startFailed";
 import { agentsUnder, buildHomeTree, DIRECTOR_KEY, flatten, groupingOf, needsOwner, treeKey, type FlatRow, type GroupNode, type HomeTree, type TreeNode } from "../homeTree";
 
 const props = defineProps<{ detailed: boolean; grouping: string; selected: string | null; hadRoot: boolean; stopped: boolean; last: { dir: string | null; at: number } | null }>();
@@ -17,8 +18,9 @@ const emit = defineEmits<{ select: [id: string]; details: [id: string]; open: [n
 // ---- the tree: rebuilt on a grouping change only ----
 // a new agent waits while the team list loads (net.ts placing), so it lands in its place, not first at the top
 const shown = () => Object.fromEntries(Object.entries(net.agents).filter(([, a]) => !placing.has(a.name)));
-const key = computed(() => treeKey(net.agents) + "|" + [...placing].join(",") + "|" + props.grouping);
-const build = () => buildHomeTree(shown(), directorName(), groupingOf(props.grouping));
+// AGENT-1273 r3: a failed start turns old with time (startFailed.ts): the ids of the old ones are in the key, so the tree regroups when one does
+const key = computed(() => treeKey(net.agents) + "|" + [...placing].join(",") + "|" + props.grouping + "|" + oldFailedStarts(Object.values(net.agents), net.now).map((r) => r.id).sort().join(","));
+const build = () => buildHomeTree(shown(), directorName(), groupingOf(props.grouping), net.now);
 const tree = shallowRef<HomeTree>(build());
 // ---- folds: the owner's own choices, per browser (storage can be blocked: then they last for the visit) ----
 const FOLD = "anv-tree-fold";

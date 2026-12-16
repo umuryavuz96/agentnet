@@ -12,6 +12,7 @@ import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { problem, type Env } from "../core/http";
+import { ROOT } from "../core/config";
 import { inHome, realOf } from "../core/paths";
 import { transcriptFileOf } from "../runtime";
 import { sniff } from "./chatImages";
@@ -24,7 +25,14 @@ import { resolveChatFile, workFolders } from "./workFolders";
 export const TEXT_MAX = 200 * 1024;
 const TEXT_EXT = new Set("ts tsx js jsx mjs cjs vue json jsonl md mdx txt css scss html yaml yml toml sh zsh py rs go swift kt java rb sql ini lock csv log conf plist svg".split(" "));
 const IMG_TYPE: Record<string, string> = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
-const SECRET = /^(\.env.*|\.git|\.ssh|\.aws|\.gnupg|\.netrc|\.config|\.claude|\.local|Library|.*\.(pem|key|p12|pfx|crt|sqlite3?|db|db-wal|db-shm)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?)$/i;
+const SECRET = /^(agent-keys\.env|\.env.*|\.git|\.ssh|\.aws|\.gnupg|\.netrc|\.config|\.claude|\.local|Library|.*\.(pem|key|p12|pfx|crt|sqlite3?|db|db-wal|db-shm)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?)$/i;
+/** The part of an absolute path that the secret check reads. The folders agentnet gives the director and an agent to work in are inside its
+ *  data folder, by default ~/.local/share/agentnet: there the check starts below that folder, else `.local` refuses every file they make.
+ *  The rest of the data folder (tokens, accounts, databases) stays refused. */
+function checked(p: string, root: string | null): string {
+  const r = root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : null, m = r && /^(?:director|agents\/[a-z0-9][a-z0-9-]*\/work)\/(.*)$/s.exec(r);
+  return m ? m[1]! : p;
+}
 const extOf = (p: string) => (basename(p).split(".").pop() ?? "").toLowerCase();
 
 export type DirEntry = { name: string; dir: boolean; open: boolean };
@@ -44,13 +52,12 @@ function readFolder(real: string, path: string): FileRead {
 /** The file or folder at `path` for an agent whose project folder is `base`, or null when it is missing, outside, a secret or not readable text or picture. */
 export function readChatFile(base: string | null, path: string, lines?: string): FileRead | null {
   if (!base || !path || path.length > 400 || path.includes("\0")) return null;
-  const segs = path.split(/[\\/]/);
-  if (segs.includes("..") || segs.some((s) => SECRET.test(s))) return null;
   const typed = path.replace(/^~(?=\/|$)/, homedir());
+  if (path.split(/[\\/]/).includes("..") || checked(typed, ROOT).split(/[\\/]/).some((s) => SECRET.test(s))) return null;
   const abs = isAbsolute(typed) ? resolve(typed) : resolve(join(base, typed));
   if (!inHome(abs, base)) return null;
   const real = realOf(abs);
-  if (!real || real.split(/[\\/]/).some((s) => SECRET.test(s))) return null;
+  if (!real || checked(real, realOf(ROOT)).split(/[\\/]/).some((s) => SECRET.test(s))) return null;
   if (inHome(real, connectionsDir())) return null; // the sign-ins of the services
   const ext = extOf(real), isImg = ext in IMG_TYPE || ext === "jpeg", isVid = ext in VIDEO_TYPES;
   try {

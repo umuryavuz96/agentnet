@@ -1,19 +1,19 @@
 #!/usr/bin/env bun
-// agentnet-hook: the one command hook for Codex and Gemini. One hook JSON on stdin, neutral agentnet events out
+// agentnet-hook: the one command hook for Codex and Antigravity. One hook JSON on stdin, neutral agentnet events out
 // (POST /events), the answer the CLI expects on stdout. It never blocks the CLI: a service that is down or slow
 // gives an empty answer and exit 0 inside 3 s. Only the work gate may deny, and only when the service says so.
-// Design: docs/plans/codex-gemini-adapters.md section 3. Usage: bun hook.ts <codex|gemini|antigravity>.
+// Design: docs/plans/codex-gemini-adapters.md section 3. Usage: bun hook.ts <codex|antigravity>.
 // Ideas (not code) from emdash (Apache-2.0): write each CLI's own hooks once, map them to one status vocabulary.
 // Delivery (B6): the plugin's poll, hand and ack loop (plugin/claude/hooks/register.ts), split by hook. A busy turn gets the messages as
 // additionalContext (tool end, prompt start); a turn end gets them as a block with the text as the reason. /ack goes after the print.
-import { closeSync, openSync, statSync, unlinkSync, utimesSync } from "node:fs";
+import { closeSync, openSync, unlinkSync } from "node:fs";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 type Json = Record<string, any>;
-type Kind = "hello" | "turnStart" | "toolPre" | "toolPost" | "turnEnd" | "interrupt" | "awaiting" | "bye";
-type Provider = "codex" | "gemini" | "antigravity";
+type Kind = "hello" | "turnStart" | "toolPre" | "toolPost" | "turnEnd" | "interrupt" | "awaiting";
+type Provider = "codex" | "antigravity";
 
 /** One table per provider: data, not branches. */
 export interface Table {
@@ -35,7 +35,7 @@ export interface Table {
   caps: string[];
   /** the answer that denies a tool call */
   deny: (reason: string) => Json;
-  /** where the owner is asked: the awaiting event itself (Codex PermissionRequest) or the pre-tool gate (Gemini BeforeTool) */
+  /** where the owner is asked: the awaiting event itself (Codex PermissionRequest) or the pre-tool gate (Antigravity PreToolUse) */
   askOn: "awaiting" | "toolPre";
   /** toolPre only: tool names that need the owner, and the prefix of MCP tools (agentnet's own never match) */
   askTools: string[];
@@ -50,27 +50,17 @@ export interface Table {
   /** the answer that keeps a stopping turn going with `reason`; absent: decision block */
   block?: (reason: string) => Json;
 }
-export const TABLES: Partial<Record<Provider, Table>> & Record<"codex" | "gemini", Table> = {
+export const TABLES: Partial<Record<Provider, Table>> & Record<"codex", Table> = {
   codex: {
     events: { SessionStart: "hello", UserPromptSubmit: "turnStart", PreToolUse: "toolPre", PostToolUse: "toolPost", Stop: "turnEnd", Interrupt: "interrupt", PermissionRequest: "awaiting" },
     agentnetPrefix: "mcp__agentnet__", gateFree: [], turnId: "turn_id", toolUseId: "tool_use_id", answerKey: "last_assistant_message", awaitingType: null,
-    caps: ["hooks", "mcp"],
+    caps: ["hooks", "mcp", "owner-chat"], // the hook injects the owner's words at the next turn boundary (delivery); an idle session is nudged by the server
     // Codex rejects permissionDecision "allow" on PreToolUse, so an allow prints nothing. Deny form: HookOutput PreToolUse wire (hookSpecificOutput).
     deny: (reason) => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }),
     // PermissionRequest wire form that works (S0c, plan 13.5 row 2). Never add updatedInput, updatedPermissions or interrupt: Codex fails closed on them.
     askOn: "awaiting", askTools: [], askMcpPrefix: null,
     askAllow: (message) => ({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow", message } } }),
     askDeny: (message) => ({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message } } }),
-  },
-  gemini: {
-    events: { SessionStart: "hello", BeforeAgent: "turnStart", BeforeTool: "toolPre", AfterTool: "toolPost", AfterAgent: "turnEnd", Notification: "awaiting", SessionEnd: "bye" },
-    agentnetPrefix: "mcp_agentnet_", gateFree: ["read_file", "read_many_files", "list_directory", "glob", "grep_search", "search_file_content"], turnId: null, toolUseId: null, answerKey: "prompt_response", awaitingType: "ToolPermission",
-    caps: ["hooks", "mcp"],
-    deny: (reason) => ({ decision: "deny", reason }),
-    // BeforeTool is the one gate: shell, writes and MCP tools outside agentnet ask the owner; the rest passes. An allow prints nothing.
-    askOn: "toolPre", askTools: ["run_shell_command", "write_file", "replace"], askMcpPrefix: "mcp_",
-    askAllow: null,
-    askDeny: (reason) => ({ decision: "deny", reason }),
   },
 };
 
@@ -81,7 +71,7 @@ TABLES.antigravity = {
   events: { SessionStart: "hello", PreInvocation: "turnStart", PreToolUse: "toolPre", PostToolUse: "toolPost", Stop: "turnEnd" },
   // MCP tools go through call_mcp_tool whose args were not seen: all of them skip the gate, so agentnet's plan_set can never be denied by it
   agentnetPrefix: "mcp_agentnet_", gateFree: ["call_mcp_tool", "view_file", "list_dir", "grep_search", "find_by_name", "read_url_content", "command_status"], turnId: null, toolUseId: "call_id", answerKey: "last_assistant_message", awaitingType: null,
-  caps: ["hooks", "mcp"],
+  caps: ["hooks", "mcp", "owner-chat"], // the hook injects the owner's words at the next turn boundary (delivery); an idle session is nudged by the server
   deny: (reason) => ({ decision: "deny", reason }),
   askOn: "toolPre", askTools: ["run_command", ...AGY_TOOLS], askMcpPrefix: null,
   askAllow: null,
@@ -89,7 +79,7 @@ TABLES.antigravity = {
   normalize: (ev) => {
     const first = ev.hookEventName !== "PreInvocation" || !ev.invocationNum;
     return { hook_event_name: first ? ev.hookEventName : "PreInvocationLater", session_id: ev.conversationId, tool_name: ev.toolCall?.name, tool_input: ev.toolCall?.args, call_id: ev.toolCall?.id,
-      timestamp: `${ev.conversationId}:${ev.hookEventName === "Stop" ? `stop${ev.executionNum ?? 0}` : ev.stepIdx ?? ev.initialNumSteps ?? ""}`, model: ev.modelName, prompt: ev.lastUserInput, cwd: ev.cwd, stop_hook_active: ev.continuationActive === true };
+      timestamp: `${ev.conversationId}:${ev.hookEventName === "Stop" ? "" : ev.stepIdx ?? ev.initialNumSteps ?? ""}`, model: ev.modelName, prompt: ev.lastUserInput, cwd: ev.cwd, stop_hook_active: ev.continuationActive === true };
   },
   inject: agyInject,
   block: (reason) => ({ decision: "continue", reason }),
@@ -103,8 +93,6 @@ export interface Deps {
   token: string;
   /** pid of the CLI that runs this hook */
   ppid: number;
-  /** true the first time a key is seen (SessionEnd of Gemini fires more than once per exit) */
-  once?: (key: string) => boolean;
   /** total time for all calls of one hook, ms */
   budgetMs?: number;
   /** how long a permission ask waits for the owner, ms (default ASK_WAIT_MS) */
@@ -132,13 +120,6 @@ const ACK_MS = 1000;
 const PLAN_TEXT = "agentnet plan gate: set your plan first (mcp__agentnet__plan_set)";
 const clip = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
 
-/** A marker file per key, 30 s long: a second hook process for the same key sees it and stays quiet. */
-export function onceFile(key: string): boolean {
-  const f = join(tmpdir(), `agentnet-hook-${key.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 120)}`);
-  try { const age = Date.now() - statSync(f).mtimeMs; if (age < 30_000) return false; utimesSync(f, new Date(), new Date()); return true; }
-  catch { try { closeSync(openSync(f, "wx")); return true; } catch { return false; } }
-}
-
 /** A permanent marker file per key: the first process to create it owns the key (wx is atomic), every later one sees it. */
 export function claimFile(key: string): boolean {
   const f = join(tmpdir(), `agentnet-delivered-${key.replace(/[^A-Za-z0-9_:-]/g, "_").slice(0, 160)}`);
@@ -146,7 +127,7 @@ export function claimFile(key: string): boolean {
 }
 export function unclaimFile(key: string) { try { unlinkSync(join(tmpdir(), `agentnet-delivered-${key.replace(/[^A-Za-z0-9_:-]/g, "_").slice(0, 160)}`)); } catch { /* gone */ } }
 
-/** Does this Gemini tool call need the owner? */
+/** Does this tool call need the owner? */
 const needsOwner = (t: Table, tool: string) => t.askTools.includes(tool) || (!!t.askMcpPrefix && tool.startsWith(t.askMcpPrefix) && !tool.startsWith(t.agentnetPrefix));
 
 export async function runHook(provider: Provider, raw: Json, deps: Deps): Promise<Result> {
@@ -161,8 +142,17 @@ export async function runHook(provider: Provider, raw: Json, deps: Deps): Promis
     } catch { return { ok: false, json: null }; }
   };
   const session = String(ev.session_id ?? ""), stamp = String(ev.timestamp ?? ""), tool = String(ev.tool_name ?? "");
-  const turn = t.turnId ? String(ev[t.turnId] ?? "") : stamp; // Gemini: the timestamp of the hook stands for the turn
+  const turn = t.turnId ? String(ev[t.turnId] ?? "") : stamp; // no turn id: the timestamp of the hook stands for the turn
   const useId = t.toolUseId ? String(ev[t.toolUseId] ?? "") : stamp;
+  /** The turn id for the end of a turn. Never one optional field: the payload's own turn id (Codex turn_id), else the open turn
+   *  of this agent from the service (agy has no per-turn field: executionNum is 0 at every turn), else the clock, so the key is never a constant. */
+  const endTurn = async (): Promise<string> => {
+    if (turn && !turn.endsWith(":")) return turn;
+    // A director gets every live agent from this route: take the row of this session, or the only row.
+    const r = await call("GET", "/agents"), rows = (Array.isArray(r.json?.agents) ? r.json!.agents : []) as Json[];
+    const mine = rows.find((a) => a?.session === session) ?? (rows.length === 1 ? rows[0] : undefined), open = mine?.turn?.id;
+    return typeof open === "string" && open ? open : `${session}:end@${Date.now()}`;
+  };
   const target = typeof ev.tool_input?.to === "string" ? ev.tool_input.to : null;
   /** Ask the owner through the permit route and wait. Always returns an answer: no answer is a deny (fail closed). */
   const ask = async (): Promise<{ allow: boolean; message: string }> => {
@@ -266,20 +256,16 @@ export async function runHook(provider: Provider, raw: Json, deps: Deps): Promis
       await post("ToolFinished", { tool, target, tool_use_id: useId, ok: true, ms: null }, `post:${session}:${useId}`);
       return delivery(inject);
     case "turnEnd":
-      await post("TurnEnded", { turn, reason: "answer", text: clip(ev[t.answerKey], 400), usage: null }, `turn:${session}:${turn}:end`); // usage comes from the transcript
+      { const end = await endTurn(); await post("TurnEnded", { turn: end, reason: "answer", text: clip(ev[t.answerKey], 400), usage: null }, `turn:${session}:${end}:end`); } // usage comes from the transcript
       // A block starts the turn again; the next Stop says stop_hook_active and must end it, or the turn never ends.
       return ev.stop_hook_active === true ? none : delivery((reason) => t.block?.(reason) ?? { decision: "block", reason });
     case "interrupt":
-      await post("TurnEnded", { turn, reason: "interrupted", text: null, usage: null }, `turn:${session}:${turn}:end`);
+      { const end = await endTurn(); await post("TurnEnded", { turn: end, reason: "interrupted", text: null, usage: null }, `turn:${session}:${end}:end`); }
       return none;
     case "awaiting":
       if (t.askOn === "awaiting") return asked();
       if (t.awaitingType && ev.notification_type !== t.awaitingType) return none;
       await post("AwaitingInput", { reason: "permission", tool: ev.tool_name ?? ev.details?.toolName ?? null, message: clip(ev.message, 200) }, `await:${session}:${stamp || turn || tool}`);
-      return none;
-    case "bye":
-      if (!(deps.once ?? onceFile)(`bye:${session}`)) return none;
-      await call("POST", "/bye", { reason: ev.reason ?? "exit" });
       return none;
   }
 }
@@ -287,9 +273,9 @@ export async function runHook(provider: Provider, raw: Json, deps: Deps): Promis
 /** The process: stdin → runHook → stdout. Any failure is an empty answer and exit 0. */
 async function main() {
   const provider = process.argv[2] as Provider;
-  if (!(provider in TABLES)) { process.stderr.write("usage: hook.ts <codex|gemini|antigravity>\n"); return; }
+  if (!(provider in TABLES)) { process.stderr.write("usage: hook.ts <codex|antigravity>\n"); return; }
   try {
-    const url = process.env.AGENTNET_URL ?? "", file = process.env.AGENTNET_TOKEN_FILE ?? "";
+    const url = process.env.AGENTNET_URL ?? "", file = process.env.AGENTNET_TOKEN_FILE || (process.env.AGENTNET_AGENT && process.env.AGENTNET_HOME ? `${process.env.AGENTNET_HOME}/agents/${process.env.AGENTNET_AGENT}/token` : ""); // the env scrub may strip the first
     if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url) || !file) return; // the bearer token only ever goes to this machine
     const token = readFileSync(file, "utf8").trim(), ev = JSON.parse(await Bun.stdin.text()) as Json;
     const ac = new AbortController();

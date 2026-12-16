@@ -117,3 +117,6 @@ export function foldTip(c: Col, b: Breakdown, measure: Measure, period: string) 
   const each = c.models.map((m) => `${nameOf(m.model)} ${valueText(measure === "cost" ? cents(sum(partsOf(m, "cost"))) : sum(partsOf(m, measure)), measure)}`).join(" · ");
   return { head: c.title, value: valueText(c.value, measure), share: `${each} · ${(b.total ? (c.value / b.total) * 100 : 0).toFixed(1)}% of ${period}`, foot: "" };
 }
+
+/** The chart heading: the measure, the window, and for cost the words every USD figure carries. */
+export const chartHeading = (m: Measure, win: string): string => `${MEASURES.find(([x]) => x === m)![1]}, ${win === "weekly" ? "this week" : "last 5 hours"}${m === "cost" ? ", at list price" : ""}`;

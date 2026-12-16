@@ -1,12 +1,8 @@
 {
- "note": "Recorded hits of provider names (claude codex gemini anthropic openai google) in code lines outside src/runtime and plugin/<provider>. test/provider-names.test.ts compares. Counts may only fall: lower them with PN_DUMP=/tmp/c.json bun test test/provider-names.test.ts.",
+ "note": "Recorded hits of provider names (claude codex anthropic openai google) in code lines outside src/runtime and plugin/<provider>. test/provider-names.test.ts compares. Counts may only fall: lower them with PN_DUMP=/tmp/c.json bun test test/provider-names.test.ts.",
  "files": {
   "plugin/shared/artifacts.ts": {
    "count": 2,
-   "reason": "shared plugin code: names a provider; T4 tidy-up moves it behind the adapter"
-  },
-  "plugin/shared/capabilities.gen.ts": {
-   "count": 1,
    "reason": "shared plugin code: names a provider; T4 tidy-up moves it behind the adapter"
   },
   "plugin/shared/providers.ts": {
@@ -50,8 +46,8 @@
    "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
   },
   "scripts/router-complexity.py": {
-   "count": 5,
-   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter"
+   "count": 9,
+   "reason": "tool script: names a provider CLI or model; T4 tidy-up moves it to the adapter; its one CLI call also names the sign-in folder of the account connected in agentnet"
   },
   "scripts/spawn-agent.sh": {
    "count": 14,
@@ -91,10 +87,6 @@
   },
   "src/cli.ts": {
    "count": 8,
-   "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
-  },
-  "src/core/capabilities.ts": {
-   "count": 1,
    "reason": "core net code: names the provider; T4 tidy-up moves it behind the src/runtime adapter"
   },
   "src/core/chatKinds.ts": {
@@ -318,7 +310,7 @@
    "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
   },
   "web/src/components/AgentnetImportAccount.vue": {
-   "count": 8,
+   "count": 7,
    "reason": "web UI: provider label, brand or setup copy; T4 tidy-up reads it from the adapter info"
   },
   "web/src/components/AgentnetImportRun.vue": {

@@ -5,7 +5,7 @@
 // added by hand. org-approval-mcp-input.txt is a real Claude Code 2.1.334 MCP dialog with input fields (an ask rule, a plugin
 // ahead of agentnet that keeps the classic events), its rule lines and choices replaced by hand with the organization's.
 import { describe, expect, test } from "bun:test";
-import { parsePermission, pressPermission } from "./paneDialog";
+import { parsePermission, pressPermission, promptUp } from "./paneDialog";
 import { fakePane, screen } from "../../test/fixtures/dialogs/fake";
 
 const labels = (name: string) => parsePermission(screen(name))!.options.map((o) => o.label);
@@ -46,6 +46,17 @@ describe("what the pane shows", () => {
     expect(org.detail).toStartWith("fx — Create Session Tool: (MCP)\nfileKey: \"AB12cd\"");
     expect(org.detail).toContain("Your organization requires approval for this tool");
     expect(labels("org-approval-mcp-input")).toEqual(["Yes", "No"]);
+  });
+  test("AGENT-1268: the owner's organization dialog has a lowercase footer (esc to cancel) and is read and pressed", () => {
+    const org = parsePermission(screen("org-approval-lowercase-footer"))!;
+    expect(org).toMatchObject({ title: "Tool use", question: "Do you want to proceed?" });
+    expect(org.options.map((o) => o.label)).toEqual(["Yes", "No"]);
+    expect(org.detail).toContain("Your organization requires approval for this tool");
+    expect(org.hash).toBe(parsePermission(screen("org-approval-mcp-input"))!.hash);
+    expect(promptUp(screen("org-approval-lowercase-footer"))).toBe(true);
+    const p = fakePane(screen("org-approval-lowercase-footer"));
+    expect(pressPermission(org.hash, 1, p)).toBe("");
+    expect(p.entered).toBe("No");
   });
   test("a session with a name (claude -n, as every agent has) draws its name rule under the dialog", () => {
     expect(screen("mcp-tool-named").trimEnd()).toEndWith(" termdemo ─");
@@ -111,3 +122,25 @@ describe("a choice pressed in the pane", () => {
     expect(pressPermission(hashOf(p.text), 0, p)).toBe("Enter was pressed, but the same dialog is still on screen.");
   });
 });
+
+// The question Claude Code asks after /model (captured live: root's captures/4-model-dialog.txt).
+const SWITCH_DIALOG = screen("model-switch");
+test("parsePermission reads the Switch model dialog: title, detail and both options", () => {
+  const d = parsePermission(SWITCH_DIALOG)!;
+  expect(d.title).toBe("Switch model?"); expect(d.detail).toContain("slower and use more tokens");
+  expect(d.options).toEqual([{ label: "Yes, switch to Sonnet 5.5", selected: true }, { label: "No, go back", selected: false }]);
+  expect(parsePermission(SWITCH_DIALOG.replace("❯ 1.", "  1.").replace("    2.", "❯ 2."))!.hash).toBe(d.hash); // the cursor does not change the hash
+});
+test("a screen with no such dialog is no dialog", () => { expect(parsePermission("Haiku 5.5\n❯ \n")).toBeNull(); expect(parsePermission(SWITCH_DIALOG.replace("Switch model?", "Something else"))).toBeNull(); });
+for (const title of ["Switch model?", "Change effort level?"]) {
+  test(title + " sends only the owner's Enter or Escape", () => {
+    for (const [n, key] of ["Enter", "Escape"].entries()) {
+      let text = SWITCH_DIALOG.replace("Switch model?", title);
+      const sent: string[][] = [];
+      expect(pressPermission(parsePermission(text)!.hash, n, {
+        capture: () => text, pause() {}, keys(k) { sent.push(k); text = ""; },
+      })).toBe("");
+      expect(sent).toEqual([[key]]);
+    }
+  });
+}

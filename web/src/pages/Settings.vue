@@ -3,6 +3,7 @@
 // Versions and updates, the director (with its Claude account and "Reset director": stop it, forget its folder and
 // session, show the first-run setup again; confirmed inline, never a browser confirm()), the servers or paired
 // devices, and this device. The desktop app adds its own updater, its saved servers and the service controls.
+import { openMove } from "../ui/setupMove";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { themePref, setThemePref, type ThemePref } from "../theme";
 import UpdateSheet from "../components/UpdateSheet.vue";
@@ -185,6 +186,10 @@ async function copyDiagnostics() {
         </div>
         <div v-for="d in health?.deprecations ?? []" :key="d" class="sx-ban" role="status"><Icon name="triangle-alert" :size="14" /><span class="grow">{{ d }}</span></div>
 
+        <section class="sx-sec" aria-labelledby="st-setup">
+          <h2 id="st-setup" class="sx-h" style="--th:212"><Icon name="bot" :size="14" />Agent setup</h2>
+          <div class="sx-card"><div class="sx-r"><span class="st-k"><span class="k">Bring your setup</span><span class="s">Choose what new agents get, or undo a copy.</span></span><span class="sx-v"><button type="button" class="sx-b" @click="openMove">Review setup</button></span></div></div>
+        </section>
         <section class="sx-sec" aria-labelledby="st-this">
           <h2 id="st-this" class="sx-h" style="--th:212"><Icon name="laptop" :size="14" />{{ device }}</h2>
           <div class="sx-card">

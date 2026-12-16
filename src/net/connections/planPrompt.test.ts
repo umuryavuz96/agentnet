@@ -120,3 +120,17 @@ test("N comes from the prompt alone: no plan line parses, three plans still show
   await wait(() => existsSync(join(tmp, ".signed")));
   expect(picks()).toEqual(["3"]);
 });
+
+test("a partial parse (2 of 3 plan lines parse) still shows all 3 buttons, named Plan 1..Plan 3; a pick of 3 signs in", async () => {
+  Object.assign(process.env, { FAKE_PLANS: "3", FAKE_PLANFMT: "partial" });
+  await p.startProvider("antigravity", { method: "paste-code" });
+  await p.sendCode("antigravity", { code: "good-code" });
+  let v = await view();
+  for (let i = 0; i < 150 && v.login?.state !== "waiting-choice"; i++) { await Bun.sleep(30); v = await view(); }
+  expect(v.login?.choices).toEqual([{ n: 1, label: "Plan 1" }, { n: 2, label: "Plan 2" }, { n: 3, label: "Plan 3" }]);
+  expect(v.login?.noun).toBe("Plan");
+  expect((await panel("choice", { n: 3 })).status).toBe(200);
+  await wait(() => existsSync(join(tmp, ".signed")));
+  expect(picks()).toEqual(["3"]);
+  expect((await view()).status.connected).toBe(true);
+});

@@ -33,6 +33,9 @@ import { directorRowState, launchErrorLine } from "../ui/launchText";
 import { restWord } from "../cardline";
 import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
 import { can, finishLeft, freshView, runsNow } from "../next/agents/agent";
+import { restartAgent } from "../next/agents/actions";
+import { stopAgent } from "../next/agents/despawn";
+import { failedFor, startFailedWords } from "../startFailed";
 
 const props = withDefaults(defineProps<{
   row: AgentRow | null; name: string; id?: string; dir?: boolean; lead?: boolean; sel?: boolean;
@@ -72,7 +75,13 @@ const st0 = computed<St>(() => {
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
-const word = computed(() => freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
+// AGENT-1273: a start that failed stays on the map with its reason, Retry and Remove
+const sf = computed(() => !isRoot.value && !!props.row?.startFailed);
+const sfText = computed(() => (sf.value ? startFailedWords(props.row?.startFailed) : null));
+const sfBusy = ref(false);
+const retry = async () => { sfBusy.value = true; try { await restartAgent(props.name); } finally { sfBusy.value = false; } };
+const remove = async () => { sfBusy.value = true; try { await stopAgent(props.name); } finally { sfBusy.value = false; } };
+const word = computed(() => (sf.value ? "Start failed" : null) ?? freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
 // one ripple per state change, none on first paint
 const rip = ref(0);
 watch(st, () => { rip.value++; });
@@ -112,7 +121,7 @@ const hooked = computed<ReturnType<typeof hookCard>>((prev) => {
 const marks = computed(() => marksOf(props.row?.recentTools));
 const cost = computed(() => costText(props.row?.cost));
 const finish = computed(() => finishLeft(props.row, net.now)); // a finished agent waits for its boss: the server finishes it then
-const runTime = computed(() => { const r = props.row, t0 = r?.spawnedAt; return t0 ? runText((gone.value ? r.lifeSince : net.now) - t0) : ""; });
+const runTime = computed(() => { const r = props.row, t0 = r?.spawnedAt, f = r ? failedFor(r, net.now) : null; if (f != null) return `failed ${runText(f)} ago`; return t0 ? runText((gone.value ? r.lifeSince : net.now) - t0) : ""; });
 const needs = computed(() => (props.row && props.row.life !== "gone" ? props.row.needs ?? [] : []));
 const foot = computed(() => !!props.row && (!!finish.value || !!cost.value || !!runTime.value || marks.value.length > 0 || !!props.kids));
 
@@ -138,7 +147,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 </script>
 
 <template>
-  <div ref="el" :class="['fcard', 'anc', 's-' + st, { dir: isRoot, sel, hot: isHot, near, norow: !row, ctxl: ctx != null }]" :data-id="id ?? row?.id ?? name" :data-s="st" :style="{ '--ah': hue }" role="button" tabindex="0" :aria-pressed="sel ? 'true' : 'false'"
+  <div ref="el" :class="['fcard', 'anc', 's-' + st, { sf, dir: isRoot, sel, hot: isHot, near, norow: !row, ctxl: ctx != null }]" :data-id="id ?? row?.id ?? name" :data-s="st" :style="{ '--ah': hue }" role="button" tabindex="0" :aria-pressed="sel ? 'true' : 'false'"
     @click="emit('pick')" @keydown.enter.self.prevent="emit('pick')" @keydown.space.self.prevent="emit('pick')" @pointerenter="onEnter" @pointerleave="onLeave" @pointermove="onMove">
     <i class="fsh" aria-hidden="true" />
     <span class="ffx" aria-hidden="true">
@@ -180,8 +189,9 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 
     <template v-if="row">
       <GoalLine :held="row.held" />
-      <span v-if="hook !== undefined || failText || blockedOn || pl || doing" :class="['fact', { hooked, stepped: !blockedOn && pl && 'no' in pl }]" :data-map="hook !== undefined ? '' : undefined">
+      <span v-if="hook !== undefined || failText || sfText || blockedOn || pl || doing" :class="['fact', { hooked, stepped: !blockedOn && pl && 'no' in pl }]" :data-map="hook !== undefined ? '' : undefined">
         <span v-if="failText" :key="'f' + failText" class="fline bad fx" :title="failText">{{ shortenAt(failText, STEP_MAX) }}</span>
+        <span v-else-if="sfText" :key="'s' + sfText" class="fline bad fx" :title="sfText"><b>Start failed</b> · {{ sfText }}</span>
         <span v-else-if="blockedOn" :key="'b' + blockedOn" class="fline bad fx" :title="blockedOn">Blocked: {{ shortenAt(blockedOn, STEP_MAX - 9) }}</span>
         <span v-else-if="pl && 'no' in pl" :key="pl.no" class="fline fstep fx" :title="pl.text"><span class="fno">{{ pl.no }}</span>{{ pl.text }}</span>
         <span v-else-if="pl" :key="'job' + pl.ended.id" class="fline fx" :title="ended">{{ shortenAt(ended, STEP_MAX) }}</span>
@@ -189,7 +199,7 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
         <HookAct v-if="hooked" :hook="hooked" />
       </span>
 
-      <TrailLine :row="row" />
+      <TrailLine v-if="!sf" :row="row" />
       <!-- Cards view: a sign-in it needs. On the map the strip stands under the card (MapNeeds.vue) -->
       <div v-if="acts && needs.length" class="fneed"><NeedSignIn v-for="n in needs" :key="needKey(n)" compact :agent="name" :live="row.life === 'live'" :runs="runsNow(row)" :need="n" @token="emit('details')" /></div>
       <span v-if="foot" class="fft">
@@ -201,6 +211,10 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
       <span v-if="offer" class="acts" @click.stop @keydown.stop>
         <button v-if="can(row, 'resume')" type="button" class="cta" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')"><template v-if="boot">{{ launch.word.value }}</template><template v-else>Resume director <Icon name="arrow-up-right" :size="14" /></template></button>
         <button type="button" class="fresh" :disabled="boot" @click="emit('fresh')">Start fresh</button>
+      </span>
+      <span v-else-if="sf" class="acts" @click.stop @keydown.stop @pointerdown.stop>
+        <button type="button" class="cta" :disabled="sfBusy" @click="retry"><Icon name="rotate-ccw" :size="14" /> Retry</button>
+        <button type="button" class="fresh" :disabled="sfBusy" @click="remove">Remove</button>
       </span>
       <span v-else-if="acts" class="acts" @click.stop @keydown.stop>
         <button v-if="can(row, 'screen')" type="button" class="btn sm" :disabled="btnOff" :title="btnTip" :aria-label="`Open ${name} in Terminal`" @click="emit('open')"><Icon name="square-terminal" :size="14" /> Open</button>
@@ -230,8 +244,9 @@ const onMove = (e: PointerEvent) => { const c = el.value; if (!c || e.pointerTyp
 .fcard:focus-visible{outline:2px solid var(--sel);outline-offset:3px}
 /* idle agents step back; a stopping one too. The box stays opaque: --dim mixes its fill with the canvas and dims the content */
 .fcard.s-idle:not(.sel):not(.hot):not(:focus-visible){--dim:55%}
-.fcard:is(.s-stopping,.s-closed,.s-failed):not(.sel):not(.hot){--dim:60%}
-.fcard:is(.s-idle,.s-stopping,.s-closed,.s-failed) > :not(.fsh,.fsheen){opacity:var(--dim,1);transition:opacity var(--hd) var(--he)}
+.fcard:is(.s-stopping,.s-closed,.s-failed):not(.sel):not(.hot):not(.sf){--dim:60%}
+.fcard.sf{--sc:var(--bad)}
+.fcard:is(.s-idle,.s-stopping,.s-closed,.s-failed):not(.sf) > :not(.fsh,.fsheen){opacity:var(--dim,1);transition:opacity var(--hd) var(--he)}
 /* rings: selection (::before), needs you and the message glow (::after; the map animates its opacity) */
 .fcard::before,.fcard::after{content:"";position:absolute;inset:-2px;border-radius:18px;pointer-events:none;opacity:0;z-index:3}
 .fcard::before{box-shadow:0 0 0 2px var(--sel);transition:opacity .16s ease}

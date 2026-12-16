@@ -36,22 +36,22 @@ function pick(bin: string, cfg: string, more: string[] = ["--brief", brief], hom
 const two = () => reader(answer(2));
 
 test("the hours of the brief's steps pick the model and the effort, and the audit line shows hours and percentile", () => {
-  expect(pick(two(), config(2)).out).toMatch(/^mode=normal model=opus effort=high hours=4 pct=\d+ usage=0 pace=none reason=4h in 2 pieces, priority balance; risk0 backend$/);
+  expect(pick(two(), config(2)).out).toMatch(/^mode=normal tier=big model=opus effort=high hours=4 pct=\d+ usage=0 pace=none reason=4h in 2 pieces, priority balance; risk0 backend$/);
   expect(pick(two(), config(1)).out).toMatch(/model=sonnet effort=medium hours=1 /);
   expect(pick(two(), config(0)).out).toMatch(/model=haiku effort=low hours=0\.25 /);
 });
 
 test("the limits come from one formula: (cost of the next model - cost) / ((failure rate - failure rate of the next model) x g)", () => {
   const p = Bun.spawnSync(["bash", "scripts/pick-model.sh", "--mode-json", "--usage", "0"], { cwd: REPO, env: { PATH: process.env.PATH ?? "", HOME: tmp("an-cx-home-"), MODEL_ROUTING_FILE: "/nonexistent" } });
-  const j = JSON.parse(p.stdout.toString()) as { priority: string; bands: { max_hours: number | null; model: string; effort: string }[]; limits: Record<string, { max_hours: number | null; model: string }[]> };
+  const j = JSON.parse(p.stdout.toString()) as { priority: string; bands: { max_hours: number | null; tier: string; effort: string }[]; limits: Record<string, { max_hours: number | null; tier: string }[]> };
   const cx = JSON.parse(readFileSync(join(REPO, "config", "model-routing.json"), "utf8")).complexity;
   const rate = cx.fail_rate.value, cost = cx.cost.value, g = cx.fail_cost.value[cx.priority.value];
   const lim = (a: string, b: string) => Math.round(((cost[b] - cost[a]) / ((rate[a] - rate[b]) * g)) * 100) / 100;
   expect(j.priority).toBe(cx.priority.value);
-  expect(j.bands.map((b) => `${b.model}/${b.effort}`)).toEqual(["haiku/low", "sonnet/medium", "sonnet/high", "opus/medium", "opus/high"]);
-  expect(j.bands[0]!.max_hours).toBe(lim("haiku", "sonnet")); expect(j.bands[2]!.max_hours).toBe(lim("sonnet", "opus")); expect(j.bands[4]!.max_hours).toBeNull();
-  // a model with no failure rate (no paired runs) has no band: it runs only when it is named
-  expect(j.bands.some((b) => b.model === "fable")).toBe(false);
+  expect(j.bands.map((b) => `${b.tier}/${b.effort}`)).toEqual(["small/low", "medium/medium", "medium/high", "big/medium", "big/high"]);
+  expect(j.bands[0]!.max_hours).toBe(lim("small", "medium")); expect(j.bands[2]!.max_hours).toBe(lim("medium", "big")); expect(j.bands[4]!.max_hours).toBeNull();
+  // a tier with no failure rate (no paired runs) has no band: it runs only when it is named
+  expect(j.bands.some((b) => b.tier === "top")).toBe(false);
   // a higher g (quality) moves every limit down, a lower g (cost) up
   const first = (name: string) => j.limits[name]![0]!.max_hours!;
   expect(first("quality")).toBeLessThan(first("balance")); expect(first("balance")).toBeLessThan(first("cost"));
@@ -66,7 +66,7 @@ test("the priority is the owner's one control: the same job runs on a stronger m
 
 test("the reader fails twice: the default tier from the config runs and the audit line says so", () => {
   const bad = reader("not json"), r = pick(bad, config(2));
-  expect(r.out).toMatch(/^mode=normal model=sonnet effort=medium hours=n\/a pct=n\/a .*reason=reader failed: default; /);
+  expect(r.out).toMatch(/^mode=normal tier=medium model=sonnet effort=medium hours=n\/a pct=n\/a .*reason=reader failed: default; /);
   expect(count(bad)).toBe(2); expect(r.code).toBe(0);
   // the default is a config value
   expect(pick(reader("not json"), config(2, { default: { model: "opus", effort: "low" } })).out).toMatch(/model=opus effort=low hours=n\/a/);
@@ -113,8 +113,8 @@ test("the inputs of the old score do not decide: scope, novelty, expectation wor
 
 test("the usage modes stay: careful takes the limits of its own priority and one effort level less, eco caps, reserve refuses", () => {
   const careful = pick(two(), config(1), ["--brief", brief, "--windows", "five_hour=52/2.5"]);
-  expect(careful.out).toMatch(/^mode=careful model=haiku effort=low hours=1 .*priority cost; .*careful:-1 effort/);
-  expect(pick(two(), config(2), ["--brief", brief, "--windows", "five_hour=85/2.5"]).out).toMatch(/^mode=eco model=sonnet effort=medium hours=4 .*eco:cap sonnet\/medium/);
+  expect(careful.out).toMatch(/^mode=careful tier=small model=haiku effort=low hours=1 .*priority cost; .*careful:-1 effort/);
+  expect(pick(two(), config(2), ["--brief", brief, "--windows", "five_hour=85/2.5"]).out).toMatch(/^mode=eco tier=medium model=sonnet effort=medium hours=4 .*eco:cap medium\/medium/);
   const stop = pick(two(), config(2), ["--brief", brief, "--windows", "five_hour=96/2.5"]);
   expect(stop.code).toBe(2); expect(stop.err).toContain("BLOCKED: reserve mode");
 });
@@ -131,7 +131,7 @@ test("a config file of the old score system still works: its keys are not read a
 });
 
 test("estimate: the steps add up, each one and the job get a place among the public tasks, and the place is display only", () => {
-  const cfg = { reader: "haiku", timeout_s: 20, priority: "balance", default: { model: "sonnet", effort: "medium" }, fail_rate: { haiku: 0.96, sonnet: 0.78, opus: 0.61 }, cost: { haiku: 0.5, sonnet: 1, opus: 2.41 }, fail_cost: { balance: 4 },
+  const cfg = { reader: "haiku", timeout_s: 20, priority: "balance", default: { tier: "medium", effort: "medium" }, fail_rate: { small: 0.96, medium: 0.78, big: 0.61 }, cost: { small: 0.5, medium: 1, big: 2.41 }, fail_cost: { balance: 4 },
     weights: { intercept: 0, log2_minutes: 0.5, new_ground: 0, ambiguity: 0, check: 0, log2_files: 0 } };
   const run = (...more: string[]) => JSON.parse(Bun.spawnSync(["python3", "scripts/router-complexity.py", "estimate", "--brief", brief, "--json", "--cfg", JSON.stringify(cfg), ...more],
     { cwd: REPO, env: { PATH: process.env.PATH ?? "", HOME: tmp("an-cx-home-"), AGENTNET_HOME: tmp("an-cx-home-"), AGENTNET_CLAUDE_BIN: two() } }).stdout.toString());
@@ -146,7 +146,22 @@ test("estimate: the steps add up, each one and the job get a place among the pub
   }
   expect(all.pct).toBeGreaterThanOrEqual(Math.max(...all.pieces.map((p: { pct: number }) => p.pct))); // a sum of steps sits at or above its largest step
   expect(all.legend).toContain("display only"); expect(all.legend).toContain("a job is a sum of steps");
-  expect(all.pick.model).toBe(all.bands.find((b: { max_hours: number | null }) => b.max_hours === null || all.hours <= b.max_hours).model); // from the limits alone
+  expect(all.pick.tier).toBe(all.bands.find((b: { max_hours: number | null }) => b.max_hours === null || all.hours <= b.max_hours).tier); // from the limits alone
+});
+
+test("tiers (AGENT-1289): an old user file keyed by Claude alias migrates (haiku small, sonnet medium, opus big, fable top); model= stays next to tier=", () => {
+  const f = join(tmp("an-cx-cfg-"), "model-routing.json");
+  writeFileSync(f, JSON.stringify({ complexity: { weights: { value: { intercept: 2, log2_minutes: 0, new_ground: 0, ambiguity: 0, check: 0, log2_files: 0 } }, fail_cost: { value: G },
+    fail_rate: { value: { haiku: 0.96, sonnet: 0.78, opus: 0.61 } }, cost: { value: { haiku: 0.5, sonnet: 1, opus: 2.41 } }, default: { value: { model: "opus", effort: "low" } } },
+    usage: { modes: { eco: { builder_max_model: { value: "opus" }, light_model: { value: "sonnet" } } } } }));
+  const r = pick(two(), f);
+  expect(r.err).not.toContain("invalid"); expect(r.out).toMatch(/^mode=normal tier=big model=opus effort=high hours=4 /);
+  expect(pick(reader("not json"), f).out).toMatch(/^mode=normal tier=big model=opus effort=low hours=n\/a/); // default.model opus -> default.tier big
+  expect(pick(two(), f, ["--brief", brief, "--windows", "five_hour=85/2.5"]).out).toMatch(/^mode=eco tier=big model=opus effort=medium .*eco:cap big\/medium/); // eco cap opus -> big
+  expect(pick(two(), f, ["--brief", brief, "--role", "lookup", "--windows", "five_hour=85/2.5"]).out).toMatch(/^mode=eco tier=medium model=sonnet /); // light cap sonnet -> medium
+  // a named Claude alias or a tier: both name the tier
+  expect(pick(two(), config(0), ["--brief", brief, "--explicit", "top"]).out).toMatch(/^mode=normal tier=top model=fable /);
+  expect(pick(two(), config(0), ["--brief", brief, "--explicit", "opus"]).out).toMatch(/^mode=normal tier=big model=opus .*explicit:opus/);
 });
 
 test("the public table in the repo holds numbers and public task ids only", () => {

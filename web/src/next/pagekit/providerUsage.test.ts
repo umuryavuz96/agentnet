@@ -4,7 +4,7 @@ import type { ProviderUsage } from "./providerUsage";
 
 const g = globalThis as Record<string, unknown>;
 g.location ??= { href: "http://agentnet.test/", hash: "", pathname: "/" };
-const { costWords, gaugesOf, resetWords, tokenWords } = await import("./providerUsage");
+const { costLine, costWords, gaugesOf, resetWords, tokenWords } = await import("./providerUsage");
 
 const tk = { input: 1_200_000, cachedInput: 300_000, output: 45_000 };
 export const FIXTURE: ProviderUsage[] = [
@@ -84,5 +84,16 @@ describe("side menu blocks", () => {
   test("the sidebar draws the muted line", () => {
     const src = readFileSync(new URL("../../components/Sidebar.vue", import.meta.url), "utf8");
     expect(src).toMatch(/v-if="b\.none"[^>]*>\{\{ NO_READING \}\}/);
+  });
+});
+
+describe("costLine", () => {
+  test("USD is at list price; a plan adds 'included in plan'", () => {
+    expect(costLine({ costUsd: 12.5, included: false })).toBe("$12.50 at list price");
+    expect(costLine({ costUsd: 12.5, included: true })).toBe("$12.50 at list price, included in plan");
+  });
+  test("no price reading is never $0.00", () => {
+    expect(costLine({ costUsd: null, included: true })).toBe("Included in plan");
+    expect(costLine({ costUsd: null, included: false })).toBe("–");
   });
 });

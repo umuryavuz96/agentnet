@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from "bun:test";
-(globalThis as { location?: URL }).location ??= new URL("http://page.test/");
+import "../testPage";
 const R = await import("./refer");
 
 const line = { id: 4, text: "Use port 4100 for the scratch server", ref: { kind: "msg", source: "chat", label: "msg", target: { agent: "alpha", item: "a9" } } };

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { bootPrompt } from "./providerStart";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -331,8 +332,8 @@ describe("automatic prompts are never the owner", () => {
 
 describe("a transcript that is not Claude Code's", () => {
   const { resolveRuntime } = require("../runtime") as typeof import("../runtime");
-  test("Codex and Gemini lines give chat items through the runtime's parser (owner 14326: the chat of both was empty)", () => {
-    for (const [kind, file] of [["codex", "codex/rollout-1.jsonl"], ["gemini", "gemini/session-1.jsonl"]] as const) {
+  test("Codex lines give chat items through the runtime's parser (owner 14326: the chat of both was empty)", () => {
+    for (const [kind, file] of [["codex", "codex/rollout-1.jsonl"]] as const) {
       const path = join(import.meta.dir, "..", "..", "test", "fixtures", file);
       expect(new FeedParser(path, "x", () => null).items.length).toBe(0);
       const claudeOnly = new FeedParser(path, "x", () => null); claudeOnly.update();
@@ -342,6 +343,30 @@ describe("a transcript that is not Claude Code's", () => {
       expect(kinds.has("owner")).toBe(true);
       expect(kinds.has("assistant")).toBe(true);
     }
+  });
+  test("an owner line from a runtime's parser loses the chat mark and claims the sent bubble, as a Claude line does", () => {
+    // Live 2026-12-15 (Codex app-server): the host sends the owner text with the chat mark; the page showed it twice, once with the mark
+    const dir = mkdtempSync(join(tmpdir(), "feed-own-")), path = join(dir, "r.jsonl"), ts = "2026-12-15T16:49:53.000Z";
+    const line = { timestamp: ts, type: "response_item", payload: { type: "message", role: "user", id: "u1", content: [{ type: "input_text", text: withChatOrigin("Reply PONG") }] } };
+    const boot = { ...line, payload: { ...line.payload, id: "u0", content: [{ type: "input_text", text: "[agentnet:boot] You are x on agentnet (boss: root)." }] } };
+    writeFileSync(path, JSON.stringify(boot) + "\n" + JSON.stringify(line) + "\n");
+    const claims: string[] = [];
+    const p = new FeedParser(path, "x", (_a, t) => { claims.push(t); return { nonce: "n1" }; }).reading(resolveRuntime({ provider: "codex" })); p.update();
+    const own = p.items.filter((i) => i.kind === "owner");
+    expect(own.map((i) => i.text)).toEqual(["Reply PONG"]);
+    expect(own[0]?.nonce).toBe("n1");
+    expect(claims).toEqual(["Reply PONG"]);
+    expect(p.items.filter((i) => i.kind === "event").length).toBe(1); // the boot prompt is agentnet's, never the owner
+  });
+  test("a Codex chat starts with one folded start line: no AGENTS.md text, no context, no bubble of the owner", () => {
+    const dir = mkdtempSync(join(tmpdir(), "feed-cx-")), path = join(dir, "r.jsonl");
+    const row = (id: string, text: string) => JSON.stringify({ timestamp: "2026-12-16T10:19:51.289Z", type: "response_item", payload: { type: "message", role: "user", id, content: [{ type: "input_text", text }] } }) + "\n";
+    writeFileSync(path, row("u0", "# AGENTS.md instructions\n\n<INSTRUCTIONS>\n# Core rules\n</INSTRUCTIONS>") + row("u1", "<environment_context>\n  <cwd>/x</cwd>\n</environment_context>")
+      + row("u2", bootPrompt("probe-1", "root", "say PONG", true)) + row("u3", "How do AGENTS.md files work?"));
+    const p = new FeedParser(path, "x", () => null).reading(resolveRuntime({ provider: "codex" })); p.update();
+    expect(p.items.filter((i) => i.kind === "owner").map((i) => i.text)).toEqual(["How do AGENTS.md files work?"]);
+    expect(p.items.filter((i) => i.kind === "event").length).toBe(1);
+    expect(JSON.stringify(p.items)).not.toContain("Core rules");
   });
   test("a Claude runtime keeps the Claude reader", () => {
     const p = new FeedParser(fx, "x", () => null).reading(resolveRuntime({})); p.update();

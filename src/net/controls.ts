@@ -7,7 +7,11 @@ import { audit, logEvent } from "../core/logger";
 import { problem, type Env } from "../core/http";
 import { nextRun } from "./cron";
 import { denyPermits } from "./permits";
-import { emit, flush, get, type Snapshot } from "./store";
+import { desiredOf, emit, flush, get, type Snapshot } from "./store";
+import { startFailedOf } from "./presence";
+import { db } from "../core/db";
+import { effortError } from "../runtime/modelInfo";
+import { livePut } from "./liveSettings";
 import { byName, enqueueMessage, holdForOwner, releaseOwnerHold, PANEL, resolveTo, retireAgent, subjectOf, NAME_RE, type AgentRow } from "./routes";
 import { agentSession, hasSession, realTmux, type Tmux } from "./windows";
 import { runtimeFor } from "../runtime";
@@ -22,6 +26,7 @@ import { terminalDo, WORDS } from "../agentd/host";
 import { pluginStaleRoutes } from "./pluginStale";
 import { pluginInstallRoutes } from "../runtime/pluginInstall";
 import { HOSTS, moveTo, reloadPlugins, restartAgent, type AgentDeps, type Host, type Refusal } from "./agentRestart";
+import { runLive, type LiveTermDeps } from "./liveTerminal";
 import { isHeld } from "./restartHold";
 import { startAgent, stopAgent, wakeAgent } from "./sleep";
 
@@ -110,7 +115,7 @@ export function adminAction(target: AgentRow, action: "stop" | "close" | "run-no
 }
 
 // ---------- run now ----------
-export interface RunDeps { spawn: (command: string, onExit?: (code: number) => void) => void; tmux: Tmux; kill?: Parameters<typeof retireAgent>[3] }
+export interface RunDeps extends LiveTermDeps { spawn: (command: string, onExit?: (code: number) => void) => void; tmux: Tmux; kill?: Parameters<typeof retireAgent>[3]; }
 const realRun: RunDeps = { tmux: realTmux, spawn: (command, onExit) => { const p = Bun.spawn(["/bin/bash", "-c", command], { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true }); p.unref(); if (onExit) void p.exited.then(onExit, () => onExit(-1)); } };
 /** all.cron escapes a literal % as \% (cron itself treats a bare % as a newline); the shell wants the plain character. */
 const unescapePct = (c: string) => c.replace(/\\%/g, "%");
@@ -122,7 +127,7 @@ export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}
     problem(c, r.code === "not-found" ? 404 : r.code === "director" ? 403 : r.code === "failed" ? 422 : 409, "Can't do that", r.detail, { code: r.code });
   const woken = (name: string) => { const session = NAME_RE.test(name) ? wakeAgent(name) : null; return session !== null ? { ok: true as const, session } : null; }; // "" = a loop with no terminal started
   /** A live agent with no process (the owner stopped it, or a wake did not go): Restart starts it as Start does, with Start's refusals. */
-  const started = async (name: string) => { const row = NAME_RE.test(name) ? byName(name) : null, s = row ? get(row.id) : null; return s?.life === "live" && s.asleepAt ? startAgent(name) : null; };
+  const started = async (name: string) => { const row = NAME_RE.test(name) ? byName(name) : null, s = row ? get(row.id) : null; if (!row || !s) return null; if (startFailedOf(desiredOf(row.id) ?? "stopped", s)) return startAgent(name, { fresh: !s.session, force: true, by: "panel" }); /* AGENT-1273: Retry on a failed start */ return s.life === "live" && s.asleepAt ? startAgent(name) : null; };
   api.post("/agentnet/agents/:name/reload", async (c) => {
     const name = String(c.req.param("name")), r = woken(name) ?? await reloadPlugins(name, deps);
     if (!r.ok) return refused(c, r);
@@ -190,6 +195,40 @@ export function agentControlRoutes(api: Hono<Env>, deps: RunDeps = realRun) {
     const told = adminAction(t, "run-now", line.job);
     audit(c.get("actor"), "agentnet.run-now", `${t.name}:${id}`, "ok", c.get("trace"));
     return c.json({ agent: t.name, id, kind: sched.kind, started: true, told });
+  });
+  // Change mode, model and effort of a running agent: the runtime says what it takes live (Runtime.liveSettings). 422: a value it does not offer.
+  // 409: it cannot apply that setting live, or the session refused the line. The settings go only into the live session: nothing restarts.
+  api.post("/agentnet/agents/:name/live-settings", async (c) => {
+    const t = find(String(c.req.param("name")));
+    if (!t) return problem(c, 404, "Not Found", "no live agent by that name");
+    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>, bad = (m: string) => problem(c, 422, "Can't do that", m);
+    const patch: { mode?: string; model?: string; effort?: string } = {};
+    for (const k of ["mode", "model", "effort"] as const) { if (b[k] === undefined) continue; if (typeof b[k] !== "string" || !b[k]) return bad(`${k} must be a non-empty string`); patch[k] = b[k] as string; }
+    if (!Object.keys(patch).length) return bad("send mode, model or effort");
+    const rt = runtimeFor(t.id), live = rt.liveSettings;
+    const cannot = (Object.keys(patch) as (keyof typeof patch)[]).find((k) => !live || !live[k]);
+    if (cannot) return problem(c, 409, "Can't do that", `${rt.label ?? rt.kind} cannot change ${cannot} in a running session.`);
+    if (patch.mode) {
+      const own = (rt.startModes?.() ?? []).map((m) => m.value); // one source: the modes the runtime lists (the same as the spawn route)
+      if (!own.includes(patch.mode)) return bad(`permissionMode ${patch.mode} is not a mode of ${rt.label ?? rt.kind}. It takes: ${own.join(", ") || "none"}`);
+    }
+    const row = db().query("SELECT model FROM agents WHERE id = ?").get(t.id) as { model: string | null } | null, why = effortError(rt, patch.model ?? row?.model, patch.effort);
+    if (why) return bad(why);
+    const w = rt.liveWire?.(patch);
+    if (!w) return problem(c, 409, "Can't do that", `${rt.label ?? rt.kind} cannot change settings in a running session.`);
+    if (!w.ok) return bad(w.reason);
+    if (rt.liveVia === "terminal") { // each wire value is a step typed into the session (mode: the key presses); a refused step is an error, nothing restarts
+      const steps = Object.entries(w.wire).map(([k, line]) => ({ key: k as "model" | "effort" | "mode", line, value: patch[k as "model" | "effort" | "mode"]! }));
+      const ran = await runLive(t.name, t.id, steps, deps);
+      if (!ran.ok) return problem(c, 409, "Can't do that", ran.detail, { code: ran.code });
+      audit(c.get("actor"), "agentnet.live-settings", `${t.name}:${Object.keys(patch).join(",")}:${ran.asked ? "asked" : "session"}`, "ok", c.get("trace"));
+      return ran.asked ? c.json({ agent: t.name, detail: "waiting for your answer", asked: ran.asked, from: "asked" }, 202) : c.json({ agent: t.name, applied: patch, from: "session" });
+    }
+    for (const [col, v] of [["model", patch.model], ["effort", patch.effort], ["permission_mode", patch.mode]] as const) if (v) db().run(`UPDATE agents SET ${col} = ? WHERE id = ?`, [v, t.id]);
+    emit({ agent: t.id, type: "SettingsChanged", data: { ...patch }, source: "service", ts: Date.now() }); flush(); // the card shows the new setting now
+    livePut(t.id, w.wire);
+    audit(c.get("actor"), "agentnet.live-settings", `${t.name}:${Object.keys(patch).join(",")}`, "ok", c.get("trace"));
+    return c.json({ agent: t.name, applied: patch, from: "next turn" });
   });
   api.get("/agentnet/agents/:name/mcp", (c) => {
     const t = find(String(c.req.param("name")));

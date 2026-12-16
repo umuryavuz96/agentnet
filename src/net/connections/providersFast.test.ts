@@ -1,5 +1,5 @@
 // The providers list answers fast (AGENT-1231): a status program that hangs gives unknown, then the cached answer.
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, jest, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,13 +49,22 @@ test("a late provider shows its last status; the background run ends and keeps t
 
 test("a timeout is unknown, not missing", async () => {
   writeFileSync(slow(), "");
-  const t = Date.now(), s = await p.statusOf((await import("../../runtime")).connectProviders().find((x) => x.kind === "codex")!);
-  expect(Date.now() - t).toBeLessThan(4_500);
+  jest.useFakeTimers();
+  let s: Awaited<ReturnType<typeof p.statusOf>>, elapsed: number;
+  const t = Date.now();
+  try {
+    const pending = p.statusOf((await import("../../runtime")).connectProviders().find((x) => x.kind === "codex")!);
+    jest.advanceTimersByTime(3_000);
+    s = await pending;
+    elapsed = Date.now() - t;
+  } finally { jest.useRealTimers(); }
+  expect(elapsed!).toBeLessThan(4_500);
   expect(s.connected).toBeNull();
   expect(s.missing).toBeFalsy();
 }, 10_000);
 
 test("the antigravity row asks `agy login --status`; a hanging agy is unknown, a missing one is missing", async () => {
+  delete process.env.AGENTNET_ANTIGRAVITY_BIN; // these tests look agy up on their own PATH (a stub in tmp, or an empty folder); test/preload.ts sets the bin again before the next test
   const bin = join(tmp, "bin"); mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "agy"), `#!/bin/sh\ntouch "${mark}"\nsleep 30\n`); chmodSync(join(bin, "agy"), 0o755);
   process.env.PATH = `${bin}:${saved.PATH}`;

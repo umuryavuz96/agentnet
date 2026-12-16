@@ -1,0 +1,50 @@
+// The composer's model, effort and mode switches (AGENT-1282 job d). The choices come only from the runtime view (GET v1/panel/runtimes):
+// no provider name lives here, and no mode is mapped to another one. A change posts to live-settings; the server answers 200 (it went into
+// the running session), 409 (this runtime cannot change that live, or the session refused) or 422 (a value it does not offer). Nothing restarts.
+import { EFFORTS } from "../../../../src/core/efforts";
+import { effortsOf, fitModel, modelsOf, modesOf, type RuntimeView } from "../agents/runtimes";
+import { api } from "../../ui/api";
+
+export interface Pick { value: string; label: string; hint?: string }
+/** One control: its choices, the value now, and why it is off (null: it works). */
+export interface Switch { items: Pick[]; value: string; off: string | null }
+export interface SwitchView { model: Switch; effort: Switch; mode: Switch; /** which of the three the runtime applies in the running session */ live: { mode: boolean; model: boolean; effort: boolean } }
+export interface AgentFacts { provider?: string; model?: string | null; effort?: string | null; permissionMode?: string | null }
+
+const NONE = { mode: false, model: false, effort: false };
+export function switchView(list: readonly RuntimeView[], a: AgentFacts | null | undefined): SwitchView {
+  const kind = a?.provider ?? "", r = list.find((x) => x.kind === kind), live = r?.liveSettings ?? NONE;
+  const why = (what: string) => (!r ? "This agent's runtime is not known here." : `${r.label} offers no ${what} choice.`);
+  const still = (what: "model" | "effort" | "mode") => (r && !live[what] ? `${r.label} cannot change ${what} in a running session.` : null); // the runtime does not take it live: off, with the reason
+  const models = !r ? [] : modelsOf(list, kind), cur = fitModel(list, kind, a?.model)?.id ?? a?.model ?? "";
+  const efforts = !r ? [] : effortsOf(list, kind, cur), modes = !r ? [] : modesOf(list, kind);
+  const mode = a?.permissionMode ?? modes[0]?.value ?? "";
+  return {
+    model: { items: models.map((m) => ({ value: m.id, label: m.label })), value: cur, off: still("model") ?? (models.length > 1 || (models.length === 1 && models[0]!.id !== cur) ? null : why("model")) },
+    effort: { items: efforts.map((e) => ({ value: e, label: e })), value: efforts.includes(a?.effort ?? "") ? a!.effort! : "", off: still("effort") ?? (efforts.length ? null : !r ? why("effort") : cur ? `${modelLabel(models, cur)} has no effort levels.` : why("effort")) },
+    mode: { items: modes.map((m) => ({ value: m.value, label: m.label, hint: m.hint })), value: mode, off: still("mode") ?? (modes.length > 1 ? null : why("mode")) },
+    live,
+  };
+}
+const modelLabel = (ms: { id: string; label: string }[], id: string) => ms.find((m) => m.id === id)?.label ?? id;
+
+export type Patch = { mode?: string; model?: string; effort?: string };
+export interface Outcome { kind: "live" | "asked" | "bad"; text: string }
+/** What the owner reads after a post. `err` is the thrown api error (null: 200). */
+export function outcome(err: { status?: number; message: string } | null, from?: string): Outcome {
+  if (from === "asked") return { kind: "asked", text: "Asked you" };
+  return err ? { kind: "bad", text: err.message } : { kind: "live", text: "from next turn" };
+}
+/** Post one change. */
+export async function change(agent: string, p: Patch): Promise<Outcome> {
+  try { const r = await api<{ from?: string }>(`v1/panel/agents/${encodeURIComponent(agent)}/live-settings`, { body: p }); return outcome(null, r.from); }
+  catch (e) { return outcome(e as { status?: number; message: string }); }
+}
+
+/** The patch for a new model. The model's efforts follow it: a current effort it does not offer is replaced, in the same patch, by the nearest lower level it offers (else its lowest). */
+export function modelPatch(list: readonly RuntimeView[], a: AgentFacts | null | undefined, model: string): Patch {
+  const offers = effortsOf(list, a?.provider ?? "", model), cur = a?.effort ?? "";
+  if (!cur || !offers.length || offers.includes(cur)) return { model };
+  const rank = (e: string) => EFFORTS.indexOf(e), lower = offers.filter((e) => rank(e) <= rank(cur));
+  return { model, effort: lower.length ? lower.reduce((x, y) => (rank(y) > rank(x) ? y : x)) : offers.reduce((x, y) => (rank(y) < rank(x) ? y : x)) };
+}

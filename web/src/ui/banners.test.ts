@@ -83,3 +83,8 @@ test("setup banner: the summary lists what changed, the director line has a butt
   expect([b.kind, b.details, b.action?.id, b.dismissUrl]).toEqual(["setup", ["a"], "move-director", "v1/panel/post-update/dismiss"]);
   expect(bannerList({ ...base, postUpdate: { changes: [], director: null } })[0]!.title).toBe("The director runs outside its own folder");
 });
+
+test("the setup copy offer opens a preview and can be deferred", () => {
+  const b = bannerList({ ...none, setupMove: { title: "Your new agents start without your Claude setup", text: "Choose which skills, tools and rules they get. Your files in ~/.claude stay as they are." } })[0]!;
+  expect(b).toMatchObject({ title: "Your new agents start without your Claude setup", icon: "info", kind: "setup-move", action: { id: "preview-setup-move" }, dismissLabel: "Not now", dismissUrl: "v1/panel/setup-move/dismiss" });
+});
