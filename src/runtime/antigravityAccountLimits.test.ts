@@ -43,11 +43,11 @@ test("renewal repairs only the selected account", async () => {
   const { accountDir } = await import("../core/layout");
   const { prepareConfig, antigravityProtocolStart } = await import("./antigravity");
   const { LOGIN_FILES } = await import("./antigravityConfig");
-  const { mkdirSync, readFileSync, unlinkSync } = await import("node:fs");
+  const { mkdirSync, readFileSync, unlinkSync, utimesSync } = await import("node:fs");
   const { dirname } = await import("node:path");
   const home = mkdtempSync(join(tmpdir(), "agy-renew-"));
   const a = accountDir("antigravity", "main"), b = accountDir("antigravity", "work"), rel = LOGIN_FILES[0]!;
-  for (const [dir, value] of [[a, "first"], [b, "second"]]) { mkdirSync(dirname(join(dir!, rel)), { recursive: true }); writeFileSync(join(dir!, rel), value!); }
+  for (const [dir, value] of [[a, "first"], [b, "second"]]) { mkdirSync(dirname(join(dir!, rel)), { recursive: true }); writeFileSync(join(dir!, rel), value!); utimesSync(join(dir!, rel), 1_700_000_000, 1_700_000_000); } // older than the renewed one: Linux gives two quick writes one time
   try {
     prepareConfig("test", { account: "work" }, { home });
     const link = join(home, rel); unlinkSync(link); writeFileSync(link, "renewed");
