@@ -1,6 +1,8 @@
 // Eval runner: one task, one arm, isolated worktree, hidden checks, one result row (docs/internal/SPEC-brain-evals.md section 6).
 // Usage: bun scripts/evals/run.ts <task-id> --brain <name> [--lessons off|FILE] [--repeat k] [--model sonnet] [--arm A|B] [--home DIR]
 // The live service is never touched: the agent runs with `claude -p`, no MCP, no agentnet env, in a temp folder.
+import "../../src/runtime/index"; // names the accounts' folders, so the connected account is found
+import { serviceEnv } from "../../src/runtime/claudeLogin";
 import { Database } from "bun:sqlite";
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -13,6 +15,8 @@ import { reaper, Stopped, type Reaper } from "./proc";
 const arg = (k: string, d?: string) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const HOME = arg("--home") ?? process.env.AGENTNET_HOME ?? join(homedir(), ".local", "share", "agentnet");
 
+/** The exam and its grader run on the account connected in agentnet, never on the owner's ~/.claude. */
+const connectedLogin = (): Record<string, string> => { const dir = serviceEnv().CLAUDE_CONFIG_DIR; return dir ? { CLAUDE_CONFIG_DIR: dir } : {}; };
 export interface Result { ok: boolean; cost_usd: number; tokens_in: number; tokens_out: number; turns: number; wall_ms: number; text: string }
 export interface Check { type: string; [k: string]: unknown }
 export interface Task { source?: { wall_ms?: number | null; commit?: string }; setup?: string; id: string; brain: string; seed?: string; repo: string; ref: string; prompt: string; checks: Check[]; budget_usd: number; max_turns: number; kind?: string; status?: string; exam_id?: string; version?: number }
@@ -115,7 +119,7 @@ export async function runOnce(task: Task, brain: string, lessonsPath: string | n
     if (task.setup) await procs.run(["sh", "-c", task.setup], { cwd: wt, timeoutMs: CHECK_MS });
     const reference = task.seed ? undefined : task.source?.commit, before = reference ? treeOf(wt, dir, "before") : "";
     const sys = lessons.trim() ? `${b.text}\n## Lessons\n${lessons.trim()}\n` : b.text;
-    const env: Record<string, string> = { ...Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v != null && !/^(AGENTNET|CLAUDE_CODE|CLAUDECODE|PORT$)/.test(k))) as Record<string, string>, PORT: String(freePort()) };
+    const env: Record<string, string> = { ...Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v != null && !/^(AGENTNET|CLAUDE_CODE|CLAUDECODE|PORT$)/.test(k))) as Record<string, string>, PORT: String(freePort()), ...connectedLogin() };
     const cap_ms = capMs(task), t0 = Date.now();
     const p = await procs.run(["claude", "-p", `${task.prompt}\n\nWork only inside the current folder: do not read or change other folders, and do not stop or restart any running service; if you start a server, use a free port and stop it when done.`, "--output-format", "json", "--append-system-prompt", sys, "--model", model, "--max-budget-usd", String(task.budget_usd),
       "--no-session-persistence", "--permission-mode", "bypassPermissions", "--strict-mcp-config", "--setting-sources", "project", "--settings", writeSettings(dir)], { cwd: wt, env, timeoutMs: cap_ms, graceMs: STOP_GRACE_MS });

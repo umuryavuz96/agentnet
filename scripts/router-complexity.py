@@ -69,6 +69,16 @@ def split(md):
 
 
 # ---------- the reader: one model call ----------
+def login_env(home=AGH, env=os.environ):
+    """The sign-in of the call: the default account's own folder (src/runtime/claudeLogin.ts loginDir), never ~/.claude. {} when the
+    caller is an agent (its env names the sign-in) or the account has no normal sign-in."""
+    if env.get("CLAUDE_SECURESTORAGE_CONFIG_DIR"): return {}
+    acc = os.path.join(home, "accounts"); own = os.path.join(acc, "main", "claude")
+    try: kept = open(os.path.join(acc, "main", "claude-login")).read().strip()
+    except OSError: return {}
+    return {"CLAUDE_CONFIG_DIR": kept if kept.startswith(acc + "/") and ".." not in kept and os.path.isdir(kept) else own}
+
+
 def read(text, steps, model, timeout=120):
     """One `claude -p` call. Returns ({pieces: [{n, minutes, new_ground, ambiguity}], check}, meta) or (None, meta) when the call fails."""
     plist = "\n".join(f"{i + 1}. {s}" for i, s in enumerate(steps)) if steps else "1. The whole job."
@@ -78,7 +88,7 @@ def read(text, steps, model, timeout=120):
     t0 = time.time(); meta = {"model": model}
     try:
         p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=tempfile.gettempdir(), timeout=timeout,
-                           env={**os.environ, "AGENTNET_AGENT": "", "AGENTNET_URL": "", "AGENTNET_TOKEN_FILE": ""})  # the reader is no agent of the net
+                           env={**os.environ, **login_env(), "AGENTNET_AGENT": "", "AGENTNET_URL": "", "AGENTNET_TOKEN_FILE": ""})  # the reader is no agent of the net
         d = json.loads(p.stdout); out = d.get("structured_output"); u = d.get("usage") or {}
         meta.update(ms=int((time.time() - t0) * 1000), cost_usd=d.get("total_cost_usd"), tokens_out=u.get("output_tokens"),
                     tokens_in=(u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0))
