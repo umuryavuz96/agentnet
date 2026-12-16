@@ -19,7 +19,9 @@ import { db } from "../core/db";
 import { ownsRow } from "./owns";
 import { markSession } from "./sweep";
 import { audit, logEvent } from "../core/logger";
-import { directorFromDef, type Remade } from "./agentStart";
+import { directorConfig, directorFromDef, type Remade } from "./agentStart";
+import { readDef } from "./agentEnv";
+import { isLoginAccount, loginDir } from "../runtime/claudeLogin";
 import { directorLauncher, launcherCommand, scriptCommand, tellLastGood } from "./agentStart";
 import { freshRestart, freshState, type FreshInfo, type FreshState } from "./agentFresh";
 import { all, flush, forgetByName, get, live } from "./store";
@@ -134,9 +136,16 @@ const DIRECTOR_DIR = "director";
 const directorOwnDir = () => usesOwnDir({ account: DEFAULT_ACCOUNT });
 /** `claude auth status` for the config folder the director will use: its own dir with the account secret (read by the shell,
  *  as at start), else the default folder. `own` is replaceable for tests. */
-export function authCommand(own: { dir: string; env: string; read: string } | null = directorAuthDir()): string {
-  const ask = directorRuntime().cmd.authStatus;
+export function authCommand(own?: { dir: string; env: string; read: string } | null): string {
+  const ask = directorRuntime().cmd.authStatus, login = own === undefined ? directorLogin() : null;
+  if (login) return `${CONFIG_DIR_ENV}=${shq(login)} ${ask}`;
+  if (own === undefined) own = directorAuthDir();
   return own ? withConfigEnv(ask, own.dir, own.env, own.read) : ask;
+}
+/** The login folder of the account that the director's setup names, when that account is a normal sign-in (claudeLogin.ts): the director starts on it. */
+function directorLogin(): string | null {
+  const def = directorConfig().def; if (typeof def !== "string" || !def) return null;
+  try { const { account } = readDef(def.replace(/^~(?=\/)/, homedir())); return !accountToken(account) && isLoginAccount(account) ? loginDir(account) : null; } catch { return null; /* the start says what is wrong with it */ }
 }
 function directorAuthDir(): { dir: string; env: string; read: string } | null {
   const acc = directorOwnDir() ? accountToken(DEFAULT_ACCOUNT) : null;

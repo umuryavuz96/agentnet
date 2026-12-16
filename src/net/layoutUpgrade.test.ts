@@ -14,6 +14,8 @@ import "./director"; // load order: director first (routes <-> director import c
 import * as st from "./store";
 import { buildEnv, chromeSeat } from "./agent-config";
 import { defaultDef } from "./agentEnv";
+import { markLogin } from "../runtime/claudeLogin";
+import { authCommand } from "./director";
 import { postUpdateNotice, runPostUpdate } from "./postUpdate";
 import { layoutNotice, upgradeLayout } from "./layoutUpgrade";
 
@@ -91,4 +93,16 @@ test("an account with a secret gives its setup, and a spawn that names no accoun
   expect(defaultDef("web-dev", "work")).toBe(join(agents, "types", "web-dev", "setup.json"));
   expect(defaultDef("web-dev")).toBe(join(agents, "types", "web-dev", "setup.json"));
   rmSync(join(ROOT, "accounts", "work"), { recursive: true });
+});
+// 16 Dec: main became a normal sign-in (no stored token) and each default spawn lost its setup and went to ~/.claude.
+test("a normal sign-in counts: a default spawn gets its setup, and the director is asked about the login folder", () => {
+  const main = join(ROOT, "accounts", "main"), work = join(ROOT, "accounts", "work"), cfg = join(ROOT, "config", "director.json");
+  rmSync(main, { recursive: true, force: true }); expect(defaultDef("web-dev")).toBeNull();
+  try {
+    for (const [id, d] of [["main", main], ["work", work]] as const) { mkdirSync(join(d, "claude"), { recursive: true }); markLogin(id); }
+    for (const id of ["main", "work"]) expect(defaultDef("web-dev", id)).toBe(join(agents, "types", "web-dev", "setup.json"));
+    expect(authCommand()).toBe("claude auth status"); // no setup: the director runs on the shared folder
+    const def = join(agents, "types", "root", "setup.json"); put(def, JSON.stringify({ account: "main" })); put(cfg, JSON.stringify({ def }));
+    expect(authCommand()).toBe(`CLAUDE_CONFIG_DIR='${join(main, "claude")}' claude auth status`);
+  } finally { for (const p of [main, work, cfg]) rmSync(p, { recursive: true, force: true }); }
 });

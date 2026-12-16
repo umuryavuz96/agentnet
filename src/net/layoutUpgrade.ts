@@ -15,7 +15,7 @@ import { logEvent } from "../core/logger";
 import { agentTokenFile } from "../core/layout";
 import { agentsDir as agentsDirOf } from "./agentEnv";
 import { homesDir } from "./agentHome";
-import { accountToken, DEFAULT_ACCOUNT } from "./accounts";
+import { accountExists, DEFAULT_ACCOUNT } from "./accounts";
 import { baseDir } from "./agent-config";
 
 interface Marker { at: number; version: string; migrated: number; backup: string; signin?: false; dismissed?: boolean }
@@ -46,7 +46,7 @@ export function upgradeLayout(): LayoutResult {
   for (const d of ["base", "types", "library"]) dir0700(join(agentsDirOf(), d)); // 2. no setup file inside
   dir0700(homesDir());
   const migrated = agents.filter((a) => !a.envDef).length;
-  writeMarker({ at: Date.now(), version: VERSION, migrated, backup, ...(accountToken(DEFAULT_ACCOUNT) ? {} : { signin: false as const }) }); // 3.
+  writeMarker({ at: Date.now(), version: VERSION, migrated, backup, ...(accountExists(DEFAULT_ACCOUNT) ? {} : { signin: false as const }) }); // 3.
   logEvent("info", "layout upgrade ran", { version: VERSION, migrated, backup });
   return { ran: true, migrated, backup };
 }
@@ -54,7 +54,7 @@ export function upgradeLayout(): LayoutResult {
 /** The notice line of the step (postUpdate.ts shows it). Null before the step ran, after a dismiss, or when no agent moves. */
 export function layoutNotice(): string | null {
   const m = readMarker(); if (!m || m.dismissed || !m.migrated) return null;
-  if (m.signin === false && !accountToken(DEFAULT_ACCOUNT)) return `${m.migrated} agents move to the new layout after you sign in (Settings, Accounts). Until then they use the shared setup with safe defaults. Backup: ${m.backup}. Your old shared settings file is kept and not used for new agents.`;
+  if (m.signin === false && !accountExists(DEFAULT_ACCOUNT)) return `${m.migrated} agents move to the new layout after you sign in (Settings, Accounts). Until then they use the shared setup with safe defaults. Backup: ${m.backup}. Your old shared settings file is kept and not used for new agents.`;
   return `Migrated ${m.migrated} agents to the new layout. Backup: ${m.backup}. Your old shared settings file is kept and not used for new agents.`;
 }
 export function dismissLayoutNotice(): void { const m = readMarker(); if (m && !m.dismissed) writeMarker({ ...m, dismissed: true }); }
