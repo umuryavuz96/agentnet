@@ -10,7 +10,7 @@ import { accountUsagePath, childEnvGuard, DEFAULT_PROVIDER } from "../runtime";
 import { agentRecordsDir, claudeStateFile, providerDir, transcriptsDir, type ProviderKind } from "../core/layout";
 import { assertInHome } from "../core/paths";
 import { agentHome, homeNames, homesDir, makeHome, DefError } from "./agentHome";
-import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
+import { accountToken, ACCOUNT_ENV, DEFAULT_ACCOUNT, type AccountTokenRef } from "./accounts";
 import { baseFile, browserText, namedBy, namesIn, readDef, resolveDef, withLinks, type Named } from "./agentEnv";
 import type { Prepared } from "../runtime/types";
 import { mcpJsonServers, preAnswerProject } from "../runtime/claude-trust";
@@ -25,7 +25,7 @@ export const ownConfigDir = (name: string) => providerDir(name, DEFAULT_PROVIDER
 /** The import step (or the owner, by hand) writes this marker once the base holds the owner's settings, CLAUDE.md, rules, skills and MCP. */
 export const baseComplete = () => existsSync(join(baseDir(), ".complete"));
 /** The one switch: an agent runs on its own config dir only with an account secret and a complete base. */
-export const usesOwnDir = (a: { account?: string | null } | null | undefined): boolean => !!a && !!accountFile(a.account ?? DEFAULT_ACCOUNT) && baseComplete();
+export const usesOwnDir = (a: { account?: string | null } | null | undefined): boolean => !!a && !!accountToken(a.account ?? DEFAULT_ACCOUNT) && baseComplete();
 
 /** The account of the newest row of a name (undefined: no such agent) and, for an agent with a setup of its own, the folder it was built in. */
 const rowOfName = (name: string): { account?: string; dir?: string; work?: string } => {
@@ -96,7 +96,7 @@ export type { Prepared };
  *  for the project and the base's user-scope MCP servers, and links to the base CLAUDE.md, rules, skills, agents and commands.
  *  Re-running keeps what Claude Code wrote there (projects/, history, its own .claude.json keys): only our keys are merged. */
 export function prepareConfig(name: string, o: { project: string; mcp?: string[]; account?: string | null }): Prepared {
-  const account = o.account || DEFAULT_ACCOUNT, acc = accountFile(account), dir = agentConfigDir(name);
+  const account = o.account || DEFAULT_ACCOUNT, acc = accountToken(account), dir = agentConfigDir(name);
   assertInHome(dir, "agent config dir");
   if (existsSync(join(dir, "env.json"))) clearLoaded(dir); // the name had a setup of its own before (buildEnv)
   mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
@@ -133,7 +133,7 @@ export function prepareConfig(name: string, o: { project: string; mcp?: string[]
     if (st) unlinkSync(dst);
     symlinkSync(src, dst);
   }
-  return { dir, own: usesOwnDir({ account }), account, ...(acc ? { kind: acc.kind, env: ACCOUNT_ENV[acc.kind], file: acc.file } : {}), enabled: tr.enabled, mcpServers: Object.keys(servers) };
+  return { dir, own: usesOwnDir({ account }), account, ...(acc ? { kind: acc.kind, env: ACCOUNT_ENV[acc.kind], read: acc.read } : {}), enabled: tr.enabled, mcpServers: Object.keys(servers) };
 }
 
 // --- AGENT-1083: the folder of an agent with a setup of its own (agentEnv.ts) ---
@@ -179,19 +179,19 @@ export const builtOf = (name: string): Built | null => { const b = readJson(buil
 export const builtAt = (name: string): number | null => { try { return statSync(builtFile(name)).mtimeMs; } catch { return null; } };
 /** Build the folder of agent `name` from its setup. A setup that is broken or names something that is not there: a first start is refused
  *  and nothing is made; a restart (`again`) runs on the last good folder and says why in `missing`. A bad edit stops no running agent. */
-export function buildEnv(name: string, o: { def: string; project: string; /** where it starts; without one, the project */ work?: string;  vars: Record<string, string | undefined>; addSkills?: string[]; addServers?: string[]; again?: boolean }): Built & { missing: string[]; token: { env: string; file: string } | null } {
-  const giveUp = (why: string[], e?: unknown): Built & { missing: string[]; token: { env: string; file: string } | null } => {
-    const last = o.again ? lastGood(name) : null, acc = last && last.account !== "own" && last.dir !== chromeSeat() ? accountFile(last.account) : null;
+export function buildEnv(name: string, o: { def: string; project: string; /** where it starts; without one, the project */ work?: string;  vars: Record<string, string | undefined>; addSkills?: string[]; addServers?: string[]; again?: boolean }): Built & { missing: string[]; token: AccountTokenRef | null } {
+  const giveUp = (why: string[], e?: unknown): Built & { missing: string[]; token: AccountTokenRef | null } => {
+    const last = o.again ? lastGood(name) : null, acc = last && last.account !== "own" && last.dir !== chromeSeat() ? accountToken(last.account) : null;
     if (!last || (!acc && last.account !== "own" && last.dir !== chromeSeat())) throw e ?? new DefError(`${name} cannot start from ${o.def}, missing: ${why.join(", ")}`);
-    return { ...last, missing: why, token: acc ? { env: ACCOUNT_ENV[acc.kind], file: acc.file } : null };
+    return { ...last, missing: why, token: acc ? { env: ACCOUNT_ENV[acc.kind], account: acc.id, read: acc.read } : null };
   };
   let d: ReturnType<typeof readDef>; try { d = withLinks(readDef(o.def), name); } catch (e) { return giveUp([(e as Error).message], e); }
   // the account the spawn named wins over the type's default one: "--account work" runs on work, not on main (a setup that names its own account keeps it)
   const spawned = (db().query("SELECT account FROM agents WHERE name = ? ORDER BY gen DESC LIMIT 1").get(name) as { account: string | null } | null)?.account;
   if (spawned && spawned !== DEFAULT_ACCOUNT && d.account === DEFAULT_ACCOUNT) d = { ...d, account: spawned };
-  const own = d.account === "own", seat = d.chrome && !own, dir = seat ? chromeSeat() : ownConfigDir(name), root = seat ? ROOT : homesDir(), acc = own || seat ? null : accountFile(d.account);
+  const own = d.account === "own", seat = d.chrome && !own, dir = seat ? chromeSeat() : ownConfigDir(name), root = seat ? ROOT : homesDir(), acc = own || seat ? null : accountToken(d.account);
   const { defaultMode: mode, ...rights } = d.permissions; // bypassPermissions is a flag with its own gate (agentStart.ts envOfBody), never a line in the folder
-  const token = acc ? { env: ACCOUNT_ENV[acc.kind], file: acc.file } : null, work = o.work ?? o.project;
+  const token = acc ? { env: ACCOUNT_ENV[acc.kind], account: acc.id, read: acc.read } : null, work = o.work ?? o.project;
   const r = resolveDef({ ...d, permissions: mode === "bypassPermissions" ? { ...rights, defaultMode: undefined } : d.permissions, skills: [...d.skills, ...(o.addSkills ?? [])], servers: [...d.servers, ...(o.addServers ?? [])] }, { project: o.work ?? o.project, vars: o.vars });
   const stop = [...(own || seat || acc ? [] : [`token of account ${d.account}`]), ...r.missing]; if (stop.length) return giveUp(stop);
   const note = `Generated by agentnet at every start from ${[o.def, baseFile(), ...r.rules].join(", ")}. A change made here is gone at the next start: edit those files.`, head = `<!-- ${note} -->\n`;

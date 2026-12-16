@@ -355,14 +355,14 @@ $LINEBLOCK"; echo "spawn-agent: appended the line block of $NAME to the boot pro
 
 # Own config dir (step 3): only when the service says this agent's account has a secret and the base is complete. The server writes
 # agents/<name>/claude (settings, trust, MCP, links into the base); the boot script exports CLAUDE_CONFIG_DIR and reads the secret
-# with $(cat <file>), so it is never in the boot file or a process list. Otherwise ~/.claude and the trust step below, as before.
-CFG_DIR="" CFG_ENV="" CFG_FILE="" DEF_ARGS=() DEF_VARS="" DEF_FIXED="" AT_BRANCH=""
+# with "$(<read>)": the account store's command (the keychain's security find-generic-password -w, else cat of the file). The token is never in the boot file or a process list. Otherwise ~/.claude and the trust step below, as before.
+CFG_DIR="" CFG_ENV="" CFG_READ="" DEF_ARGS=() DEF_VARS="" DEF_FIXED="" AT_BRANCH=""
 if [ -n "$DEF" ] && [ "$OWN_BOOT" != 1 ]; then   # (an adapter that boots itself builds its own folder below) the folder of the setup: its flags, the names of its variables and where its token is; a sign-in of its own or the Chrome seat has no token
   FROM="$PROJECT"; PBODY="$(/usr/bin/python3 -c 'import json,sys; print(json.dumps({"project":sys.argv[1]}))' "$PROJECT")"
   PRESP="$(curl -s -m 60 ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/agents/$NAME/prepare-config" -d "$PBODY" || true)"
   eval "$(printf '%s' "$PRESP" | /usr/bin/python3 -c 'import json,shlex,sys
 q=shlex.quote; r=json.load(sys.stdin)
-if r.get("own"): print("PROJECT=%s AT_BRANCH=%s CFG_DIR=%s CFG_ENV=%s CFG_FILE=%s DEF_ARGS=(%s) DEF_VARS=%s DEF_FIXED=%s" % (q(r["work"]), q(r.get("branch") or ""), q(r["dir"]), q(r.get("env") or ""), q(r.get("file") or ""), " ".join(map(q, r["args"])), q(" ".join(r["vars"])), q("".join("export %s=%s\n" % (k, q(v)) for k, v in r["fixed"].items()))))' 2>/dev/null || true)"
+if r.get("own"): print("PROJECT=%s AT_BRANCH=%s CFG_DIR=%s CFG_ENV=%s CFG_READ=%s DEF_ARGS=(%s) DEF_VARS=%s DEF_FIXED=%s" % (q(r["work"]), q(r.get("branch") or ""), q(r["dir"]), q(r.get("env") or ""), q(r.get("read") or ""), " ".join(map(q, r["args"])), q(" ".join(r["vars"])), q("".join("export %s=%s\n" % (k, q(v)) for k, v in r["fixed"].items()))))' 2>/dev/null || true)"
   [ -n "$CFG_DIR" ] || die "could not build the setup of '$NAME': $PRESP"
   echo "spawn-agent: setup from $DEF in $CFG_DIR, work folder $PROJECT" >&2
   [ -n "$CHANNEL" ] || [ -z "$AT_BRANCH" ] || FIRST="$FIRST
@@ -377,9 +377,9 @@ elif [ "$OWN_BOOT" = 1 ]; then   # an adapter that boots itself always has a fol
 elif [ -n "$OWN_CONFIG" ]; then
   PBODY="$(/usr/bin/python3 -c 'import json,sys; print(json.dumps({"project":sys.argv[1],"mcp":sys.argv[2]}))' "$PROJECT" "$MCP")"
   PRESP="$(curl -s -m 10 ${AUTH[@]+"${AUTH[@]}"} -H 'content-type: application/json' -X POST "$URL/agents/$NAME/prepare-config" -d "$PBODY" || true)"
-  IFS=$'\t' read -r CFG_DIR CFG_ENV CFG_FILE < <(printf '%s' "$PRESP" | /usr/bin/python3 -c 'import json,sys; r=json.load(sys.stdin); print("\t".join((r.get(k) or "-") if r.get("own") else "-" for k in ("dir","env","file")))' 2>/dev/null || printf -- '-\t-\t-\n') || true
-  [ "$CFG_DIR" != "-" ] || CFG_DIR=""; [ "$CFG_ENV" != "-" ] || CFG_ENV=""; [ "$CFG_FILE" != "-" ] || CFG_FILE=""
-  if [ -n "$CFG_DIR" ] && [ -n "$CFG_ENV" ] && [ -n "$CFG_FILE" ]; then echo "spawn-agent: own config dir $CFG_DIR" >&2
+  IFS=$'\t' read -r CFG_DIR CFG_ENV CFG_READ < <(printf '%s' "$PRESP" | /usr/bin/python3 -c 'import json,sys; r=json.load(sys.stdin); print("\t".join((r.get(k) or "-") if r.get("own") else "-" for k in ("dir","env","read")))' 2>/dev/null || printf -- '-\t-\t-\n') || true
+  [ "$CFG_DIR" != "-" ] || CFG_DIR=""; [ "$CFG_ENV" != "-" ] || CFG_ENV=""; [ "$CFG_READ" != "-" ] || CFG_READ=""
+  if [ -n "$CFG_DIR" ] && [ -n "$CFG_ENV" ] && [ -n "$CFG_READ" ]; then echo "spawn-agent: own config dir $CFG_DIR" >&2
   else die "could not prepare the config dir of '$NAME': $PRESP"; fi
 fi
 
@@ -430,7 +430,7 @@ BOOT="$(mktemp "$BOOT_DIR/boot-XXXXXX")"
     # Auto-compact early so agents never re-read 500k-1M contexts every turn (owner rule). Override: AGENT_COMPACT_WINDOW=200k
     if [ -n "$CFG_DIR" ]; then
       printf 'export CLAUDE_CONFIG_DIR=%q\n' "$CFG_DIR"
-      [ -z "$CFG_ENV" ] || printf 'export %s="$(cat %q)"\n' "$CFG_ENV" "$CFG_FILE"
+      [ -z "$CFG_ENV" ] || printf 'export %s="$(%s)"\n' "$CFG_ENV" "$CFG_READ"
     fi
     printf 'export CLAUDE_CODE_AUTO_COMPACT_WINDOW=%q\n' "${AGENT_COMPACT_WINDOW:-$(( ${COMPACT:-300000} / 1000 ))k}"
     printf '%q' "$PROVIDER_BIN"   # the adapter's program (Claude Code: AGENTNET_CLAUDE_BIN, so a scratch service starts a stub instead of the real claude)

@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { HOST, PORT } from "../core/config";
-import { accountFile, DEFAULT_ACCOUNT } from "./accounts";
+import { accountToken, DEFAULT_ACCOUNT } from "./accounts";
 import { DefError } from "./agentHome";
 import { packOf } from "../packs/load";
 import { browserService, CONNECTION_NAME, getConnection, linkedConnections } from "./connections/store";
@@ -223,7 +223,7 @@ export function browserText(def: Pick<Def, "browser">): string {
 export function defaultDef(type: string | null | undefined, account: string = DEFAULT_ACCOUNT): string | null {
   if (baseBroken()) throw new DefError(`${baseFile()} is no JSON object`); // it may say that this is the default
   if (baseSetup().default !== true) return null;
-  if (!accountFile(account)) { // a spawn that names an account never runs on another one: only the default account may fall back to the shared path
+  if (!accountToken(account)) { // a spawn that names an account never runs on another one: only the default account may fall back to the shared path
     if (account !== DEFAULT_ACCOUNT) throw new DefError(`the account "${account}" has no sign-in: connect it in Connections, then spawn again`);
     return null;
   }

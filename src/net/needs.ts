@@ -7,7 +7,8 @@ import { DEFAULT_PROVIDER, providerOf, readRuntime, type Runtime } from "../runt
 import { CONFIG_DIR_ENV } from "../runtime/claudeEnv";
 import { API_KIND } from "../runtime/api";
 import { labelOf } from "../runtime/providerMeta";
-import { accountFile, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
+import { accountToken, ACCOUNT_ENV, DEFAULT_ACCOUNT } from "./accounts";
+import { accountStore } from "../runtime/accountStore";
 import { agentsDir, BROWSER_ITEM, isAgentFile, namedIn, readDef, standingDir, typeDir } from "./agentEnv";
 import { configDirOf, usesOwnDir } from "./agent-config";
 import { tailLines } from "./bgjobs";
@@ -44,13 +45,13 @@ export function setNeed(id: string, kind: Need["kind"], what: string, todo: (Tod
 
 // ---------- the Claude sign-in ----------
 /** How this agent signs in: `what` (the account, or the agent when it signs in by itself), what a person does about it, and where it is asked. */
-function signInOf(a: Row): { what: string; todo: Todo; file: string | null; command: string; shared: string } {
+function signInOf(a: Row): { what: string; todo: Todo; account: string | null; command: string; shared: string } {
   const env = a.env_def ? JSON.parse(a.env_def) as { def: string; dir?: string } : null; let account: string | null = a.account ?? DEFAULT_ACCOUNT, seat = false;
   if (env) try { const d = readDef(env.def); account = d.account === "own" ? null : d.account; seat = d.chrome; } catch { /* the start says what is wrong with it */ }
-  const dir = env?.dir ?? configDirOf(a), acc = account && !seat && (env || usesOwnDir(a)) ? accountFile(account) : null, token = !!env && !!account && !seat;
-  const command = acc ? withConfigEnv("claude auth status", dir, ACCOUNT_ENV[acc.kind], acc.file) : isDirector(a as AgentRow) && !env ? authCommand() : env ? `${CONFIG_DIR_ENV}='${dir.replaceAll("'", "'\\''")}' claude auth status` : "claude auth status";
+  const dir = env?.dir ?? configDirOf(a), acc = account && !seat && (env || usesOwnDir(a)) ? accountToken(account) : null, token = !!env && !!account && !seat;
+  const command = acc ? withConfigEnv("claude auth status", dir, ACCOUNT_ENV[acc.kind], acc.read) : isDirector(a as AgentRow) && !env ? authCommand() : env ? `${CONFIG_DIR_ENV}='${dir.replaceAll("'", "'\\''")}' claude auth status` : "claude auth status";
   return {
-    what: token || acc ? account! : env ? a.name : "claude", file: acc?.file ?? null, command, shared: acc?.file ?? command,
+    what: token || acc ? account! : env ? a.name : "claude", account: acc?.id ?? null, command, shared: acc?.read ?? command,
     todo: token || acc ? { action: "Run `claude setup-token`, save the token for this account, then start the agent again.", button: "save-token" } : env ? { action: "Open the agent's terminal and run /login.", button: "open-terminal" } : { action: "Run `claude auth login` in a terminal on this machine.", button: null },
   };
 }
@@ -73,7 +74,7 @@ export function turnOver(id: string, error: string | null) {
 export function restarted(id: string, fresh = true) {
   if (fresh) for (const x of get(id)?.needs ?? []) if (x.connect?.given) setNeed(id, x.kind, x.what, null);
   const open = claudeNeeds(id); if (!open.length) return;
-  const a = rowOf(id), f = a && signInOf(a).file; let saved = 0; try { if (f) saved = statSync(f).mtimeMs; } catch { /* gone */ }
+  const a = rowOf(id), acct = a && signInOf(a).account, saved = (acct && accountStore().savedAt(acct)) || 0;
   signedIn(id, (x) => saved > x.at);
 }
 

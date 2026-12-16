@@ -123,7 +123,7 @@ describe("own config dir: claude gets the dir and the token, Resume finds the tr
   test("withConfigEnv: the command after cd still sees CLAUDE_CONFIG_DIR and the token", () => {
     const t = mkdtempSync(join(tmpdir(), "cfg-")), f = join(t, "oauth-token");
     writeFileSync(f, "tok-123", { mode: 0o600 });
-    const cmd = dr.withConfigEnv(`cd ${dr.sq(t)} && printf '%s|%s' "$CLAUDE_CONFIG_DIR" "$CLAUDE_CODE_OAUTH_TOKEN"`, join(t, "claude"), "CLAUDE_CODE_OAUTH_TOKEN", f);
+    const cmd = dr.withConfigEnv(`cd ${dr.sq(t)} && printf '%s|%s' "$CLAUDE_CONFIG_DIR" "$CLAUDE_CODE_OAUTH_TOKEN"`, join(t, "claude"), "CLAUDE_CODE_OAUTH_TOKEN", `cat ${dr.sq(f)}`);
     expect(cmd).not.toContain("tok-123"); // the secret is read by the shell, never part of the command text
     const r = spawnSync("sh", ["-c", cmd], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
     expect(r.stdout).toBe(`${join(t, "claude")}|tok-123`);

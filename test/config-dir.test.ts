@@ -69,7 +69,7 @@ test("prepare: settings from base + deny rules (own token too), trust, only the 
   const r = await call("root", "POST", "/agents/cfg-1/prepare-config", { project, mcp: "playwright" });
   expect(r.status).toBe(200);
   const dir = cfg.agentConfigDir("cfg-1");
-  expect(r.body).toMatchObject({ own: true, dir, env: "CLAUDE_CODE_OAUTH_TOKEN", file: join(ROOT, "accounts", "main", "oauth-token") });
+  expect(r.body).toMatchObject({ own: true, dir, env: "CLAUDE_CODE_OAUTH_TOKEN", read: `cat '${join(ROOT, "accounts", "main", "oauth-token")}'` });
   expect(JSON.stringify(r.body)).not.toContain("CFGSECRET");
   expect(statSync(dir).mode & 0o777).toBe(0o700);
   const s = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));

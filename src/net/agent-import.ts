@@ -18,7 +18,7 @@ import { capFor, denyReason, redactText, sha256File, sha256Text, writeAtomic } f
 import { findRepos, frontMatter } from "./adopt-scan";
 import { unifiedDiff } from "./adopt-plan";
 import type { AdoptReport } from "./adopt-report";
-import { accountFile, DEFAULT_ACCOUNT } from "./accounts";
+import { accountToken, DEFAULT_ACCOUNT } from "./accounts";
 import { MODELS } from "./routing";
 import { emit, flush, get, live } from "./store";
 import { startsHere } from "./homeMark";
@@ -369,7 +369,7 @@ export function buildImportPlan(r: Run, root = ROOT): { ok: true; plan: ImportPl
   const leads = new Set(teams.map((t) => edited(r, t).lead).filter((x): x is string => !!x));
   for (const t of teams) { const e = edited(r, t), nm = e.name!; ops.push({ id: id(), item: t.id, op: "create-team", team: { id: nm, name: nm, lead: e.lead ?? null, members: (e.members ?? []).filter((m) => m !== e.lead), goal: `Standing team ${nm}, imported by run ${r.runId}` } }); }
   const rank = (i: Item) => { const e = edited(r, i); return e.director ? 0 : leads.has(e.name ?? "") ? 1 : 2; };
-  const acct = accountFile(DEFAULT_ACCOUNT) ? DEFAULT_ACCOUNT : null;
+  const acct = accountToken(DEFAULT_ACCOUNT) ? DEFAULT_ACCOUNT : null;
   for (const a of [...agents].sort((x, y) => rank(x) - rank(y))) {
     const e = edited(r, a), name = e.name!;
     const soul = a.at?.file && r.project ? `ws/${name}` : null;

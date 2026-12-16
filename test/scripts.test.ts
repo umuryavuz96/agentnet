@@ -95,7 +95,7 @@ describe("spawn-agent.sh", async () => {
     expect(r.stderr).toContain("refusing to spawn");
     expect(f.calls).toHaveLength(0);
   });
-  test("--print-boot with an own config dir: CLAUDE_CONFIG_DIR, the secret read with $(cat), never the literal", async () => {
+  test("--print-boot with an own config dir: CLAUDE_CONFIG_DIR, the secret read with the store's read command in $(...), never the literal", async () => {
     const t = tmp("an-spawn-own-"), bin = join(t, "bin"); mkdirSync(bin); const log = join(t, "stub.log");
     for (const n of ["tmux", "claude"]) { writeFileSync(join(bin, n), '#!/bin/sh\necho "$0 $*" >> "$STUB_LOG"\n'); chmodSync(join(bin, n), 0o755); }
     const secretFile = join(t, "data", "accounts", "main", "oauth-token"), SECRET = "sk-ant-oat01-BOOTSECRET-xyz";
@@ -103,7 +103,7 @@ describe("spawn-agent.sh", async () => {
     const cfgDir = join(t, "data", "agents", "t-2", "claude");
     const f = fakeServer({
       "POST /api/v1/agentnet/spawn": () => json({ token_file: join(t, "t-2.token"), agent: "t-2#1", state: "starting", own_config: true, account: "main" }, 201),
-      "POST /api/v1/agentnet/agents/t-2/prepare-config": () => json({ own: true, dir: cfgDir, env: "CLAUDE_CODE_OAUTH_TOKEN", file: secretFile }),
+      "POST /api/v1/agentnet/agents/t-2/prepare-config": () => json({ own: true, dir: cfgDir, env: "CLAUDE_CODE_OAUTH_TOKEN", read: `cat '${secretFile}'` }),
     });
     servers.push(f);
     const env = { PATH: `${bin}:${process.env.PATH}`, HOME: t, AGENTNET_HOME: join(t, "data"), ARSENAL_DIR: t, TMPDIR: t, STUB_LOG: log, AGENTNET_URL: `${f.url}/api/v1/agentnet` };
@@ -114,7 +114,7 @@ describe("spawn-agent.sh", async () => {
     expect(f.calls[0]!.body).toMatchObject({ account: "main" });
     expect(f.calls[2]!.body).toEqual({ project: REPO, mcp: "playwright" });
     expect(out).toContain(`export CLAUDE_CONFIG_DIR=${cfgDir}`);
-    expect(out).toContain(`export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${secretFile})"`);
+    expect(out).toContain(`export CLAUDE_CODE_OAUTH_TOKEN="$(cat '${secretFile}')"`);
     expect(out + err).not.toContain(SECRET);
     expect(existsSync(log) ? readFileSync(log, "utf8") : "").not.toContain("new-session");
   });

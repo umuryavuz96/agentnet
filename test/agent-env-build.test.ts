@@ -42,7 +42,7 @@ test("the folder holds only what the setup names, and the launch says so", () =>
   expect(b.args.slice(0, 2)).toEqual(["--tools=Read,Bash", "--strict-mcp-config"]); expect(b.args.slice(2, 3)).toEqual(["--mcp-config"]); expect(b.args.slice(-2)).toEqual(["--setting-sources", "user"]);
   expect(json(b.args[3]!).mcpServers).toEqual(json(join(d, ".claude.json")).mcpServers); // the setup's own servers, the same list as the folder holds
   expect(readdirSync(d).sort()).toEqual([".claude.json", "CLAUDE.md", "settings.json", "skills"]); // Claude Code's own files and nothing else
-  expect(b.env).toEqual(["KEY"]); expect(b.token).toEqual({ env: "CLAUDE_CODE_OAUTH_TOKEN", file: join(ROOT, "accounts", "main", "oauth-token") });
+  expect(b.env).toEqual(["KEY"]); expect(b.token).toEqual({ env: "CLAUDE_CODE_OAUTH_TOKEN", account: "main", read: `cat '${join(ROOT, "accounts", "main", "oauth-token")}'` });
   const s = json(join(d, "settings.json"));
   expect(s.hooks.PreToolUse[0].hooks[0].command).toBe(guard); expect(s.permissions.deny).toEqual(expect.arrayContaining(["Bash(sudo rm:*)", ...cfg.denyRules(), `Edit(/${join(d, "projects/**")})`]));
   expect(s).toMatchObject({ skipAutoPermissionPrompt: true, enableAllProjectMcpServers: true, env: { DISABLE_AUTOUPDATER: "1" } });

@@ -86,6 +86,7 @@ import { importRoutes, restartStanding } from "./net/agent-import";
 import { repoRoutes } from "./net/repos";
 import { postUpdateRoutes, runPostUpdate } from "./net/postUpdate";
 import { upgradeLayout } from "./net/layoutUpgrade";
+import { upgradeAccountTokens } from "./net/accounts";
 import { adoptRoutes } from "./net/adopt";
 import { snapshotDiscipline } from "./net/scores";
 import { metricsRoute } from "./net/metrics";
@@ -160,6 +161,7 @@ if (import.meta.main) {
   try { const n = resumeMarking(); if (n) logEvent("info", "boot: unmarked frames queued for marking", { frames: n }); } catch (e) { logEvent("warn", "boot marking resume failed", { error: String(e) }); } // a restart ends a marking call in flight
   try { runPostUpdate(); } catch (e) { logEvent("warn", "post-update step failed", { error: String(e) }); } // once ever, before the standing agents restart (docs/director.md)
   try { upgradeLayout(); } catch (e) { logEvent("warn", "layout upgrade failed", { error: String(e) }); } // once ever: backup, data folders, marker (G1087)
+  try { upgradeAccountTokens(); } catch (e) { logEvent("warn", "account token move failed", { error: (e as Error).name }); } // macOS: old token files into the keychain, before agents start (AGENT-1311)
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
   watchLoop(); // names what holds the loop (core/slowLog.ts)
   startLiveness(); startSleep(); startPluginMove(); startChannelWatch(); startNeedsWatch(); startSchedules(); startEvents(); startGithubPoller(currentRules, handle); startFlows(); startAgeOut(); startSessionReaper(); startReviewTimer(); startIdleEpicTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc(); startConnectionCheck();

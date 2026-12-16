@@ -1,7 +1,7 @@
 // AGENT-1083: the one way an agent with a setup of its own starts. Spawn (the launcher asks POST /agents/:name/prepare-config), restart,
 // wake and reboot (startSession) all come here: the folder is built again from its setup (agent-config.ts), and the start
 // gets the folder's flags and named variables only. An agent without one never comes here.
-import { accountFile } from "./accounts";
+import { accountToken, tokenOf, type AccountTokenRef } from "./accounts";
 import { buildEnv, builtOf, chromeSeat, ownConfigDir, swapEnvArgs, type Built } from "./agent-config";
 import { BASIC_ENV, readDef, resolveDef, startFields, withLinks } from "./agentEnv";
 import { agentHome, checkPlace, DefError, isTemporary, typeOfAgent, type Place } from "./agentHome";
@@ -68,11 +68,11 @@ export function checkEnv(a: { name: string; channel?: string | null }, e: EnvDef
 /** A person has to sign in before this start: the agent shows it (needs.ts), and the start is refused before anything is made. */
 export function signInFirst(a: Row) {
   const e = envDefOf(a.env_def); let d: ReturnType<typeof readDef>; try { d = readDef(e!.def); } catch { return; /* the build says what is wrong with it */ }
-  if (d.account === "own" || d.chrome || accountFile(d.account)) return hasSignIn(a);
+  if (d.account === "own" || d.chrome || accountToken(d.account)) return hasSignIn(a);
   noSignIn(a); throw new DefError(`${a.name} cannot start from ${e!.def}, missing: token of account ${d.account}`);
 }
 
-export interface Start extends Built { missing: string[]; token: { env: string; file: string } | null; /** variables that agentnet sets for the channel */ fixed: Record<string, string>; /** the folder it runs in */ work: string }
+export interface Start extends Built { missing: string[]; token: AccountTokenRef | null; /** variables that agentnet sets for the channel */ fixed: Record<string, string>; /** the folder it runs in */ work: string }
 /** Build the folder of an agent for this start and keep where it is. `again`: not its first start. `place`: made for a first start (agentHome.ts makePlace). */
 export function prepareEnv(a: Row, project: string, o: { again?: boolean; place?: Place; vars?: Record<string, string> } = {}): Start {
   const e = envDefOf(a.env_def); if (!e) throw new DefError(`${a.name} has no setup of its own`);
@@ -113,7 +113,7 @@ export function startFromDef<L extends { argv: string[]; env: Record<string, str
 /** Its folder, its flags (`last`: those of the start before) and only its own variables. `now`: the variables of the start before. */
 function remake(a: Row, project: string, now: Record<string, string | undefined>, own = OWN_VARS): Remade {
   const vars = varsOf(envDefOf(a.env_def)!), last = builtOf(a.name)?.args ?? [], b = prepareEnv(a, project, { again: true, vars }), pick = (from: Record<string, string | undefined>, names: string[]) => Object.fromEntries(names.flatMap((n) => (from[n] !== undefined ? [[n, from[n]!]] : [])));
-  const env = { ...pick(now, [...BASIC_ENV, ...own, ...runtimeOfName(a.name).cmd.passEnv]), ...pick(vars, b.env), ...b.fixed, [CONFIG_DIR_ENV]: b.dir, ...(b.token ? { [b.token.env]: readFileSync(b.token.file, "utf8").trim() } : {}) };
+  const env = { ...pick(now, [...BASIC_ENV, ...own, ...runtimeOfName(a.name).cmd.passEnv]), ...pick(vars, b.env), ...b.fixed, [CONFIG_DIR_ENV]: b.dir, ...(b.token ? { [b.token.env]: tokenOf(b.token.account) } : {}) };
   return { args: b.args, last, env, dir: b.dir, work: b.work, missing: b.missing };
 }
 export interface Remade { args: string[]; last: string[]; env: Record<string, string>; dir: string; work: string; missing: string[] }

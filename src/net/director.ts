@@ -34,7 +34,7 @@ import { templates } from "./hook-templates";
 import { precheck } from "./adopt-scan";
 import { clearLaunch, launchBusy, launchView, markLaunch, type Launch } from "./launch";
 import { acceptTrust } from "../runtime/claude-trust";
-import { ACCOUNT_ENV, accountFile, DEFAULT_ACCOUNT } from "./accounts";
+import { ACCOUNT_ENV, accountToken, DEFAULT_ACCOUNT } from "./accounts";
 import { agentConfigDir, shq, usesOwnDir } from "./agent-config";
 import { pluginDir } from "../runtime/pluginDir";
 import { checkSignIn, EXPIRED, lastSignIn, NOT_SIGNED_IN, pendingSignIn, refreshSignIn, SIGNED_IN_NOW, startSignInWatch, type SignIn } from "../runtime/signin";
@@ -127,19 +127,20 @@ export function killScanSession(session: string = scanSession(), t: Tmux = realT
 
 /** Give the whole command the config dir and the account secret. A prefix (`VAR=x cd ...`) applies to `cd` only and claude never saw them:
  *  it ran on ~/.claude, sat at the login screen when that was not signed in, and Resume found no transcript. The secret is read by the shell, never put in the text. */
-export const withConfigEnv = (cmd: string, configDir: string, env: string, file: string): string => `export ${CONFIG_DIR_ENV}=${shq(configDir)} ${env}="$(cat ${shq(file)})" && ${cmd}`;
+/** `read`: the account store's shell command that prints the token (accountToken): the token itself is never in the command. */
+export const withConfigEnv = (cmd: string, configDir: string, env: string, read: string): string => `export ${CONFIG_DIR_ENV}=${shq(configDir)} ${env}="$(${read})" && ${cmd}`;
 /** The director's own config dir name under agents/ (step 3): used only when the default account has a secret and the base is complete. */
 const DIRECTOR_DIR = "director";
 const directorOwnDir = () => usesOwnDir({ account: DEFAULT_ACCOUNT });
 /** `claude auth status` for the config folder the director will use: its own dir with the account secret (read by the shell,
  *  as at start), else the default folder. `own` is replaceable for tests. */
-export function authCommand(own: { dir: string; env: string; file: string } | null = directorAuthDir()): string {
+export function authCommand(own: { dir: string; env: string; read: string } | null = directorAuthDir()): string {
   const ask = directorRuntime().cmd.authStatus;
-  return own ? withConfigEnv(ask, own.dir, own.env, own.file) : ask;
+  return own ? withConfigEnv(ask, own.dir, own.env, own.read) : ask;
 }
-function directorAuthDir(): { dir: string; env: string; file: string } | null {
-  const acc = directorOwnDir() ? accountFile(DEFAULT_ACCOUNT) : null;
-  return acc ? { dir: agentConfigDir(DIRECTOR_DIR), env: ACCOUNT_ENV[acc.kind], file: acc.file } : null;
+function directorAuthDir(): { dir: string; env: string; read: string } | null {
+  const acc = directorOwnDir() ? accountToken(DEFAULT_ACCOUNT) : null;
+  return acc ? { dir: agentConfigDir(DIRECTOR_DIR), env: ACCOUNT_ENV[acc.kind], read: acc.read } : null;
 }
 const askClaude = (): Promise<SignIn> => checkSignIn(authCommand());
 /** AGENTNET_AUTH_CHECK=0 switches the check off (the test preload sets it: tests never ask the real Claude Code). */
@@ -226,7 +227,7 @@ export function startDirector(rawDir: unknown, run: (cmd: string, args: string[]
   if (!own && !launcher && directorOwnDir()) { // its own config dir (agents/director/claude), logged in from the default account; the secret is read by the shell, never put in the command
     try {
       const p = directorRuntime().prepareConfig(DIRECTOR_DIR, { project: cwd, account: DEFAULT_ACCOUNT }) as Prepared; // the director stays on Claude Code: its config is made at once
-      if (p.env && p.file) cmd = withConfigEnv(cmd, p.dir, p.env, p.file);
+      if (p.env && p.read) cmd = withConfigEnv(cmd, p.dir, p.env, p.read);
       // clean mode runs in the director's home and attaches the picked folder with --add-dir: that folder is trusted too, or the first start stops at Claude Code's trust question
       if (d.dir !== cwd) { const tr = directorRuntime().beforeStart({ cwd: d.dir, env: { [CONFIG_DIR_ENV]: p.dir }, backupDir: join(ROOT, "backups") }); if (tr.error) logEvent("warn", "picked folder not pre-trusted", { error: tr.error }); }
     } catch (e) { logEvent("warn", "director config dir not prepared", { error: (e as Error).message }); }

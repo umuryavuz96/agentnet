@@ -66,6 +66,6 @@ test("the Claude answer has exactly the keys of main, no setup_report and no set
   rt.createAgent({ name: "cl-1", boss: "root", job: "t", goal: "g", by: "test", project, envDef: { def } });
   const r = await call("root", "POST", "/agents/cl-1/prepare-config", { project });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
-  expect(Object.keys(r.body).sort()).toEqual(["args", "dir", "env", "file", "fixed", "own", "vars", "work"].concat(Object.keys(r.body).filter((k) => ["branch"].includes(k))).sort());
+  expect(Object.keys(r.body).sort()).toEqual(["args", "dir", "env", "fixed", "own", "read", "vars", "work"].concat(Object.keys(r.body).filter((k) => ["branch"].includes(k))).sort());
   expect(r.body.own).toBe(true); expect(seen).toHaveLength(0);
 });

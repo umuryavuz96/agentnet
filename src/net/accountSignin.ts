@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Terminal } from "@xterm/headless";
 import { DEFAULT_PROVIDER, resolveRuntime } from "../runtime";
 import { catchOpen } from "../runtime";
-import { AccountError, addAccount, accountFile, checkAccountId } from "./accounts";
+import { AccountError, addAccount, accountToken, checkAccountId } from "./accounts";
 
 type State = "starting" | "waiting" | "done" | "failed" | "cancelled";
 interface View { state: State; url: string | null; needsCode: boolean; reason: string | null }
@@ -28,7 +28,7 @@ function snapshot(t: Terminal): string {
 }
 export async function startAccountSignin(id: string): Promise<View> {
   checkAccountId(DEFAULT_PROVIDER, id);
-  if (accountFile(id)) throw new AccountError("account already exists", 409);
+  if (accountToken(id)) throw new AccountError("account already exists", 409);
   const existing = running.get(id); if (existing && live(existing.view)) return view(existing);
   const adapter = config(); if (!adapter) throw new AccountError("sign-in is unavailable", 422);
   const dir = mkdtempSync(join(tmpdir(), "agentnet-account-signin-")), grab = catchOpen();
@@ -46,7 +46,7 @@ export async function startAccountSignin(id: string): Promise<View> {
         // after the code: a line the CLI shows as an error ends the sign-in with that line, so the owner sees why (never a token: none was printed)
         if (l.codeSent && !adapter.token(output)) { const bad = output.split("\n").map((x) => x.trim()).find((x) => /\b(error|invalid|failed|expired)\b/i.test(x)); if (bad) { end(l, "failed", bad.slice(0, 200)); return; } }
         const token = adapter.token(output);
-        if (token) { try { if (accountFile(id)) throw new Error(); addAccount(id, { token }); end(l, "done"); } catch { end(l, "failed", "could not store the account"); } }
+        if (token) { try { if (accountToken(id)) throw new Error(); addAccount(id, { token }); end(l, "done"); } catch { end(l, "failed", "could not store the account"); } }
       }, 300);
     });
   } });

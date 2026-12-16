@@ -158,7 +158,7 @@ export interface Command {
 }
 
 /** What `prepareConfig` made: the folder, and what it holds. */
-export interface Prepared { dir: string; own: boolean; account: string; kind?: string; env?: string; file?: string; enabled: string[]; mcpServers: string[] }
+export interface Prepared { dir: string; own: boolean; account: string; kind?: string; env?: string; /** a shell command that prints the account token (no token inside) */ read?: string; enabled: string[]; mcpServers: string[] }
 export interface ConfigSetup { project: string; /** the neutral setup of the agent (AGENT-1262): set for an agent with a setup.json on a kind that is not the default */ setup?: SetupBundle; mcp?: string[]; account?: string | null; /** what the provider's own config file needs (Codex config.toml): the spawn's model, effort and permission mode */ model?: string | null; effort?: string | null; permissionMode?: string | null }
 /** What `beforeStart` needs: the start folder, the env the process gets (it names the config dir) and where a backup of a changed file goes. */
 export interface BeforeStart { cwd: string; env: Record<string, string | undefined>; backupDir?: string }

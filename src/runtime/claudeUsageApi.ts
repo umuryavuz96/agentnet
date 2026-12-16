@@ -1,13 +1,14 @@
 // The Claude account's usage windows from Anthropic's own usage endpoint, the way the open-source Orca app reads them
 // (orca src/main/rate-limits/providers/claude/claude-oauth-usage-request.ts: GET /api/oauth/usage, Bearer token, beta header).
-// The token is agentnet's own login for the account first (accounts/<id>/oauth-token, the one agents start with), else the
+// The token is agentnet's own login for the account first (the account store, the one agents start with), else the
 // Claude Code login on this Mac (config folder file, then the macOS keychain item), read at run time.
 // It goes to the one usage URL and nowhere else. It is never logged, stored or returned. A failure gives a kind, never the token.
 // readUsage (claudeUsage.ts) takes the kept reading as one more source; the status line files stay the fallback.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { accountDir, DEFAULT_ACCOUNT } from "../core/layout";
+import { DEFAULT_ACCOUNT } from "../core/layout";
+import { accountStore } from "./accountStore";
 import type { UsageWindow } from "./claudeUsage";
 
 export const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
@@ -36,7 +37,7 @@ export function parseOAuthUsage(j: Json | null | undefined): UsageWindow[] {
 export async function loginToken(account: string = DEFAULT_ACCOUNT): Promise<string | null> {
   if (process.env.NODE_ENV === "test") return null; // a test never reads a real login
   // another account: only its own stored token (a setup-token login: it runs agents; the usage endpoint may refuse it)
-  const stored = (): string | null => { try { return readFileSync(join(accountDir("claude-code", account), "oauth-token"), "utf8").trim() || null; } catch { return null; } };
+  const stored = (): string | null => accountStore().read(account);
   if (account !== DEFAULT_ACCOUNT) return stored();
   // main: the Mac's own Claude Code login first (a full login that may read usage), the stored setup-token only when there is none
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");

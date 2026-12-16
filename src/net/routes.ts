@@ -1504,14 +1504,14 @@ export function agentnetRoutes(api: Hono<Env>) {
     if (!project) return bad(c, "project is required");
     const mcp = typeof b.mcp === "string" ? b.mcp.split(",").map((x) => x.trim()).filter(Boolean) : Array.isArray(b.mcp) ? b.mcp.filter((x): x is string => typeof x === "string") : undefined;
     if (envDefOf(row.env_def) && providerOf(row.id) === DEFAULT_PROVIDER) { // its folder is built from its setup (a setup is built for the default kind; another provider's adapter prepares its own)
-      try { signInFirst(row); const place = await makePlace(row.name, project), s = prepareEnv(row, project, { place }); return c.json({ own: true, dir: s.dir, ...place, env: s.token?.env ?? null, file: s.token?.file ?? null, args: s.args, vars: s.env, fixed: s.fixed }); }
+      try { signInFirst(row); const place = await makePlace(row.name, project), s = prepareEnv(row, project, { place }); return c.json({ own: true, dir: s.dir, ...place, env: s.token?.env ?? null, read: s.token?.read ?? null, args: s.args, vars: s.env, fixed: s.fixed }); }
       catch (e) { // a first start that is refused: the agent says so itself, and does not count as one that is starting
         if (get(row.id)?.life === "starting") { emit({ agent: row.id, type: "AgentFailed", data: { reason: (e as Error).message }, source: "service" }); flush(); }
         return bad(c, (e as Error).message);
       }
     }
     if (!usesOwnDir(row) && providerOf(row.id) === DEFAULT_PROVIDER) return c.json({ own: false, dir: null }); // no account secret or no complete base: ~/.claude as before
-    try { const { p, setup } = await prepareWithSetup(row, project, runtimeFor(row.id), { project, mcp, account: row.account, model: row.model, effort: row.effort, permissionMode: row.permission_mode }); return c.json({ own: p.own, dir: p.dir, env: p.env ?? null, file: p.file ?? null, enabled: p.enabled, mcp_servers: p.mcpServers, ...(setup ? { setup_report: setup.report, setup_caps: setup.caps } : {}) }); } // AGENT-1262: another provider with a setup of its own gets it as a bundle
+    try { const { p, setup } = await prepareWithSetup(row, project, runtimeFor(row.id), { project, mcp, account: row.account, model: row.model, effort: row.effort, permissionMode: row.permission_mode }); return c.json({ own: p.own, dir: p.dir, env: p.env ?? null, read: p.read ?? null, enabled: p.enabled, mcp_servers: p.mcpServers, ...(setup ? { setup_report: setup.report, setup_caps: setup.caps } : {}) }); } // AGENT-1262: another provider with a setup of its own gets it as a bundle
     catch (e) { return bad(c, (e as Error).message); }
   });
   r.get("/review", (c: Ctx) => { // root: the auto grades waiting for review (finish.ts)

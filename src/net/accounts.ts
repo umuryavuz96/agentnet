@@ -1,9 +1,10 @@
 // Step 3: Claude accounts that spawned agents log in with (docs/internal/one-folder/SPEC-step3-config-dir.md).
-// $AGENTNET_HOME/accounts/<id>/ (0700) holds one secret file (0600): `oauth-token`, from `claude setup-token`. agentnet runs on the
+// $AGENTNET_HOME/accounts/<id>/ (0700) is the account's folder. Its token (from `claude setup-token`) lives in the account store
+// (src/runtime/accountStore.ts): the macOS keychain, else the file oauth-token (0600). agentnet runs on the
 // Claude Code subscription only, so there is no API-key kind (test/hook-scripts.test.ts "no API key anywhere").
-// The secret is written once and never read back by the server: lists, logs and errors name the account, never its value.
-// The boot script reads it with $(cat <file>) so it never lands in a boot file or a process list.
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+// Lists, logs and errors name the account, never its value. The boot script runs the store's read command inside "$(...)",
+// so the token never lands in a boot file or a process list.
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Context, Hono } from "hono";
 import { rootOnly } from "../core/access";
@@ -14,15 +15,20 @@ import { accountDir, DEFAULT_ACCOUNT } from "../core/layout";
 import { logEvent } from "../core/logger";
 import { assertInHome } from "../core/paths";
 import { DEFAULT_PROVIDER, runtimes, type Runtime } from "../runtime";
+import { accountStore, moveTokenFiles, type AccountStore, type MoveResult } from "../runtime/accountStore";
 import { live } from "./store";
 import { startAccountSignin, accountSignin, accountSigninCode, cancelAccountSignin } from "./accountSignin";
 
 export const ACCOUNT_ID = /^[a-z0-9-]{1,32}$/;
 export { DEFAULT_ACCOUNT };
 export type AccountKind = "oauth";
-const FILES: Record<AccountKind, string> = { oauth: "oauth-token" };
 /** The env var Claude Code reads the secret from. */
 export const ACCOUNT_ENV: Record<AccountKind, string> = { oauth: "CLAUDE_CODE_OAUTH_TOKEN" };
+
+/** What a start needs of an account's token: the env var, the account, and the shell command that prints it. */
+export interface AccountTokenRef { env: string; account: string; read: string }
+/** The token of an account for a start's env. A token that is gone stops the start, as a missing file did. */
+export function tokenOf(id: string): string { const t = accountStore().read(id); if (!t) throw new AccountError(`account ${id} has no token`, 404); return t; }
 
 export const accountsDir = () => join(ROOT, "accounts");
 /** "own" already means the agent's own sign-in in a spawn, so no account may use it as its id. */
@@ -41,12 +47,22 @@ export function checkAccountId(kind: string, id: unknown): string {
   return id;
 }
 
-/** The secret file of an account, or null when there is none (an unknown or malformed id is null too). */
-export function accountFile(id: string | null | undefined): { kind: AccountKind; file: string } | null {
-  const a = id || DEFAULT_ACCOUNT;
-  if (!ACCOUNT_ID.test(a)) return null;
-  for (const kind of ["oauth"] as const) { const file = join(accountDir(DEFAULT_PROVIDER, a), FILES[kind]); if (existsSync(file)) return { kind, file }; }
-  return null;
+/** Where an account's token is: its id and a shell command that prints it (no token inside), or null when there is none
+ *  (an unknown or malformed id is null too). Read the token itself with accountStore().read(id). */
+export function accountToken(id: string | null | undefined): { kind: AccountKind; id: string; read: string } | null {
+  const a = id || DEFAULT_ACCOUNT, s = accountStore();
+  return ACCOUNT_ID.test(a) && s.has(a) ? { kind: "oauth", id: a, read: s.readCommand(a) } : null;
+}
+
+/** At service start: old token files (accounts/<id>/oauth-token) move into the keychain (AGENT-1311). A dry run first names the ids;
+ *  `dryRun` stops there and writes nothing. A file is removed only after its keychain copy reads back the same. Idempotent; Linux: nothing. */
+export function upgradeAccountTokens(o: { dryRun?: boolean; to?: AccountStore; from?: AccountStore } = {}): MoveResult {
+  const would = moveTokenFiles({ ...o, dryRun: true }).wouldMove;
+  if (o.dryRun || !would.length) return { moved: [], kept: [], wouldMove: would };
+  logEvent("info", "account tokens move to the keychain", { ids: would });
+  const r = moveTokenFiles({ to: o.to, from: o.from, log: (msg, id) => logEvent("warn", msg, { id }) });
+  if (r.moved.length) logEvent("info", "account tokens moved to the keychain", { ids: r.moved });
+  return { ...r, wouldMove: would };
 }
 
 /** Live agents (not root) of this provider whose spawn named this account. */
@@ -64,8 +80,8 @@ export function listAccounts(kind: string = DEFAULT_PROVIDER): AccountInfo[] {
   let names: string[] = []; try { names = readdirSync(accountsDir()).sort(); } catch { return []; }
   return names.flatMap((n) => {
     if (kind === DEFAULT_PROVIDER) {
-      const f = ACCOUNT_ID.test(n) ? accountFile(n) : null;
-      return f ? [{ id: n, provider: kind, kind: f.kind, added: Math.round(statSync(f.file).mtimeMs), agents: agentsOn(kind, n).length }] : [];
+      const f = ACCOUNT_ID.test(n) ? accountToken(n) : null;
+      return f ? [{ id: n, provider: kind, kind: f.kind, added: accountStore().savedAt(n) ?? 0, agents: agentsOn(kind, n).length }] : [];
     }
     const id = n.startsWith(`${kind}-`) ? n.slice(kind.length + 1) : "", d = id ? accountDir(kind, id) : "";
     return id && ACCOUNT_ID.test(id) && id !== RESERVED_ACCOUNT && hasFiles(d) ? [{ id, provider: kind, kind: "oauth" as const, added: Math.round(statSync(d).mtimeMs), agents: agentsOn(kind, id).length }] : [];
@@ -76,7 +92,7 @@ export function listAccounts(kind: string = DEFAULT_PROVIDER): AccountInfo[] {
 /** The plan the owner named for an account whose login does not report one (a setup-token login): accounts/<id>/plan, plain text, not a secret. */
 export function setAccountPlan(id: unknown, plan: unknown): { id: string; plan: string | null } {
   checkAccountId(DEFAULT_PROVIDER, id);
-  if (!accountFile(id as string)) throw new AccountError("no such account", 404);
+  if (!accountToken(id as string)) throw new AccountError("no such account", 404);
   const p = typeof plan === "string" ? plan.trim().toLowerCase().replace(/\s+/g, " ") : "";
   if (p.length > 40 || /[^a-z0-9 x+-]/.test(p)) throw new AccountError("plan must be a short name like \"max\" or \"team premium\"", 422);
   const file = join(accountDir(DEFAULT_PROVIDER, id as string), "plan");
@@ -90,21 +106,20 @@ export function addAccount(id: unknown, v: { token?: unknown; apiKey?: unknown }
   if (!val) throw new AccountError("token is empty", 422);
   if (/\s/.test(val)) throw new AccountError("token has whitespace inside", 422);
   if (val.length > 4096) throw new AccountError("token is longer than 4096 characters", 422);
-  const d = accountDir(DEFAULT_PROVIDER, id as string), file = join(d, FILES[kind]);
-  assertInHome(file, "account secret");
+  const d = accountDir(DEFAULT_PROVIDER, id as string);
+  assertInHome(d, "account folder");
   mkdirSync(accountsDir(), { recursive: true, mode: 0o700 }); chmodSync(accountsDir(), 0o700);
   mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700);
-  const tmp = join(d, `.${FILES[kind]}.tmp`);
-  writeFileSync(tmp, val + "\n", { mode: 0o600 }); chmodSync(tmp, 0o600);
-  renameSync(tmp, file);
+  accountStore().write(id as string, val);
   logEvent("info", "account added", { id, kind });
-  return { id: id as string, provider: DEFAULT_PROVIDER, kind, added: Math.round(statSync(file).mtimeMs), agents: agentsOn(DEFAULT_PROVIDER, id as string).length };
+  return { id: id as string, provider: DEFAULT_PROVIDER, kind, added: accountStore().savedAt(id as string) ?? Date.now(), agents: agentsOn(DEFAULT_PROVIDER, id as string).length };
 }
 /** Remove one account of one provider: only its folder. Refused while a live agent of that provider uses it. */
 export function removeAccount(kind: string, id: string): void {
   if (!ACCOUNT_ID.test(id) || !existsSync(accountDir(kind, id))) throw new AccountError(`no account ${id}`, 404);
   const on = agentsOn(kind, id);
   if (on.length) throw new AccountError(`account ${id} is in use by ${on.join(", ")}; despawn them first`, 409);
+  if (kind === DEFAULT_PROVIDER) accountStore().remove(id); // the keychain item; the folder below holds the file or the marker
   rmSync(accountDir(kind, id), { recursive: true, force: true });
   logEvent("info", "account removed", { id, provider: kind });
 }
