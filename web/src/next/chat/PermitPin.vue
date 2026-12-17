@@ -60,7 +60,7 @@ watch(() => props.permit.options.map((o) => o.id).join(" "), () => (sent.value =
     <p v-else-if="unread" class="why">agentnet cannot read the choices of this prompt. Answer it in the terminal. No presses Esc there.</p>
     <p v-else-if="permit.pane" class="why">Read from this session's terminal. A tap presses that choice there.</p>
     <div class="all" role="group" :aria-label="question">
-      <span class="ask">{{ question }}</span>
+      <span v-if="!(permit.start && unread)" class="ask">{{ question }}</span>
       <button v-if="unread && openTerminal" type="button" class="opt first" @click="openTerminal">Open terminal</button>
       <button v-for="(o, n) in permit.options" :key="o.id" type="button" class="opt" :class="{ first: n === 0 && !unread }" :disabled="!!sent" :aria-busy="sent === o.id" :title="o.label" @click="tap(o.id)">{{ o.label }}</button>
     </div>

@@ -39,6 +39,7 @@ describe("a start question in the chat", () => {
   test("a screen that cannot be read: it waits at its terminal, with Open terminal and no choice", async () => {
     const h = await render({ id: "s2", tool: "start", title: "Waiting at its terminal", detail: "", clipped: false, terminal: true, start: true, options: [], since: 1 });
     expect(h).toContain("This agent waits at its terminal.");
+    expect(h.match(/waits at its terminal/g)).toHaveLength(2); // the sentence once, and the group's label
     expect(h).toMatch(/<button[^>]*>Open terminal<\/button>/);
     expect(h).not.toContain("No presses Esc there");
     expect(h.match(/class="opt/g)).toHaveLength(1); // only Open terminal
