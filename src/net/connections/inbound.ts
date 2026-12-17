@@ -16,10 +16,11 @@ export type Deliver = (agent: string, text: string, nonce: string) => void;
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const attr = (s: string) => esc(s).replace(/"/g, "&quot;").replace(/\s+/g, " ");
-/** The line the agent reads for one message. `answer`: the tool that sends the reply. */
+/** The line the agent reads for one message. `answer`: the tool that sends the reply, and the place: the default place of the connection
+ *  can be another one, and a reply must never go there. */
 export function inboxText(conn: Pick<Connection, "name" | "service">, m: Pick<Inbound, "id" | "chat" | "from" | "name" | "at" | "text">, image: string | null): string {
   const a: [string, string][] = [["source", `${conn.service}:${conn.name}`], ["chat_id", m.chat], ["message_id", m.id], ["user", m.name], ["user_id", m.from], ["ts", new Date(m.at || Date.now()).toISOString()],
-    ["answer", `tool send_message of ${conn.name}`], ...(image ? [["image_path", image] as [string, string]] : [])];
+    ["answer", `tool send_message of ${conn.name} with chat ${m.chat}`], ...(image ? [["image_path", image] as [string, string]] : [])];
   return `<channel ${a.map(([k, v]) => `${k}="${attr(v)}"`).join(" ")}>${esc(m.text)}</channel>`;
 }
 

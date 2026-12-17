@@ -79,7 +79,7 @@ test("a message of the connection's chat reaches the agent once; another chat is
   updates = [msg(1, CHAT, { text: "is <b> the build & deploy done?" }), msg(2, "777", { text: "let me in" }), msg(3, CHAT, { voice: { file_id: "v" } })];
   expect(await inboxRound("bot", deliver)).toEqual({ handed: 2, dropped: 1 });
   expect(got.map((g) => [g.agent, g.nonce])).toEqual([["tg-reader", "in-bot-1"], ["tg-reader", "in-bot-3"]]);
-  expect(got[0]!.text).toBe(`<channel source="telegram:bot" chat_id="${CHAT}" message_id="1" user="the_owner" user_id="${CHAT}" ts="2026-12-17T19:16:40.000Z" answer="tool send_message of bot">is &lt;b&gt; the build &amp; deploy done?</channel>`);
+  expect(got[0]!.text).toBe(`<channel source="telegram:bot" chat_id="${CHAT}" message_id="1" user="the_owner" user_id="${CHAT}" ts="2026-12-17T19:16:40.000Z" answer="tool send_message of bot with chat ${CHAT}">is &lt;b&gt; the build &amp; deploy done?</channel>`);
   expect(got[1]!.text).toContain("(voice: not handed over)");
   expect(got.map((g) => g.text).join()).not.toContain("let me in");
   expect(got.map((g) => g.text).join()).not.toContain(TOKEN);
