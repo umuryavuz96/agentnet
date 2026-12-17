@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { held, watchLoop } from "./core/slowLog";
 import { startOwnedGc } from "./net/owned";
-import { HOST, PORT, ROOT, VERSION } from "./core/config";
+import { HOST, PORT, ROOT, VERSION, VERSION_TEXT } from "./core/config";
 import { recordLaunch } from "./update/launch";
 import { problem, requireAuth, tracing, type Env } from "./core/http";
 import { logEvent } from "./core/logger";
@@ -175,8 +175,8 @@ if (import.meta.main) {
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);
   // A terminal plugin the owner installed from Settings follows the app (new version, moved folder); it never installs one by itself.
   if (process.env.AGENTNET_PLUGIN_SYNC !== "0") setTimeout(() => { void import("./runtime/pluginInstall").then((m) => m.syncPluginInstall()).catch((e) => logEvent("warn", "terminal plugin sync failed", { error: String(e) })); }, 30_000).unref?.();
-  logEvent("info", "agentnet listening", { host: HOST, port: PORT, version: VERSION });
-  console.log(`agentnet ${VERSION} on http://${HOST}:${PORT}`);
+  logEvent("info", "agentnet listening", { host: HOST, port: PORT, version: VERSION_TEXT });
+  console.log(`agentnet ${VERSION_TEXT} on http://${HOST}:${PORT}`);
   const owned = ownerPaths(); // writes outside the home happen only where the owner pointed an env var
   if (owned.length) { const list = owned.map((o) => `${o.env}=${o.path}`).join(", "); logEvent("info", "owner-chosen paths outside the home", { paths: list }); console.log(`agentnet: owner-chosen paths outside its folder: ${list}`); }
   for (const f of houseFlags()) { logEvent("warn", `house flag ${f}: loopback trust is on`, { flag: f }); console.warn(`agentnet: house flag ${f} is on`); }

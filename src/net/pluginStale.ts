@@ -3,7 +3,7 @@
 // tmux: it types /reload-plugins, or on an app install restarts it in the same conversation (pluginDir.ts reloadSwitches).
 // A terminal session the owner started has no pane of ours, and the director restarts from its card: both are only named.
 import type { Context, Hono } from "hono";
-import { VERSION } from "../core/config";
+import { VERSION, VERSION_TEXT } from "../core/config";
 import { audit } from "../core/logger";
 import { problem, type Env } from "../core/http";
 import { reloadSwitches } from "../runtime/pluginDir";
@@ -13,7 +13,7 @@ import { live, type Snapshot } from "./store";
 
 export type Who = Pick<Snapshot, "life" | "plugin" | "name" | "origin" | "director" | "asleepAt">;
 /** Is this session live and on another plugin version than the server's? A sleeper runs none: its wake loads the current one. */
-export const isStale = (s: Pick<Snapshot, "life" | "plugin" | "asleepAt">, current = VERSION): boolean => s.life === "live" && !s.asleepAt && s.plugin !== current;
+export const isStale = (s: Pick<Snapshot, "life" | "plugin" | "asleepAt">, current = VERSION): boolean => s.life === "live" && !s.asleepAt && s.plugin !== current && !(current === VERSION && s.plugin === VERSION_TEXT); // a dev build's own hello says the dev text: that is this build, not an old plugin
 
 export type Move = "reload" | "restart" | "director" | "terminal";
 /** How this session gets the new plugin. */
