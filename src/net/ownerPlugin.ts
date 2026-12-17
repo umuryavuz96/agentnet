@@ -89,6 +89,8 @@ export const ownerHas = (name: string) => open(name).length > 0;
 /** Items held back for the running turn: the queue above the composer. */
 export const ownerHeld = (name: string): OwnerItem[] => (ensure(), busy(name) && !steers.has(name) ? (queue.get(name) ?? []).filter((i) => !i.go) : []);
 /** Is this nonce held back (not yet handed to the plugin)? */
+/** Handed to a host that steers while its turn runs: the words enter at the turn's next step, and cannot be taken back. */
+export const ownerEnters = (name: string): boolean => (ensure(), steers.has(name) && busy(name));
 export const ownerIsHeld = (name: string, nonce: string) => ownerHeld(name).some((i) => i.nonce === nonce);
 /** Take a held item out for good: the agent never gets it. False = it is not held (gone to the plugin already). */
 export function ownerCancel(name: string, nonce: string): boolean {

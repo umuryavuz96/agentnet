@@ -28,6 +28,7 @@ export function stateWord(a: AgentRow | undefined, now: number, act?: Activity |
   if (phase === "closed") return { text: "Closed", tone: "muted" };
   if (phase === "starting") return { text: "Starting", tone: "pend" };
   if (phase === "stopping") return { text: "Stopping", tone: "pend" };
+  if (phase === "asleep" && sending !== null && !(a.stateSince > sending)) return { text: "Working", tone: "on", for: since(now - sending) }; // a message just sent wakes it
   if (phase === "stopped" || phase === "asleep") return { text: restWord(a), tone: "muted" }; // no process: nothing it "works" on, whatever the activity line last said
   if (a!.state === "working") return { text: a!.waitingOn ?? "Working", tone: "on", for: since(now - a!.stateSince) };
   if (a!.state === "waiting") return { text: "Needs you", tone: "pend" };

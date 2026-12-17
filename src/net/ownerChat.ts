@@ -31,7 +31,7 @@ import { ADMIN, agentByToken, byName, NAME_RE, wakeByName, releaseOwnerHold } fr
 import { all, live, onPatch, type Snapshot } from "./store";
 import { isMarked } from "../core/autoPrompts";
 import { isInbox } from "./chatOrigin";
-import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerIsHeld, ownerItems, ownerPersist, ownerPush, ownerQueued, ownerRelease, ownerTook, setOwnerBusy, setOwnerOnTake, setOwnerTurns } from "./ownerPlugin";
+import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerEnters, ownerIsHeld, ownerItems, ownerPersist, ownerPush, ownerQueued, ownerRelease, ownerTook, setOwnerBusy, setOwnerOnTake, setOwnerTurns } from "./ownerPlugin";
 import { ownerQueueStore } from "./ownerQueueStore";
 import { activityOf, paneOf, transcriptOf, whoIs, type Who } from "./paneOf";
 import { isDirector } from "./roles";
@@ -318,7 +318,7 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
     function done() { clearTimeout(t); wake = null; dirty = false; res(); }
     wake = done;
   });
-  const pend = () => pendingOf(name).filter((e) => e.nonce).map((e) => ({ id: `sending:${e.nonce}`, kind: "owner", ts: e.at, text: e.text, nonce: e.nonce!, ...(e.failed ? { failed: true, ...(e.why ? { error: e.why } : {}) } : ownerIsHeld(name, e.nonce!) ? { held: true } : { sending: true }) }) as FeedItem);
+  const pend = () => pendingOf(name).filter((e) => e.nonce).map((e) => ({ id: `sending:${e.nonce}`, kind: "owner", ts: e.at, text: e.text, nonce: e.nonce!, ...(e.failed ? { failed: true, ...(e.why ? { error: e.why } : {}) } : ownerIsHeld(name, e.nonce!) ? { held: true } : ownerEnters(name) ? { held: true, entering: true } : { sending: true }) }) as FeedItem);
   while (!sink.aborted()) {
     const w = whoIs(name), r = w?.row ?? null, before: string | null = path, was: string | null = chat;
     path = w ? transcriptOf(w.who) : null;

@@ -105,3 +105,17 @@ describe("ending the turn through the plugin", () => {
     expect(ownerTakeCut("c-2", Date.now() + CUT_TTL + 1)).toBeNull();
   });
 });
+
+test("a steering host whose turn runs: a handed message is on its way in (the page shows it queued), not held and not cancellable", () => {
+  const O = require("./ownerPlugin") as typeof import("./ownerPlugin");
+  const was = O.setOwnerBusy(() => true);
+  try {
+    O.setOwnerCapable("enters-a", true); O.setOwnerSteers("enters-a", true);
+    O.ownerPush("enters-a", { nonce: "n1", text: "skip the docs", at: 1 });
+    expect(O.ownerEnters("enters-a")).toBe(true);
+    expect(O.ownerIsHeld("enters-a", "n1")).toBe(false);
+    expect(O.ownerCancel("enters-a", "n1")).toBe(false);
+    O.setOwnerCapable("holds-b", true); O.setOwnerSteers("holds-b", false);
+    expect(O.ownerEnters("holds-b")).toBe(false); // a host that does not steer holds it for the turn's end, as before
+  } finally { O.setOwnerBusy(was); }
+});

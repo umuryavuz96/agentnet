@@ -278,6 +278,8 @@ export class FeedParser {
     if (type === "attachment") { // a prompt that arrived mid-turn
       const a = o.attachment ?? {};
       if (a.type === "queued_command" && typeof a.prompt === "string") this.userText(a.prompt, uuid, ts, o.origin, true);
+      // a channel message that joined a running turn as a plugin's row (17 Dec 2026, before prompt.submit wait:false): the owner's words all the same
+      else if (a.type === "plugin_note" && a.plugin === "agentnet" && Array.isArray(a.content)) { for (const t of a.content as unknown[]) { const ch = typeof t === "string" ? channelMessage(t) : null; if (ch) this.put({ id: uuid, kind: "owner", ts, via: ch.via, text: redactText(clip(ch.text, TEXT_MAX)) }); } }
       else this.hook(a, uuid, ts);
       return;
     }
