@@ -6,6 +6,7 @@ import { modelInfoOf, type ModelInfo } from "../agents/agent";
 import { restWord } from "../../cardline";
 import { aroundTool, hookShort, SHOW_MS, type HookLive } from "./hooks";
 import { isDirectorName } from "../../director";
+import { agentPhase } from "../../agentPhase";
 
 export type Tone = "muted" | "pend" | "on" | "bad";
 export interface StateWord { text: string; tone: Tone; /** how long it has been working: "23 s" */ for?: string }
@@ -20,8 +21,13 @@ export const isGone = (a: AgentRow | undefined): boolean => !a || a.life === "go
  *  says idle: the state then says Working, as the line says the hook (G567), and so from the prompt's delivery (`turn`).
  *  `sending`: when a message of the owner's went out and the transcript does not have it yet (pillSince): Working too (G568). */
 export function stateWord(a: AgentRow | undefined, now: number, act?: Activity | null, sending: number | null = null): StateWord {
-  if (isGone(a)) return { text: "Closed", tone: "muted" };
-  if (a!.life === "starting") return { text: "Starting", tone: "pend" };
+  if (!a) return { text: "Closed", tone: "muted" };
+  const phase = agentPhase(a);
+  if (phase === "failed") return { text: "Failed", tone: "bad" };
+  if (phase === "closed") return { text: "Closed", tone: "muted" };
+  if (phase === "starting") return { text: "Starting", tone: "pend" };
+  if (phase === "stopping") return { text: "Stopping", tone: "pend" };
+  if (phase === "stopped" || phase === "asleep") return { text: restWord(a), tone: "muted" }; // no process: nothing it "works" on, whatever the activity line last said
   if (a!.state === "working") return { text: a!.waitingOn ?? "Working", tone: "on", for: since(now - a!.stateSince) };
   if (a!.state === "waiting") return { text: "Needs you", tone: "pend" };
   if (a!.state === "blocked") return { text: "Blocked", tone: "bad" };

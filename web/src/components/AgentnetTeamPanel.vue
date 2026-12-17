@@ -3,6 +3,7 @@
 // People (crew as indented rows), Channel (the team's chat, posts as root), Plans (one row per member: the step it is on,
 // its plan line, its open asks; a tap opens that agent on its Trail tab). The shared team board is retired: a team that
 // still has board tasks shows them folded and read only. Data: GET /agentnet-panel/teams/:id every 3 s while open; member state comes from the live stream.
+import { agentPhase, phaseRuns } from "../agentPhase";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../ui/Icon.vue";
 import AgentnetCrewRows from "./AgentnetCrewRows.vue";
@@ -32,8 +33,8 @@ watch(() => props.id, () => { team.value = null; board.value = []; chan.value = 
 const time = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const rowOf = (name: string) => Object.values(net.agents).find((a) => a.name === name && a.life !== "gone") ?? null;
 const members = computed(() => (team.value?.members ?? []).map((n) => ({ name: n, row: rowOf(n), lead: team.value?.lead === n })).sort((a, b) => Number(b.lead) - Number(a.lead) || a.name.localeCompare(b.name)));
-const dotOf = (r: ReturnType<typeof rowOf>) => (!r ? "off" : r.life === "starting" ? "starting" : r.life !== "live" ? "off" : r.state);
-const live = computed(() => members.value.filter((m) => m.row?.life === "live").length);
+const dotOf = (r: ReturnType<typeof rowOf>) => { const p = r ? agentPhase(r) : "closed"; return p === "starting" ? "starting" : phaseRuns(p) ? p : "off"; }; // a stopped or sleeping member has no process: off
+const live = computed(() => members.value.filter((m) => m.row && phaseRuns(agentPhase(m.row))).length);
 const working = computed(() => members.value.filter((m) => m.row?.life === "live" && m.row.state === "working").length);
 const openTasks = computed(() => board.value.filter((t) => t.status !== "done").length);
 const title = computed(() => { const n = team.value?.name; return n && !n.includes("/") ? n : props.id; });

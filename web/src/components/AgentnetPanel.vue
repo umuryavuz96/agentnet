@@ -29,6 +29,7 @@ import { needKey, tokenFocus } from "../needs";
 import { isBypass, modeText } from "../permissionMode";
 import { phrase } from "../trail";
 import { restWord } from "../cardline";
+import { agentPhase } from "../agentPhase";
 import { short, trailView } from "../trailView";
 import { earlierJobs, openAsks, planCount, type PlanCount } from "../plan";
 import { net, hooks, teams, humanDoing, ctxView, windows, planFocus, fetchAgentScore, type AgentRow, type Estimate, type HookFire, type Job } from "../net";
@@ -81,11 +82,9 @@ const isRoot = computed(() => !!r.value?.director || isDirectorName(props.name))
 const gone = computed(() => !!r.value && (r.value.life === "gone" || r.value.life === "failed"));
 const dot = computed(() => {
   const x = r.value; if (!x) return "root";
-  if (x.life === "starting") return "starting";
+  const phase = agentPhase(x);
   if (x.director && gone.value) return "notrunning";
-  if (gone.value) return x.life === "failed" ? "failed" : "closed"; // an ended session is not stopping (same words as the card)
-  if (x.life === "stopping") return "stopping";
-  return x.state;
+  return phase === "stopped" || phase === "asleep" ? "idle" : phase; // the dot of a resting agent is the idle one; the text beside it says Stopped or Asleep
 });
 const DOT_LABEL: Record<string, string> = { root: "director", starting: "starting", stopping: "stopping", closed: "closed", failed: "failed", working: "working", idle: "idle", notrunning: "not running", waiting: "waiting for input", blocked: "blocked" };
 const model = computed(() => modelInfoOf(r.value?.model, r.value?.modelInfo)?.family ?? null);

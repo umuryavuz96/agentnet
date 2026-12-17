@@ -18,7 +18,7 @@ describe("header words", () => {
     expect(stateWord(agent({ life: "starting" }), 0).text).toBe("Starting");
     expect(stateWord(agent({ state: "blocked" }), 0).tone).toBe("bad");
     expect(stateWord(agent(), 0).text).toBe("Idle");
-    expect(stateWord(agent({ life: "failed" }), 0).text).toBe("Closed");
+    expect(stateWord(agent({ life: "failed" }), 0).text).toBe("Failed"); // the same word as its card
     expect(stateWord(undefined, 0).text).toBe("Closed");
   });
   test("waiting on background work", () => {

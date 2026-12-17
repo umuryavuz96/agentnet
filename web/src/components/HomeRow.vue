@@ -19,6 +19,7 @@ import { short, trailView } from "../trailView";
 import { isBypass, modeText } from "../permissionMode";
 import { brk, crewState } from "../crewTree";
 import { restWord } from "../cardline";
+import { agentPhase } from "../agentPhase";
 import { costText, marksOf, runText } from "../cardParts";
 import { failedFor } from "../startFailed";
 import { needChip as needChipOf, needIcon, needKey } from "../needs";
@@ -49,9 +50,8 @@ const st0 = computed<St>(() => {
   if (!r) return props.hadRoot ? "notrunning" : "setup";
   const f = freshView(r); if (f) return f.st; // a fresh restart shows its phase, whatever the life of the row says
   if (props.dir && gone.value) return "notrunning";
-  if (r.life === "starting") return "starting";
-  if (r.life === "stopping") return "stopping";
-  if (gone.value) return r.life === "failed" ? "failed" : "closed";
+  const phase = agentPhase(r);
+  if (phase === "starting" || phase === "stopping" || phase === "failed" || phase === "closed") return phase;
   const s = crewState(r);
   return s === "working" || s === "waiting" || s === "blocked" ? s : "idle";
 });

@@ -31,6 +31,7 @@ import { same } from "../mapCtx";
 import { useDirectorLaunch } from "../ui/directorLaunch";
 import { directorRowState, launchErrorLine } from "../ui/launchText";
 import { restWord } from "../cardline";
+import { agentPhase } from "../agentPhase";
 import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
 import { can, finishLeft, freshView, runsNow } from "../next/agents/agent";
 import { restartAgent } from "../next/agents/actions";
@@ -67,9 +68,8 @@ const st0 = computed<St>(() => {
   if (!r) return props.hadRoot ? "notrunning" : "setup";
   const f = freshView(r); if (f) return f.st; // a fresh restart shows its phase, whatever the life of the row says
   if (isRoot.value && gone.value) return "notrunning";
-  if (r.life === "starting") return "starting";
-  if (r.life === "stopping") return "stopping";
-  if (gone.value) return r.life === "failed" ? "failed" : "closed"; // a session that ended is not stopping: nothing is on its way
+  const phase = agentPhase(r);
+  if (phase === "starting" || phase === "stopping" || phase === "failed" || phase === "closed") return phase; // a session that ended is not stopping: nothing is on its way
   const s = crewState(r);
   return s === "working" || s === "waiting" || s === "blocked" ? s : "idle";
 });
