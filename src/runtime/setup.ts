@@ -22,6 +22,7 @@ export type SetupHooks = Record<string, { matcher?: string; hooks: HookHandler[]
 
 export interface SetupBundle {
   agent: string; project: string; work: string;
+  named?: import("../net/agentEnv").Named[];
   /** name -> folder of the skill */
   skills: Record<string, string>;
   mcpServers: Record<string, McpEntry>;

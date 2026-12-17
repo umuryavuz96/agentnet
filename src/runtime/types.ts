@@ -209,6 +209,7 @@ export interface Runtime {
   readonly setup: SetupCaps;
   /** Write the setup bundle in the agent's own folders, after prepareConfig. Returns what it applied and what it dropped. The default kind writes its setup in buildEnv: it does nothing here. */
   applySetup(agent: string, bundle: SetupBundle, deps?: unknown): SetupReport | Promise<SetupReport>;
+  loadedView?(name: string, project: string, setup?: import("../net/setupApply").SetupOut): { provider?: string; setup: string | null; config: string; work: string; project: string; rows: import("../net/loaded").LoadedRow[]; at: number | null };
   /** True: the adapter writes its own boot script and has a folder of its own made by prepareConfig (spawn-agent.sh asks `launch-plan --info`). Absent: spawn-agent.sh builds the command itself. */
   readonly ownBoot?: boolean;
   /** The names of the adapter's folders (core/layout.ts providerDir). Absent: <kind> and <kind>-config. */

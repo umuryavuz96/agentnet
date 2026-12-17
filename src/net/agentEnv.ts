@@ -1,3 +1,4 @@
+import { connectionHeaderHelper } from "../core/connectionMcp";
 // AGENT-1083: what an agent may use. Written by hand, in one folder (agentsDir()):
 //   library/servers.json   each MCP server once: how it starts, and in `keys` the names of the variables it reads. Never a value
 //   library/skills, hooks, plugins   each one once
@@ -290,7 +291,7 @@ export const withLinks = (def: Def, agent: string): Def => ({ ...def, connection
 /** How an agent reaches connection `name`: an MCP server at agentnet's address, with the agent's own token. No secret. */
 export const connectionEntry = (name: string, tokenFile?: string | null) => ({
   type: "http", url: `http://${HOST}:${PORT}/connections/${name}/mcp`,
-  headersHelper: `printf '{"Authorization":"Bearer %s"}' "$(cat ${tokenPath(tokenFile)})"`,
+  headersHelper: connectionHeaderHelper(tokenPath(tokenFile)),
 });
 
 /** Find everything `def` names, plus what the base gives. Reads only. */

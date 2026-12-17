@@ -2,7 +2,7 @@
 // wrong first, then one group per kind, and in it one part per source.
 import type { LoadedRow } from "../../src/net/loaded";
 export type { LoadedRow };
-export interface Loaded { agent: string; /** when the agent last said what it has; null = not yet */ at: number | null; /** the file it was built from; null = it has none */ setup: string | null; config: string; work: string; project: string; rows: LoadedRow[] }
+export interface Loaded { provider?: string; agent: string; /** when the agent last said what it has; null = not yet */ at: number | null; /** the file it was built from; null = it has none */ setup: string | null; config: string; work: string; project: string; rows: LoadedRow[] }
 
 export const KINDS: { kind: LoadedRow["kind"]; one: string; many: string }[] = [
   { kind: "server", one: "Server", many: "Servers" }, { kind: "plugin", one: "Plugin", many: "Plugins" }, { kind: "skill", one: "Skill", many: "Skills" }, { kind: "hook", one: "Hook", many: "Hooks" },
@@ -46,6 +46,7 @@ export function groupsOf(rows: readonly LoadedRow[], find = ""): Group[] {
 export function summaryOf(l: Pick<Loaded, "setup" | "rows" | "at">): string {
   const n = l.rows.length, { missing, extra } = faultsOf(l.rows), bad = missing.length + extra.length, things = `${n} ${n === 1 ? "thing" : "things"}`;
   if (l.at === null) return "The agent has not said yet what it loaded. This is what its files name.";
+  if (l.rows.some((r) => r.loaded === null && r.state === "loading is not confirmed")) return `${things}. Some loading is not confirmed.`;
   if (!l.setup) return `This agent has no setup file. It loaded ${things}.`;
   return bad ? `${things}, ${bad} to look at.` : `${things}. All of it is as its setup says.`;
 }

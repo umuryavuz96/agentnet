@@ -67,7 +67,7 @@ describe("applyCodexSetup (design 3.4 check 2)", () => {
     for (const c of cmds) expect(c.startsWith("/usr/bin/bun ")).toBe(true), expect(c).toContain("hook.ts codex run -- ");
     expect(hooks.PreToolUse[0]).toMatchObject({ matcher: "Bash", hooks: [{ timeout: 7 }] });
     expect(r.applied.skills.sort()).toEqual(["alpha", "beta", "lifted"]);
-    expect(r.dropped.find((d) => d.item.includes("tokened"))?.why).toMatch(/relay/);
+    expect(r.dropped.find((d) => d.item.includes("tokened"))?.why).toMatch(/helper/);
     expect(r.dropped.find((d) => d.item.includes("SubagentStop"))).toBeTruthy();
   });
   test("rules/agentnet.rules holds one prefix_rule per Bash rule; each Read rule is dropped by name", async () => {
@@ -168,4 +168,38 @@ test("an unsupported bearer header is dropped with a reason", async () => {
   const result = await run(w);
   expect(result.dropped.find((d) => d.item.includes("remote"))?.why).toContain("prefix");
   expect(JSON.parse(readFileSync(join(pkg(w.dir), ".mcp.json"), "utf8")).mcpServers.remote).toBeUndefined();
+});
+
+test("agentnet connections use the agent token without writing it to the setup", async () => {
+  const w = world("agentnet-connection");
+  const { connectionEntry } = await import("../net/agentEnv");
+  w.bundle.mcpServers = { granted: { ...connectionEntry("granted"), type: "http" } };
+  const result = await run(w);
+  const config = readFileSync(join(pkg(w.dir), ".mcp.json"), "utf8");
+  const entry = JSON.parse(config).mcpServers.granted;
+  expect(entry?.bearer_token_env_var).toBe("AGENTNET_MCP_TOKEN");
+  expect(result.dropped.some((d) => d.item.includes("granted"))).toBe(false);
+});
+
+test("linked browser receives the token file path", async () => {
+  const w = world("browser-token");
+  const { browserEntry } = await import("../net/agentEnv");
+  w.bundle.mcpServers = { browser: browserEntry("work", {}) };
+  await run(w);
+  const entry = JSON.parse(readFileSync(join(pkg(w.dir), ".mcp.json"), "utf8")).mcpServers.browser;
+  expect(entry.env_vars).toContain("AGENTNET_TOKEN_FILE");
+});
+
+test("a helper at an unknown address is dropped with its reason", async () => {
+  const w = world("unknown-helper");
+  const { connectionEntry } = await import("../net/agentEnv");
+  w.bundle.mcpServers = { remote: { ...connectionEntry("remote"), type: "http", url: "http://example.test/connections/remote/mcp" } };
+  const result = await run(w);
+  expect(result.dropped.find((d) => d.item === "mcp remote")?.why).toContain("helper");
+  expect(JSON.parse(readFileSync(join(pkg(w.dir), ".mcp.json"), "utf8")).mcpServers.remote).toBeUndefined();
+});
+
+test("the runtime exposes a Loaded tab adapter", async () => {
+  const { codexRuntime } = await import("./codex");
+  expect((codexRuntime() as any).loadedView).toBeDefined();
 });
