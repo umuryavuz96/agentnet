@@ -5,6 +5,7 @@
 import { Database } from "bun:sqlite";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { rootTokenFile } from "../core/layout";
 import { acquire, readLock, release } from "./lock";
 import { makeService, type Mode, type ServiceApi } from "./service";
 import { currentVersion, listVersions, useVersion, versionDir } from "./versions";
@@ -50,7 +51,7 @@ export function restoreDatabases(home: string, dir: string): string[] {
 }
 
 const realAgents = (home: string, host: string, port: number) => async (): Promise<AgentsSeen | null> => {
-  let token = ""; try { token = readFileSync(join(home, "run", "root.token"), "utf8").trim(); } catch { /* loopback is let in without one */ }
+  let token = ""; try { token = readFileSync(rootTokenFile(home), "utf8").trim(); } catch { /* loopback is let in without one */ }
   try {
     const res = await fetch(`http://${host}:${port}/api/v1/agentnet/plugin-stale`, { headers: token ? { authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(5000) });
     return res.ok ? ((await res.json()) as AgentsSeen) : null;

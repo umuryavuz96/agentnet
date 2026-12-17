@@ -89,14 +89,16 @@ export const fromCheckout = (checkout: string, ref: string, sh: Run = run) => (d
 };
 
 /** `agentnet versions <list|install|use|prune>`. */
-export async function versionsCommand(args: string[], c: { home: string; repo: string; github: string; host?: string; port?: number; log?: (l: string) => void }): Promise<number> {
+export async function versionsCommand(args: string[], c: { home: string; repo: string; github: string; host?: string; port?: number; versionText?: string; log?: (l: string) => void }): Promise<number> {
   const say = c.log ?? ((l: string) => console.log(l)), [cmd, v] = args, opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   try {
     if (cmd === "list" || cmd === undefined) { const cur = currentVersion(c.home), prev = previousVersion(c.home), all = listVersions(c.home); say(all.length ? all.map((x) => `${x}${x === cur ? "  current" : x === prev ? "  previous" : ""}`).join("\n") : `no version is installed in ${versionsDir(c.home)}`); return 0; }
     if (cmd === "install" && v) { const ref = opt("--from-checkout"); const r = await installVersion(c.home, v, ref ? fromCheckout(c.repo, ref) : fromGitHub(c.github, v)); say(r.fresh ? `installed ${v} in ${r.dir}` : `${v} is installed already (${r.dir})`); return 0; }
     if (cmd === "use" && v) { const r = useVersion(c.home, v); say(`current is ${r.current}${r.previous ? `, previous is ${r.previous}` : ""}. A running service keeps its version until it restarts.`); return 0; }
     if (cmd === "update" && v) return (await import("./versionUpdate")).updateCommand({ home: c.home, to: v, host: c.host ?? DEFAULT_HOST, port: c.port ?? DEFAULT_PORT, say });
+    if (cmd === "adopt" && v) { const r = await (await import("./adopt")).adopt({ home: c.home, repo: c.repo, to: v, host: c.host ?? DEFAULT_HOST, port: c.port ?? DEFAULT_PORT, fromText: c.versionText ?? "", say }); say(r.outcome === "adopted" ? `adopted: the service runs ${v} from version folders. To go back: agentnet versions unadopt` : `${r.outcome}: ${r.reason}`); for (const m of r.manual ?? []) say(`  by hand: ${m}`); return r.outcome === "adopted" ? 0 : 1; }
+    if (cmd === "unadopt") { const r = await (await import("./adopt")).unadopt({ home: c.home, host: c.host ?? DEFAULT_HOST, port: c.port ?? DEFAULT_PORT, say }); say(r.outcome === "rolled-back" ? `back on the checkout, with the databases of ${r.backup}` : `${r.outcome}: ${r.reason}`); for (const m of r.manual ?? []) say(`  by hand: ${m}`); return r.outcome === "rolled-back" ? 0 : 1; }
     if (cmd === "prune") { const gone = pruneVersions(c.home); say(gone.length ? `removed ${gone.join(", ")}` : "nothing to remove"); return 0; }
   } catch (e) { say(`agentnet versions: ${(e as Error).message}`); return 1; }
-  say("agentnet versions <list | install <version> [--from-checkout <ref>] | use <version> | update <version> | prune>"); return 1;
+  say("agentnet versions <list | install <version> [--from-checkout <ref>] | use <version> | update <version> | adopt <version> | unadopt | prune>"); return 1;
 }

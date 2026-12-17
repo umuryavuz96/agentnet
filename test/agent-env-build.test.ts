@@ -48,7 +48,7 @@ test("the folder holds only what the setup names, and the launch says so", () =>
   const s = json(join(d, "settings.json"));
   expect(s.hooks.PreToolUse[0].hooks[0].command).toBe(guard); expect(s.permissions.deny).toEqual(expect.arrayContaining(["Bash(sudo rm:*)", ...cfg.denyRules(), `Edit(/${join(d, "projects/**")})`]));
   expect(s).toMatchObject({ skipAutoPermissionPrompt: true, enableAllProjectMcpServers: true, env: { DISABLE_AUTOUPDATER: "1" } });
-  expect(Object.keys(s.hooks)).toEqual(["PreToolUse"]); expect(s.model).toBeUndefined(); expect(s.env.SECRET).toBeUndefined();
+  expect(Object.keys(s.hooks)).toEqual(["PreToolUse", "Elicitation"]); expect(s.hooks.Elicitation[0].hooks[0].command).toContain("/hooks/elicitation.ts"); // the setup's hook, and agentnet's own for a connector's questions expect(s.model).toBeUndefined(); expect(s.env.SECRET).toBeUndefined();
   expect(json(join(d, ".claude.json"))).toEqual({ mcpServers: { house: { command: "h" } }, projects: { [project]: { hasTrustDialogAccepted: true }, [cfg.realPath(project)]: { hasTrustDialogAccepted: true } }, hasCompletedOnboarding: true, autoUpdates: false, hasSeenAutoDefaultNudge: true, claudeInChromeDefaultEnabled: false });
 });
 
