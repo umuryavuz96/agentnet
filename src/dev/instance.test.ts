@@ -30,12 +30,17 @@ test("seed: one copy; no agent is wanted, none has a token file, a channel or a 
   s.run("CREATE TABLE schedules (id INTEGER PRIMARY KEY, name TEXT)"); s.run("INSERT INTO schedules (name) VALUES ('daily'), ('weekly')");
   s.run("CREATE TABLE schedule_runs (id INTEGER PRIMARY KEY)"); s.run("INSERT INTO schedule_runs DEFAULT VALUES");
   s.run("CREATE TABLE agent_launch (agent_id TEXT, argv TEXT)"); s.run("INSERT INTO agent_launch VALUES ('a#1','[]')");
+  s.run("CREATE TABLE agent_status (agent_id TEXT PRIMARY KEY, json TEXT)");
+  s.run("INSERT INTO agent_status VALUES ('a#1', ?), ('old#1', ?)", [JSON.stringify({ id: "a#1", life: "live", pid: 4242, pane: "=agentnet-a:", turn: { id: "t" }, state: "working", channel: { state: "ok", poller: 7 }, bg: [{ id: 1 }] }), JSON.stringify({ id: "old#1", life: "gone", pid: null, goneReason: "despawn" })]);
   s.run("CREATE TABLE home_mark (one INTEGER PRIMARY KEY, home TEXT)"); s.run("INSERT INTO home_mark VALUES (1, ?)", [stable.home]);
   s.close();
   const p = devPlan(stable);
   expect(seedDev(file, p)).toEqual({ agents: 2, schedules: 2 });
   const d = new Database(p.db, { readonly: true });
   expect(d.query("SELECT name, token_file, channel, desired FROM agents ORDER BY name").all()).toEqual([{ name: "a", token_file: null, channel: null, desired: "stopped" }, { name: "b", token_file: null, channel: null, desired: "stopped" }, { name: "old", token_file: null, channel: null, desired: "retired" }]);
+  const kept = Object.fromEntries((d.query("SELECT agent_id, json FROM agent_status").all() as { agent_id: string; json: string }[]).map((r) => [r.agent_id, JSON.parse(r.json)]));
+  expect(kept["a#1"]).toMatchObject({ life: "gone", goneReason: "copy", pid: null, pane: null, turn: null, state: "idle", bg: [] }); expect("channel" in kept["a#1"]).toBe(false); // no real process is known here
+  expect(kept["old#1"]).toMatchObject({ life: "gone", goneReason: "despawn", pid: null }); // an ended one keeps why it ended
   for (const t of ["schedules", "schedule_runs", "agent_launch"]) expect((d.query(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n).toBe(0);
   expect((d.query("SELECT home FROM home_mark").get() as { home: string }).home).toBe(stable.home); // it still belongs to stable: dev starts none of its agents by itself
   d.close();

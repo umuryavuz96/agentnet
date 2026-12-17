@@ -1,6 +1,6 @@
 // The dev instance (AGENT-1317, docs/plans/stable-dev-split-2026-12-17.md section 8): the checkout as a second service beside the
 // stable one, with its own home, port, service name and tmux sockets. It never opens the stable database: `seed` copies it once, and
-// in the copy no agent is wanted, no agent has a token file or a channel, and no scheduled job is left. The copy still says that it
+// in the copy no agent is wanted, no agent has a token file, a channel or a known process, and no scheduled job is left. The copy still says that it
 // belongs to the stable home (homeMark.ts), so the dev service starts none of its agents by itself. The connections folder (bot and
 // service tokens) and the account logins are not copied.
 import { Database } from "bun:sqlite";
@@ -48,6 +48,15 @@ export function seedDev(stableDb: string, p: DevPlan, o: { force?: boolean } = {
     let schedules = 0;
     for (const t of ["schedule_runs", "schedules"]) if (tables.has(t)) { schedules += t === "schedules" ? (d.query("SELECT COUNT(*) AS n FROM schedules").get() as { n: number }).n : 0; d.run(`DELETE FROM ${t}`); }
     if (tables.has("agent_launch")) d.run("DELETE FROM agent_launch"); // no saved start command of a real agent
+    // The kept state of each agent names the real process (its pid, its session, its turn). In the copy nothing runs: no pid is known,
+    // so nothing here can look at, stop or type into a real agent.
+    if (tables.has("agent_status")) for (const r of d.query("SELECT agent_id, json FROM agent_status").all() as { agent_id: string; json: string }[]) {
+      let s: Record<string, unknown>; try { s = JSON.parse(r.json) as Record<string, unknown>; } catch { continue; }
+      const gone = s.life === "gone" || s.life === "failed";
+      Object.assign(s, { pid: null, pane: null, turn: null, action: null, asleepAt: null, bg: [], schedules: [], waitingOn: null, ...(gone ? {} : { life: "gone", lifeSince: Date.now(), goneReason: "copy", state: "idle" }) });
+      delete s.channel;
+      d.run("UPDATE agent_status SET json = ? WHERE agent_id = ?", [JSON.stringify(s), r.agent_id]);
+    }
     d.run("PRAGMA wal_checkpoint(TRUNCATE)");
     return (rmSync(p.db, { force: true }), rmSync(`${p.db}-wal`, { force: true }), rmSync(`${p.db}-shm`, { force: true }), d.close(), renameSync(next, p.db), { agents, schedules });
   } catch (e) { try { d.close(); } catch { /* closed */ } rmSync(next, { force: true }); throw e; }
