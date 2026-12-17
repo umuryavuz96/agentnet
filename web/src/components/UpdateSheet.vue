@@ -10,7 +10,7 @@ import { stepLabel, type Model, type Step } from "../ui/update";
 import UpdateNotes from "./UpdateNotes.vue";
 import { vModal } from "../ui/modal";
 
-const props = withDefaults(defineProps<{ open: boolean; m: Model; now: number; canCheck: boolean; checking: boolean; /** the server this sheet updates, as the buttons name it */ name?: string }>(), { name: "agentnet" });
+const props = withDefaults(defineProps<{ open: boolean; m: Model; now: number; canCheck: boolean; checking: boolean; /** the server this sheet updates, as the buttons name it */ name?: string; /** the server is behind this app: the line with both versions */ late?: string }>(), { name: "agentnet", late: "" });
 const moved = computed(() => props.m.result?.agents ?? null);
 const emit = defineEmits<{ close: []; ask: []; cancel: []; start: []; check: []; dismiss: []; reload: [] }>();
 
@@ -67,10 +67,11 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
         </header>
         <div class="us-body" aria-live="polite">
           <p v-if="m.error" class="us-err" role="alert">{{ m.error }}</p>
+          <p v-if="late && (phase === 'none' || phase === 'available' || phase === 'blocked' || phase === 'confirm')" class="us-late" role="status">{{ late }}</p>
 
           <!-- nothing newer -->
-          <BentoCard v-if="phase === 'none'" size="F" flat title="You are up to date">
-            <p class="us-p">{{ name }} runs {{ from }}, the newest release it knows about.</p>
+          <BentoCard v-if="phase === 'none'" size="F" flat :title="late ? `${name} has not found a newer release yet` : 'You are up to date'">
+            <p class="us-p">{{ name }} runs {{ from }}, the newest release it knows about.<template v-if="late"> Let it look again, then update it.</template></p>
             <p v-if="st?.checkedAt" class="us-meta">Last checked {{ new Date(st.checkedAt * 1000).toLocaleString() }}.</p>
             <p v-if="st && !st.checkEnabled" class="us-meta">The release check is off (AGENTNET_UPDATE_CHECK=0).</p>
             <p v-if="st?.error" class="us-meta">Last check failed: {{ st.error }}</p>
@@ -196,6 +197,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
 .us-body{flex:1;min-height:0;overflow-y:auto;padding:10px 16px 24px;display:flex;flex-direction:column;gap:12px}
 .us-err{margin:0;padding:8px 10px;border-radius:9px;background:var(--bad-bg);color:var(--bad);font:500 12.5px/1.4 var(--body)}
 .us-p{margin:0;font:400 13.5px/1.5 var(--body);overflow-wrap:anywhere}
+.us-late{margin:0;padding:8px 10px;border-radius:9px;background:var(--warn-bg);color:var(--warn);font:600 13px/1.4 var(--body)}
 .us-ag{margin:0;padding:0 0 0 18px;font:400 13px/1.5 var(--body);overflow-wrap:anywhere}.us-ag .bad{color:var(--bad)}
 .us-meta{margin:0;color:var(--muted);font:400 12.5px/1.5 var(--body)}.us-meta a{color:var(--ink)}
 .us-ver{display:flex;align-items:center;gap:10px;font:600 20px var(--body)}.us-new{color:var(--on)}

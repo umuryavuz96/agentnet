@@ -22,7 +22,7 @@ import Icon from "../ui/Icon.vue";
 import { api, toast, writeRefused } from "../ui/api";
 import { decidePair, pairRequests } from "../pairs";
 import { useUpdate } from "../ui/useUpdate";
-import { lastUpdateLine } from "../ui/update";
+import { behind, behindLine, lastUpdateLine } from "../ui/update";
 import { useAppUpdate } from "../ui/useAppUpdate";
 import BasePage from "../next/pagekit/BasePage.vue";
 import { vMore } from "../next/pagekit/more";
@@ -37,6 +37,8 @@ const appBusy = computed(() => !!au?.busy.value);
 // The app's own update also updates the server it carries. A remote server (another computer) updates itself: both then show, each named.
 const ownApp = computed(() => !!au && !remoteServer(servers.state));
 const serverLabel = computed(() => remoteServer(servers.state)?.name ?? "agentnet");
+// The shown server is behind this app: said in the Version rows and in the sheet, with both versions.
+const late = computed(() => { const b = behind({ app: !!au, remote: remoteServer(servers.state)?.name ?? null, appVersion: servers.state?.appVersion ?? null }, st.value?.current); return b ? behindLine(b) : ""; });
 
 const health = ref<(Health & { deprecations?: string[] }) | null>(null), dir = ref<Director | null>(null);
 const loadDir = () => api<Director>("v1/panel/director").then((d) => { dir.value = d; }, () => { /* the rows show unknown */ });
@@ -66,6 +68,7 @@ const releaseUrl = computed(() => (st.value?.releaseUrl?.startsWith("https://") 
 const sheetOpen = ref(false);
 function reload() { u.dispatch({ type: "dismiss" }); location.reload(); }
 function openSheet() { sheetOpen.value = true; void u.refresh(); }
+function openLate() { openSheet(); if (!available.value) void u.check(); } // behind, and it has not looked yet: look now
 
 // ---- director ----
 const dirState = computed(() => (dir.value ? directorState(dir.value) : null));
@@ -209,8 +212,10 @@ async function copyDiagnostics() {
             <div class="sx-r">
               <span class="st-k"><span class="k">{{ serverLabel }}</span><span class="s">{{ released || "Release date unknown" }}<template v-if="st?.mode"> · runs as {{ st.mode }}</template></span></span>
               <span class="sx-v"><span class="mono">{{ vee(health?.version ?? st?.current) }}</span><span class="sx-st" :class="serverTone">{{ serverWord }}</span>
-                <button v-if="!ownApp && available" type="button" class="sx-b pri" @click="openSheet">Update {{ serverLabel }} to {{ vee(st?.latest) }}</button></span>
+                <button v-if="!ownApp && available" type="button" class="sx-b pri" @click="openSheet">Update {{ serverLabel }} to {{ vee(st?.latest) }}</button>
+                <button v-else-if="late" type="button" class="sx-b pri" @click="openLate">Update {{ serverLabel }}</button></span>
             </div>
+            <div v-if="late" class="sx-r"><span class="st-k"><span class="k">{{ late }}</span><span class="s">An update of this app does not update {{ serverLabel }}: it updates itself.</span></span></div>
             <div v-if="lastUpdate" class="sx-r">
               <span class="st-k"><span class="k">Last update of {{ serverLabel }}</span><span class="s">{{ lastUpdate.line }}</span></span>
               <span class="sx-v"><span class="sx-st" :class="lastUpdate.tone">{{ lastUpdate.word }}</span></span>
@@ -325,7 +330,7 @@ async function copyDiagnostics() {
           <button type="button" class="sx-b" @click="copyDiagnostics">Copy diagnostics</button>
         </div>
   </BasePage>
-    <UpdateSheet :open="sheetOpen" :m="u.m.value" :now="clock" :can-check="u.canCheck.value" :checking="u.checking.value" :name="serverLabel"
+    <UpdateSheet :open="sheetOpen" :m="u.m.value" :now="clock" :can-check="u.canCheck.value" :checking="u.checking.value" :name="serverLabel" :late="late"
       @close="sheetOpen = false" @ask="u.dispatch({ type: 'ask' })" @cancel="u.dispatch({ type: 'cancel' })" @start="u.start()" @check="u.check()"
       @dismiss="u.dispatch({ type: 'dismiss' })" @reload="reload" />
 </template>

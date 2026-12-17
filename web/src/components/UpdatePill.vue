@@ -3,7 +3,7 @@
 // and opens the update sheet. All state lives in ui/useUpdate.ts; the header just mounts this.
 import { computed, ref } from "vue";
 import Icon from "../ui/Icon.vue";
-import { appCarriesServer, behind, pillFor, serverName } from "../ui/update";
+import { appCarriesServer, behind, behindLine, pillFor, serverName } from "../ui/update";
 import { where } from "../ui/updateWhere";
 import { useUpdate } from "../ui/useUpdate";
 import UpdateSheet from "./UpdateSheet.vue";
@@ -20,10 +20,10 @@ function reload() { u.dispatch({ type: "dismiss" }); location.reload(); }
 </script>
 
 <template>
-  <button v-if="p" type="button" class="up" :class="p.kind" :aria-label="p.text + ', open the update panel'" aria-haspopup="dialog" @click="show">
+  <button v-if="p" type="button" class="up" :class="p.kind" :aria-label="(late ? behindLine(late) + ' ' : '') + p.text + ', open the update panel'" :title="late ? behindLine(late) : undefined" aria-haspopup="dialog" @click="show">
     <Icon :name="icon" :size="15" :class="{ spin: p.kind === 'busy' }" /><span>{{ p.text }}</span>
   </button>
-  <UpdateSheet :open="open && !!(p || u.m.value.phase !== 'none')" :m="u.m.value" :now="u.now.value" :can-check="u.canCheck.value" :checking="u.checking.value" :name="serverName(where)"
+  <UpdateSheet :open="open && !!(p || u.m.value.phase !== 'none')" :m="u.m.value" :now="u.now.value" :can-check="u.canCheck.value" :checking="u.checking.value" :name="serverName(where)" :late="late ? behindLine(late) : ''"
     @close="open = false" @ask="u.dispatch({ type: 'ask' })" @cancel="u.dispatch({ type: 'cancel' })" @start="u.start()" @check="u.check()"
     @dismiss="u.dispatch({ type: 'dismiss' })" @reload="reload" />
 </template>

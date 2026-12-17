@@ -1,6 +1,6 @@
 // AGENT-1320: the words of an update, in the desktop app on another computer's server and in a browser.
 import { expect, test } from "bun:test";
-import { VERSIONED_ORDER, appCarriesServer, behind, initial, lastUpdateLine, olderThan, pillFor, reduce, serverName, stepLabel, type Status, type Where } from "./update";
+import { VERSIONED_ORDER, appCarriesServer, behind, behindLine, initial, lastUpdateLine, olderThan, pillFor, reduce, serverName, stepLabel, type Status, type Where } from "./update";
 
 const browser: Where = { app: false, remote: null, appVersion: null }, own: Where = { app: true, remote: null, appVersion: "0.8.23" }, mini: Where = { app: true, remote: "mini", appVersion: "0.8.23" };
 const status = (o: Partial<Status> = {}): Status => ({ current: "0.8.22", latest: null, available: false, checkedAt: 1, published: null, notes: "", releaseUrl: "", checkEnabled: true, web: { enabled: true, blocked: null }, mode: "launchd", auto: { enabled: false, hour: 4 }, job: null, ...o });
@@ -20,7 +20,8 @@ test("behind: only a remote server older than this app, with both versions; a de
 
 test("the pill: in the app on a remote server an update is offered only when it is behind, in one line with both versions", () => {
   const idle = reduce(initial(), { type: "status", status: status(), now: 0 });
-  expect(pillFor(idle, 0, behind(mini, "0.8.22"), true)).toEqual({ text: "mini runs v0.8.22, this app v0.8.23 · Update mini", kind: "update" });
+  expect(pillFor(idle, 0, behind(mini, "0.8.22"), true)).toEqual({ text: "Update mini", kind: "update" });
+  expect(behindLine(behind(mini, "0.8.22")!)).toBe("mini runs v0.8.22, this app v0.8.23.");
   expect(pillFor(idle, 0, null, true)).toBeNull();
   const out = reduce(initial(), { type: "status", status: status({ latest: "0.8.24", available: true }), now: 0 });
   expect(pillFor(out, 0, null, true)).toBeNull();                 // not behind this app: the app updates first, then the line shows

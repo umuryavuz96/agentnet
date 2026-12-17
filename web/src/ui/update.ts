@@ -178,12 +178,14 @@ export const olderThan = (a: string, b: string): boolean => { const x = nums(a),
 export function behind(w: Where, server: string | null | undefined): { name: string; server: string; app: string } | null {
   return w.app && w.remote && w.appVersion && server && olderThan(server, w.appVersion) ? { name: w.remote, server: nums(server).join("."), app: nums(w.appVersion).join(".") } : null;
 }
+/** The one line that says both versions. */
+export const behindLine = (late: NonNullable<ReturnType<typeof behind>>): string => `${late.name} runs v${late.server}, this app v${late.app}.`;
 /** The header pill. `late`: the server is behind this app (behind()), which is said with both versions; in the app, on a remote
  *  server, that is the only time an update is offered here (`appRemote`). */
 export function pillFor(m: Model, now: number, late: ReturnType<typeof behind>, appRemote = false): ReturnType<typeof pill> {
   const p = pill(m, now);
   if (p && p.kind !== "update") return p;
-  if (late) return { text: `${late.name} runs v${late.server}, this app v${late.app} · Update ${late.name}`, kind: "update" };
+  if (late) return { text: `Update ${late.name}`, kind: "update" }; // the sheet and Settings say both versions (behindLine)
   return appRemote ? null : p;
 }
 export function pill(m: Model, now: number): { text: string; kind: "update" | "busy" | "bad" | "ok" } | null {
