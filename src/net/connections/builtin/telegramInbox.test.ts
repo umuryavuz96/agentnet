@@ -13,6 +13,8 @@ const { createAgent } = await import("../../routes");
 const s = await import("../store");
 const { inboxRound, inboxText } = await import("../inbound");
 const { withChatOrigin } = await import("../../chatOrigin");
+const { pendingOf } = await import("../../ownerChat");
+const { ownerPush } = await import("../../ownerPlugin");
 const { channelMessage } = await import("../../feed");
 const { parseLine } = await import("../../ownerAsks");
 
@@ -89,6 +91,8 @@ test("a message of the connection's chat reaches the agent once; another chat is
 
 test("the handed line is read as a channel message by the chat, the owner's goals and the plugin hand-over", async () => {
   const line = inboxText({ name: "bot", service: "telegram" }, { id: "15", chat: CHAT, from: CHAT, name: "the_owner", at: 1797535000000, text: "ship it" }, null);
+  ownerPush("tg-reader", { nonce: "in-bot-15", text: line, at: 1 }); ownerPush("tg-reader", { nonce: "typed-1", text: "typed in the chat", at: 2 });
+  expect(pendingOf("tg-reader").map((e) => e.nonce)).toEqual(["typed-1"]); // the chat draws no second bubble for it while it waits
   expect(withChatOrigin(line)).toBe(line); // it says its own origin: not "typed in the agentnet chat"
   expect(channelMessage(line)).toEqual({ via: "Bot", text: "ship it" });
   const row = JSON.stringify({ type: "user", timestamp: "2026-12-17T19:16:40.000Z", message: { content: line } });

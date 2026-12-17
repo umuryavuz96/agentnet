@@ -30,6 +30,7 @@ import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAns
 import { ADMIN, agentByToken, byName, NAME_RE, wakeByName, releaseOwnerHold } from "./routes";
 import { all, live, onPatch, type Snapshot } from "./store";
 import { isMarked } from "../core/autoPrompts";
+import { isInbox } from "./chatOrigin";
 import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerIsHeld, ownerItems, ownerPersist, ownerPush, ownerQueued, ownerRelease, ownerTook, setOwnerBusy, setOwnerOnTake, setOwnerTurns } from "./ownerPlugin";
 import { ownerQueueStore } from "./ownerQueueStore";
 import { activityOf, paneOf, transcriptOf, whoIs, type Who } from "./paneOf";
@@ -67,10 +68,11 @@ setOwnerOnTake((name, items) => { for (const i of items) if (i.nonce) { sent.dro
 onPatch((patches) => {
   for (const { snapshot } of patches) if (snapshot.turn) turnStarted(snapshot.name, snapshot.turn.startedAt);
 });
-/** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). A prompt agentnet wrote itself is no send of the page. */
+/** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). A prompt agentnet wrote itself
+ *  is no send of the page, and neither is a message of a connection's inbox: the transcript shows that one, once. */
 export function pendingOf(name: string): { text: string; nonce: string | null; at: number; failed?: boolean; why?: string }[] {
   const mine = sent.pending(name), known = new Set(mine.map((e) => e.nonce));
-  return [...mine, ...ownerItems(name).filter((i) => i.nonce && !known.has(i.nonce)).map((i) => ({ text: i.text, nonce: i.nonce, at: i.at }))].filter((e) => !isMarked(e.text)).sort((a, b) => a.at - b.at);
+  return [...mine, ...ownerItems(name).filter((i) => i.nonce && !known.has(i.nonce)).map((i) => ({ text: i.text, nonce: i.nonce, at: i.at }))].filter((e) => !isMarked(e.text) && !isInbox(e.text)).sort((a, b) => a.at - b.at);
 }
 export const UNKNOWN = "agentnet does not have this message (it restarted before keeping it). The page sends it again.";
 

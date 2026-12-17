@@ -11,6 +11,8 @@ const VIA = /^<channel source="[^"]+"[^>]*>[\s\S]*<\/channel>$/;
 const STRIP = new RegExp(`^${OPEN}[^]*?${CLOSE}\\n\\n`);
 
 /** The text the session reads for a chat prompt. A text agentnet wrote itself goes as it is: nobody typed it. */
+/** Did this text come in through a connection's inbox? Then nobody typed it in the chat. */
+export const isInbox = (text: string) => VIA.test(text);
 export const withChatOrigin = (text: string) => (isMarked(text) || VIA.test(text) ? text : `${OPEN}${LINE}${CLOSE}\n\n${text}`);
 /** The owner's own words again, for a transcript line that starts with the origin line. */
 export const withoutChatOrigin = (s: string) => s.replace(STRIP, "");
