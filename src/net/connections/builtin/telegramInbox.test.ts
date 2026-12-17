@@ -76,11 +76,11 @@ test("the inbox is one of the connection's agents, and is off until it is set", 
 
 test("a message of the connection's chat reaches the agent once; another chat is dropped", async () => {
   await call("PATCH", `${P}/bot`, { agents: ["tg-reader"], inbox: "tg-reader" });
-  updates = [msg(1, CHAT, { text: "is <b> the build & deploy done?" }), msg(2, "777", { text: "let me in" }), msg(3, CHAT, { voice: { file_id: "v" } })];
+  updates = [msg(1, CHAT, { text: "is <b> the build & deploy done?" }), msg(2, "777", { text: "let me in" }), msg(3, CHAT, { sticker: { file_id: "v" } })];
   expect(await inboxRound("bot", deliver)).toEqual({ handed: 2, dropped: 1 });
   expect(got.map((g) => [g.agent, g.nonce])).toEqual([["tg-reader", "in-bot-1"], ["tg-reader", "in-bot-3"]]);
   expect(got[0]!.text).toBe(`<channel source="telegram:bot" chat_id="${CHAT}" message_id="1" user="the_owner" user_id="${CHAT}" ts="2026-12-17T19:16:40.000Z" answer="tool send_message of bot with chat ${CHAT}">is &lt;b&gt; the build &amp; deploy done?</channel>`);
-  expect(got[1]!.text).toContain("(voice: not handed over)");
+  expect(got[1]!.text).toContain("(sticker: not handed over)");
   expect(got.map((g) => g.text).join()).not.toContain("let me in");
   expect(got.map((g) => g.text).join()).not.toContain(TOKEN);
   // the next read starts after the last one, and a restart keeps the place
@@ -116,6 +116,16 @@ test("a picture is kept in a file and named in the line", async () => {
   const path = /image_path="([^"]+)"/.exec(got[0]!.text)?.[1] ?? "";
   expect(path.endsWith("/inbox/bot/7.png")).toBe(true); expect(existsSync(path)).toBe(true); expect(readFileSync(path, "utf8")).toBe("PNGDATA");
   expect(got[0]!.text).toContain(">look</channel>");
+});
+
+test("a voice note and a document are kept in files; a reply names the message it answers", async () => {
+  await call("PATCH", `${P}/bot`, { agents: ["tg-reader"], inbox: "tg-reader" });
+  updates = [msg(8, CHAT, { voice: { file_id: "v1" } }), msg(9, CHAT, { caption: "the plan", document: { file_id: "d1", file_name: "plan Q1.pdf" }, reply_to_message: { message_id: 5, text: "send me the plan" } })];
+  expect(await inboxRound("bot", deliver)).toEqual({ handed: 2, dropped: 0 });
+  expect(got[0]!.text).toMatch(/file_path="[^"]+\/inbox\/bot\/8\.png" file_kind="voice">/); // the stand-in names every file a.png
+  expect(got[1]!.text).toContain('reply_to="5" reply_to_text="send me the plan"');
+  expect(got[1]!.text).toMatch(/file_path="[^"]+\/9\.png" file_kind="document" file_name="plan Q1.pdf">the plan<\/channel>$/);
+  expect(existsSync(/file_path="([^"]+)"/.exec(got[1]!.text)![1]!)).toBe(true);
 });
 
 test("a second reader of the bot is an error in Telegram's words, without the token", async () => {

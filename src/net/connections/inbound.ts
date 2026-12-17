@@ -18,9 +18,10 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const attr = (s: string) => esc(s).replace(/"/g, "&quot;").replace(/\s+/g, " ");
 /** The line the agent reads for one message. `answer`: the tool that sends the reply, and the place: the default place of the connection
  *  can be another one, and a reply must never go there. */
-export function inboxText(conn: Pick<Connection, "name" | "service">, m: Pick<Inbound, "id" | "chat" | "from" | "name" | "at" | "text">, image: string | null): string {
+export function inboxText(conn: Pick<Connection, "name" | "service">, m: Pick<Inbound, "id" | "chat" | "from" | "name" | "at" | "text" | "reply">, file: { kind: string; path: string; name?: string } | null): string {
   const a: [string, string][] = [["source", `${conn.service}:${conn.name}`], ["chat_id", m.chat], ["message_id", m.id], ["user", m.name], ["user_id", m.from], ["ts", new Date(m.at || Date.now()).toISOString()],
-    ["answer", `tool send_message of ${conn.name} with chat ${m.chat}`], ...(image ? [["image_path", image] as [string, string]] : [])];
+    ["answer", `tool send_message of ${conn.name} with chat ${m.chat}`], ...(m.reply ? [["reply_to", m.reply.id], ["reply_to_text", m.reply.text]] as [string, string][] : []),
+    ...(file ? (file.kind === "image" ? [["image_path", file.path]] : [["file_path", file.path], ["file_kind", file.kind], ...(file.name ? [["file_name", file.name]] : [])]) as [string, string][] : [])];
   return `<channel ${a.map(([k, v]) => `${k}="${attr(v)}"`).join(" ")}>${esc(m.text)}</channel>`;
 }
 
@@ -36,8 +37,8 @@ export async function inboxRound(name: string, deliver: Deliver, signal: AbortSi
   let handed = 0, dropped = 0;
   for (const m of r.messages) {
     if (m.chat !== conn.chat && !conn.chats?.includes(m.chat)) { dropped++; continue; }
-    const image = m.image ? await m.image() : null;
-    deliver(conn.inbox, inboxText(conn, m.image && !image ? { ...m, text: [m.text, "(picture: could not be fetched)"].filter(Boolean).join("\n") } : m, image), `in-${name}-${m.id}`.slice(0, 64));
+    const path = m.file ? await m.file.fetch() : null;
+    deliver(conn.inbox, inboxText(conn, m.file && !path ? { ...m, text: [m.text, `(${m.file.kind}: could not be fetched)`].filter(Boolean).join("\n") } : m, m.file && path ? { kind: m.file.kind, path, ...(m.file.name ? { name: m.file.name } : {}) } : null), `in-${name}-${m.id}`.slice(0, 64));
     handed++;
   }
   if (getConnection(name)) keepInboxCursor(name, r.cursor); // after the hand-over: a stop in between reads the same messages again, and the nonce drops the copy

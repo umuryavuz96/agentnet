@@ -8,8 +8,10 @@ export interface McpResult { content: { type: "text"; text: string }[]; isError?
 export const text = (t: string, isError = false): McpResult => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
 
 /** One message somebody sent to the account. `id`: the service's own number of it. `chat`: where it was sent. `from`, `name`: who sent it.
- *  `image`: fetch its picture into a file and answer the path (null: it could not be fetched); called only for a message that is handed over. */
-export interface Inbound { id: string; chat: string; from: string; name: string; at: number; text: string; image?: () => Promise<string | null> }
+ *  `file`: what came with it (a picture, a voice note, a document): `fetch` keeps it in a file and answers the path (null: it could not be
+ *  fetched); called only for a message that is handed over. `reply`: the earlier message this one answers, with the start of its text. */
+export interface Inbound { id: string; chat: string; from: string; name: string; at: number; text: string;
+  file?: { kind: string; name?: string; fetch: () => Promise<string | null> }; reply?: { id: string; text: string } }
 
 export interface Builtin {
   id: string; label: string; about: string;
