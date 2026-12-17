@@ -4,6 +4,8 @@
 // A `terminal` prompt takes No alone, unless the server read its dialog from the session's tmux pane (`pane`): then a tap
 // presses that choice there. The card follows the pane, so its choices can change under it; why a tap did not go stays.
 // With no choices read, No never stands alone: the card says so and offers the terminal.
+// A `start` prompt is a question the agent's CLI asks before it connects (src/net/startAsk.ts): the question is the card, so
+// its text is open, and one that cannot be read has no choice, only the terminal.
 // Its head is the tool's own identity, read through the same functions as the tool row of that call (permitCall): the
 // mark, the action, the connector, and a short form of the input. The dialog's own text folds into "Details".
 import { computed, ref, watch } from "vue";
@@ -28,9 +30,9 @@ const known = computed(() => !!call.value.mcp || call.value.tool === "command" |
 const n = computed(() => rowName(call.value));
 const connector = computed(() => connectorOf(call.value));
 const summary = computed(() => permitSummary(call.value));
-const open = ref(false);
-const question = computed(() => props.permit.ask || "Do you want to proceed?");
-watch(() => props.permit.id, () => (open.value = false));
+const open = ref(!!props.permit.start);
+const question = computed(() => props.permit.ask || (props.permit.start ? "This agent waits at its terminal" : "Do you want to proceed?"));
+watch(() => props.permit.id, () => (open.value = !!props.permit.start));
 watch(() => props.permit.options.map((o) => o.id).join(" "), () => (sent.value = ""));
 </script>
 
@@ -44,16 +46,17 @@ watch(() => props.permit.options.map((o) => o.id).join(" "), () => (sent.value =
         <span class="obj" :title="n.object">{{ n.object }}</span>
       </template>
       <b v-else :title="permit.title">{{ permit.title }}</b>
-      <span class="tag"><Icon name="triangle-alert" :size="13" class="warn" />Asks first</span>
+      <span class="tag"><Icon name="triangle-alert" :size="13" class="warn" />{{ permit.start ? "Asks at start" : "Asks first" }}</span>
     </div>
     <p v-if="summary" class="sum" :title="summary">{{ summary }}</p>
     <template v-if="permit.detail">
       <button type="button" class="more" :aria-expanded="open" @click="open = !open"><Icon name="chevron-down" :size="14" class="cv" />Details</button>
-      <pre v-if="open" class="detail" tabindex="0">{{ permit.detail }}</pre>
+      <pre v-if="open" class="detail" :class="{ start: permit.start }" tabindex="0">{{ permit.detail }}</pre>
     </template>
     <p v-if="permit.clipped" class="why">Only the start is shown. The terminal has the whole call.</p>
     <p v-if="permit.reason" class="why">{{ permit.reason }}</p>
-    <p v-if="unread && permit.nopane" class="why">This agent has no terminal that agentnet can read. Answer the prompt at the machine.</p>
+    <p v-if="permit.start && unread" class="why">This agent waits at its terminal.</p>
+    <p v-else-if="unread && permit.nopane" class="why">This agent has no terminal that agentnet can read. Answer the prompt at the machine.</p>
     <p v-else-if="unread" class="why">agentnet cannot read the choices of this prompt. Answer it in the terminal. No presses Esc there.</p>
     <p v-else-if="permit.pane" class="why">Read from this session's terminal. A tap presses that choice there.</p>
     <div class="all" role="group" :aria-label="question">
@@ -79,6 +82,7 @@ watch(() => props.permit.options.map((o) => o.id).join(" "), () => (sent.value =
 .cv{transform:rotate(-90deg);transition:transform var(--an-dur-fold) var(--an-ease-fold)}
 .more[aria-expanded=true] .cv{transform:none}
 .detail{max-height:min(132px,22vh);margin:0;padding:8px 10px;overflow:auto;border-radius:var(--an-radius-small);background:var(--an-ink-11);color:var(--an-ink);font:var(--an-font-code);white-space:pre-wrap;overflow-wrap:anywhere;animation:rise var(--an-dur-fold) var(--an-ease-fold)}
+.detail.start{max-height:min(360px,42vh)}
 @keyframes rise{from{opacity:0;transform:translateY(4px)}}
 @media (prefers-reduced-motion:reduce){.detail{animation:none}.cv{transition:none}}
 .why{max-height:54px;margin:0;overflow:auto;font:var(--an-font-small);color:var(--an-muted);overflow-wrap:anywhere}

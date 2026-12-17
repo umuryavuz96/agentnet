@@ -31,3 +31,12 @@ export function useMapHooks() {
   onBeforeUnmount(feed.close);
   return feed;
 }
+
+const shared = hookFeed();
+let users = 0;
+/** Every agent's waiting ask for the Agents page rows: one stream for all rows, open while one row is mounted. */
+export function useWaitingAsks() {
+  onMounted(() => { if (!users++) shared.open(); });
+  onBeforeUnmount(() => { if (!--users) shared.close(); });
+  return shared.permits;
+}
