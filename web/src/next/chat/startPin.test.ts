@@ -18,6 +18,7 @@ plugin({
     });
   },
 });
+Object.assign(globalThis, { location: new URL("http://x/"), document: { addEventListener() {}, hidden: false } }); // the card's connector logo loads the page's stores, which read the address at import
 const { default: PermitPin } = await import("./PermitPin.vue");
 const render = (permit: Permit, openTerminal: (() => void) | null = () => {}) => renderToString(createSSRApp(PermitPin, { permit, answer: async () => "", openTerminal }));
 
