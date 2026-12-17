@@ -7,6 +7,7 @@ import { basename, dirname, join } from "node:path";
 import { ROOT } from "../core/config";
 import { accountDir, providerDir } from "../core/layout";
 import { codexAccount, codexDeviceScreen, type Connect } from "./connect";
+import { homeWho } from "./codexWho";
 import MODELS from "./codexModels.json";
 import type { AgentDeps } from "../net/agentRestart";
 import { CODEX_START_MODES, codexBinary, configuredAccountHome, policyOf, prepareCodexConfig, rememberCodexMachine } from "./codexConfig";
@@ -221,6 +222,7 @@ export const codexConnect: Connect = {
     argv: (env) => [bin(env), "login", "status"],
     parse: (out, exit) => (exit === 0 ? { connected: true, account: codexAccount(out) } : exit === 1 ? { connected: false, account: null } : { connected: null, account: null }),
   },
+  who: (_out, dir) => homeWho(dir),
   device: { argv: (env) => [bin(env), "login", "--device-auth"], parse: codexDeviceScreen },
   logout: { argv: (env) => [bin(env), "logout"], files: ["auth.json"] },
 };

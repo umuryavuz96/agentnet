@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- One account can be added only once. A second sign-in of the same Claude, Codex or Antigravity account stops and names the account you already have. Two that are there already say so in the list.
+
 ## 0.8.22
 
 **Before you update**

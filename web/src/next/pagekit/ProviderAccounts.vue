@@ -50,7 +50,7 @@ async function close() { await s.close(); emit("changed"); }
     <p v-if="s.list.value === null" class="s">Reading the accounts…</p>
     <ul v-else class="rows" aria-label="Accounts">
       <li v-for="a in s.list.value" :key="a.id" class="ar" :data-account="a.id">
-        <div class="who"><b>{{ a.id }}</b><span class="s">{{ planWord(a) ?? "Plan not known" }} · {{ usedBy(a.agents) }}</span><span class="s lg" :class="{ out: loginLine(a).out }" data-login>{{ loginLine(a).text }}</span></div>
+        <div class="who"><b>{{ a.id }}</b><span class="s">{{ planWord(a) ?? "Plan not known" }} · {{ usedBy(a.agents) }}</span><span class="s lg" :class="{ out: loginLine(a).out }" data-login>{{ loginLine(a).text }}</span><span v-if="a.sameAs" class="s lg out" data-same>Same account as {{ a.sameAs }}. Remove one of them.</span></div>
         <div class="gs"><UsageGauge v-for="g in accountGauges(a)" :key="g.id" :g="g" compact /><span v-if="!accountGauges(a).length" class="s nr">{{ noReading(a) }}</span></div>
         <div class="act"><AnButton v-if="a.signedIn === false" small kind="primary" :aria-label="`Sign in to ${a.id} again`" @click="start(a.id)">Sign in again</AnButton><AnButton v-if="a.removable !== false" small kind="danger" :aria-label="`Remove account ${a.id}`" @click="asked = { id: a.id, at: $event.currentTarget as HTMLElement }">Remove</AnButton></div>
       </li>

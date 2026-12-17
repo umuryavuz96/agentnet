@@ -4,9 +4,9 @@ import { loginEnv, parseAuthStatus } from "../src/runtime/claudeLogin";
 import { keychainItem } from "../src/runtime/claudeUsageApi";
 
 test("parseAuthStatus: signed in with an end date (ISO or epoch), signed out, and output that is not its JSON", () => {
-  expect(parseAuthStatus('{"loggedIn": true, "authMethod": "claude.ai", "loginExpiresAt": "2026-12-23T10:00:00Z"}', 5)).toEqual({ signedIn: true, until: Date.parse("2026-12-23T10:00:00Z"), at: 5 });
+  expect(parseAuthStatus('{"loggedIn": true, "authMethod": "claude.ai", "loginExpiresAt": "2026-12-23T10:00:00Z"}', 5)).toEqual({ signedIn: true, until: Date.parse("2026-12-23T10:00:00Z"), at: 5, who: null });
   expect(parseAuthStatus('Warning\n{"loggedIn": true, "loginExpiresAt": 1797998400}', 5)?.until).toBe(1797998400000);
-  expect(parseAuthStatus('{"loggedIn": false, "authMethod": "none", "loginExpiresAt": null}', 5)).toEqual({ signedIn: false, until: null, at: 5 });
+  expect(parseAuthStatus('{"loggedIn": false, "authMethod": "none", "loginExpiresAt": null}', 5)).toEqual({ signedIn: false, until: null, at: 5, who: null });
   expect(parseAuthStatus("Not logged in")).toBeNull();
 });
 

@@ -57,7 +57,7 @@ test("accounts: add, list and delete; 0600 file in a 0700 dir; the secret never 
 });
 
 test("accounts: delete is refused while a live agent uses it; an agent token gets 403", async () => {
-  await call("POST", "/api/v1/accounts", ROOT_T, { id: "team", token: SECRET });
+  await call("POST", "/api/v1/accounts", ROOT_T, { id: "team", token: `${SECRET}3` });
   const a = rt.createAgent({ name: "acct-user-1", boss: "root", job: "t", goal: "g", by: "test", account: "team" });
   const r = await call("DELETE", "/api/v1/accounts/team", ROOT_T);
   expect(r.status).toBe(409); expect(r.text).toContain("acct-user-1"); expect(r.text).not.toContain("TESTSECRET");

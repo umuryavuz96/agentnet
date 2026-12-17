@@ -34,7 +34,7 @@ async function confirmed() { const id = asked.value!.id; asked.value = null; awa
     <ul v-else class="rows" aria-label="Accounts">
       <li v-for="a in s.list.value" :key="a.id" class="ar" :data-account="a.id">
         <div class="who"><b>{{ a.id }}</b><span class="s">{{ planWord(a) ?? "Plan not known" }} · {{ usedBy(a.agents) }}</span>
-          <span class="s lg" :class="{ out: loginLine(a).out }" data-login>{{ loginLine(a).text }}</span></div>
+          <span class="s lg" :class="{ out: loginLine(a).out }" data-login>{{ loginLine(a).text }}</span><span v-if="a.sameAs" class="s lg out" data-same>Same account as {{ a.sameAs }}. Remove one of them.</span></div>
         <div class="gs">
           <UsageGauge v-for="g in accountGauges(a)" :key="g.id" :g="g" compact />
           <span v-if="!accountGauges(a).length" class="s nr">{{ noReading(a) }}</span>
