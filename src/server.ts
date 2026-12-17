@@ -43,6 +43,7 @@ import { agentnetUsageRoutes } from "./net/usage";
 import { providerUsageRoutes } from "./net/providerUsage";
 import { startLiveness } from "./net/liveness";
 import { startAgeOut } from "./net/ageout";
+import { startStartAsks } from "./net/startAsk";
 import { summaryRoute } from "./net/summary";
 import { bgjobRoutes } from "./net/bgjobs";
 import { arsenalRoutes } from "./net/arsenal";
@@ -165,7 +166,7 @@ if (import.meta.main) {
   try { upgradeAccountTokens(); } catch (e) { logEvent("warn", "account token move failed", { error: (e as Error).name }); } // macOS: old token files into the keychain, before agents start (AGENT-1311)
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
   watchLoop(); // names what holds the loop (core/slowLog.ts)
-  startLiveness(); startSleep(); startPluginMove(); startChannelWatch(); startNeedsWatch(); startSchedules(); startEvents(); startGithubPoller(currentRules, handle); startFlows(); startAgeOut(); startSessionReaper(); startReviewTimer(); startIdleEpicTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc(); startConnectionCheck();
+  startLiveness(); startStartAsks(); startSleep(); startPluginMove(); startChannelWatch(); startNeedsWatch(); startSchedules(); startEvents(); startGithubPoller(currentRules, handle); startFlows(); startAgeOut(); startSessionReaper(); startReviewTimer(); startIdleEpicTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc(); startConnectionCheck();
   // Daily discipline snapshot (docs/task-discipline.md A3): now, then hourly; the line of today is replaced, earlier days are filled once.
   const snap = () => { try { held("tick discipline", () => snapshotDiscipline()); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);

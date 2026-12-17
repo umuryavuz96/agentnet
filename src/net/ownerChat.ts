@@ -75,11 +75,16 @@ export function pendingOf(name: string): { text: string; nonce: string | null; a
 export const UNKNOWN = "agentnet does not have this message (it restarted before keeping it). The page sends it again.";
 
 const paneText = (pane: string, t: Tmux): string | null => { const r = t.run(["capture-pane", "-p", "-S", "-2000", "-t", pane]); return r.code === 0 ? r.out : null; };
+/** What the agent's pane shows now (with its scrollback), or null when agentnet has no pane to read. */
+export function screenOf(name: string, d: Pick<ChatDeps, "tmux" | "ppid">): string | null {
+  const pane = terminalOf(name, d);
+  return pane ? paneText(pane, d.tmux) : null;
+}
 /** Bring an agent's terminal notices up to what its pane shows now. Without a tmux pane they stay as they are. */
 export function lookAtPane(name: string, d: Pick<ChatDeps, "tmux" | "ppid">, now = Date.now()) {
   const notices = permitsOf(name).filter((p) => p.terminal);
   if (!notices.length) return;
-  const pane = terminalOf(name, d), text = pane ? paneText(pane, d.tmux) : null;
+  const text = screenOf(name, d);
   if (text === null) { for (const p of notices) showPane(p.id, "nopane", now); return; }
   const dialog = parsePermission(text) ?? (promptUp(text) ? "unread" : null);
   for (const p of notices) showPane(p.id, dialog, now);
@@ -357,7 +362,7 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
       await sink.write("reset", { chat, items, pending: pn, jobsPending: look !== null });
     }
     // what runs for the agent now; `now` lets a page on another clock count from the same start
-    const act = waits[0] ? { text: waits[0].terminal ? "Waiting at a prompt in its terminal" : `Waiting for your OK: ${waits[0].title}`, since: waits[0].since } : w ? activityOf(w.who) : null, said = JSON.stringify(act);
+    const act = waits[0] ? { text: waits[0].start ? "Waiting at its start question" : waits[0].terminal ? "Waiting at a prompt in its terminal" : `Waiting for your OK: ${waits[0].title}`, since: waits[0].since } : w ? activityOf(w.who) : null, said = JSON.stringify(act);
     if (said !== line) { line = said; await sink.write("activity", act ? { ...act, now: Date.now() } : null); }
     if (Date.now() - beat > 15_000) { beat = Date.now(); await sink.write("ping", ""); }
     await nap();

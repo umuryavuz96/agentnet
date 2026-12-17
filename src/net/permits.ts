@@ -10,7 +10,7 @@ import { switchesMode, type PaneAsk } from "../runtime/paneDialog";
 
 export interface PermitOption { id: "yes" | "always" | "no" | `pane:${string}`; label: string }
 /** What the chat shows. `detail` is what the call was given; `clipped` says the chat does not hold all of it. */
-export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: PermitOption[]; terminal?: true; /** the agent has no terminal to read: only the owner at the machine can answer */ nopane?: true; /** read from the session's pane */ pane?: true; /** the dialog's own question */ ask?: string; since: number }
+export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: PermitOption[]; terminal?: true; /** the agent has no terminal to read: only the owner at the machine can answer */ nopane?: true; /** read from the session's pane */ pane?: true; /** the agent has not connected: its CLI asks a question of its own at start (startAsk.ts) */ start?: true; /** the dialog's own question */ ask?: string; since: number }
 export type Decision = { behavior: "allow"; updatedPermissions?: unknown[] } | { behavior: "deny"; message: string };
 interface Held { pinned?: string; agent: string; shown: Permit; rules: unknown[]; decision: Decision | null; polled: number; waiting: Set<() => void>; /** a terminal notice before its pane was read */ plain: Permit; /** the pane has shown its dialog */ read?: true; /** since when the pane has shown no prompt */ unseen?: number }
 
@@ -65,18 +65,20 @@ export function alwaysOf(suggestions: unknown): { rules: unknown[]; label: strin
   return rules.length ? { rules, label: `Yes, and always allow ${what.join("; ")} ${[...where].join(", ")}` } : null;
 }
 
-export interface AskInput { tool: string; input?: unknown; suggestions?: unknown; reason?: unknown; terminal?: unknown }
+/** `start` is set only by startAsk.ts: the plugin route never passes it, so an agent cannot raise or shape a start ask. */
+export interface AskInput { tool: string; input?: unknown; suggestions?: unknown; reason?: unknown; terminal?: unknown; start?: true }
 export function addPermit(agent: string, a: AskInput, now = Date.now(), dialog?: PaneAsk): Permit {
   const input = (a.input && typeof a.input === "object" ? a.input : {}) as Record<string, unknown>;
   const tool = a.tool.slice(0, 120), full = safe(detailOf(tool, input)).trim(), always = alwaysOf(a.suggestions);
-  const reason = str(a.reason).trim(), terminal = a.terminal === true;
+  const reason = str(a.reason).trim(), terminal = a.terminal === true, start = a.start === true && terminal;
   const shown: Permit = {
     id: crypto.randomUUID(), tool,
-    title: terminal ? "Waiting in the terminal" : tool.startsWith("mcp__") ? stepTitle(tool, {}) : tool,
+    title: start ? "Waiting at its terminal" : terminal ? "Waiting in the terminal" : tool.startsWith("mcp__") ? stepTitle(tool, {}) : tool,
     detail: full.slice(0, DETAIL_MAX), clipped: full.length > DETAIL_MAX,
     ...(reason ? { reason: safe(reason).slice(0, 600) } : {}),
-    options: [...(terminal ? [] : [{ id: "yes" as const, label: "Yes" }, ...(always ? [{ id: "always" as const, label: safe(always.label).slice(0, 300) }] : [])]), { id: "no", label: "No" }],
-    ...(terminal ? { terminal } : {}),
+    // a start ask that cannot be read has no choice: Escape at an unknown start screen could end the agent
+    options: [...(terminal ? [] : [{ id: "yes" as const, label: "Yes" }, ...(always ? [{ id: "always" as const, label: safe(always.label).slice(0, 300) }] : [])]), ...(start ? [] : [{ id: "no" as const, label: "No" }])],
+    ...(terminal ? { terminal } : {}), ...(start ? { start } : {}),
     since: now,
   };
   const mine = [...held].filter(([, h]) => h.agent === agent);
