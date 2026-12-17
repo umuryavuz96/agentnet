@@ -52,12 +52,13 @@ const st0 = computed<St>(() => {
   if (props.dir && gone.value) return "notrunning";
   const phase = agentPhase(r);
   if (phase === "starting" || phase === "stopping" || phase === "failed" || phase === "closed") return phase;
+  if (phase === "lost") return "closed"; // the look of an ended one; the word says Lost
   const s = crewState(r);
   return s === "working" || s === "waiting" || s === "blocked" ? s : "idle";
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
-const word = computed(() => (!props.dir && props.row?.startFailed ? "Start failed" : null) ?? freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
+const word = computed(() => (!props.dir && props.row?.startFailed ? "Start failed" : null) ?? freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : props.row && agentPhase(props.row) === "lost" ? "Lost" : WORD[st.value])));
 const finish = computed(() => finishLeft(props.row, net.now));
 const globe = computed<MarkState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
 const launch = useDirectorLaunch(); // one start state for every card: Resume and Start fresh turn off while the director boots

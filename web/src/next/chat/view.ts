@@ -24,6 +24,7 @@ export function stateWord(a: AgentRow | undefined, now: number, act?: Activity |
   if (!a) return { text: "Closed", tone: "muted" };
   const phase = agentPhase(a);
   if (phase === "failed") return { text: "Failed", tone: "bad" };
+  if (phase === "lost") return { text: "Lost", tone: "bad" };
   if (phase === "closed") return { text: "Closed", tone: "muted" };
   if (phase === "starting") return { text: "Starting", tone: "pend" };
   if (phase === "stopping") return { text: "Stopping", tone: "pend" };

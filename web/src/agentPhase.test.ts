@@ -8,6 +8,7 @@ const row = (o: Record<string, unknown>) => ({ life: "live", state: "idle", asle
 test("each row has one phase", () => {
   expect(agentPhase(row({ life: "failed", state: "working" }))).toBe("failed");
   expect(agentPhase(row({ life: "gone" }))).toBe("closed");
+  expect(agentPhase(row({ life: "gone", presence: { state: "lost" } }))).toBe("lost");
   expect(agentPhase(row({ life: "starting" }))).toBe("starting");
   expect(agentPhase(row({ life: "stopping", state: "working" }))).toBe("stopping");
   expect(agentPhase(row({ asleepAt: 5, presence: { state: "stopped" } }))).toBe("stopped");
@@ -19,7 +20,7 @@ test("each row has one phase", () => {
   expect(["stopped", "asleep", "failed", "closed", "stopping"].some((p) => phaseRuns(p as never))).toBe(false);
 });
 test("the chat header and a card say the same about a resting, a failed and a stopping agent", () => {
-  for (const [r, word] of [[row({ asleepAt: 5, presence: { state: "stopped" } }), "Stopped"], [row({ asleepAt: 5 }), "Asleep"], [row({ life: "failed" }), "Failed"], [row({ life: "gone" }), "Closed"], [row({ life: "stopping" }), "Stopping"], [row({ life: "starting" }), "Starting"]] as const) {
+  for (const [r, word] of [[row({ asleepAt: 5, presence: { state: "stopped" } }), "Stopped"], [row({ asleepAt: 5 }), "Asleep"], [row({ life: "failed" }), "Failed"], [row({ life: "gone", presence: { state: "lost" } }), "Lost"], [row({ life: "gone" }), "Closed"], [row({ life: "stopping" }), "Stopping"], [row({ life: "starting" }), "Starting"]] as const) {
     expect(chatWord(r, 100).text).toBe(word); expect(cardWord(r)).toBe(word);
   }
   // an old activity line never makes a stopped agent read Working

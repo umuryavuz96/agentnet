@@ -39,6 +39,7 @@ export function stateWord(a: Pick<AgentRow, "life" | "state" | "waitingOn" | "as
   const phase = agentPhase(a);
   if (phase === "starting") return "Starting";
   if (phase === "stopping") return "Stopping";
+  if (phase === "lost") return "Lost"; // it died and is still wanted: not a job that ended
   if (phase === "failed" || phase === "closed") return phase === "failed" ? "Failed" : "Closed"; // an ended session is not stopping
   if (phase === "stopped" || phase === "asleep") return restWord(a);
   return a.state === "working" ? a.waitingOn ?? "Working" : a.state === "waiting" ? "Needs you" : a.state === "blocked" ? "Blocked" : restWord(a);
