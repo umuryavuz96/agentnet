@@ -3,7 +3,7 @@ const { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativ
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { dataHome, originOf, probe, readConfig, shortHome } = require("./server");
+const { dataHome, defaults, originOf, probe, readConfig, shortHome } = require("./server");
 const { createService, quitHook, serveBridge } = require("./service");
 const { createMenu } = require("./menu");
 const notify = require("./notify");
@@ -359,7 +359,7 @@ function integrate() {
   signRequests();
   // a connector sign-in that a service sends back to 127.0.0.1 (Google does): on a remote server this app answers it and hands it on
   signInReturn = createSignInReturn({
-    port: Number(new URL(localOrigin).port) || 3096, log,
+    port: Number(new URL(localOrigin).port) || defaults().port, log,
     remoteOrigin: () => servers.active()?.origin ?? null,
     done: (ok) => { if (!ok) return; showWindow(); win?.webContents.executeJavaScript('location.hash = "#/connections"').catch(() => {}); },
   });
