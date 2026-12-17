@@ -57,10 +57,10 @@ const ago = (t: number | null | undefined) => {
   return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`;
 };
 const released = computed(() => releaseLine(st.value, clock.value).split(" · ").find((p) => p.startsWith("Released")) ?? "");
-const serverTone = computed(() => (!st.value ? "off" : available.value ? "warn" : ""));
+const serverTone = computed(() => (!st.value ? "off" : available.value || late.value ? "warn" : ""));
 // The last finished update, also one that ran in the night: when, between which versions, and who did not move.
 const lastUpdate = computed(() => lastUpdateLine(st.value?.job ?? null, clock.value));
-const serverWord = computed(() => (!st.value ? "Checking" : available.value ? `${vee(st.value.latest)} is out` : "Up to date"));
+const serverWord = computed(() => (!st.value ? "Checking" : available.value ? `${vee(st.value.latest)} is out` : late.value ? "Behind this app" : "Up to date"));
 const appTone = computed(() => ({ ok: "", new: "warn", bad: "bad", off: "off" } as const)[appView.value?.tone ?? "off"]);
 /** Why the button is off, or "" when it works. */
 const whyNoCheck = computed(() => (!u.canCheck.value ? "Checking works only from the machine agentnet runs on, or from the root agent." : st.value && !st.value.checkEnabled ? "The release check is off (AGENTNET_UPDATE_CHECK=0)." : ""));
