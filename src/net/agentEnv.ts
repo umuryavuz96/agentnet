@@ -19,6 +19,7 @@ import { browserService, CONNECTION_NAME, getConnection, linkedConnections } fro
 import { getBrowser } from "./browser/store";
 import { brainNames } from "./brains";
 import { EFFORTS } from "./routing";
+import { pluginSource } from "../runtime/pluginDir";
 import { isProof } from "./proofSetting";
 import { isProviderKind, providerWhy, runtimeProblem } from "./defRuntime";
 import type { Grant } from "./connections/types";
@@ -344,6 +345,9 @@ export function resolveDef(def: Def, o: Where): Resolved {
   for (const [event, groups] of Object.entries(ownHooks(def, pk))) hooks[event] = [...(hooks[event] ?? []), ...groups];
   const files = uniq(commands(hooks).flatMap((c) => filesOf(c, o.project)));
   need(files, "hook file", (f) => (existsSync(f) ? f : undefined));
+  // agentnet's own hook, for every setup: a connector's question to the owner goes to the chat, and the answer back (AGENT-1325)
+  const ask = join(pluginSource(), "hooks", "elicitation.ts");
+  if (existsSync(ask)) hooks.Elicitation = [...(hooks.Elicitation ?? []), { hooks: [{ type: "command", command: `"${process.execPath}" "${ask}"`, timeout: 1800 }] }];
 
   const base = obj(all.permissions), mine = def.permissions, both = (k: string) => uniq([...strings(base[k]), ...strings(mine[k])]);
   const permissions = { ...base, ...mine, allow: both("allow"), deny: both("deny") } as Permissions;

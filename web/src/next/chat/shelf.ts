@@ -48,7 +48,9 @@ export function jobPin(job: Job | null, asks: number, working: boolean, ownerAt:
 }
 
 /** A permission prompt of the session, as the server sends it (src/net/permits.ts). */
-export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: { id: string; label: string }[]; terminal?: true; pane?: true; nopane?: true; /** the agent has not connected: its CLI asks a question of its own at start */ start?: true; ask?: string; since: number }
+/** One field of a connector's question (src/net/permits.ts FormField). */
+export interface FormField { key: string; label: string; type: "text" | "number" | "boolean" | "choice"; required: boolean; choices?: { value: string; label: string }[]; hint?: string; initial?: string | number | boolean }
+export interface Permit { /** a connector's own question: its fields, or the page to open */ form?: { server: string; fields: FormField[]; url?: string }; id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: { id: string; label: string }[]; terminal?: true; pane?: true; nopane?: true; /** the agent has not connected: its CLI asks a question of its own at start */ start?: true; ask?: string; since: number }
 
 /** A terminal prompt whose choices are not read: it holds no answer but a No. The card says so and opens the terminal. */
 export const choicesUnread = (p: Pick<Permit, "terminal" | "options">): boolean => !!p.terminal && p.options.every((o) => /^no\b/i.test(o.label));

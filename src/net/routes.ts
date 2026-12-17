@@ -38,7 +38,7 @@ import { lostWithHost, pollOpened, pollClosed } from "./liveness";
 import { redactText, sent } from "./feed";
 import { clearActivity, promptDropped, setActivity, turnEnded } from "./activity";
 import { turnOver as pluginTurnOver } from "./pluginMove";
-import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
+import { addPermit, addQuestion, clearPermit, clearPermits, pollPermit } from "./permits";
 import { helloFrom, isHeld } from "./restartHold";
 import { nudgeIdle } from "./nudge";
 import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatAnswers";
@@ -1150,6 +1150,10 @@ export function agentnetRoutes(api: Hono<Env>) {
   // clears it when the terminal answered first. No agent route answers one.
   r.post("/permission", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
+    if (b.question && typeof b.question === "object") { // a connector's own question (MCP elicitation): the hook posts it and waits like a permission
+      const q = addQuestion(a.name, b.question as Record<string, unknown>);
+      return q ? c.json({ id: q.id }, 201) : problem(c, 422, "Can't show it", "the chat cannot show this form: the terminal asks it");
+    }
     if (typeof b.tool !== "string" || !b.tool) return bad(c, "tool is required");
     return c.json({ id: addPermit(a.name, { tool: b.tool, input: b.input, suggestions: b.suggestions, reason: b.reason, terminal: b.terminal }).id }, 201);
   });

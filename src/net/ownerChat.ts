@@ -25,7 +25,7 @@ import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { lastSites, linked } from "./linkCards";
 import { JobFeed, LOOK_WAIT_MS, type JobEvent } from "../runtime/jobtail";
 import { parsePermission, promptUp } from "../runtime/paneDialog";
-import { answerPermit, settleCommand, onAnyPermit, onPermits, permitsOf, showPane, waitingPermits } from "./permits";
+import { answerPermit, formProblem, settleCommand, onAnyPermit, onPermits, permitsOf, showPane, waitingPermits } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
 import { ADMIN, agentByToken, byName, NAME_RE, wakeByName, releaseOwnerHold } from "./routes";
 import { all, live, onPatch, type Snapshot } from "./store";
@@ -192,7 +192,8 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
       if (!refused || (!refused.ok && refused.reason === "no-prompt")) return problem(c, 409, "Can't do that", "The terminal shows no prompt to refuse.");
       if (!refused.ok) return problem(c, 500, "Not refused", "tmux refused the key");
     }
-    const done = answerPermit(name, String(b.id ?? ""), String(b.option ?? ""));
+    if (b.option === "yes") { const why = formProblem(name, String(b.id ?? ""), b.values); if (why) return problem(c, 422, "Not answered", why); } // a connector's question: a field that is needed and not set blocks Accept
+    const done = answerPermit(name, String(b.id ?? ""), String(b.option ?? ""), b.values);
     if (!done) return problem(c, 409, "Already answered", "This prompt is not waiting any more.");
     audit(c.get("actor"), "agentnet.permission-answer", name, "ok", c.get("trace"), { tool: done.tool, option: String(b.option) });
     return c.json({ agent: name, id: done.id });

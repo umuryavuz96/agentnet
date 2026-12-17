@@ -14,13 +14,19 @@ import Logo from "./Logos/Logo.vue";
 import { choicesUnread, type Permit } from "./shelf";
 import { connectorOf, permitCall, permitSummary, rowName, toolIcon } from "./toolText";
 
-const props = defineProps<{ permit: Permit; /** resolves to why it did not go through, "" when it did */ answer: (option: string) => Promise<string>; openTerminal: (() => void) | null }>();
+const props = defineProps<{ permit: Permit; /** resolves to why it did not go through, "" when it did */ answer: (option: string, values?: Record<string, unknown>) => Promise<string>; openTerminal: (() => void) | null }>();
 const unread = computed(() => choicesUnread(props.permit));
 const sent = ref(""), error = ref("");
+// A connector's question: what the owner filled in, by field. Accept sends it; a needed field that is not set says so and nothing goes.
+const form = computed(() => props.permit.form ?? null);
+const filled = ref<Record<string, unknown>>({});
+watch(() => props.permit.id, () => { filled.value = Object.fromEntries((form.value?.fields ?? []).filter((f) => f.initial !== undefined).map((f) => [f.key, f.initial])); }, { immediate: true });
+const missing = computed(() => (form.value?.fields ?? []).find((f) => f.required && (filled.value[f.key] === undefined || filled.value[f.key] === "")) ?? null);
 async function tap(option: string) {
   if (sent.value) return;
+  if (form.value && option === "yes" && missing.value) { error.value = `${missing.value.label} is not set.`; return; }
   sent.value = option; error.value = "";
-  const why = await props.answer(option);
+  const why = await props.answer(option, form.value && option === "yes" ? { ...filled.value } : undefined);
   if (why) { error.value = `Not answered: ${why}`; sent.value = ""; }
   // a pane card leaves once its dialog has; the same dialog asked again straight away keeps the card, so it must take a tap
   else if (props.permit.pane) setTimeout(() => (sent.value = ""), 3_000);
@@ -31,7 +37,7 @@ const n = computed(() => rowName(call.value));
 const connector = computed(() => connectorOf(call.value));
 const summary = computed(() => permitSummary(call.value));
 const open = ref(!!props.permit.start);
-const question = computed(() => props.permit.ask || (props.permit.start ? "This agent waits at its terminal" : "Do you want to proceed?"));
+const question = computed(() => (form.value ? "" : props.permit.ask) || (form.value ? "" : props.permit.start ? "This agent waits at its terminal" : "Do you want to proceed?"));
 watch(() => props.permit.id, () => (open.value = !!props.permit.start));
 watch(() => props.permit.options.map((o) => o.id).join(" "), () => (sent.value = ""));
 </script>
@@ -46,8 +52,23 @@ watch(() => props.permit.options.map((o) => o.id).join(" "), () => (sent.value =
         <span class="obj" :title="n.object">{{ n.object }}</span>
       </template>
       <b v-else :title="permit.title">{{ permit.title }}</b>
-      <span class="tag"><Icon name="triangle-alert" :size="13" class="warn" />{{ permit.start ? "Asks at start" : "Asks first" }}</span>
+      <span class="tag"><Icon name="triangle-alert" :size="13" class="warn" />{{ form ? "Asks you" : permit.start ? "Asks at start" : "Asks first" }}</span>
     </div>
+    <template v-if="form">
+      <p class="q">{{ permit.ask }}</p>
+      <a v-if="form.url" class="opt first link" :href="form.url" target="_blank" rel="noopener noreferrer">Open the page</a>
+      <label v-for="f in form.fields" :key="f.key" class="fld">
+        <span class="fl">{{ f.label }}<i v-if="f.required" class="req" title="Needed">needed</i></span>
+        <span v-if="f.type === 'choice'" class="chs" role="radiogroup" :aria-label="f.label">
+          <button v-for="c in f.choices" :key="c.value" type="button" class="opt ch" role="radio" :aria-checked="filled[f.key] === c.value" :class="{ on: filled[f.key] === c.value }" :disabled="!!sent" @click="filled[f.key] = c.value">{{ c.label }}</button>
+        </span>
+        <span v-else-if="f.type === 'boolean'" class="chs" role="radiogroup" :aria-label="f.label">
+          <button v-for="b in [true, false]" :key="String(b)" type="button" class="opt ch" role="radio" :aria-checked="filled[f.key] === b" :class="{ on: filled[f.key] === b }" :disabled="!!sent" @click="filled[f.key] = b">{{ b ? "Yes" : "No" }}</button>
+        </span>
+        <input v-else class="inp" :type="f.type === 'number' ? 'number' : 'text'" :value="filled[f.key] ?? ''" :disabled="!!sent" :aria-required="f.required" @input="filled[f.key] = ($event.target as HTMLInputElement).value" />
+        <span v-if="f.hint" class="why">{{ f.hint }}</span>
+      </label>
+    </template>
     <p v-if="summary" class="sum" :title="summary">{{ summary }}</p>
     <template v-if="permit.detail">
       <button type="button" class="more" :aria-expanded="open" @click="open = !open"><Icon name="chevron-down" :size="14" class="cv" />Details</button>
@@ -59,8 +80,8 @@ watch(() => props.permit.options.map((o) => o.id).join(" "), () => (sent.value =
     <p v-else-if="unread && permit.nopane" class="why">This agent has no terminal that agentnet can read. Answer the prompt at the machine.</p>
     <p v-else-if="unread" class="why">agentnet cannot read the choices of this prompt. Answer it in the terminal. No presses Esc there.</p>
     <p v-else-if="permit.pane" class="why">Read from this session's terminal. A tap presses that choice there.</p>
-    <div class="all" role="group" :aria-label="question">
-      <span v-if="!(permit.start && unread)" class="ask">{{ question }}</span>
+    <div class="all" role="group" :aria-label="question || permit.title">
+      <span v-if="question && !(permit.start && unread)" class="ask">{{ question }}</span>
       <button v-if="unread && openTerminal" type="button" class="opt first" @click="openTerminal">Open terminal</button>
       <button v-for="(o, n) in permit.options" :key="o.id" type="button" class="opt" :class="{ first: n === 0 && !unread }" :disabled="!!sent" :aria-busy="sent === o.id" :title="o.label" @click="tap(o.id)">{{ o.label }}</button>
     </div>
@@ -93,5 +114,14 @@ watch(() => props.permit.options.map((o) => o.id).join(" "), () => (sent.value =
 .opt:focus-visible,.detail:focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
 .opt:disabled{opacity:.5;cursor:default}
 .error{margin:0;font:var(--an-font-small);color:var(--an-bad)}
+.q{max-height:min(160px,26vh);margin:0;overflow:auto;color:var(--an-ink);font:var(--an-font-small);white-space:pre-wrap;overflow-wrap:anywhere}
+.link{align-self:flex-start;text-decoration:none}
+.fld{display:flex;flex-direction:column;gap:4px;min-width:0}
+.fl{display:flex;align-items:baseline;gap:8px;color:var(--an-ink);font:var(--an-font-small);overflow-wrap:anywhere}
+.req{flex:none;color:var(--an-pend);font:var(--an-font-meta);font-style:normal}
+.chs{display:flex;flex-wrap:wrap;gap:6px}
+.ch.on{background:var(--an-ink);color:var(--an-bg)}
+.inp{min-width:0;min-height:28px;padding:5px 10px;border:0;border-radius:var(--an-radius-small);background:var(--an-ink-11);color:var(--an-ink);font:var(--an-font-small)}
+.inp:focus-visible{outline:2px solid var(--an-sel);outline-offset:2px}
 @media (pointer:coarse){.opt,.more{min-height:44px}}
 </style>
