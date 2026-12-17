@@ -55,8 +55,12 @@ try {
   try { await until("the loss is seen", () => view().life === "gone" || view().life === "failed", 120_000); seen = `${Math.round((Date.now() - t0) / 1000)} s`; } catch { /* said below */ }
   console.log(`after the kill: seen=${seen} ${JSON.stringify(view())}`);
   await Bun.sleep(20_000); console.log(`20 s later (does anything restore it?): starts=${starts().length} ${JSON.stringify(view())}`);
-  // restore by hand: the owner's Start
-  const st = await sleepMod.startAgent(name, { by: "lost-live" }); console.log(`start after loss: ${JSON.stringify(st)}`);
+  // restore by hand: the owner's Start in the menu (POST restart). A real agent's record names its config folder; a scratch one on the
+  // shared setup does not, so it is added here as a real record has it.
+  const lr = await at("src/net/launchRecord"), rec = lr.getLaunch(first.id)!; lr.saveLaunch({ ...rec, env: { ...rec.env, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR } });
+  const tok = readFileSync(join(ROOT, "run", "root.token"), "utf8").trim();
+  const res = await fetch(`http://127.0.0.1:${port}/api/v1/agentnet/agents/${name}/restart`, { method: "POST", headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" }, body: "{}" });
+  console.log(`start after loss: http ${res.status} ${(await res.text()).slice(0, 200)}`);
   try { await until("hello after restore", () => starts().length >= 2 && live(), 90_000); console.log(`after restore: same_conversation=${row()!.session === conv1} ${JSON.stringify(view())}`); } catch (e) { console.log(`restore: ${String(e)} ${JSON.stringify(view())}`); }
   console.log("");
   
