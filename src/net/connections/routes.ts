@@ -116,10 +116,15 @@ export function connectionRoutes(api: Hono<Env>, grants: Grants) {
   // the rights of a service with no sign-in or with a key change at once. A sign-in service asked for its scopes with the rights: the
   // owner signs in again for other ones.
   api.patch("/connections/:name", rootOnly, guarded(async (c) => {
-    const name = c.req.param("name")!, { rights, agents } = await body(c), conn = getConnection(name);
+    const name = c.req.param("name")!, { rights, agents, inbox } = await body(c), conn = getConnection(name);
     if (!conn) throw new ConnectionError(`no connection ${name}`, 404);
     const svc = serviceFor(conn), auth = svc?.auth;
-    if (rights === undefined && agents === undefined) throw new ConnectionError("send rights or agents", 422);
+    if (rights === undefined && agents === undefined && inbox === undefined) throw new ConnectionError("send rights, agents or inbox", 422);
+    if (inbox !== undefined && inbox !== null) { // the agent that gets what people send to the account (inbound.ts); null turns it off
+      if (!builtinEntry(conn.service)?.receive) throw new ConnectionError("this service cannot receive messages", 422);
+      if (!conn.chat) throw new ConnectionError("the connection has no chat: only messages from its own chat are handed over", 422);
+      if (typeof inbox !== "string" || !(Array.isArray(agents) ? agents : conn.agents ?? []).includes(inbox)) throw new ConnectionError("inbox must be one of the agents that may use this connection", 422);
+    }
     if (agents !== undefined) { // the agents that may use a built-in service: the whole list, by name
       if (svc?.from !== "builtin") throw new ConnectionError("only a built-in service links agents: the others are granted in a setup", 422);
       if (!Array.isArray(agents) || !agents.every((a) => typeof a === "string")) throw new ConnectionError("agents must be a list of agent names", 422);
@@ -127,8 +132,8 @@ export function connectionRoutes(api: Hono<Env>, grants: Grants) {
       if (gone.length) throw new ConnectionError(`no agent ${gone.map((a) => a.slice(0, 40)).join(", ")}`, 422);
     }
     if (rights !== undefined && auth !== "none" && auth !== "key") throw new ConnectionError("the rights came with the sign-in: remove the connection and sign in again with other rights", 422);
-    const kept = updateConnection(name, { ...(rights !== undefined ? { rights: rights as Rights } : {}), ...(agents !== undefined ? { agents: agents as string[] } : {}) });
-    logEvent("info", "connection changed", { name, ...(rights !== undefined ? { rights: kept.rights } : {}), ...(agents !== undefined ? { agents: kept.agents?.length } : {}) });
+    const kept = updateConnection(name, { ...(rights !== undefined ? { rights: rights as Rights } : {}), ...(agents !== undefined ? { agents: agents as string[] } : {}), ...(inbox !== undefined ? { inbox: inbox as string | null } : {}) });
+    logEvent("info", "connection changed", { name, ...(inbox !== undefined ? { inbox: !!kept.inbox } : {}), ...(rights !== undefined ? { rights: kept.rights } : {}), ...(agents !== undefined ? { agents: kept.agents?.length } : {}) });
     return c.json({ connection: view(kept) });
   }));
   api.get("/programs", rootOnly, (c) => c.json({ programs: listPrograms() }));

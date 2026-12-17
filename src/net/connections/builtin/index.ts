@@ -4,7 +4,7 @@ import type { Service } from "../types";
 import type { Builtin } from "./types";
 import { telegram } from "./telegram";
 export { text } from "./types";
-export type { Builtin, BuiltinTool, McpResult } from "./types";
+export type { Builtin, BuiltinTool, Inbound, McpResult } from "./types";
 const entries: Builtin[] = [telegram];
 
 export const builtinEntry = (id: string): Builtin | undefined => entries.find((e) => e.id === id);

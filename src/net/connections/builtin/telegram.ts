@@ -1,8 +1,9 @@
-// The built-in service `telegram`: one bot, by its token. Sends only (the Bot API's sendMessage, sendPhoto, editMessageText);
-// agentnet never calls getUpdates here. The token goes in the request address only, and in no answer, error or log.
-import { statSync } from "node:fs";
-import { basename, extname, isAbsolute } from "node:path";
-import { text, type Builtin, type McpResult } from "./types";
+// The built-in service `telegram`: one bot, by its token. It sends (the Bot API's sendMessage, sendPhoto, editMessageText) and, for a
+// connection with an inbox (inbound.ts), reads what people send to the bot (getUpdates). Only one program may read one bot: a second
+// reader makes Telegram refuse both. The token goes in the request address only, and in no answer, error or log.
+import { mkdirSync, statSync } from "node:fs";
+import { basename, extname, isAbsolute, join } from "node:path";
+import { text, type Builtin, type Inbound, type McpResult } from "./types";
 
 const PHOTO = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp"]), PHOTO_MAX = 10 * 1024 * 1024;
 /** The address of the Bot API; the tests point it at a stand-in. */
@@ -12,14 +13,32 @@ export const CHAT = /^(-?\d{1,20}|@[A-Za-z0-9_]{4,32})$/;
 const FORMATS = { plain: undefined, markdown: "Markdown", html: "HTML" } as const;
 
 /** One Bot API call. Returns `result`; throws an Error whose text is Telegram's own words or ours, never the key. */
-async function api(key: string, method: string, body: FormData | Record<string, unknown>): Promise<any> {
-  const form = body instanceof FormData;
-  const r = await fetch(`${base()}/bot${key}/${method}`, { method: "POST", ...(form ? { body } : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), redirect: "manual", signal: AbortSignal.timeout(30_000) })
+async function api(key: string, method: string, body: FormData | Record<string, unknown>, signal?: AbortSignal): Promise<any> {
+  const form = body instanceof FormData, limit = AbortSignal.timeout(30_000);
+  const r = await fetch(`${base()}/bot${key}/${method}`, { method: "POST", ...(form ? { body } : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), redirect: "manual", signal: signal ? AbortSignal.any([limit, signal]) : limit })
     .catch(() => { throw new Error("Telegram did not answer"); });
   const j = await r.json().catch(() => null) as { ok?: boolean; description?: string; result?: unknown } | null;
   if (!j || j.ok !== true) throw new Error(`Telegram refused: ${String(j?.description ?? `status ${r.status}`).split(key).join("[key]").slice(0, 300)}`);
   return j.result;
 }
+
+/** How long one getUpdates call waits for a message, in seconds. Under the 30 s limit of a call. */
+const WAIT_S = Number(process.env.AGENTNET_TELEGRAM_WAIT_S ?? 25);
+const FILE_MAX = 20 * 1024 * 1024;
+/** Keep a file of the bot (a picture somebody sent) in `to` + its own ending. Null when it is gone, too large or refused. */
+async function keepFile(key: string, id: string, to: string): Promise<string | null> {
+  try {
+    const f = await api(key, "getFile", { file_id: id }), path = typeof f?.file_path === "string" ? f.file_path : "";
+    if (!path || Number(f.file_size ?? 0) > FILE_MAX) return null;
+    const r = await fetch(`${base()}/file/bot${key}/${path}`, { redirect: "manual", signal: AbortSignal.timeout(30_000) });
+    if (!r.ok) return null;
+    const out = `${to}${/^\.\w{1,5}$/.test(extname(path)) ? extname(path).toLowerCase() : ".jpg"}`;
+    await Bun.write(out, await r.arrayBuffer());
+    return out;
+  } catch { return null; }
+}
+/** What a message holds besides text, named in words: the agent gets no file for these. */
+const OTHER = ["voice", "audio", "video", "video_note", "document", "sticker", "location", "contact", "poll"] as const;
 
 const str = (x: unknown) => (typeof x === "string" && x.trim() ? x : null);
 const prop = (type: string, description: string) => ({ type, description });
@@ -38,6 +57,20 @@ export const telegram: Builtin = {
     { name: "send_photo", readOnly: false, description: "Send a picture file from this computer as the bot (jpg, png, gif, webp; up to 10 MB).", inputSchema: { type: "object", required: ["path"], properties: { path: prop("string", "Absolute path of the picture."), caption: prop("string", "A line under the picture."), chat: chatProp } } },
     { name: "edit_message", readOnly: false, description: "Change the text of a message that the bot sent.", inputSchema: { type: "object", required: ["message_id", "text"], properties: { message_id: prop("integer", "The id that send_message answered."), text: prop("string", "The new text."), chat: chatProp } } },
   ],
+  async receive({ key, cursor, signal, files }) {
+    const ups = await api(key, "getUpdates", { ...(cursor === null ? {} : { offset: cursor }), timeout: WAIT_S, allowed_updates: ["message"] }, signal) as { update_id: number; message?: Record<string, any> }[];
+    const messages: Inbound[] = [];
+    for (const u of Array.isArray(ups) ? ups : []) {
+      const m = u.message; if (!m || typeof m.message_id !== "number" || m.chat?.id === undefined) continue;
+      const other = OTHER.filter((k) => m[k] !== undefined), photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null;
+      const words = [str(m.text) ?? str(m.caption) ?? "", ...other.map((k) => `(${k.replace("_", " ")}: not handed over)`)].filter(Boolean).join("\n");
+      if (!words && !photo) continue;
+      messages.push({ id: String(m.message_id), chat: String(m.chat.id), from: String(m.from?.id ?? ""), name: String(m.from?.username ?? m.from?.first_name ?? "").slice(0, 64), at: (Number(m.date) || 0) * 1000, text: words,
+        ...(photo?.file_id ? { image: () => { mkdirSync(files, { recursive: true, mode: 0o700 }); return keepFile(key, String(photo.file_id), join(files, String(m.message_id))); } } : {}) });
+    }
+    const last = Array.isArray(ups) && ups.length ? ups[ups.length - 1]!.update_id : null;
+    return { cursor: last === null ? cursor : last + 1, messages };
+  },
   async call(name, args, { key, conn }) {
     const chat = args.chat === undefined ? conn.chat : args.chat;
     if (typeof chat !== "string" || !CHAT.test(chat)) return text(args.chat === undefined ? "This bot has no chat set. Give chat." : "chat must be a chat id or @name.", true);

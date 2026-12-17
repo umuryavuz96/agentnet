@@ -159,7 +159,7 @@ export function listConnections(): Connection[] {
 }
 const must = (name: string): Connection => { const c = getConnection(name); if (!c) throw new ConnectionError(`no connection ${name}`, 404); return c; };
 
-function write(name: string, file: "connection.json" | "secret.json", value: Connection | Secret) {
+function write(name: string, file: "connection.json" | "secret.json" | "inbox.json", value: Connection | Secret | { cursor: number | null }) {
   const f = join(folder(name), file), tmp = join(folder(name), `.${file}.tmp`);
   assertInHome(f, "connection");
   for (const d of [connectionsDir(), folder(name)]) { mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700); }
@@ -185,7 +185,7 @@ export function addConnection(v: { name?: unknown; service?: unknown; rights?: u
 }
 
 /** Change the state or the tool list. A new state without a `reason` clears the old one. 404 when the connection is gone. */
-export function updateConnection(name: string, p: Partial<Pick<Connection, "state" | "reason" | "tools" | "rights" | "label" | "agents">> & { unproven?: boolean }): Connection {
+export function updateConnection(name: string, p: Partial<Pick<Connection, "state" | "reason" | "tools" | "rights" | "label" | "agents">> & { unproven?: boolean; /** null: nobody reads it */ inbox?: string | null }): Connection {
   const old = must(name), c: Connection = {
     ...old, state: p.state ?? old.state,
     reason: p.reason ? redact(p.reason).slice(0, 200) : p.state || p.reason === null ? null : old.reason,
@@ -193,6 +193,8 @@ export function updateConnection(name: string, p: Partial<Pick<Connection, "stat
   };
   if (p.label) c.label = p.label;
   if (p.agents) c.agents = [...new Set(p.agents)];
+  if (p.inbox) c.inbox = p.inbox; else if (p.inbox === null) delete c.inbox;
+  if (c.inbox && !c.agents?.includes(c.inbox)) delete c.inbox; // an agent that may not use the account any more reads nothing of it
   if (p.rights) { if (!RIGHTS.includes(p.rights)) throw new ConnectionError("rights must be read or all", 422); c.rights = p.rights; }
   if (p.unproven === true) c.unproven = true; else if (p.unproven === false || (p.state && p.state !== "ready")) delete c.unproven;
   if (JSON.stringify(c) === JSON.stringify(old)) return c;
@@ -206,6 +208,10 @@ export function updateConnection(name: string, p: Partial<Pick<Connection, "stat
 export function readSecret(name: string): Secret { must(name); const s = readJson(join(folder(name), "secret.json")); return isObj(s) ? s : {}; }
 /** Replaces the whole secret. 404 when the connection is gone, so a late refresh never brings a removed folder back. */
 export function writeSecret(name: string, s: Secret): void { must(name); write(name, "secret.json", s); }
+
+/** Where the next read of a connection's inbox starts (inbound.ts); null before the first read. */
+export function inboxCursor(name: string): number | null { const j = readJson(join(folder(name), "inbox.json")); return isObj(j) && typeof j.cursor === "number" ? j.cursor : null; }
+export function keepInboxCursor(name: string, cursor: number | null): void { must(name); write(name, "inbox.json", { cursor }); }
 
 /** Delete the folder. The sign-in at the service ends before this (oauth.ts signOut). */
 export function removeConnection(name: string): void {
