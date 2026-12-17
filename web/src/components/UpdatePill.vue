@@ -3,17 +3,19 @@
 // and opens the update sheet. All state lives in ui/useUpdate.ts; the header just mounts this.
 import { computed, ref } from "vue";
 import Icon from "../ui/Icon.vue";
-import { pill } from "../ui/update";
+import { appCarriesServer, behind, pillFor, serverName } from "../ui/update";
+import { where } from "../ui/updateWhere";
 import { useUpdate } from "../ui/useUpdate";
 import UpdateSheet from "./UpdateSheet.vue";
-import { bridge } from "../next/desktop";
 
 const u = useUpdate();
 const open = ref(false);
-// The desktop app carries its own server and updates both at once (Settings, App update): no second update here.
-const p = computed(() => (bridge()?.update ? null : pill(u.m.value, u.now.value)));
+// The desktop app carries its own server and updates both at once (Settings, App update): no second update here. A remote
+// server updates itself: when it is behind this app, one line says both versions and offers its update.
+const late = computed(() => behind(where.value, u.m.value.status?.current));
+const p = computed(() => (appCarriesServer(where.value) ? null : pillFor(u.m.value, u.now.value, late.value, where.value.app)));
 const icon = computed(() => (p.value?.kind === "busy" ? "loader" : p.value?.kind === "bad" ? "triangle-alert" : p.value?.kind === "ok" ? "circle-check" : "circle-arrow-up") as "loader" | "triangle-alert" | "circle-check" | "circle-arrow-up");
-function show() { open.value = true; void u.refresh(); }
+function show() { open.value = true; void u.refresh(); if (late.value && !u.m.value.status?.available) void u.check(); } // behind, and the server has not looked yet: look now
 function reload() { u.dispatch({ type: "dismiss" }); location.reload(); }
 </script>
 
@@ -21,7 +23,7 @@ function reload() { u.dispatch({ type: "dismiss" }); location.reload(); }
   <button v-if="p" type="button" class="up" :class="p.kind" :aria-label="p.text + ', open the update panel'" aria-haspopup="dialog" @click="show">
     <Icon :name="icon" :size="15" :class="{ spin: p.kind === 'busy' }" /><span>{{ p.text }}</span>
   </button>
-  <UpdateSheet :open="open && !!(p || u.m.value.phase !== 'none')" :m="u.m.value" :now="u.now.value" :can-check="u.canCheck.value" :checking="u.checking.value"
+  <UpdateSheet :open="open && !!(p || u.m.value.phase !== 'none')" :m="u.m.value" :now="u.now.value" :can-check="u.canCheck.value" :checking="u.checking.value" :name="serverName(where)"
     @close="open = false" @ask="u.dispatch({ type: 'ask' })" @cancel="u.dispatch({ type: 'cancel' })" @start="u.start()" @check="u.check()"
     @dismiss="u.dispatch({ type: 'dismiss' })" @reload="reload" />
 </template>

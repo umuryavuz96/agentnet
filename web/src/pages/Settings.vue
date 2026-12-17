@@ -22,6 +22,7 @@ import Icon from "../ui/Icon.vue";
 import { api, toast, writeRefused } from "../ui/api";
 import { decidePair, pairRequests } from "../pairs";
 import { useUpdate } from "../ui/useUpdate";
+import { lastUpdateLine } from "../ui/update";
 import { useAppUpdate } from "../ui/useAppUpdate";
 import BasePage from "../next/pagekit/BasePage.vue";
 import { vMore } from "../next/pagekit/more";
@@ -33,6 +34,9 @@ const u = useUpdate();
 const au = app?.update ? useAppUpdate(app.update) : null; // the desktop app updates its own server with it
 const appState = computed(() => au?.state.value ?? null), appView = computed(() => au?.view.value ?? null);
 const appBusy = computed(() => !!au?.busy.value);
+// The app's own update also updates the server it carries. A remote server (another computer) updates itself: both then show, each named.
+const ownApp = computed(() => !!au && !remoteServer(servers.state));
+const serverLabel = computed(() => remoteServer(servers.state)?.name ?? "agentnet");
 
 const health = ref<(Health & { deprecations?: string[] }) | null>(null), dir = ref<Director | null>(null);
 const loadDir = () => api<Director>("v1/panel/director").then((d) => { dir.value = d; }, () => { /* the rows show unknown */ });
@@ -52,6 +56,8 @@ const ago = (t: number | null | undefined) => {
 };
 const released = computed(() => releaseLine(st.value, clock.value).split(" · ").find((p) => p.startsWith("Released")) ?? "");
 const serverTone = computed(() => (!st.value ? "off" : available.value ? "warn" : ""));
+// The last finished update, also one that ran in the night: when, between which versions, and who did not move.
+const lastUpdate = computed(() => lastUpdateLine(st.value?.job ?? null, clock.value));
 const serverWord = computed(() => (!st.value ? "Checking" : available.value ? `${vee(st.value.latest)} is out` : "Up to date"));
 const appTone = computed(() => ({ ok: "", new: "warn", bad: "bad", off: "off" } as const)[appView.value?.tone ?? "off"]);
 /** Why the button is off, or "" when it works. */
@@ -162,15 +168,15 @@ async function copyDiagnostics() {
         <div class="sx-hero">
           <div class="sx-tile" style="--th:150">
             <span class="t"><Icon name="circle-arrow-down" :size="14" />Version</span>
-            <span class="n">{{ vee(health?.version ?? st?.current) }}<small v-if="appState">app {{ appState.running }}</small></span>
+            <span class="n">{{ vee(health?.version ?? st?.current) }}<small v-if="appState">this app {{ appState.running }}</small></span>
             <div class="f">
-              <template v-if="au"><span class="sx-st" :class="appTone" role="status">{{ appView?.pill ?? "Checking" }}</span></template>
+              <template v-if="ownApp"><span class="sx-st" :class="appTone" role="status">{{ appView?.pill ?? "Checking" }}</span></template>
               <template v-else><span class="sx-st" :class="serverTone" role="status">{{ serverWord }}</span></template>
               <span class="grow" />
-              <button v-if="au?.view.value?.restart" type="button" class="sx-b pri" @click="au.restart()">Restart to update</button>
-              <button v-else-if="au" type="button" class="sx-b" :disabled="appBusy || !appView?.check" @click="au.check()">{{ au.asked.value ? "Checking…" : appView?.check ?? "Check now" }}</button>
+              <button v-if="ownApp && au?.view.value?.restart" type="button" class="sx-b pri" @click="au.restart()">Restart to update this app</button>
+              <button v-else-if="ownApp && au" type="button" class="sx-b" :disabled="appBusy || !appView?.check" @click="au.check()">{{ au.asked.value ? "Checking…" : appView?.check ?? "Check now" }}</button>
               <button v-else type="button" class="sx-b" :disabled="u.checking.value || !!whyNoCheck" :title="whyNoCheck || undefined" @click="u.check()">{{ u.checking.value ? "Checking…" : "Check now" }}</button>
-              <span class="chk">checked {{ ago(au ? appState?.checkedAt : st?.checkedAt ? st.checkedAt * 1000 : null) }}</span>
+              <span class="chk">checked {{ ago(ownApp ? appState?.checkedAt : st?.checkedAt ? st.checkedAt * 1000 : null) }}</span>
             </div>
           </div>
           <div class="sx-tile" style="--th:262">
@@ -201,16 +207,20 @@ async function copyDiagnostics() {
           <h2 id="st-ver" class="sx-h" style="--th:150"><Icon name="circle-arrow-down" :size="14" />Version</h2>
           <div class="sx-card">
             <div class="sx-r">
-              <span class="st-k"><span class="k">agentnet</span><span class="s">{{ released || "Release date unknown" }}<template v-if="st?.mode"> · runs as {{ st.mode }}</template></span></span>
+              <span class="st-k"><span class="k">{{ serverLabel }}</span><span class="s">{{ released || "Release date unknown" }}<template v-if="st?.mode"> · runs as {{ st.mode }}</template></span></span>
               <span class="sx-v"><span class="mono">{{ vee(health?.version ?? st?.current) }}</span><span class="sx-st" :class="serverTone">{{ serverWord }}</span>
-                <button v-if="!au && available" type="button" class="sx-b pri" @click="openSheet">Update to {{ vee(st?.latest) }}</button></span>
+                <button v-if="!ownApp && available" type="button" class="sx-b pri" @click="openSheet">Update {{ serverLabel }} to {{ vee(st?.latest) }}</button></span>
+            </div>
+            <div v-if="lastUpdate" class="sx-r">
+              <span class="st-k"><span class="k">Last update of {{ serverLabel }}</span><span class="s">{{ lastUpdate.line }}</span></span>
+              <span class="sx-v"><span class="sx-st" :class="lastUpdate.tone">{{ lastUpdate.word }}</span></span>
             </div>
             <div v-if="au" class="sx-r st-app">
-              <span class="st-k"><span class="k">{{ app?.platform === "darwin" ? "Mac app" : "Desktop app" }}</span><span class="s st-note">{{ appView?.note }}</span></span>
+              <span class="st-k"><span class="k">This app</span><span class="s st-note">{{ appView?.note }}</span></span>
               <span class="sx-v"><span class="mono">{{ appState?.running ?? "…" }}</span><span class="sx-st" :class="appTone">{{ appView?.pill ?? "Checking" }}</span></span>
               <span class="st-bar" :class="{ on: appView?.percent != null }" role="progressbar" aria-label="Download" :aria-hidden="appView?.percent == null" :aria-valuenow="appView?.percent ?? 0" aria-valuemin="0" aria-valuemax="100"><i :style="{ transform: `scaleX(${(appView?.percent ?? 0) / 100})` }" /></span>
             </div>
-            <template v-else>
+            <template v-if="!ownApp">
               <div class="sx-r"><span class="st-k"><span class="k">Check for updates automatically</span><span class="s">Set by <span class="mono">AGENTNET_UPDATE_CHECK</span>; a change needs a restart</span></span>
                 <span class="sx-v"><Switch :model-value="!!st?.checkEnabled" label="Check for updates automatically" disabled /></span></div>
               <div class="sx-r"><span class="st-k"><span class="k">Install updates automatically</span><span class="s">Set by <span class="mono">AGENTNET_AUTO_UPDATE</span>{{ st?.auto?.enabled ? `, runs at ${String(st.auto.hour).padStart(2, "0")}:00` : "" }}</span></span>
@@ -222,7 +232,7 @@ async function copyDiagnostics() {
                 <button type="button" class="sx-b" @click="openSheet">Release notes</button></h3>
               <div v-if="st?.notes" v-more class="st-md" tabindex="0" aria-label="What is new"><UpdateNotes :md="st.notes" /></div>
               <p v-if="st?.error" class="st-p bad" role="alert">Last check failed: {{ st.error }}</p>
-              <p v-if="!au && whyNoCheck" class="st-p">{{ whyNoCheck }}</p>
+              <p v-if="!ownApp && whyNoCheck" class="st-p">{{ whyNoCheck }}</p>
             </div>
           </div>
         </section>
@@ -315,7 +325,7 @@ async function copyDiagnostics() {
           <button type="button" class="sx-b" @click="copyDiagnostics">Copy diagnostics</button>
         </div>
   </BasePage>
-    <UpdateSheet :open="sheetOpen" :m="u.m.value" :now="clock" :can-check="u.canCheck.value" :checking="u.checking.value"
+    <UpdateSheet :open="sheetOpen" :m="u.m.value" :now="clock" :can-check="u.canCheck.value" :checking="u.checking.value" :name="serverLabel"
       @close="sheetOpen = false" @ask="u.dispatch({ type: 'ask' })" @cancel="u.dispatch({ type: 'cancel' })" @start="u.start()" @check="u.check()"
       @dismiss="u.dispatch({ type: 'dismiss' })" @reload="reload" />
 </template>

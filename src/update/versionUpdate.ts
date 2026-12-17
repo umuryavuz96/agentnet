@@ -26,7 +26,7 @@ export interface UDeps {
   now: () => number;
   healthMs: number; agentsMs: number;
 }
-export interface UOpts { home: string; to: string; host: string; port: number; deps?: Partial<UDeps>; say?: (line: string) => void }
+export interface UOpts { home: string; to: string; host: string; port: number; deps?: Partial<UDeps>; say?: (line: string) => void; /** the job this run is a part of (run.ts) */ id?: string; onStep?: (step: UStep) => void }
 
 const dbFiles = (home: string): string[] => { try { return readdirSync(join(home, "data")).filter((n) => n.endsWith(".db")).sort(); } catch { return []; } };
 /** A copy of every database of the home, each one whole as of one moment, taken while the service runs. */
@@ -59,7 +59,7 @@ const realAgents = (home: string, host: string, port: number) => async (): Promi
 
 export async function updateToVersion(o: UOpts): Promise<UpdateResult> {
   const { home, to } = o, say = o.say ?? (() => {});
-  const from = currentVersion(home) ?? "", id = `upd-${Date.now()}`;
+  const from = currentVersion(home) ?? "", id = o.id ?? `upd-${Date.now()}`;
   const steps: UStep[] = (["backup", "switch", "restart", "health", "agents"] as const).map((s) => ({ id: s, state: "pending" }));
   const done = (r: Omit<UpdateResult, "id" | "from" | "to" | "steps">): UpdateResult => { for (const s of steps) if (s.state === "pending") s.state = "skipped"; return { id, from, to, steps, ...r }; };
   if (!from) return done({ outcome: "refused", reason: "This service does not run from versions/current: there is no version to switch." });
@@ -69,7 +69,7 @@ export async function updateToVersion(o: UOpts): Promise<UpdateResult> {
 
   const d: UDeps = { service: makeService({ repo: versionDir(home, from), host: o.host, port: o.port, data: home }), agents: realAgents(home, o.host, o.port), sleep: (ms) => Bun.sleep(ms), now: Date.now, healthMs: 45_000, agentsMs: 120_000, ...o.deps };
   const mark = join(home, "run", "update-move.json");
-  const set = (sid: UStepId, state: UStep["state"], detail?: string) => { Object.assign(steps.find((s) => s.id === sid)!, { state, ...(detail ? { detail } : {}) }); say(`${sid}: ${state}${detail ? ` (${detail})` : ""}`); };
+  const set = (sid: UStepId, state: UStep["state"], detail?: string) => { const st = Object.assign(steps.find((s) => s.id === sid)!, { state, ...(detail ? { detail } : {}) }); say(`${sid}: ${state}${detail ? ` (${detail})` : ""}`); o.onStep?.({ ...st }); };
   const backup = join(home, "backups", `update-${from}-to-${to}-${new Date(d.now()).toISOString().replace(/[:.]/g, "-")}`);
   let switched = false, restarted = false, mode: Mode = "unknown", failed: { step: UStepId; msg: string } | null = null;
   const run = async (sid: UStepId, fn: () => Promise<string | void> | string | void): Promise<boolean> => {

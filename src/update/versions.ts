@@ -2,7 +2,7 @@
 // release as it runs (the service, the plugin, the runner, the built web app, its packages), and the link `current` names the one
 // in use. A folder is filled under `.incoming` and moved in whole, with `.complete` written last: a half-finished install is never a
 // version. Nothing here edits a version after that, so a running session never loads a part of an update by itself.
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DEFAULT_HOST, DEFAULT_PORT } from "../core/defaults";
 import { cmp, fromPackage } from "./version";
@@ -15,6 +15,11 @@ const linkOf = (home: string, name: "current" | "previous"): string | null => { 
 /** The version in use, and the one before it (where an undo goes). Null: none. */
 export const currentVersion = (home: string) => linkOf(home, "current");
 export const previousVersion = (home: string) => linkOf(home, "previous");
+/** Does the service whose code lies in `repo` run from this home's `versions/`? Then an update switches folders and never edits one. */
+export function usesVersions(repo: string, home: string): boolean {
+  const cur = currentVersion(home); if (!cur) return false;
+  try { return realpathSync(repo) === realpathSync(versionDir(home, cur)); } catch { return false; }
+}
 /** The installed versions, newest first. A folder with no `.complete` is none. */
 export function listVersions(home: string): string[] {
   let names: string[] = []; try { names = readdirSync(versionsDir(home)); } catch { return []; }
