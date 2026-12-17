@@ -26,23 +26,26 @@ socket. Each of the three is a property of its own home and its own prefix, not 
 
 ## 3. Folder layout of stable
 
+As built (AGENT-1314, `src/update/versions.ts`). Each version folder is the release's own tree, as a checkout of its tag has it.
+
 ```
 <home>/versions/
-  0.8.22/            one folder for each installed release
-    service/         the release's files: src, web/dist, node_modules, package.json
-    plugins/claude-code/   the plugin of this release (AGENT-1315)
-    runner/          bin, scripts
+  0.8.22/            one folder for each installed release: the tree of its tag
+    src/  web/dist/  node_modules/  package.json  bin/  hooks/  scripts/
+    plugin/claude/   the plugin of this release
     .complete        written last: a folder without it is never used
   0.8.23/
+  .incoming/         a release while it is fetched and built; moved in whole
   current -> 0.8.23  the version the service runs
   previous -> 0.8.22 the version an undo goes back to
 ```
 
-- The service starts from `<home>/versions/current/service`. Its working directory is the real folder behind the link, read once
-  at start, so a later move of the link does not change a running service.
-- An agent's `--plugin-dir` is the real folder `versions/<v>/plugins/claude-code`, never the link (section 5 says why).
+- The service's working directory in its service file is `<home>/versions/current`. The link is read when the service starts, so
+  a switch takes effect at the next restart and never under a running service.
+- An agent's `--plugin-dir` is the real folder `versions/<v>/plugin/claude`, never the link (section 5 says why). A session that
+  restarts after an update gets the new version's folder (`rebased` in `src/runtime/pluginDir.ts`).
 - Data (database, agents, connections, logs) stays in `<home>` and is shared by every version.
-- Two versions are kept: `current` and `previous`. An older folder is removed after the next good update.
+- Three versions are kept, and always `current` and `previous`. An older folder is removed after the next good update.
 
 ## 4. How a version gets there
 
@@ -130,11 +133,14 @@ This is the one step that touches the service the owner uses. Order:
 
 1. The dev instance runs and passes the smoke check (section 8).
 2. The current release is installed as a version folder (section 4) and passes the doctor.
-3. One command, `bin/agentnet stable adopt`: it stops the service, rewrites the launchd job so the working directory is
-   `versions/current/service`, starts it, waits for health with the release number, then restarts each agent on the release's
-   plugin folder (section 6, step 6).
-4. Undo: `bin/agentnet stable adopt --undo` writes the old job back (the checkout) and restarts. The old job file is kept as
-   `<job>.before-adopt`.
+3. One command, `bin/agentnet versions adopt <version>` (`src/update/adopt.ts`): it keeps the databases and the service file,
+   stops the service, points `current` at the version, rewrites the launchd job so the working directory is
+   `versions/current`, starts it and waits for health with the release number. The new service then restarts each agent in
+   its conversation, an idle one at once and a working one at its turn's end, with agentnet's own plugin and scripts taken
+   from the version (section 6).
+4. Undo: `bin/agentnet versions unadopt` writes the old job back (the checkout) and the databases as they were kept, and
+   starts the service. What was written after the move is lost. Both are kept in `<home>/backups/adopt-…/`. A move whose new
+   version does not answer goes back the same way by itself.
 
 After this, a fix reaches the stable address only through a release. The dev address has it at once.
 
