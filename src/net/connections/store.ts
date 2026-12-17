@@ -185,7 +185,7 @@ export function addConnection(v: { name?: unknown; service?: unknown; rights?: u
 }
 
 /** Change the state or the tool list. A new state without a `reason` clears the old one. 404 when the connection is gone. */
-export function updateConnection(name: string, p: Partial<Pick<Connection, "state" | "reason" | "tools" | "rights" | "label" | "agents">> & { unproven?: boolean; /** null: nobody reads it */ inbox?: string | null }): Connection {
+export function updateConnection(name: string, p: Partial<Pick<Connection, "state" | "reason" | "tools" | "rights" | "label" | "agents">> & { unproven?: boolean; /** null: nobody reads it */ inbox?: string | null; chats?: string[] }): Connection {
   const old = must(name), c: Connection = {
     ...old, state: p.state ?? old.state,
     reason: p.reason ? redact(p.reason).slice(0, 200) : p.state || p.reason === null ? null : old.reason,
@@ -193,6 +193,7 @@ export function updateConnection(name: string, p: Partial<Pick<Connection, "stat
   };
   if (p.label) c.label = p.label;
   if (p.agents) c.agents = [...new Set(p.agents)];
+  if (p.chats) { if (p.chats.length) c.chats = [...new Set(p.chats)]; else delete c.chats; }
   if (p.inbox) c.inbox = p.inbox; else if (p.inbox === null) delete c.inbox;
   if (c.inbox && !c.agents?.includes(c.inbox)) delete c.inbox; // an agent that may not use the account any more reads nothing of it
   if (p.rights) { if (!RIGHTS.includes(p.rights)) throw new ConnectionError("rights must be read or all", 422); c.rights = p.rights; }

@@ -73,8 +73,10 @@ export interface Connection {
   chat?: string;
   /** a built-in service: the names of the agents that may use it. An own or catalog service is granted in setups instead. */
   agents?: string[];
-  /** a built-in service that can receive (inbound.ts): the agent that gets what people send to the account in `chat`. Absent: nobody reads it. */
+  /** a built-in service that can receive (inbound.ts): the agent that gets what people send to the account from `chat` or one of `chats`. Absent: nobody reads it. */
   inbox?: string;
+  /** a built-in service that can receive: more places whose messages are handed over, besides `chat` */
+  chats?: string[];
 }
 /** A started sign-in that has not ended: the service's page, where it returns, and until when (epoch ms) it is valid. */
 export interface SignInRunning { url: string; returnTo: string; refused?: string; until: number }

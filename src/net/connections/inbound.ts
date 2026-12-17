@@ -1,6 +1,7 @@
 // The inbox of a built-in connection: what people send to the account reaches one agent as a prompt, whatever program runs the agent.
 // agentnet reads the account itself (the entry's `receive`), so no agent runs a reader of its own and no provider setting is needed.
-// One rule decides who may speak: only a message from the connection's own `chat` is handed over; any other is dropped, unread.
+// One rule decides who may speak: only a message from the connection's own `chat` or one of its `chats` is handed over; any other is
+// dropped, unread.
 // The agent gets the same `<channel ...>text</channel>` line a channel plugin gives, so the chat, the owner's goals and the agent read
 // it as before. It answers with the connection's send tool. The key is in no text, event or log line here.
 import { join } from "node:path";
@@ -23,8 +24,8 @@ export function inboxText(conn: Pick<Connection, "name" | "service">, m: Pick<In
 }
 
 /** Does this connection have an inbox that can be read now? */
-export const reads = (c: Connection | null): c is Connection & { inbox: string; chat: string } =>
-  !!c && !!c.inbox && !!c.chat && c.state === "ready" && !!c.agents?.includes(c.inbox) && !!builtinEntry(c.service)?.receive;
+export const reads = (c: Connection | null): c is Connection & { inbox: string } =>
+  !!c && !!c.inbox && !!(c.chat || c.chats?.length) && c.state === "ready" && !!c.agents?.includes(c.inbox) && !!builtinEntry(c.service)?.receive;
 
 /** One read of a connection's inbox. Answers how many messages were handed over and how many were dropped (not from its chat). */
 export async function inboxRound(name: string, deliver: Deliver, signal: AbortSignal = new AbortController().signal): Promise<{ handed: number; dropped: number }> {
@@ -33,7 +34,7 @@ export async function inboxRound(name: string, deliver: Deliver, signal: AbortSi
   const r = await builtinEntry(conn.service)!.receive!({ key, cursor: inboxCursor(name), signal, files: join(dir("data"), "inbox", name) });
   let handed = 0, dropped = 0;
   for (const m of r.messages) {
-    if (m.chat !== conn.chat) { dropped++; continue; }
+    if (m.chat !== conn.chat && !conn.chats?.includes(m.chat)) { dropped++; continue; }
     const image = m.image ? await m.image() : null;
     deliver(conn.inbox, inboxText(conn, m.image && !image ? { ...m, text: [m.text, "(picture: could not be fetched)"].filter(Boolean).join("\n") } : m, image), `in-${name}-${m.id}`.slice(0, 64));
     handed++;

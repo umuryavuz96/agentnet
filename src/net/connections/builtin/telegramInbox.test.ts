@@ -89,6 +89,16 @@ test("a message of the connection's chat reaches the agent once; another chat is
   expect(offsets).toEqual([undefined, 904]);
 });
 
+test("more chats may write to the bot: the list is the owner's, and a bot without a default chat reads with it", async () => {
+  await call("PATCH", `${P}/bot`, { agents: ["tg-reader"], inbox: "tg-reader" });
+  expect((await call("PATCH", `${P}/bot`, { chats: ["not a chat"] })).status).toBe(422);
+  expect((await call("PATCH", `${P}/bot`, { chats: ["777"] })).json.connection.chats).toEqual(["777"]);
+  updates = [msg(1, CHAT, { text: "one" }), msg(2, "777", { text: "two" }), msg(3, "888", { text: "three" })];
+  expect(await inboxRound("bot", deliver)).toEqual({ handed: 2, dropped: 1 });
+  expect(got.map((g) => /chat_id="(\d+)"/.exec(g.text)?.[1])).toEqual([CHAT, "777"]);
+  expect((await call("PATCH", `${P}/bot`, { chats: [] })).json.connection.chats).toBeUndefined();
+});
+
 test("the handed line is read as a channel message by the chat, the owner's goals and the plugin hand-over", async () => {
   const line = inboxText({ name: "bot", service: "telegram" }, { id: "15", chat: CHAT, from: CHAT, name: "the_owner", at: 1797535000000, text: "ship it" }, null);
   ownerPush("tg-reader", { nonce: "in-bot-15", text: line, at: 1 }); ownerPush("tg-reader", { nonce: "typed-1", text: "typed in the chat", at: 2 });
