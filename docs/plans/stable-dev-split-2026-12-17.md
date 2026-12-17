@@ -15,7 +15,7 @@ it never matched the desktop app on another computer.
 | What it runs | a released version, a copy in a version folder | the checkout |
 | Changes when | an update to a release | an edit, a merge, a restart |
 | Data | the agentnet home (`AGENTNET_HOME`) | its own home, `<home>-dev` |
-| Port | 3096 | 3097 |
+| Port | 3096 | 3196 (the stable port + 100; `--port` names another) |
 | Service name (launchd) | `dev.agentnet.server` | `dev.agentnet.server.dev` |
 | tmux socket prefix | `agentnet-` | `agentnet-dev-` |
 | Version text | `0.8.23` | `0.8.23-dev+<commit>` (AGENT-1316) |
@@ -118,7 +118,7 @@ Not verified: that every past migration was additive. A check for it is part of 
 ## 8. The dev instance (AGENT-1317)
 
 - `bin/agentnet dev start` writes and loads the launchd job `dev.agentnet.server.dev`: working directory the checkout,
-  `AGENTNET_HOME=<home>-dev`, `AGENTNET_PORT=3097`, `AGENTNET_TMUX_SOCKET_PREFIX=agentnet-dev-`.
+  `AGENTNET_HOME=<home>-dev`, `AGENTNET_PORT=3196`, `AGENTNET_TMUX_SOCKET_PREFIX=agentnet-dev-`.
 - Its first start makes an empty home. `bin/agentnet dev seed` copies the stable database into it once, with every agent set to
   stopped and every token file left out, so it has real rows and can reach no real agent.
 - A web address for it (`dev.<name>`) is a reverse proxy entry on the computer, outside the repository.

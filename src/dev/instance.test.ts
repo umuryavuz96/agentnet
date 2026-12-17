@@ -1,7 +1,7 @@
 // AGENT-1317: the dev instance is a second service with its own home, port, job and sockets, and its seeded copy can run no real agent.
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { devCommand, devJob, devPlan, seedDev } from "./instance";
@@ -11,12 +11,15 @@ const tmpl = readFileSync(join(import.meta.dir, "..", "..", "install", "launchd"
 
 test("everything of dev follows from stable and differs from it", () => {
   const p = devPlan(stable);
-  expect(p).toEqual({ home: join(top, "agentnet-dev"), port: 3097, label: "dev.agentnet.server.dev", prefix: "agentnet-dev-", plist: join(top, "Library", "LaunchAgents", "dev.agentnet.server.dev.plist"), db: join(top, "agentnet-dev", "data", "agentnet.db") });
+  expect(p).toEqual({ home: join(top, "agentnet-dev"), port: 3196, label: "dev.agentnet.server.dev", prefix: "agentnet-dev-", plist: join(top, "Library", "LaunchAgents", "dev.agentnet.server.dev.plist"), db: join(top, "agentnet-dev", "data", "agentnet.db") });
   const job = devJob(tmpl, p, { bun: "/b/bun", repo: "/r/agentnet", host: "127.0.0.1", path: "/usr/bin" });
-  for (const [k, v] of [["AGENTNET_HOME", p.home], ["AGENTNET_PORT", "3097"], ["AGENTNET_SERVICE_LABEL", p.label], ["AGENTNET_TMUX_SOCKET_PREFIX", "agentnet-dev-"], ["AGENTNET_RESTART_STANDING", "0"]])
+  for (const [k, v] of [["AGENTNET_HOME", p.home], ["AGENTNET_PORT", "3196"], ["AGENTNET_SERVICE_LABEL", p.label], ["AGENTNET_TMUX_SOCKET_PREFIX", "agentnet-dev-"], ["AGENTNET_RESTART_STANDING", "0"]])
     expect(job).toContain(`<key>${k}</key>\n    <string>${v}</string>`);
   expect(job).toContain("<string>/r/agentnet</string>"); expect(job).toContain(`${p.home}/logs/service.out.log`);
   expect(job).not.toContain(`<string>${stable.home}</string>`); expect(job).not.toContain("{{");
+  expect(devPlan(stable, 4000).port).toBe(4000); // a named port
+  mkdirSync(join(top, "Library", "LaunchAgents"), { recursive: true }); writeFileSync(p.plist, devJob(tmpl, devPlan(stable, 4000), { bun: "/b/bun", repo: "/r", host: "127.0.0.1", path: "" }));
+  expect(devPlan(stable).port).toBe(4000); rmSync(p.plist); // a restart keeps the port of its job file
 });
 
 test("seed: one copy; no agent is wanted, none has a token file, a channel or a saved start; no scheduled job; the stable database is not changed", () => {

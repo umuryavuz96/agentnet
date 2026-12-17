@@ -8,10 +8,14 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { dirname, join } from "node:path";
 
 export interface DevPlan { home: string; port: number; label: string; prefix: string; plist: string; db: string }
-/** Everything of the dev instance follows from the stable one: its home beside it, the next port, the same label with `.dev`. */
-export function devPlan(stable: { home: string; port: number; label: string; userHome: string }): DevPlan {
-  const home = `${stable.home.replace(/\/+$/, "")}-dev`, label = `${stable.label}.dev`;
-  return { home, port: stable.port + 1, label, prefix: "agentnet-dev-", plist: join(stable.userHome, "Library", "LaunchAgents", `${label}.plist`), db: join(home, "data", "agentnet.db") };
+/** How far the dev port is from the stable one when nobody names a port. */
+export const DEV_PORT_STEP = 100;
+/** Everything of the dev instance follows from the stable one: its home beside it, the same label with `.dev`, and a port: the one given
+ *  (`--port`), else the one its job file names (a restart keeps it), else the stable port + 100. */
+export function devPlan(stable: { home: string; port: number; label: string; userHome: string }, port?: number): DevPlan {
+  const home = `${stable.home.replace(/\/+$/, "")}-dev`, label = `${stable.label}.dev`, plist = join(stable.userHome, "Library", "LaunchAgents", `${label}.plist`);
+  let kept = 0; try { kept = Number(/<key>AGENTNET_PORT<\/key>\s*<string>(\d+)<\/string>/.exec(readFileSync(plist, "utf8"))?.[1] ?? 0); } catch { /* no job yet */ }
+  return { home, port: port ?? (kept || stable.port + DEV_PORT_STEP), label, prefix: "agentnet-dev-", plist, db: join(home, "data", "agentnet.db") };
 }
 
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -52,11 +56,17 @@ export function seedDev(stableDb: string, p: DevPlan, o: { force?: boolean } = {
 type Sh = (cmd: string[]) => { code: number; out: string };
 /** `agentnet dev <start|stop|status|seed>`. Prints what it did. Never touches the stable job, home or database (seed only reads it). */
 export async function devCommand(args: string[], c: { home: string; port: number; host: string; label: string; userHome: string; repo: string; bun: string; path: string; uid: number; sh: Sh; fetchFn?: typeof fetch; log?: (l: string) => void }): Promise<number> {
-  const p = devPlan(c), say = c.log ?? ((l: string) => console.log(l)), dom = `gui/${c.uid}`, f = c.fetchFn ?? fetch;
+  const at = args.indexOf("--port"), asked = at >= 0 ? Number(args[at + 1]) : undefined;
+  if (asked !== undefined && !(Number.isInteger(asked) && asked > 1023 && asked < 65536 && asked !== c.port)) { (c.log ?? console.log)("agentnet dev: --port is a free port from 1024 to 65535, and not the stable one"); return 1; }
+  const p = devPlan(c, asked), say = c.log ?? ((l: string) => console.log(l)), dom = `gui/${c.uid}`, f = c.fetchFn ?? fetch;
   const health = async () => { try { const r = await f(`http://${c.host}:${p.port}/v1/health`, { signal: AbortSignal.timeout(2000) }); return r.ok ? (await r.json() as { version?: string }).version ?? "?" : null; } catch { return null; } };
   const loaded = () => c.sh(["launchctl", "print", `${dom}/${p.label}`]).code === 0;
   switch (args[0]) {
     case "start": {
+      if (!loaded() && !(await health())) { // a port that another program holds would make the job start and end forever
+        let taken = false; try { await f(`http://${c.host}:${p.port}/`, { signal: AbortSignal.timeout(1500) }); taken = true; } catch (e) { taken = (e as Error).name === "TimeoutError"; }
+        if (taken) { say(`agentnet dev: port ${p.port} is in use by another program. Give another one: agentnet dev start --port <n>`); return 1; }
+      }
       mkdirSync(join(p.home, "logs"), { recursive: true }); mkdirSync(dirname(p.plist), { recursive: true });
       writeFileSync(p.plist, devJob(readFileSync(join(c.repo, "install", "launchd", "dev.agentnet.server.plist.tmpl"), "utf8"), p, c));
       const r = loaded() ? c.sh(["launchctl", "kickstart", "-k", `${dom}/${p.label}`]) : c.sh(["launchctl", "bootstrap", dom, p.plist]);
@@ -72,6 +82,6 @@ export async function devCommand(args: string[], c: { home: string; port: number
       try { const n = seedDev(join(c.home, "data", "agentnet.db"), p, { force: args.includes("--force") }); say(`agentnet dev: copied the database to ${p.db}: ${n.agents} agents set to stopped with no token file, ${n.schedules} scheduled jobs removed. Connections and logins are not copied.`); return 0; }
       catch (e) { say(`agentnet dev: ${(e as Error).message}`); return 1; }
     }
-    default: say("agentnet dev <start|stop|status|seed [--force]>: the checkout as a second service with its own home, port and job"); return args[0] ? 1 : 0;
+    default: say("agentnet dev <start [--port n]|stop|status|seed [--force]>: the checkout as a second service with its own home, port and job"); return args[0] ? 1 : 0;
   }
 }
