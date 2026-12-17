@@ -1,11 +1,12 @@
 // The dev instance (AGENT-1317, docs/plans/stable-dev-split-2026-12-17.md section 8): the checkout as a second service beside the
-// stable one, with its own home, port, service name and tmux sockets. It never opens the stable database: `seed` copies it once, and
+// stable one, with its own home, port, service name and terminal sockets. It never opens the stable database: `seed` copies it once, and
 // in the copy no agent is wanted, no agent has a token file, a channel or a known process, and no scheduled job is left. The copy still says that it
 // belongs to the stable home (homeMark.ts), so the dev service starts none of its agents by itself. The connections folder (bot and
 // service tokens) and the account logins are not copied.
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { SOCKET_PREFIX_ENV } from "../core/config";
 
 export interface DevPlan { home: string; port: number; label: string; prefix: string; plist: string; db: string }
 /** How far the dev port is from the stable one when nobody names a port. */
@@ -23,7 +24,7 @@ const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 export function devJob(tmpl: string, p: DevPlan, v: { bun: string; repo: string; host: string; path: string }): string {
   const vals: Record<string, string> = { Label: p.label, Bun: v.bun, SourceDir: v.repo, Home: p.home, Port: String(p.port), Host: v.host, Path: v.path, LogDir: join(p.home, "logs") };
   const text = tmpl.replace(/\{\{(\w+)\}\}/g, (_m, k: string) => { if (!(k in vals)) throw new Error(`unknown placeholder {{${k}}}`); return xml(vals[k]!); });
-  const extra = [["AGENTNET_TMUX_SOCKET_PREFIX", p.prefix], ["AGENTNET_RESTART_STANDING", "0"]].map(([k, val]) => `    <key>${k}</key>\n    <string>${xml(val!)}</string>\n`).join("");
+  const extra = [[SOCKET_PREFIX_ENV, p.prefix], ["AGENTNET_RESTART_STANDING", "0"]].map(([k, val]) => `    <key>${k}</key>\n    <string>${xml(val!)}</string>\n`).join("");
   const at = text.indexOf("    <key>AGENTNET_HOME</key>");
   if (at < 0) throw new Error("the service template has no AGENTNET_HOME entry");
   return text.slice(0, at) + extra + text.slice(at);

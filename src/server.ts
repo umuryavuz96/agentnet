@@ -102,6 +102,7 @@ import { releaseOwnerHold } from "./net/routes";
 import { startNeedsWatch } from "./net/needs";
 import { startSleep } from "./net/sleep";
 import { startPluginMove } from "./net/pluginMove";
+import { startVersionMove } from "./net/pluginStale";
 import "./net/providerStart"; // registers the nudge for an idle agent whose adapter delivers mail by hooks
 import { backfillLaunch } from "./net/launchBackfill";
 
@@ -169,7 +170,7 @@ if (import.meta.main) {
   try { upgradeAccountTokens(); } catch (e) { logEvent("warn", "account token move failed", { error: (e as Error).name }); } // macOS: old token files into the keychain, before agents start (AGENT-1311)
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
   watchLoop(); // names what holds the loop (core/slowLog.ts)
-  startLiveness(); startStartAsks(); startSleep(); startPluginMove(); startChannelWatch(); startInbound((agent, text, nonce) => { ownerPush(agent, { nonce, text, at: Date.now() }); releaseOwnerHold(agent); }); startNeedsWatch(); startSchedules(); startEvents(); startGithubPoller(currentRules, handle); startFlows(); startAgeOut(); startSessionReaper(); startReviewTimer(); startIdleEpicTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc(); startConnectionCheck();
+  startLiveness(); startStartAsks(); startSleep(); startPluginMove(); startVersionMove(); startChannelWatch(); startInbound((agent, text, nonce) => { ownerPush(agent, { nonce, text, at: Date.now() }); releaseOwnerHold(agent); }); startNeedsWatch(); startSchedules(); startEvents(); startGithubPoller(currentRules, handle); startFlows(); startAgeOut(); startSessionReaper(); startReviewTimer(); startIdleEpicTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc(); startConnectionCheck();
   // Daily discipline snapshot (docs/task-discipline.md A3): now, then hourly; the line of today is replaced, earlier days are filled once.
   const snap = () => { try { held("tick discipline", () => snapshotDiscipline()); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);

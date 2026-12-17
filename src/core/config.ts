@@ -31,6 +31,8 @@ export const dir = (d: (typeof DIRS)[number]) => join(ROOT, d);
 /** One tmux server per agent: socket = prefix + name (`agentnet-<name>`, the director `agentnet-root`). A scratch service sets
  *  AGENTNET_TMUX_SOCKET_PREFIX (`scratch-<pid>-`): it then uses only its own sockets and never reads the default one. Read live so a test can set it. */
 export const TMUX_SOCKET_PREFIX = "agentnet-";
-export const tmuxSocketPrefix = (): string => process.env.AGENTNET_TMUX_SOCKET_PREFIX || TMUX_SOCKET_PREFIX;
+/** The name of that variable, for code that writes it into a service file (dev/instance.ts). */
+export const SOCKET_PREFIX_ENV = "AGENTNET_TMUX_SOCKET_PREFIX";
+export const tmuxSocketPrefix = (): string => process.env[SOCKET_PREFIX_ENV] || TMUX_SOCKET_PREFIX;
 export const PORT = Number(process.env.AGENTNET_PORT ?? DEFAULT_PORT);
 export const HOST = process.env.AGENTNET_HOST ?? DEFAULT_HOST;

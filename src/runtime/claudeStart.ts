@@ -5,7 +5,7 @@
 import { copyFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { outOfBundle, pluginSource } from "./pluginDir";
+import { outOfBundle, pluginSource, rebased } from "./pluginDir";
 // statusLineSettings reaches net/agent-config and so runtime/index.ts: read at call time, as claude.ts does for agent-config, or the first load fails
 const status = () => require("./statusLineSettings") as typeof import("./statusLineSettings");
 import { pickFlagsOf } from "./argv";
@@ -33,7 +33,7 @@ export function keptArgs(args: string[]): string[] {
 }
 /** How many leading words are the program itself. */
 export const argvHead = (argv: string[]): number => (/^(node|bun|sh|bash|zsh)$/.test(basename(argv[0] ?? "")) ? 2 : 1);
-const kept = (argv: string[], head: number) => keptArgs(argv.slice(head)).map((a, i, all) => (all[i - 1] === "--plugin-dir" ? outOfBundle(a) : a));
+const kept = (argv: string[], head: number) => keptArgs(argv.slice(head)).map((a, i, all) => (all[i - 1] === "--plugin-dir" ? outOfBundle(a) : rebased(a))); // rebased: no path of the version before an update (pluginDir.ts)
 /** The argv without the old conversation and the old first prompt, with `prompt` as the first argument: after the flags,
  *  variadic ones (--add-dir, --channels, --allowed-tools) would swallow it. */
 export function freshArgv(argv: string[], prompt: string): string[] {

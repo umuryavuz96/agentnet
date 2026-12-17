@@ -4,6 +4,7 @@
 // version. Nothing here edits a version after that, so a running session never loads a part of an update by itself.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { DEFAULT_HOST, DEFAULT_PORT } from "../core/defaults";
 import { cmp, fromPackage } from "./version";
 
 export const KEEP = 3;
@@ -83,13 +84,14 @@ export const fromCheckout = (checkout: string, ref: string, sh: Run = run) => (d
 };
 
 /** `agentnet versions <list|install|use|prune>`. */
-export async function versionsCommand(args: string[], c: { home: string; repo: string; github: string; log?: (l: string) => void }): Promise<number> {
+export async function versionsCommand(args: string[], c: { home: string; repo: string; github: string; host?: string; port?: number; log?: (l: string) => void }): Promise<number> {
   const say = c.log ?? ((l: string) => console.log(l)), [cmd, v] = args, opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   try {
     if (cmd === "list" || cmd === undefined) { const cur = currentVersion(c.home), prev = previousVersion(c.home), all = listVersions(c.home); say(all.length ? all.map((x) => `${x}${x === cur ? "  current" : x === prev ? "  previous" : ""}`).join("\n") : `no version is installed in ${versionsDir(c.home)}`); return 0; }
     if (cmd === "install" && v) { const ref = opt("--from-checkout"); const r = await installVersion(c.home, v, ref ? fromCheckout(c.repo, ref) : fromGitHub(c.github, v)); say(r.fresh ? `installed ${v} in ${r.dir}` : `${v} is installed already (${r.dir})`); return 0; }
     if (cmd === "use" && v) { const r = useVersion(c.home, v); say(`current is ${r.current}${r.previous ? `, previous is ${r.previous}` : ""}. A running service keeps its version until it restarts.`); return 0; }
+    if (cmd === "update" && v) return (await import("./versionUpdate")).updateCommand({ home: c.home, to: v, host: c.host ?? DEFAULT_HOST, port: c.port ?? DEFAULT_PORT, say });
     if (cmd === "prune") { const gone = pruneVersions(c.home); say(gone.length ? `removed ${gone.join(", ")}` : "nothing to remove"); return 0; }
   } catch (e) { say(`agentnet versions: ${(e as Error).message}`); return 1; }
-  say("agentnet versions <list | install <version> [--from-checkout <ref>] | use <version> | prune>"); return 1;
+  say("agentnet versions <list | install <version> [--from-checkout <ref>] | use <version> | update <version> | prune>"); return 1;
 }
