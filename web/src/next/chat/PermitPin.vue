@@ -10,7 +10,7 @@
 // mark, the action, the connector, and a short form of the input. The dialog's own text folds into "Details".
 import { computed, ref, watch } from "vue";
 import Icon from "../../ui/Icon.vue";
-import Logo from "./Logos/Logo.vue";
+import ConnectorLogo from "./Logos/ConnectorLogo.vue";
 import { choicesUnread, type Permit } from "./shelf";
 import { connectorOf, permitCall, permitSummary, rowName, toolIcon } from "./toolText";
 
@@ -46,7 +46,7 @@ watch(() => props.permit.options.map((o) => o.id).join(" "), () => (sent.value =
   <section class="permit" :aria-label="`Permission prompt: ${permit.title}`">
     <div class="head">
       <template v-if="known">
-        <Logo v-if="connector" :server="connector" :size="16" />
+        <ConnectorLogo v-if="connector" :server="connector" :size="16" />
         <Icon v-else :name="toolIcon(call)" :size="15" class="ic" />
         <b :title="n.verb">{{ n.verb }}</b>
         <span class="obj" :title="n.object">{{ n.object }}</span>
