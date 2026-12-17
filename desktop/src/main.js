@@ -16,6 +16,7 @@ const { createDeepLinks, fromArgv } = require("./deep-links");
 const { CHANGED, LOCAL, createServers, serveServers } = require("./servers");
 const { mend } = require("./seal");
 const updates = require("./updater");
+const { createSignInReturn } = require("./signin-return");
 const { createUpdateWindow, isUpdatePage } = require("./update-window");
 
 const OFFLINE = path.join(__dirname, "offline.html");
@@ -32,6 +33,7 @@ let status = "";         // what the status page shows
 let service = null; // made when the app is ready: it keeps its files in the user data folder
 let servers = null; // the same: which server is shown
 let menu = null;
+let signInReturn = null; // answers a sign-in that returns to 127.0.0.1 while a remote server is shown (signin-return.js)
 let notifier = null;
 let badge = () => {};
 let updater = null;
@@ -344,11 +346,18 @@ function integrate() {
       decrypt: (kept) => safeStorage.decryptString(Buffer.from(kept, "base64")),
     },
     leaving: leave,
-    entered: (id) => { log(`server ${id === LOCAL ? "this Mac" : id}`); watchAsks(); menu?.build(); connect(); },
+    entered: (id) => { log(`server ${id === LOCAL ? "this Mac" : id}`); signInReturn?.sync(); watchAsks(); menu?.build(); connect(); },
     changed: onServers,
     removed: (gone) => { session.defaultSession.clearStorageData({ origin: gone }).catch(() => {}); },
   });
   signRequests();
+  // a connector sign-in that a service sends back to 127.0.0.1 (Google does): on a remote server this app answers it and hands it on
+  signInReturn = createSignInReturn({
+    port: Number(new URL(localOrigin).port) || 3096, log,
+    remoteOrigin: () => servers.active()?.origin ?? null,
+    done: (ok) => { if (!ok) return; showWindow(); win?.webContents.executeJavaScript('location.hash = "#/connections"').catch(() => {}); },
+  });
+  signInReturn.sync();
   serveServers({ ipcMain, servers, localOrigin });
   const quit = quitHook({ app, dialog, service, getWindow: () => win, log, last: () => updater.keepSeal() });
   const update = selfUpdate(quit);
