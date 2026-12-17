@@ -5,7 +5,7 @@
 // added by hand. org-approval-mcp-input.txt is a real Claude Code 2.1.334 MCP dialog with input fields (an ask rule, a plugin
 // ahead of agentnet that keeps the classic events), its rule lines and choices replaced by hand with the organization's.
 import { describe, expect, test } from "bun:test";
-import { parsePermission, pressPermission, promptUp } from "./paneDialog";
+import { parsePermission, pressPermission, promptLast, promptUp } from "./paneDialog";
 import { fakeChoicePane, fakePane, screen } from "../../test/fixtures/dialogs/fake";
 
 const labels = (name: string) => parsePermission(screen(name))!.options.map((o) => o.label);
@@ -192,6 +192,11 @@ describe("a start question with unnumbered choices", () => {
     const long = ` ❯ No, exit ${"x".repeat(120)}`;
     expect(parsePermission(WIDE.replace(" ❯ No, exit Claude Code", long))).toBeNull();
     expect(promptUp(WIDE.replace(" ❯ No, exit Claude Code", long))).toBe(true); // a prompt waits, though it is not read
+  });
+  test("promptLast needs the footer as the last line: a line printed after it is no prompt", () => {
+    expect(promptLast(WIDE)).toBe(true);
+    expect(promptLast(`${WIDE}\nsome text printed after`)).toBe(false);
+    expect(promptLast(`${WIDE}\n❯ \n${"─".repeat(40)}\n  ? for shortcuts\n`)).toBe(false);
   });
   test("promptUp sees the footer", () => { expect(promptUp(WIDE)).toBe(true); expect(promptUp(`${WIDE}\n❯ \n${"─".repeat(40)}\n  ? for shortcuts\n`)).toBe(false); });
   test("a tap presses the choice after a look: Down then Enter for the second", () => {
