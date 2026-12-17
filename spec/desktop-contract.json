@@ -1,0 +1,115 @@
+{
+  "release": "0.8.22",
+  "app": {
+    "clientApi": 1,
+    "bridge": [
+      "notify.set",
+      "notify.state",
+      "notify.test",
+      "onMenu",
+      "platform",
+      "servers.add",
+      "servers.cancel",
+      "servers.onChange",
+      "servers.remove",
+      "servers.state",
+      "servers.switch",
+      "service.openLog",
+      "service.restart",
+      "service.start",
+      "service.status",
+      "service.stop",
+      "setMenuState",
+      "update.check",
+      "update.onChange",
+      "update.restart",
+      "update.state"
+    ],
+    "calls": [
+      {
+        "method": "GET",
+        "path": "/v1/health",
+        "reads": [
+          "name",
+          "version",
+          "home"
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/pair/start",
+        "reads": [
+          "device_code",
+          "user_code",
+          "expires_in",
+          "interval"
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/pair/poll",
+        "reads": [
+          "access_token",
+          "error"
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/pair/devices",
+        "reads": [
+          "devices"
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/agentnet/snapshot",
+        "reads": []
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/login/code",
+        "reads": [
+          "code"
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/panel/snapshot",
+        "reads": [
+          "agents",
+          "notices"
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/panel/checks",
+        "reads": [
+          "checks"
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/panel/checks/:id/resolve",
+        "reads": []
+      },
+      {
+        "method": "POST",
+        "path": "/v1/panel/agents/:name/permission",
+        "reads": []
+      }
+    ]
+  },
+  "server": {
+    "minClientApi": 1,
+    "pageNeeds": [
+      "onMenu",
+      "platform",
+      "service.openLog",
+      "service.restart",
+      "service.start",
+      "service.status",
+      "service.stop",
+      "setMenuState"
+    ]
+  }
+}

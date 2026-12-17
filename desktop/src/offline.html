@@ -72,6 +72,7 @@ const VIEWS = {
   unreachable: [`Cannot reach ${name}`, "The app tries again by itself.", ["retry", "local"]],
   revoked: [`This Mac was removed from ${name}`, q.get("message") || "Its key no longer works there. Pair again to get a new one.", ["pair", "local"]],
   nokey: [`The key for ${name} cannot be read`, "The app cannot open the key it saved. Pair again to get a new one.", ["pair", "local"]],
+  update: [q.get("name") ? `${name} needs a newer app` : "The server needs a newer app", "Update this app: in the agentnet menu choose Check for Updates, then open it again.", q.get("name") ? ["retry", "local"] : ["retry"]],
   pairing: ["Approve this Mac", "", ["open", "copy", "cancel", "local"]],
 };
 const view = VIEWS[state];

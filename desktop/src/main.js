@@ -17,6 +17,7 @@ const { CHANGED, LOCAL, createServers, serveServers } = require("./servers");
 const { mend } = require("./seal");
 const updates = require("./updater");
 const { createSignInReturn } = require("./signin-return");
+const { needsUpdate } = require("./contract");
 const { createUpdateWindow, isUpdatePage } = require("./update-window");
 
 const OFFLINE = path.join(__dirname, "offline.html");
@@ -76,7 +77,10 @@ async function toLocal(current) {
   try {
     await renewed;
     if ((await probe(localOrigin)).state !== "agentnet" && current()) showStatus({ state: "starting" });
-    const url = await entryUrl(await service.ensure());
+    const health = await service.ensure();
+    // a server that needs a newer app says so, in place of a page this app cannot serve (contract.js)
+    if (needsUpdate(health)) { if (current()) showStatus({ state: "update" }); return; }
+    const url = await entryUrl(health);
     if (current()) await load(url);
   } catch (e) {
     if (current()) showStatus({ state: "down", title: e.detail ? e.message : "Could not open agentnet", detail: e.detail ?? e.message });
@@ -93,6 +97,8 @@ async function toRemote(current, { id, name, origin: at }) {
   if (found === "revoked") return showRevoked(name);
   if (found === "nokey") return showStatus({ state: "nokey", name });
   if (found === "ok") {
+    if (needsUpdate((await probe(at)).health)) { if (current()) showStatus({ state: "update", name }); return; }
+    if (!current()) return;
     try { return await load(`${at}/`); } catch { if (!current()) return; }
   }
   if (status !== "unreachable") showStatus({ state: "unreachable", name, detail: `No answer from ${at}.` });
