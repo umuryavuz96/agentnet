@@ -11,6 +11,7 @@ import { logEvent } from "../core/logger";
 import { parsePermission, promptLast } from "../runtime/paneDialog";
 import { addPermit, clearPermit, GONE_AFTER_MS, pollPermit } from "./permits";
 import { screenOf, type ChatDeps } from "./ownerChat";
+import { startAskForget, startAskSeen } from "./liveness";
 import { live } from "./store";
 import { realTmux } from "./windows";
 
@@ -27,6 +28,7 @@ async function look(name: string, d: Pick<ChatDeps, "tmux" | "ppid">, now: numbe
   const text = screenOf(name, d);
   const dialog = text === null ? null : parsePermission(text) ?? (promptLast(text) ? "unread" : null);
   const key = dialog === null ? null : dialog === "unread" ? "unread" : dialog.hash;
+  if (dialog !== null) startAskSeen(name, now); // the spawn-to-hello limit waits for the owner
   const mine = asks.get(name);
   if (mine) {
     // the poll keeps the ask listed (a silent ask leaves); a settled one is the owner's tap, or a screen that left (permits.ts)
@@ -45,7 +47,7 @@ async function look(name: string, d: Pick<ChatDeps, "tmux" | "ppid">, now: numbe
 /** One look at every starting agent: raise its question, keep it, take it away when the screen has left it or the agent no longer starts. */
 export async function startAskTick(d: Pick<ChatDeps, "tmux" | "ppid"> = { tmux: realTmux }, now = Date.now()): Promise<void> {
   const starting = new Set(live().filter((r) => r.life === "starting").map((r) => r.name));
-  for (const name of [...asks.keys()]) if (!starting.has(name)) end(name);
+  for (const name of [...asks.keys()]) if (!starting.has(name)) { end(name); startAskForget(name); }
   for (const name of starting) {
     try { await look(name, d, now); } catch (e) { logEvent("warn", "agentnet: start ask look failed", { agent: name, error: String(e) }); }
   }

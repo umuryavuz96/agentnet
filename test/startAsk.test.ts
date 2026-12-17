@@ -85,6 +85,16 @@ describe("the ask", () => {
     expect(await tap("sa-1", shown.id, "no")).toMatchObject({ status: 409 });
     expect(keysOf("sa-1")).toEqual([]);
   });
+  test("the spawn-to-hello limit waits for the owner: an agent at a question is not failed, and after the answer it gets the whole limit", async () => {
+    const lv = await import("../src/net/liveness"), row = st.live().find((r) => r.name === "sa-1")!, o = { polling: false, lastPoll: null, pidAlive: null, recovering: false }, late = row.spawnedAt + 60 * 60_000;
+    expect(lv.decide(row, o, late)).toMatchObject({ type: "AgentFailed" });
+    panes["sa-1"] = fakeChoicePane(DIALOG); await startAskTick(d, late);
+    expect(lv.decide(row, o, late + 1_000)).toBeNull();
+    delete panes["sa-1"]; await startAskTick(d, late + 2_000); // answered: the CLI starts now
+    expect(lv.decide(row, o, late + lv.HELLO_MS - 1_000)).toBeNull();
+    expect(lv.decide(row, o, late + lv.HELLO_MS + 1_000)).toMatchObject({ type: "AgentFailed" });
+    lv.startAskForget("sa-1");
+  });
   test("an agent that is live asks nothing here, and its ask leaves when it connects or ends", async () => {
     const live = rt.createAgent({ name: "sa-live", boss: "root", job: "t", by: "test" }), gone = rt.createAgent({ name: "sa-gone", boss: "root", job: "t", by: "test" });
     panes["sa-live"] = fakeChoicePane(DIALOG);

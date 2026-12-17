@@ -20,6 +20,11 @@ export const RECOVER_MS = 10_000, SWEEP_MS = 1_000, SILENT_MS = 1_000; // measur
 /** Spawn-to-hello limit. 30 s failed real spawns on a loaded host (load average 100-300: claude took longer to start, the agent was
  *  marked failed and the reaper killed its tmux session before it joined). Override with AGENTNET_HELLO_MS. */
 export const HELLO_MS = Number(process.env.AGENTNET_HELLO_MS) > 0 ? Number(process.env.AGENTNET_HELLO_MS) : 180_000;
+/** When a starting agent was last seen at a question that waits for the owner (startAsk.ts). The limit counts from there: the agent does not hang, and
+ *  after the answer it gets the whole limit to connect. */
+const askedAt = new Map<string, number>(); // agent name -> ms
+export const startAskSeen = (name: string, now: number): void => { askedAt.set(name, now); };
+export const startAskForget = (name: string): void => { askedAt.delete(name); };
 const polls = new Map<string, number>();   // agent id -> open polls
 const lastPoll = new Map<string, number>(); // agent id -> when its last poll ended
 let listenedAt = 0, timer: ReturnType<typeof setInterval> | null = null;
@@ -37,7 +42,7 @@ export const polledLately = (agent: string, now = Date.now()) => isPolling(agent
 /** Pure decision for one agent: what the sweep should emit now, or null. */
 export function decide(s: Snapshot, o: { polling: boolean; lastPoll: number | null; pidAlive: boolean | null; recovering: boolean }, now = Date.now()): { type: "AgentFailed" | "AgentGone"; reason: string } | null {
   if (s.life === "gone" || s.life === "failed") return null;
-  if (s.life === "starting") return !o.recovering && now - s.spawnedAt > HELLO_MS ? { type: "AgentFailed", reason: `no hello within ${Math.round(HELLO_MS / 1000)} s` } : null;
+  if (s.life === "starting") return !o.recovering && now - Math.max(s.spawnedAt, askedAt.get(s.name) ?? 0) > HELLO_MS ? { type: "AgentFailed", reason: `no hello within ${Math.round(HELLO_MS / 1000)} s` } : null;
   if (o.polling) return null;
   if (o.recovering) return null;
   const silentFor = now - Math.max(o.lastPoll ?? 0, s.connectedAt ?? 0);
