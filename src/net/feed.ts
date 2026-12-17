@@ -376,7 +376,10 @@ export class FeedParser {
     const m = /^The agentnet plugin sent a message:\s*\n#(\d+)/.exec(s);
     const ownerViaPlugin = !m && origin?.kind === "plugin" && origin.name === "agentnet" && origin.asUser === true; // owner chat handed over by the plugin (ownerPlugin.ts)
     if (m || (origin?.kind === "plugin" && origin.name === "agentnet" && !ownerViaPlugin)) {
-      if (m) this.put({ id: uuid, kind: "delivery", ts, msg: Number(m[1]), ...(mid ? { mid: true } : {}) });
+      if (m) { this.put({ id: uuid, kind: "delivery", ts, msg: Number(m[1]), ...(mid ? { mid: true } : {}) }); return; }
+      // the owner's words that joined a running turn (ownerPlugin.ts steer): a channel message, or a text the chat page sent
+      const chMid = channelMessage(s); if (chMid) { this.put({ id: uuid, kind: "owner", ts, via: chMid.via, text: redactText(clip(chMid.text, TEXT_MAX)) }); return; }
+      const sentMid = this.claim(this.agent, s, ts, uuid); if (sentMid) { this.put({ id: uuid, kind: "owner", ts, text: redactText(clip(s, TEXT_MAX)), ...(sentMid.nonce ? { nonce: sentMid.nonce } : {}) }); return; }
       return; // the boot prompt of a plugin-started turn is not the owner either
     }
     const ch = channelMessage(s);

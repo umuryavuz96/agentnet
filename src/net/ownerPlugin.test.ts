@@ -71,18 +71,19 @@ describe("held while the turn runs", () => {
     expect(ownerTake("h-4", Date.now() + GO_TURN_WAIT + 1).map((i) => i.nonce)).toEqual(["d"]); // no turn came: nothing waits forever
     setOwnerBusy(was);
   });
-  test("a host that steers (owner-steer): Send now goes into the running turn, so the rest leave when that turn ends, and a new row to the idle agent goes at once", () => {
-    // Live 2026-12-15 (agy over ACP): B steered 16:43:51, the turn ended 16:44:11, A and a new row C left only at 16:44:51 (GO_TURN_WAIT)
-    ownerReset(); setOwnerWaker(() => {}); setOwnerCapable("h-5", true); setOwnerSteers("h-5", true); let busy = true; const turns = 1; const was = setOwnerBusy(() => busy), wasT = setOwnerTurns(() => turns);
+  test("a host that steers (owner-steer): the owner's words go into the running turn at once, nothing waits for its end", () => {
+    // The owner, 17 Dec 2026: a message waited for the whole turn, where a line typed in the terminal reaches the model in the turn.
+    ownerReset(); setOwnerWaker(() => {}); setOwnerCapable("h-5", true); setOwnerSteers("h-5", true); const was = setOwnerBusy(() => true), wasT = setOwnerTurns(() => 1);
     ownerPush("h-5", { nonce: "a", text: "A", at: 1 }); ownerPush("h-5", { nonce: "b", text: "B", at: 2 });
-    expect(ownerRelease("h-5", "b")).toBe(true);
-    expect(ownerTake("h-5").map((i) => i.nonce)).toEqual(["b"]);
-    expect(ownerHeld("h-5").map((i) => i.nonce)).toEqual(["a"]); // the turn still runs
-    busy = false; // the steered turn ended: no new turn comes for B
-    expect(ownerHeld("h-5")).toEqual([]);
+    expect(ownerHeld("h-5")).toEqual([]); // no queue above the composer: nothing is held back
+    expect(ownerHas("h-5")).toBe(true);
+    expect(ownerTake("h-5").map((i) => i.nonce)).toEqual(["a", "b"]); // both leave while the turn runs
     ownerPush("h-5", { nonce: "c", text: "C", at: 3 });
-    expect(ownerTake("h-5").map((i) => i.nonce)).toEqual(["a", "c"]);
-    setOwnerSteers("h-5", false); setOwnerBusy(was); setOwnerTurns(wasT);
+    expect(ownerTake("h-5").map((i) => i.nonce)).toEqual(["c"]);
+    // a host that cannot steer keeps the hold: its rows wait for the turn's end, and Send now lets one go
+    setOwnerSteers("h-5", false); ownerPush("h-5", { nonce: "d", text: "D", at: 4 });
+    expect(ownerHeld("h-5").map((i) => i.nonce)).toEqual(["d"]); expect(ownerTake("h-5")).toEqual([]);
+    setOwnerBusy(was); setOwnerTurns(wasT);
   });
 });
 
