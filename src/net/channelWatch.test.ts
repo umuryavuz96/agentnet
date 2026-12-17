@@ -55,6 +55,12 @@ describe("what it shows", () => {
     for (const x of [routes.agentRow(store.get(id)!), stream.row(store.get(id)!)]) { expect(x.channel?.state).toBe("ok"); expect(JSON.stringify(x)).not.toContain("secret-value"); }
     expect(formatDoctorLine(channelLines([routes.agentRow(store.get(id)!)])[0]!)).toBe(`ok   channel ${N} server:stub: poller ${c.poller}, token present`);
   });
+  test("a channel that was taken away leaves the status: the last look does not stay", async () => {
+    const c = await claude(dir); connect(c.pid); await look();
+    expect(view()?.state).toBe("ok");
+    db().run("UPDATE agents SET channel = ? WHERE id = ?", [JSON.stringify({ spec: "none", state: dir }), id]); await c.end(); await look();
+    expect(view()).toBeUndefined(); expect("channel" in routes.agentRow(store.get(id)!)).toBe(false); expect(typed).toEqual([]);
+  });
   test("asleep or stopped: off. An agent without a channel has no such field", async () => {
     const c = await claude(dir); connect(c.pid); await look();
     store.emit({ agent: id, type: "AgentSlept", data: {}, source: "service" }); store.flush(); await look();
