@@ -1,6 +1,6 @@
 {
   "name": "agentnet",
-  "version": "0.8.22",
+  "version": "0.8.23",
   "description": "agentnet bridge: MCP tools, hooks and instructions for an agentnet agent",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",

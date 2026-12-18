@@ -23,7 +23,7 @@ const BACKOFF_MIN = 250, BACKOFF_MAX = 2000, POLL_WAIT = 25, LOOP_GRACE_MS = 150
 const MIN_VERSION = "2.1.293", RECOMMENDED_VERSION = "2.1.318";
 // Caps come from what the host offers (capsOf), never from a version number: versions only drive the "older than recommended" line.
 /** This plugin's own version (plugin.json, package.json): hello reports it so the server can say which sessions run an old one. A test keeps it equal. */
-const PLUGIN_VERSION = "0.8.22";
+const PLUGIN_VERSION = "0.8.23";
 /** The words of a StopFailure `rate_limit`: Claude Code's last message or its error details when they are text ("You've hit your limit · resets 3pm"), else a fixed line. */
 export const limitText = (e: { last_assistant_message?: unknown; error_details?: unknown }): string =>
   [e.last_assistant_message, e.error_details].find((x): x is string => typeof x === "string" && x.trim() !== "")?.trim().slice(0, 300) ?? "Claude usage limit reached";

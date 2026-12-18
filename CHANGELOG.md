@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.23
 
 - A new agent that stops at a question before it connects now shows that question in its chat, on the map and in the Agents list, with its real choices. Only you can answer it. A tap presses the choice in the agent's terminal after a check that the same question is still on screen. If agentnet cannot read the screen, the card says the agent waits at its terminal and offers Open terminal.
 - One account can be added only once. A second sign-in of the same Claude, Codex or Antigravity account stops and names the account you already have. Two that are there already say so in the list.
