@@ -61,7 +61,7 @@ defineExpose({ openPlan() { if (!open.value.has("job") && pins.value.some((p) =>
   <div class="shelf">
     <TransitionGroup name="pin" :css="false" @enter="(el: Element, done: () => void) => travel(el, done, true)" @leave="(el: Element, done: () => void) => travel(el, done, false)">
       <PinSheet v-for="(p, i) in split.shown" :key="p.key" :depth="depth(i, count, open.has(p.key))" :tint="p.kind === 'ask' || p.kind === 'permit'" :last="i === count - 1" :data-pin="p.key">
-        <PermitPin v-if="p.kind === 'permit'" :permit="p.permit" :answer="(option: string) => c.permit(p.permit.id, option)" :open-terminal="can(c.agent.value, 'screen') ? () => void openTerminal(c.name) : null" />
+        <PermitPin v-if="p.kind === 'permit'" :permit="p.permit" :answer="(option: string, values?: Record<string, unknown>) => c.permit(p.permit.id, option, values)" :open-terminal="can(c.agent.value, 'screen') ? () => void openTerminal(c.name) : null" />
         <AskPin v-else-if="p.kind === 'ask'" :ask="p.ask" :open="open.has(p.key)" @toggle="toggle(p.key)" />
         <NeedSignIn v-else-if="p.kind === 'need'" class="need" :agent="c.name" :live="c.agent.value?.life === 'live'" :runs="runsNow(c.agent.value)" :need="p.need" />
         <RunningPin v-else-if="p.kind === 'run'" :row="p.row" :job="p.job" :open="open.has(p.key)" @toggle="toggle(p.key)" />

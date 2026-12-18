@@ -65,6 +65,10 @@
    "count": 8,
    "reason": "verify script: checks or drives the claude adapter by name; stays until the script takes the adapter id"
   },
+  "scripts/verify/lost-live.ts": {
+   "count": 5,
+   "reason": "verify script: checks or drives the claude adapter by name; stays until the script takes the adapter id"
+  },
   "scripts/verify/runtime-seam-live.ts": {
    "count": 4,
    "reason": "verify script: checks or drives the claude adapter by name; stays until the script takes the adapter id"

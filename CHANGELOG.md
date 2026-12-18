@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+- A new agent that stops at a question before it connects now shows that question in its chat, on the map and in the Agents list, with its real choices. Only you can answer it. A tap presses the choice in the agent's terminal after a check that the same question is still on screen. If agentnet cannot read the screen, the card says the agent waits at its terminal and offers Open terminal.
+- One account can be added only once. A second sign-in of the same Claude, Codex or Antigravity account stops and names the account you already have. Two that are there already say so in the list.
+
+**Telegram**
+
+- A Telegram bot connection can hand its messages to one agent: Connections, the bot, Inbox. agentnet reads the bot itself, so this works for agents of every provider and needs no channel setting in Claude Code.
+- Voice notes, files, pictures and the message a reply answers come in. The agent can answer a message as a reply, react to it and send a file.
+- More chats than the bot's own may write to an inbox when you list them.
+- Do not run Claude Code's Telegram plugin on the same bot: two readers take each other's messages.
+
+**Chat**
+
+- A message you send while an agent works goes in at its next step, as a line typed in Claude Code does. Until then it stands as queued. Send now cuts the turn, also a long tool call, so the agent reads it at once.
+- A connector's own question, such as a form or a choice, is a card you fill in the chat.
+- A tool call shows the logo of its connector.
+
+**Agents**
+
+- An agent whose process died and is still wanted reads Lost, not Closed, and Start brings it back in its conversation.
+- An agent's state reads the same on every page.
+- Codex agents and API endpoint agents use the connections assigned to them.
+
+**Updates**
+
+- agentnet can keep each release in its own folder and switch between them: `agentnet versions`. An update then never edits what runs, and going back is a switch.
+- One update does everything: it copies the databases, switches, restarts the service and moves every agent the way its provider needs. An agent that works moves when its turn ends and keeps its conversation. The result names each agent that did not move.
+- A failed update goes back by itself, with the databases as the older version wrote them.
+- The reload banner shows only an agent that missed an update, not one on its way.
+- In the desktop app on another computer's server: when that server is behind the app, one line says both versions and offers its update. Every update button names what it updates.
+- Settings keeps the last update, so a night update is seen the next morning.
+- A server that needs a newer app says so in the app, in place of a page the app cannot show.
+- A build from a work folder says the next number, "dev" and its commit, and `agentnet dev` runs it as a second service beside the released one.
+- A sign-in that returns to `127.0.0.1` ends in agentnet when it was started from the desktop app.
+
 ## 0.8.22
 
 **Before you update**

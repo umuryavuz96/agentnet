@@ -5,8 +5,8 @@
 // added by hand. org-approval-mcp-input.txt is a real Claude Code 2.1.334 MCP dialog with input fields (an ask rule, a plugin
 // ahead of agentnet that keeps the classic events), its rule lines and choices replaced by hand with the organization's.
 import { describe, expect, test } from "bun:test";
-import { parsePermission, pressPermission, promptUp } from "./paneDialog";
-import { fakePane, screen } from "../../test/fixtures/dialogs/fake";
+import { parsePermission, pressPermission, promptLast, promptUp } from "./paneDialog";
+import { fakeChoicePane, fakePane, screen } from "../../test/fixtures/dialogs/fake";
 
 const labels = (name: string) => parsePermission(screen(name))!.options.map((o) => o.label);
 
@@ -144,3 +144,83 @@ for (const title of ["Switch model?", "Change effort level?"]) {
     }
   });
 }
+
+// A question Claude Code asks before it connects (AGENT-1322, seen 17 Dec: "Managed settings require approval"). Its choices have
+// no numbers and its footer is "enter to select · esc to exit". start-managed-settings*.txt are SYNTHETIC: the owner's text of that
+// screen with a made-up endpoint, at 110 and 70 columns.
+describe("a start question with unnumbered choices", () => {
+  const WIDE = screen("start-managed-settings"), NARROW = screen("start-managed-settings-narrow");
+  test("the title, the whole text and the real choices; the cursor starts on No", () => {
+    const d = parsePermission(WIDE)!;
+    expect(d.title).toBe("Managed settings require approval");
+    expect(d.options).toEqual([{ label: "No, exit Claude Code", selected: true }, { label: "Yes, I trust these settings", selected: false }]);
+    expect(d.detail).toBe([
+      "Your organization has configured Claude Code to send telemetry to the destination below. Depending on your organization's settings, this can include the content of your prompts and responses.",
+      "", "Telemetry destination:", "  · OTEL_EXPORTER_OTLP_ENDPOINT=https://telemetry.example.test", "",
+      "Only accept if you recognize this as your organization's telemetry collector.", "",
+      "Approving applies: env var ×1 — this redirects where telemetry from this machine is sent.",
+    ].join("\n"));
+  });
+  test("a narrow screen wraps the text, and the same text is read", () => {
+    const wide = parsePermission(WIDE)!, narrow = parsePermission(NARROW)!;
+    expect(narrow.detail).toBe(wide.detail);
+    expect(narrow.options).toEqual(wide.options);
+  });
+  test("the cursor does not change the hash, other words do", () => {
+    const d = parsePermission(WIDE)!;
+    expect(parsePermission(WIDE.replace(" ❯ No, exit", "   No, exit").replace("   Yes, I trust", " ❯ Yes, I trust"))!.hash).toBe(d.hash);
+    expect(parsePermission(WIDE.replace("telemetry.example.test", "other.example.test"))!.hash).not.toBe(d.hash);
+    expect(parsePermission(WIDE.replace("Yes, I trust these settings", "Yes, I trust other settings"))!.hash).not.toBe(d.hash);
+  });
+  test("it counts only as the whole bottom of the screen", () => {
+    const box = `${"─".repeat(40)}\n❯ \n${"─".repeat(40)}\n  ? for shortcuts\n`;
+    expect(parsePermission(`${WIDE.trimEnd()}\n${box}`)).toBeNull(); // printed in output, the session went on
+    expect(parsePermission(`${WIDE.trimEnd()}\n⏺ That was the text.\n`)).toBeNull();
+    expect(parsePermission(WIDE.replace(" enter to select · esc to exit", " enter to select"))).toBeNull(); // no footer
+    expect(parsePermission(WIDE.replace(/^─+\n/, ""))).toBeNull(); // no rule above the title
+    expect(parsePermission(WIDE.replace(" ❯ No", "   No"))).toBeNull(); // no cursor
+    expect(parsePermission(WIDE.replace("   Yes, I trust", " ❯ Yes, I trust"))).toBeNull(); // two cursors
+    expect(parsePermission(WIDE.replace("   Yes, I trust these settings\n", ""))).toBeNull(); // one choice
+    expect(parsePermission(WIDE.replace(" ❯ No,", " ❯ 1. No,").replace("   Yes,", "   2. Yes,"))).toBeNull(); // numbered: another reader's
+  });
+  test("a text a session prints that has the same words is no dialog", () => {
+    const printed = ["⏺ The file says:", ...WIDE.split("\n").slice(1, -3)].join("\n");
+    expect(parsePermission(printed)).toBeNull();
+    expect(parsePermission(`${printed}\n\n enter to select · esc to exit\n`)).toBeNull(); // the choices are text, not rows with one cursor
+  });
+  test("a choice as wide as the screen may have wrapped: none is read", () => {
+    const long = ` ❯ No, exit ${"x".repeat(120)}`;
+    expect(parsePermission(WIDE.replace(" ❯ No, exit Claude Code", long))).toBeNull();
+    expect(promptUp(WIDE.replace(" ❯ No, exit Claude Code", long))).toBe(true); // a prompt waits, though it is not read
+  });
+  test("promptLast needs the footer as the last line: a line printed after it is no prompt", () => {
+    expect(promptLast(WIDE)).toBe(true);
+    expect(promptLast(`${WIDE}\nsome text printed after`)).toBe(false);
+    expect(promptLast(`${WIDE}\n❯ \n${"─".repeat(40)}\n  ? for shortcuts\n`)).toBe(false);
+  });
+  test("promptUp sees the footer", () => { expect(promptUp(WIDE)).toBe(true); expect(promptUp(`${WIDE}\n❯ \n${"─".repeat(40)}\n  ? for shortcuts\n`)).toBe(false); });
+  test("a tap presses the choice after a look: Down then Enter for the second", () => {
+    const p = fakeChoicePane(WIDE), hash = parsePermission(WIDE)!.hash;
+    expect(pressPermission(hash, 1, p)).toBe("");
+    expect(p.sent).toEqual([["Down"], ["Enter"]]);
+    expect(p.entered).toBe("Yes, I trust these settings");
+  });
+  test("a tap on the first choice sends Enter alone", () => {
+    const p = fakeChoicePane(WIDE);
+    expect(pressPermission(parsePermission(WIDE)!.hash, 0, p)).toBe("");
+    expect(p.sent).toEqual([["Enter"]]);
+    expect(p.entered).toBe("No, exit Claude Code");
+  });
+  test("a changed screen gets no key", () => {
+    const p = fakeChoicePane(WIDE.replace("telemetry.example.test", "other.example.test"));
+    expect(pressPermission(parsePermission(WIDE)!.hash, 1, p)).toBe("The terminal screen changed. Nothing was pressed.");
+    const gone = fakeChoicePane(screen("idle-after"));
+    expect(pressPermission(parsePermission(WIDE)!.hash, 1, gone)).toBe("The terminal shows no permission dialog. Nothing was pressed.");
+    expect(p.sent).toEqual([]); expect(gone.sent).toEqual([]);
+  });
+  test("a cursor that does not move gets no Enter", () => {
+    const p = fakeChoicePane(WIDE, { stuck: true });
+    expect(pressPermission(parsePermission(WIDE)!.hash, 1, p)).toBe("The cursor did not move to that choice. Nothing was confirmed.");
+    expect(p.sent).toEqual([["Down"]]);
+  });
+});

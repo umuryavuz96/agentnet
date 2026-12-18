@@ -493,7 +493,8 @@ test("the return page on agentnet's own address has one button back to agentnet;
   expect(own.text).toContain("Signed in");
   expect(own.text.match(/<a /g)).toHaveLength(1);
   expect(own.text).toContain(`<a href="${SITE}/#/connections">Back to agentnet</a>`);
-  expect(own.text).toContain("@media (pointer:coarse)"); // a touch screen shows it; a desktop tab is closed
+  expect(own.text).toContain('<meta http-equiv="refresh" content="2;url=https://an.example/#/connections">'); // AGENT-1323: a good sign-in goes back by itself, on every kind of screen
+  expect(own.text).not.toContain("display:none"); // and the button is there for a browser that does not follow the line
   const loop = await call("GET", `/connections/callback?${svc.agree(await page())}`, undefined, "");
   expect(loop.status).toBe(200);
   expect(loop.text).not.toContain("<a ");

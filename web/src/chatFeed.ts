@@ -17,7 +17,7 @@ export interface FeedItem {
   /** an owner message that came in through a channel (Telegram) */ via?: string;
   /** the text is a server summary of the agent's words */ summarized?: boolean;
   /** an event line: the automatic prompt behind it, folded */ body?: string; /** kind delivery: it came in while a turn ran, so it did not start one */ mid?: boolean;
-  text?: string; nonce?: string; sending?: boolean; failed?: boolean; /** held by the service until the agent's turn ends: it shows in the queue above the composer, not in the chat */ held?: boolean; /** why a send failed, set by the page */ error?: string;
+  text?: string; nonce?: string; sending?: boolean; failed?: boolean; /** held by the service until the agent's turn ends: it shows in the queue above the composer, not in the chat */ held?: boolean; /** held because it is on its way into the running turn: it enters at the agent's next step and cannot be cancelled */ entering?: boolean; /** why a send failed, set by the page */ error?: string;
   title?: string; status?: "running" | "ok" | "error"; ms?: number; out?: string; msg?: number; /** what the call was given, short */ inp?: string;
   /** on a step that read an image file: the file's path, for a preview */ img?: string;
   /** on a step that wrote a file (Write, Edit, MultiEdit): the path and what went in (src/net/feed.ts stepFile) */ file?: { path: string; content?: string; edits?: { old: string; new: string }[] };

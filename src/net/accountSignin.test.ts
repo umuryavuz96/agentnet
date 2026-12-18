@@ -58,6 +58,22 @@ test("sign in again after a sign-out: a renamed account keeps the folder its log
   expect(await signIn("day")).toBe("done");
   expect(existsSync(join(dir, ".fake-login"))).toBe(true); expect(loginDir("day", root)).toBe(dir);
 });
+test("the same account is not added twice: the sign-in fails with the name of the first one, and nothing of it stays", async () => {
+  expect(await signIn("ann", "code-as-ann")).toBe("done");
+  expect(await signIn("copy", "code-as-ann")).toBe("failed");
+  expect((await (await req("/accounts/copy/signin")).json() as { reason: string }).reason).toContain('already added as "ann"');
+  expect(await wait(async () => !existsSync(join(root, "accounts/copy")))).toBe(true);
+  expect(isLoginAccount("ann", root)).toBe(true); expect(existsSync(join(root, "accounts/ann/claude/.fake-login"))).toBe(true);
+  expect(await signIn("bob", "code-as-bob")).toBe("done"); // another person is fine
+  expect(await signIn("ann", "code-as-ann")).toBe("done"); // the same account signs in again in its own place
+  const all = await (await req("/accounts")).text(); expect(all).not.toContain("example.test"); expect(all).not.toContain('"who"');
+});
+test("the same setup token is not stored under two names", async () => {
+  expect((await req("/accounts", "POST", { id: "tok-a", token: "sk-ant-oat01-same" })).status).toBe(201);
+  const res = await req("/accounts", "POST", { id: "tok-b", token: "sk-ant-oat01-same" });
+  expect(res.status).toBe(409); expect(await res.text()).toContain("tok-a"); expect(existsSync(join(root, "accounts/tok-b"))).toBe(false);
+  expect((await req("/accounts", "POST", { id: "tok-a", token: "sk-ant-oat01-same" })).status).toBe(201); // its own name again
+});
 test("cancel ends the fake CLI and removes its scratch folder", async () => {
   expect((await req("/accounts/other/signin", "POST", { type: "token" })).status).toBe(200);
   const [dir, pid] = readFileSync(join(root, "info"), "utf8").trim().split("\n");

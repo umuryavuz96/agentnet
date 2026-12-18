@@ -38,7 +38,8 @@ import { lostWithHost, pollOpened, pollClosed } from "./liveness";
 import { redactText, sent } from "./feed";
 import { clearActivity, promptDropped, setActivity, turnEnded } from "./activity";
 import { turnOver as pluginTurnOver } from "./pluginMove";
-import { addPermit, clearPermit, clearPermits, pollPermit } from "./permits";
+import { staleTurnOver } from "./pluginStale";
+import { addPermit, addQuestion, clearPermit, clearPermits, pollPermit } from "./permits";
 import { helloFrom, isHeld } from "./restartHold";
 import { nudgeIdle } from "./nudge";
 import { ackAnswers, answerCapable, answersDue, setAnswerCapable } from "./chatAnswers";
@@ -1131,7 +1132,7 @@ export function agentnetRoutes(api: Hono<Env>) {
       emit({ agent: a.id, type: String(e.type), data: (e.data ?? {}) as Record<string, unknown>, source: (typeof e.source === "string" ? e.source : "mod") as Source, ts: Number(e.ts) || undefined, dedup: typeof e.dedup === "string" ? `${a.id}:${e.dedup}`.slice(0, 200) : undefined, transient: e.type === "ToolStarted" }); n++;
     }
     flush();
-    if (list.some((e) => (e as { type?: unknown }).type === "TurnEnded")) { turnEnded(a.name); pluginTurnOver(a.name); } // pluginMove.ts: a plugin-stale agent that waited restarts now
+    if (list.some((e) => (e as { type?: unknown }).type === "TurnEnded")) { turnEnded(a.name); pluginTurnOver(a.name); staleTurnOver(a.name); } // pluginMove.ts: a plugin-stale agent that waited restarts now
     // A turn during an owner hold (G728). `by` is the plugin's word for who started it; a plugin that sends none is left alone.
     for (const e of list as { type?: unknown; data?: { by?: unknown; turn?: unknown } }[]) {
       if (e.type !== "TurnStarted" || !get(a.id)?.ownerHoldAt) continue;
@@ -1150,6 +1151,10 @@ export function agentnetRoutes(api: Hono<Env>) {
   // clears it when the terminal answered first. No agent route answers one.
   r.post("/permission", async (c: Ctx) => {
     const a = c.get("agent"), b = await body(c);
+    if (b.question && typeof b.question === "object") { // a connector's own question (MCP elicitation): the hook posts it and waits like a permission
+      const q = addQuestion(a.name, b.question as Record<string, unknown>);
+      return q ? c.json({ id: q.id }, 201) : problem(c, 422, "Can't show it", "the chat cannot show this form: the terminal asks it");
+    }
     if (typeof b.tool !== "string" || !b.tool) return bad(c, "tool is required");
     return c.json({ id: addPermit(a.name, { tool: b.tool, input: b.input, suggestions: b.suggestions, reason: b.reason, terminal: b.terminal }).id }, 201);
   });

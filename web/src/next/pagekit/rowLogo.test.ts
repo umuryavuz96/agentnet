@@ -32,3 +32,16 @@ test("unknown: no id, address or name matches", () => {
   expect(of("note-keeper", "Note keeper")).toBeNull();
   expect(serviceOfRow("x", "x", [], [], [])).toBeNull();
 });
+
+// AGENT-1324: a tool call names its connector by the connection's name (mcp__<name>__tool). That name finds the same service, and so
+// the same logo, as the connector's row on the Connections page.
+test("a tool call's connection name finds its service: a second account of one service, and a new connector with no code change", () => {
+  const links = [{ name: "gmail", service: "gmail" }, { name: "beste-gmail", service: "gmail" }, { name: "team-crm", service: "own-crm" }, { name: "fresh", service: "brand-new" }];
+  const services = [{ id: "gmail", label: "Gmail", icon: "gmail.svg" }, { id: "own-crm", label: "CRM", url: "https://crm.example.com/mcp", card: "acme-crm" }];
+  const cards = [{ id: "gmail", label: "Gmail", icon: "gmail.svg" }, { id: "acme-crm", label: "Acme CRM", icon: "acme.png" }, { id: "brand-new", label: "Brand New", icon: "new.svg" }];
+  expect(serviceOfRow("beste-gmail", "beste-gmail", links, services, cards)?.icon).toBe("gmail.svg"); // the name alone would not find it
+  expect(serviceOfRow("gmail", "gmail", links, services, cards)?.icon).toBe("gmail.svg");
+  expect(serviceOfRow("team-crm", "team-crm", links, services, cards)?.icon).toBe("acme.png"); // an own one, by its card
+  expect(serviceOfRow("fresh", "fresh", links, services, cards)?.icon).toBe("new.svg"); // only in the list: no entry in any hand-kept table
+  expect(serviceOfRow("git", "git", links, services, cards)).toBeNull(); // no connection: the tool row keeps its bundled mark
+});

@@ -6,7 +6,7 @@
 //   - a permission ask of the protocol becomes the permission card (POST /permission); the owner's answer goes back with answer().
 // The core knows no provider here: it reads Caps.protocol only.
 import type { ProtocolAgent, ProtocolEvent } from "./protocolAgent";
-import { VERSION } from "../core/config"; // the hello says the version of this code, as the plugin says its own: no old-plugin banner
+import { VERSION_TEXT as VERSION } from "../core/config"; // the hello says the version of this code, as the plugin says its own: no old-plugin banner
 
 type Json = Record<string, unknown>;
 export interface HostNet { (method: string, path: string, body?: Json, signal?: AbortSignal): Promise<{ status: number; text: string }> }

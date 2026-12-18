@@ -31,6 +31,7 @@ import { same } from "../mapCtx";
 import { useDirectorLaunch } from "../ui/directorLaunch";
 import { directorRowState, launchErrorLine } from "../ui/launchText";
 import { restWord } from "../cardline";
+import { agentPhase } from "../agentPhase";
 import { costText, marksOf, runText, shortenAt, STEP_MAX } from "../cardParts";
 import { can, finishLeft, freshView, runsNow } from "../next/agents/agent";
 import { restartAgent } from "../next/agents/actions";
@@ -67,21 +68,22 @@ const st0 = computed<St>(() => {
   if (!r) return props.hadRoot ? "notrunning" : "setup";
   const f = freshView(r); if (f) return f.st; // a fresh restart shows its phase, whatever the life of the row says
   if (isRoot.value && gone.value) return "notrunning";
-  if (r.life === "starting") return "starting";
-  if (r.life === "stopping") return "stopping";
-  if (gone.value) return r.life === "failed" ? "failed" : "closed"; // a session that ended is not stopping: nothing is on its way
+  const phase = agentPhase(r);
+  if (phase === "starting" || phase === "stopping" || phase === "failed" || phase === "closed") return phase;
+  if (phase === "lost") return "closed"; // the look of an ended one; the word says Lost // a session that ended is not stopping: nothing is on its way
   const s = crewState(r);
   return s === "working" || s === "waiting" || s === "blocked" ? s : "idle";
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
+const lost = computed(() => !!props.row && agentPhase(props.row) === "lost");
 // AGENT-1273: a start that failed stays on the map with its reason, Retry and Remove
 const sf = computed(() => !isRoot.value && !!props.row?.startFailed);
 const sfText = computed(() => (sf.value ? startFailedWords(props.row?.startFailed) : null));
 const sfBusy = ref(false);
 const retry = async () => { sfBusy.value = true; try { await restartAgent(props.name); } finally { sfBusy.value = false; } };
 const remove = async () => { sfBusy.value = true; try { await stopAgent(props.name); } finally { sfBusy.value = false; } };
-const word = computed(() => (sf.value ? "Start failed" : null) ?? freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
+const word = computed(() => (sf.value ? "Start failed" : null) ?? freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : lost.value ? "Lost" : WORD[st.value])));
 // one ripple per state change, none on first paint
 const rip = ref(0);
 watch(st, () => { rip.value++; });

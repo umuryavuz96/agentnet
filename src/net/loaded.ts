@@ -8,6 +8,8 @@ import { projectClaudeDir } from "../core/layout";
 import { builtOf, configDirOf, projectOf, realPath, workDirOf } from "./agent-config";
 import { agentHome } from "./agentHome";
 import { emit } from "./store";
+import { runtimeOfName } from "../runtime";
+import { setupViewOf } from "./setupApply";
 import { namesIn, type From, type Named } from "./agentEnv";
 
 /** `from`: see Named, or for a thing that no file of the agent names the level that Claude Code gives (user, claude = its own, managed, session).
@@ -101,6 +103,8 @@ const mains = new Map<string, string>(); // folder -> its main checkout: asked o
 const mainOf = (work: string) => mains.get(work) ?? mains.set(work, projectOf(work)).get(work)!;
 /** The answer for one agent. `setup`: the file it was built from; null: it has none and runs on the owner's shared setup. */
 export function loadedOf(name: string, project: string, report?: Report) {
+  const view = runtimeOfName(name).loadedView;
+  if (view) return view(name, project, setupViewOf(name));
   const b = builtOf(name), config = configDirOf(name), work = workDirOf(name) ?? project, mine = b && b.dir === config ? b : null, main = work ? mainOf(work) : "";
   const when = (n: Named) => {
     if (n.from === "base" && mine?.warnings?.includes(`${n.kind} ${n.name} is unavailable`)) return "not loaded: the shared item is unavailable";

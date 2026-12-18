@@ -23,7 +23,8 @@ const bot = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(q) {
   const j = body.startsWith("{") ? JSON.parse(body) : {};
   if (method === "getMe") return Response.json({ ok: true, result: { id: 1, is_bot: true, username: "test_one_bot" } });
   if (method === "sendMessage" && j.text === "boom") return Response.json({ ok: false, error_code: 400, description: `Bad Request: chat not found (${TOKEN})` }, { status: 400 });
-  if (method === "sendMessage" || method === "sendPhoto") return Response.json({ ok: true, result: { message_id: 42 } });
+  if (method === "setMessageReaction") return Response.json({ ok: true, result: true });
+  if (method === "sendMessage" || method === "sendPhoto" || method === "sendDocument") return Response.json({ ok: true, result: { message_id: 42 } });
   if (method === "editMessageText") return Response.json({ ok: true, result: { message_id: j.message_id } });
   return Response.json({ ok: false, description: "no such method" }, { status: 404 });
 } });
@@ -67,7 +68,7 @@ test("the list holds telegram as a built-in service, and no answer holds the tok
   const list = await call("GET", P);
   expect(list.json.services.find((x: { id: string }) => x.id === "telegram")).toMatchObject({ id: "telegram", from: "builtin", auth: "key", url: "" });
   const c = await addBot();
-  expect(c).toMatchObject({ name: "bot", service: "telegram", state: "ready", label: "@test_one_bot", chat: "-100200300", agents: [], tools: [{ name: "send_message" }, { name: "send_photo" }, { name: "edit_message" }] });
+  expect(c).toMatchObject({ name: "bot", service: "telegram", state: "ready", label: "@test_one_bot", chat: "-100200300", agents: [], tools: [{ name: "send_message" }, { name: "send_file" }, { name: "react" }, { name: "send_photo" }, { name: "edit_message" }] });
   const d = join(ROOT, "connections", "bot");
   expect(JSON.parse(readFileSync(join(d, "connection.json"), "utf8")).chat).toBe("-100200300");
   expect(JSON.parse(readFileSync(join(d, "secret.json"), "utf8")).apiKey).toBe(TOKEN);
@@ -110,7 +111,7 @@ test("a linked agent lists the tools and sends to the default chat; an unlinked 
   await addBot();
   await call("PATCH", `${P}/bot`, { agents: ["tg-linked"] });
   const list = await rpc("bot", linked, "tools/list");
-  expect(list.json.result.tools.map((t: { name: string }) => t.name)).toEqual(["send_message", "send_photo", "edit_message"]);
+  expect(list.json.result.tools.map((t: { name: string }) => t.name)).toEqual(["send_message", "send_file", "react", "send_photo", "edit_message"]);
   expect((await rpc("bot", linked, "initialize", { protocolVersion: "2025-11-25" })).json.result.serverInfo.name).toBe("bot");
   const ok = await send(linked, { text: "hello **there**", format: "markdown" });
   expect(ok.json.result).toEqual({ content: [{ type: "text", text: "sent, message_id 42" }] });
@@ -129,6 +130,21 @@ test("a linked agent lists the tools and sends to the default chat; an unlinked 
   await call("PATCH", `${P}/bot`, { agents: [] });
   expect((await send(linked, { text: "no" })).status).toBe(403);
   expect(sends()).toEqual([]);
+});
+
+test("a reply to a message, a file and a reaction", async () => {
+  await addBot(); await call("PATCH", `${P}/bot`, { agents: ["tg-linked"] });
+  expect((await send(linked, { text: "yes", reply_to: 7 })).json.result.content[0].text).toBe("sent, message_id 42");
+  expect(JSON.parse(sends().at(-1)!.body)).toMatchObject({ chat_id: "-100200300", text: "yes", reply_parameters: { message_id: 7 } });
+  expect((await send(linked, { text: "yes", reply_to: "7" })).json.result.isError).toBe(true);
+  const file = join(agents, "notes.txt"); writeFileSync(file, "hello");
+  expect((await send(linked, { path: file, caption: "the notes" }, "send_file")).json.result.content[0].text).toBe("sent, message_id 42");
+  expect(sends().at(-1)).toMatchObject({ method: "sendDocument" }); expect(sends().at(-1)!.body).toContain("notes.txt");
+  expect((await send(linked, { path: "notes.txt" }, "send_file")).json.result.isError).toBe(true);
+  expect((await send(linked, { message_id: 7, emoji: "👍" }, "react")).json.result.content[0].text).toBe("reacted");
+  expect(JSON.parse(sends().at(-1)!.body)).toEqual({ chat_id: "-100200300", message_id: 7, reaction: [{ type: "emoji", emoji: "👍" }] });
+  expect((await send(linked, { message_id: 7 }, "react")).json.result.content[0].text).toBe("reaction taken off");
+  expect(answers.join()).not.toContain(TOKEN);
 });
 
 test("send_photo and edit_message", async () => {

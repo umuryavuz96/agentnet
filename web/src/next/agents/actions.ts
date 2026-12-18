@@ -38,7 +38,9 @@ export function restartAsk(name: string, runs: boolean, root: boolean): { title:
 
 /** The menu items of a running agent: reload its plugins at once, or restart it (RestartSheet.vue asks first). The
  *  director's restart starts an empty conversation; another agent's resumes its own. */
-export const restartItems = (a: Pick<AgentRow, "name" | "life" | "asleepAt"> | undefined): MenuItem[] => (a?.life !== "live" ? [] : [
+export const restartItems = (a: (Pick<AgentRow, "name" | "life"> & Partial<Pick<AgentRow, "asleepAt" | "presence" | "state">>) | undefined): MenuItem[] => (a && a.life === "gone" && a.presence?.state === "lost" && a.name !== directorName()
+  ? [{ label: "Start…", icon: "rotate-ccw", sep: true, run: () => { director.askRestart = a.name; } }] // it died and is still wanted: the owner brings it back in its conversation
+  : a?.life !== "live" ? [] : [
   { label: "Reload Plugins", icon: "refresh-cw", sep: true, run: () => void reloadPlugins(a.name) },
   { label: a.name === directorName() ? "Restart Fresh…" : `${startWord(runsNow(a))}…`, icon: "rotate-ccw", danger: a.name === directorName() || runsNow(a), run: () => { director.askRestart = a.name; } },
 ]);

@@ -77,7 +77,14 @@ export const toolData = async (): Promise<ToolData> => {
 
 /** One agent's loop: its token, its conversation, its queue. */
 interface Loop { id: string; name: string; token: string; model: string; messages: Msg[]; queue: string[]; stop: AbortController; running: Promise<void> | null; wake: () => void; spec: import("./types").StartSpec }
-export interface ApiDeps { fetch?: typeof fetch; base?: string; config?: () => ApiConfig | null; env?: Record<string, string | undefined> }
+export interface ApiDeps { fetch?: typeof fetch; base?: string; config?: () => ApiConfig | null; env?: Record<string, string | undefined>;
+  /** The names of the connections an agent may use (by agent id). Default: the service's own answer (connections/grants.ts). */
+  connections?: (agentId: string) => string[] | Promise<string[]>;
+  /** Where the connections answer: `<gateway>/connections/<name>/mcp`. Default: the service's own address. */
+  gateway?: string }
+/** A tool of a connection as the endpoint sees it: `<connection>__<tool>`, a function name the endpoint accepts. */
+interface ConnTool { fn: string; connection: string; tool: string; description: string; parameters: Json }
+const CONN_TTL_MS = 5 * 60_000;
 
 const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
 const toUsage = (raw: Json): Usage => ({ input: n(raw.prompt_tokens), output: n(raw.completion_tokens), cacheRead: n((raw.prompt_tokens_details as Json | undefined)?.cached_tokens ?? raw.cached_tokens), cacheWrite: 0, turns: 1 });
@@ -101,11 +108,36 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
     return (u.input * m.in + u.output * m.out + u.cacheRead * (m.cacheRead ?? m.in)) / 1e6;
   };
 
+  // The connectors of an agent: this runtime writes no files, so it is the MCP client itself. It lists each connection's tools at the
+  // service's gateway with the agent's token (the gateway cuts them to the agent's grant) and calls them there.
+  const gateway = () => (deps.gateway ?? new URL(base()).origin).replace(/\/$/, "");
+  const namesOf = deps.connections ?? (async (id: string) => (await import("../net/connections/grants")).connectionsOf(id));
+  const rpc = async (l: Loop, connection: string, method: string, params: Json): Promise<Json | null> => {
+    const r = await http(`${gateway()}/connections/${connection}/mcp`, { method: "POST", signal: l.stop.signal, headers: { authorization: `Bearer ${l.token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+    const t = await r.text(), line = t.startsWith("{") ? t : t.split("\n").find((x) => x.startsWith("data: "))?.slice(6) ?? "";
+    try { return (JSON.parse(line) as { result?: Json }).result ?? null; } catch { return null; }
+  };
+  const connTools = new Map<string, { at: number; tools: ConnTool[] }>();
+  async function connectorsOf(l: Loop): Promise<ConnTool[]> {
+    const had = connTools.get(l.id); if (had && Date.now() - had.at < CONN_TTL_MS) return had.tools;
+    const out: ConnTool[] = [];
+    for (const c of await Promise.resolve(namesOf(l.id)).catch(() => [] as string[])) {
+      const list = await rpc(l, c, "tools/list", {}).catch(() => null);
+      for (const t of (Array.isArray(list?.tools) ? list.tools : []) as { name?: string; description?: string; inputSchema?: Json }[]) {
+        const fn = `${c}__${t.name}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
+        if (t.name && !out.some((x) => x.fn === fn)) out.push({ fn, connection: c, tool: t.name, description: String(t.description ?? "").slice(0, 1000), parameters: t.inputSchema ?? { type: "object", properties: {} } });
+      }
+    }
+    connTools.set(l.id, { at: Date.now(), tools: out });
+    return out;
+  }
+
   /** One turn: the endpoint is called until it answers with no tool call or the turn limit is reached. */
   async function turn(l: Loop, text: string): Promise<void> {
     const c = cfg(); if (!c) return;
     const td = await (tools ??= toolData()), names = (c.tools ?? API_TOOLS).filter((t) => td.SCHEMAS[t] && td.ROUTES[t]);
-    const fns = names.map((name) => ({ type: "function", function: { name, description: td.describe(name), parameters: td.SCHEMAS[name] } }));
+    const conn = await connectorsOf(l);
+    const fns = [...names.map((name) => ({ type: "function", function: { name, description: td.describe(name), parameters: td.SCHEMAS[name] } })), ...conn.map((t) => ({ type: "function", function: { name: t.fn, description: t.description, parameters: t.parameters } }))];
     const turnId = `${l.id}:${Date.now()}`, started = Date.now(), total: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0 };
     await events(l, [{ type: "TurnStarted", data: { turn: turnId, by: "message", prompt: text }, dedup: `turn:${turnId}:start` }]);
     l.messages.push({ role: "user", content: text });
@@ -128,7 +160,12 @@ export function apiRuntime(deps: ApiDeps = {}): Runtime & { loops: Map<string, L
           let args: Json = {}; try { args = JSON.parse(call.function.arguments || "{}") as Json; } catch { /* bad json: empty args */ }
           await events(l, [{ type: "ToolStarted", data: { tool: name, target: typeof args.to === "string" ? args.to : null, tool_use_id: call.id } }]);
           let out: string, ok = true;
-          if (!names.includes(name)) { out = `unknown tool ${name}`; ok = false; }
+          const ct = conn.find((t) => t.fn === name);
+          if (ct) { // a connector's tool: called at the gateway, which checks the agent's grant again
+            const res = await rpc(l, ct.connection, "tools/call", { name: ct.tool, arguments: args }).catch(() => null), parts = (Array.isArray(res?.content) ? res.content : []) as { type?: string; text?: string }[];
+            out = res ? parts.map((x) => (x.type === "text" ? x.text ?? "" : `[${x.type}]`)).join("\n") : `${ct.connection} did not answer`; ok = !!res && res.isError !== true;
+          }
+          else if (!names.includes(name)) { out = `unknown tool ${name}`; ok = false; }
           else { const rt = td.ROUTES[name]!(args), res = await agentnet(l, rt.method, rt.path, rt.body, l.stop.signal).catch((e) => ({ status: 0, text: String(e) })); out = res.text; ok = res.status >= 200 && res.status < 300; }
           await events(l, [{ type: "ToolFinished", data: { tool: name, target: typeof args.to === "string" ? args.to : null, ok, ms: Date.now() - t0, tool_use_id: call.id } }]);
           l.messages.push({ role: "tool", tool_call_id: call.id, content: out });

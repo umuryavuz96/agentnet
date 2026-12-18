@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
 import { agentHome, DefError, homesDir } from "./agentHome";
-import { browserText, readDef, resolveDef, withLinks } from "./agentEnv";
+import { browserText, namedBy, readDef, resolveDef, withLinks } from "./agentEnv";
 import { denyRules, ownTranscriptDeny } from "./agent-config";
 import { varsWithShared } from "./sharedKeys";
 import { roleText } from "./roleText";
@@ -25,9 +25,10 @@ export function bundleOf(row: { id: string; name: string; env_def?: string | nul
   else if (kind !== DEFAULT_PROVIDER) { const role = roleText(row.id, from); if (role) texts.unshift(role); } // the default kind gets its role from the launcher; the rules come after it and win
   const root = homesDir(), dir = providerDir(row.name, kind, { home: agentHome(row.name) }); // the same folder rule as buildEnv, for this agent's kind
   const list = (k: string) => { const x = (r.permissions as unknown as Record<string, unknown>)[k]; return Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []; };
-  const hooks = r.hooks as unknown as SetupHooks, odd = Object.entries(hooks).flatMap(([ev, gs]) => gs.flatMap((g) => g.hooks.filter((h) => h.type !== "command").map((h) => `hook ${ev} ${h.type}: not a command`)));
+  // agentnet's own hook for a connector's questions (agentEnv.ts) is an event of the default provider only: it is no part of the setup another provider applies
+  const hooks = Object.fromEntries(Object.entries(r.hooks as unknown as SetupHooks).map(([ev, gs]) => [ev, gs.filter((g) => !g.hooks.every((h) => String(h.command ?? "").includes("/hooks/elicitation.ts")))] as const).filter(([, gs]) => gs.length)) as SetupHooks, odd = Object.entries(hooks).flatMap(([ev, gs]) => gs.flatMap((g) => g.hooks.filter((h) => h.type !== "command").map((h) => `hook ${ev} ${h.type}: not a command`)));
   return {
-    agent: row.name, project: from, work, skills: r.skills, mcpServers: r.mcpServers as Record<string, McpEntry>, keys: r.env,
+    agent: row.name, project: from, work, named: namedBy(d, { skills: e.add_skills, servers: e.add_servers }, work), skills: r.skills, mcpServers: r.mcpServers as Record<string, McpEntry>, keys: r.env,
     lifted: { skills: {}, mcpServers: {}, hooks: {} },
     rules: { text: texts.join("\n\n") + browserText(d), files: r.rules },
     permissions: { allow: list("allow"), ask: list("ask"), deny: [...new Set([...list("deny"), ...denyRules(), ...ownTranscriptDeny(row.name, kind, relative(root, dir), root)])], ...(typeof r.permissions.defaultMode === "string" && mode !== "bypassPermissions" ? { defaultMode: r.permissions.defaultMode } : {}) },

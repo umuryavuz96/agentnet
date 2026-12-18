@@ -39,6 +39,8 @@ export interface Connect {
   env(dir: string): Record<string, string>;
   /** the status command (program first), or null when the answer is in a file. `parse` gets its output and exit code, and the folder. */
   status: { argv: ((env: Record<string, string | undefined>) => string[]) | null; parse(out: string, exit: number | null, dir: string, files: (rel: string) => boolean): ConnectStatus };
+  /** who signed in, as a mark to compare with the other accounts (accountWho.ts `whoMark`), from the output of the status command or the account folder; null = cannot tell */
+  who?(out: string, dir: string): string | null;
   /** a device-code method: the command, and how its screen is read (ANSI already removed) */
   device?: { argv(env: Record<string, string | undefined>): string[]; parse(screen: string): DeviceScreen | null };
   /** a key method: the file in the account folder, the variable the CLI reads, and the test of a key's form (no network) */

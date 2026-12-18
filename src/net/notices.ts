@@ -36,7 +36,7 @@ export function notices(now = Date.now(), d: NoticeDeps = read()): Notice[] {
   goalSchema(); workSchema();
   const out: Notice[] = [];
   for (const [agent, p] of Object.entries(waitingPermits())) out.push({
-    kind: "permit", id: p.id, title: `${agent} needs permission`, body: `${p.title}: ${p.detail}`.slice(0, 240), agent,
+    kind: "permit", id: p.id, title: p.start ? `${agent} asks a question at its start` : `${agent} needs permission`, body: `${p.title}: ${p.detail}`.slice(0, 240), agent,
     options: p.options.map((o) => o.id).filter((o) => o === "yes" || o === "no"),
   });
   for (const w of db().query("SELECT id, title, status_at FROM works WHERE status = 'waiting' ORDER BY id").all() as { id: number; title: string; status_at: number | null }[])

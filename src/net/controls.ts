@@ -127,7 +127,7 @@ export function agentRestartRoutes(api: Hono<Env>, deps: Partial<AgentDeps> = {}
     problem(c, r.code === "not-found" ? 404 : r.code === "director" ? 403 : r.code === "failed" ? 422 : 409, "Can't do that", r.detail, { code: r.code });
   const woken = (name: string) => { const session = NAME_RE.test(name) ? wakeAgent(name) : null; return session !== null ? { ok: true as const, session } : null; }; // "" = a loop with no terminal started
   /** A live agent with no process (the owner stopped it, or a wake did not go): Restart starts it as Start does, with Start's refusals. */
-  const started = async (name: string) => { const row = NAME_RE.test(name) ? byName(name) : null, s = row ? get(row.id) : null; if (!row || !s) return null; if (startFailedOf(desiredOf(row.id) ?? "stopped", s)) return startAgent(name, { fresh: !s.session, force: true, by: "panel" }); /* AGENT-1273: Retry on a failed start */ return s.life === "live" && s.asleepAt ? startAgent(name) : null; };
+  const started = async (name: string) => { const row = NAME_RE.test(name) ? byName(name) : null, s = row ? get(row.id) : null; if (!row || !s) return null; if (startFailedOf(desiredOf(row.id) ?? "stopped", s)) return startAgent(name, { fresh: !s.session, force: true, by: "panel" }); /* AGENT-1273: Retry on a failed start */ if (s.life === "gone" && desiredOf(row.id) === "running") return startAgent(name, { by: "panel" }); /* lost: it died and is still wanted. The same button brings it back in its conversation */ return s.life === "live" && s.asleepAt ? startAgent(name) : null; };
   api.post("/agentnet/agents/:name/reload", async (c) => {
     const name = String(c.req.param("name")), r = woken(name) ?? await reloadPlugins(name, deps);
     if (!r.ok) return refused(c, r);

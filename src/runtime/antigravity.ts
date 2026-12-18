@@ -10,6 +10,7 @@ import { EFFORTS } from "../core/efforts";
 import { useAgentd } from "../agentd/host";
 import { ROOT } from "../core/config";
 import { accountDir, bridgeDir, providerDir } from "../core/layout";
+import { whoMark } from "./accountWho";
 import { linkLogin, LOGIN_FILES, MARKER, markAccount, markOnboarded, syncLogin, writeConfig } from "./antigravityConfig";
 import { acpArgv, createAcpAgent } from "./antigravityAcp";
 import type { ProtocolStart } from "./protocolRun";
@@ -64,6 +65,7 @@ export const antigravityConnect: Connect = {
     argv: (env) => [bin(env), "login", "--status"],
     parse: (out, exit) => (exit === 0 ? { connected: true, account: antigravityAccount(out) ?? "Signed in" } : exit === 1 ? { connected: false, account: null } : { connected: null, account: null }),
   },
+  who: (out) => whoMark(/Signed in as (\S+)/i.exec(plain(out))?.[1]?.replace(/\.$/, "")),
   paste: { argv: (env) => [bin(env), "login", "--no-browser"], localBrowser: { argv: (env) => [bin(env), "login"], hint: "A sign-in page opens in a browser on this Mac. Sign in there.", parse: (screen) => (/visit:/i.test(plain(screen)) ? firstUrl(plain(screen).slice(plain(screen).search(/visit:/i))) : null) }, parse: (screen) => { const s = plain(screen), at = s.search(/sign in with Google:/i); return at < 0 ? null : firstUrl(s.slice(at)); }, prompts: AGY_PROMPTS }, // "Open this URL in a browser to sign in with Google:" then the link
   logout: { files: [...LOGIN_FILES, MARKER] },
   disconnect: false,

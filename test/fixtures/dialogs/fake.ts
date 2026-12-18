@@ -36,3 +36,30 @@ export function fakePane(first: string, how: { stuck?: boolean; deaf?: boolean; 
   };
   return p;
 }
+
+/** The same for a dialog with unnumbered rows (start-managed-settings.txt): the rows are the lines above the footer's blank line. */
+export function fakeChoicePane(first: string, how: { stuck?: boolean; deaf?: boolean } = {}) {
+  const rows = (lines: string[]) => { const foot = lines.findLastIndex((l) => /^ enter to select/.test(l)); const out: number[] = []; for (let i = foot - 2; i >= 0 && lines[i]; i--) out.unshift(i); return out; };
+  const p = {
+    text: first,
+    sent: [] as string[][],
+    entered: null as string | null,
+    capture: () => p.text,
+    pause: () => {},
+    keys: (keys: string[]) => {
+      p.sent.push(keys);
+      for (const k of keys) {
+        const lines = p.text.split("\n"), at = rows(lines), now = at.findIndex((i) => lines[i]!.startsWith(" ❯ "));
+        if (now < 0) return;
+        if (k === "Enter") { if (how.deaf) continue; p.entered = lines[at[now]!]!.slice(3); p.text = screen("idle-after"); }
+        else if (!how.stuck) {
+          const to = Math.max(0, Math.min(at.length - 1, now + (k === "Down" ? 1 : -1)));
+          lines[at[now]!] = `   ${lines[at[now]!]!.slice(3)}`;
+          lines[at[to]!] = ` ❯ ${lines[at[to]!]!.slice(3)}`;
+          p.text = lines.join("\n");
+        }
+      }
+    },
+  };
+  return p;
+}

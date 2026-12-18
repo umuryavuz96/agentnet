@@ -51,7 +51,53 @@ export function parseSwitch(text: string): PaneAsk | null {
   const detail = lines.slice(at + 1, first).map((l) => l.trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim(), title = lines[at]!.trim();
   return { title, detail, question: title, options, hash: Bun.hash(JSON.stringify([title, detail, title, options.map((o) => o.label)])).toString(36) };
 }
-export const parsePermission = (text: string): PaneAsk | null => parseSwitch(text) ?? parseMain(text);
+export const parsePermission = (text: string): PaneAsk | null => parseSwitch(text) ?? parseMain(text) ?? parseChoice(text);
+
+/** The key hints under a choice dialog: "enter to select · esc to exit" (or "confirm" / "cancel"), parts in any order. */
+const choiceFooter = (line: string) => { const p = line.trim().split(" · ").map((x) => x.toLowerCase()); return p.some((x) => /^enter to (select|confirm)$/.test(x)) && p.some((x) => /^esc to (exit|cancel)$/.test(x)); };
+/** A choice row: an indent, a cursor mark on one row, then the label. The labels of all rows start in one column. */
+const CHOICE = /^( *)(?:(❯) +)?(\S.*)$/;
+/** Claude Code draws a text wrapped at the width of the screen: a line that starts like the one above it, joins it. A line
+ *  with a deeper indent or a bullet stays its own line. `base` is the indent of the body. */
+function reflow(lines: string[]): string {
+  const base = Math.min(...lines.filter(Boolean).map((l) => l.length - l.trimStart().length), 99);
+  const out: string[] = [];
+  let joined = false;
+  for (const l of lines) {
+    const plain = !!l && l.length - l.trimStart().length === base && !l.trimStart().startsWith("·");
+    if (plain && joined) out[out.length - 1] += ` ${l.trim()}`;
+    else out.push(l ? l.slice(Math.min(base, l.length - l.trimStart().length)) : "");
+    joined = plain;
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+/** A question with unnumbered choices, as Claude Code asks it before a session connects ("Managed settings require approval"):
+ *  a rule, its title, the text, rows with one cursor, and "enter to select · esc to exit" as the last line. Like a permission
+ *  dialog it counts only as the whole bottom of the screen. A row as wide as the screen may have wrapped, so none is read then. */
+export function parseChoice(text: string): PaneAsk | null {
+  const lines = text.split("\n").map((l) => l.trimEnd());
+  const trim = () => { while (lines.length && !lines.at(-1)) lines.pop(); };
+  trim();
+  if (NAME_RULE.test(lines.at(-1) ?? "")) { lines.pop(); trim(); }
+  if (!choiceFooter(lines.at(-1) ?? "")) return null;
+  const foot = lines.length - 1;
+  let last = foot - 1;
+  while (last >= 0 && !lines[last]) last--;
+  let first = last;
+  while (first > 0 && lines[first - 1]) first--;
+  const rule = lines.findLastIndex((l, j) => j < first && RULE.test(l));
+  if (last < 0 || rule < 0 || last - first < 1) return null;
+  const rows = lines.slice(first, last + 1).map((l) => CHOICE.exec(l));
+  if (rows.some((m) => !m)) return null;
+  const at = rows.map((m) => m![0].length - m![3]!.length);
+  const options = rows.map((m) => ({ label: m![3]!.trim(), selected: !!m![2] }));
+  if (new Set(at).size !== 1 || options.filter((o) => o.selected).length !== 1) return null;
+  if (options.some((o) => /^(\d+[.)]|❯)\s/.test(o.label)) || lines.slice(first, last + 1).some((l) => l.length >= lines[rule]!.length - 1)) return null;
+  const above = lines.slice(rule + 1, first), title = above.findIndex(Boolean);
+  if (title < 0 || above.some((l) => RULE.test(l))) return null;
+  const name = above[title]!.trim(), detail = reflow(above.slice(title + 1));
+  return { title: name, detail, question: name, options, hash: Bun.hash(JSON.stringify([name, detail, name, options.map((o) => o.label)])).toString(36) };
+}
 function parseMain(text: string): PaneAsk | null {
   const lines = text.split("\n").map((l) => l.trimEnd()).filter((l) => !MORE.test(l));
   const trim = () => { while (lines.length && !lines.at(-1)) lines.pop(); };
@@ -89,7 +135,17 @@ function parseMain(text: string): PaneAsk | null {
 export const developmentAsk = (text: string): boolean => /WARNING: Loading development channels/.test(text) && /❯\s*1\. I am using this for local development/.test(text);
 
 /** A prompt still waits at the bottom of the screen, read or not. */
-export const promptUp = (text: string) => text.split("\n").filter((l) => l.trim()).slice(-3).some(footer);
+export const promptUp = (text: string) => text.split("\n").filter((l) => l.trim()).slice(-3).some((l) => footer(l) || choiceFooter(l));
+
+/** A prompt waits as the last line of the screen (only the session's name rule may follow it). Stricter than promptUp: text a session printed, with a footer in it, is not one. */
+export function promptLast(text: string): boolean {
+  const lines = text.split("\n").map((l) => l.trimEnd());
+  const trim = () => { while (lines.length && !lines.at(-1)) lines.pop(); };
+  trim();
+  if (NAME_RULE.test(lines.at(-1) ?? "")) { lines.pop(); trim(); }
+  const last = lines.at(-1) ?? "";
+  return footer(last) || choiceFooter(last);
+}
 
 /** Choices that switch the permission mode. The chat never offers one (as with the hook's own prompts, permits.ts). */
 export const switchesMode = (label: string) => /auto mode|accept edits|allow all edits|bypass permissions|shift\+tab/i.test(label);

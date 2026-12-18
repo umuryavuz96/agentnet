@@ -4,7 +4,7 @@
 import { computed } from "vue";
 import Icon from "../../ui/Icon.vue";
 import AgentChip from "./AgentChip.vue";
-import Logo from "./Logos/Logo.vue";
+import ConnectorLogo from "./Logos/ConnectorLogo.vue";
 import RowShell from "./RowShell.vue";
 import ToolDetails from "./ToolDetails.vue";
 import { connectorOf, figure, filePath, hasDetails, rowName, toolIcon, type ToolIcon, type ToolItem } from "./toolText";
@@ -23,7 +23,7 @@ const toggle = (e: Event) => { if (detail.value) emit("toggle", (e.currentTarget
 <template>
   <RowShell class="tr" :class="{ failed, open }" :row="item.id">
     <div class="line" :class="{ can: detail }" :role="detail ? 'button' : undefined" :tabindex="detail ? 0 : undefined" :aria-expanded="detail ? open : undefined" :aria-label="detail ? label : undefined" @click="toggle" @keydown.enter.self.prevent="toggle" @keydown.space.self.prevent="toggle">
-      <Logo v-if="connector" :server="connector" :size="16" />
+      <ConnectorLogo v-if="connector" :server="connector" :size="16" />
       <Icon v-else :name="icon ?? toolIcon(item)" :size="15" class="ic" />
       <b :title="n.verb">{{ n.verb }}</b>
       <span class="obj"><span :title="n.object">{{ n.object }}</span><AgentChip v-if="n.agent" :name="n.agent" /></span>

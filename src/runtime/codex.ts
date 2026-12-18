@@ -7,6 +7,7 @@ import { basename, dirname, join } from "node:path";
 import { ROOT } from "../core/config";
 import { accountDir, providerDir } from "../core/layout";
 import { codexAccount, codexDeviceScreen, type Connect } from "./connect";
+import { homeWho } from "./codexWho";
 import MODELS from "./codexModels.json";
 import type { AgentDeps } from "../net/agentRestart";
 import { CODEX_START_MODES, codexBinary, configuredAccountHome, policyOf, prepareCodexConfig, rememberCodexMachine } from "./codexConfig";
@@ -17,6 +18,7 @@ import { pickFlagsOf } from "./argv";
 import type { AccountState, Caps, Command, Handle, HistoryItem, LaunchOut, LaunchPlan, Mark, ModelInfo, Runtime, Usage } from "./types";
 import { CODEX_SETUP } from "./setup";
 import { applyCodexSetup, type SetupDeps } from "./codexSetup";
+import { codexLoadedView } from "./codexLoaded";
 import { codexGenerateImage } from "./codexImage";
 import { codexAppServer, spawnTransport } from "./codexAppServer";
 import type { ProtocolStart } from "./protocolRun";
@@ -90,9 +92,10 @@ export function codexProtocolStart(argv: string[], env: Record<string, string>, 
     if (a === "-m" || a === "--model") model = v; else if (a === "-c" || a === "--config") root.push("-c", v);
   }
   const b = argv[0] || bin(env), cwd = env.PWD || process.cwd();
+  const childEnv = env.AGENTNET_TOKEN_FILE ? { ...env, AGENTNET_MCP_TOKEN: readFileSync(env.AGENTNET_TOKEN_FILE, "utf8").trim() } : env;
   let accountHome: string | null = null;
   try { accountHome = dirname(readlinkSync(join(env.CODEX_HOME!, "auth.json"))); } catch { /* an unlinked home has no shared account */ }
-  return { resume, prompt, model, agent: make({ transport: () => spawnTransport(b, cwd, env, root), model, accountHome }) };
+  return { resume, prompt, model, agent: make({ transport: () => spawnTransport(b, cwd, childEnv, root), model, accountHome }) };
 }
 export function setFlag(x: string[], flag: string, v?: string): string[] {
   if (!v) return x;
@@ -221,6 +224,7 @@ export const codexConnect: Connect = {
     argv: (env) => [bin(env), "login", "status"],
     parse: (out, exit) => (exit === 0 ? { connected: true, account: codexAccount(out) } : exit === 1 ? { connected: false, account: null } : { connected: null, account: null }),
   },
+  who: (_out, dir) => homeWho(dir),
   device: { argv: (env) => [bin(env), "login", "--device-auth"], parse: codexDeviceScreen },
   logout: { argv: (env) => [bin(env), "logout"], files: ["auth.json"] },
 };
@@ -228,6 +232,7 @@ export const codexConnect: Connect = {
 export function codexRuntime(parts: CodexParts = codexParts): Runtime {
   const rt: Runtime = {
     kind: CODEX_KIND,
+    loadedView: codexLoadedView,
     routingPriority: "balance",
     mark: CODEX_MARK,
     maker: "openai",

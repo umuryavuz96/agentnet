@@ -61,3 +61,21 @@ test("codex: the start command becomes resume, model, root -c flags and the prom
   const fresh = codexProtocolStart(["/bin/codex", "-m", "gpt-x", "--no-alt-screen"], {}, make);
   expect([fresh.resume, fresh.prompt]).toEqual([null, null]);
 });
+
+test("codex child receives only its own token from its token file", async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "codex-token-"));
+  try {
+    const tokenFile = join(dir, "token"), program = join(dir, "child");
+    writeFileSync(tokenFile, "fixture-token\n");
+    writeFileSync(program, '#!/bin/sh\n[ "$AGENTNET_MCP_TOKEN" = "fixture-token" ]\n', { mode: 0o700 });
+    let opts: CodexOpts | undefined;
+    const make = ((o: CodexOpts) => { opts = o; return fake().a; }) as never;
+    codexProtocolStart([program], { AGENTNET_TOKEN_FILE: tokenFile, PWD: dir }, make);
+    const transport = opts!.transport();
+    const exit = await new Promise<number | null>((resolve) => transport.onExit(resolve));
+    expect(exit).toBe(0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

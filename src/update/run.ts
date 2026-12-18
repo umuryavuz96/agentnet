@@ -10,16 +10,19 @@ import { acquire, readLock, release } from "./lock";
 import { preflight } from "./preflight";
 import { makeService, manualRestart, type Mode, type ServiceApi } from "./service";
 import { fromPackage, versionOf } from "./version";
+import { usesVersions } from "./versions";
 
-export type StepId = "preflight" | "checkout" | "install" | "build" | "swap" | "restart" | "health" | "doctor";
+export type StepId = "preflight" | "checkout" | "install" | "build" | "backup" | "swap" | "restart" | "health" | "doctor" | "agents";
 export interface Step { id: StepId; state: "pending" | "running" | "ok" | "failed" | "skipped"; detail?: string; ms?: number }
 export interface JobResult {
   id: string; from: string; to: string;
   outcome: "updated" | "rolled-back" | "rollback-failed" | "refused" | "current";
   reason?: string; hint?: string; steps: Step[]; changelog?: string; manual?: string[];
+  /** A service in version folders: the sessions that wait for their turn's end, and each one that did not move. */
+  agents?: { waiting: string[]; notMoved: { name: string; why: string }[] };
 }
 export type UpdateEvent =
-  | { t: number; type: "start"; id: string; from: string; to: string; source: string }
+  | { t: number; type: "start"; id: string; from: string; to: string; source: string; /** the steps of this run, when they are not the checkout's */ steps?: StepId[] }
   | { t: number; type: "step"; step: Step }
   | { t: number; type: "log"; line: string }
   | { t: number; type: "done"; result: JobResult };
@@ -62,15 +65,16 @@ export function usefulLine(out: string): string {
   return (ls.find((l) => /error|failed|cannot|not found|ERR!/i.test(l)) ?? ls[ls.length - 1] ?? "no output").slice(0, 300);
 }
 
-const writeAtomic = (file: string, text: string) => { const t = `${file}.tmp`; writeFileSync(t, text); renameSync(t, file); };
+export const writeAtomic = (file: string, text: string) => { const t = `${file}.tmp`; writeFileSync(t, text); renameSync(t, file); };
 
-function pruneLogs(runDir: string) {
+export function pruneLogs(runDir: string) {
   const ids = readdirSync(runDir).map((f) => /^update-(upd-(\d+))\.jsonl$/.exec(f)).filter((m): m is RegExpExecArray => !!m)
     .sort((a, b) => Number(b[2]) - Number(a[2]));
   for (const m of ids.slice(KEEP_LOGS)) rmSync(join(runDir, m[0]), { force: true });
 }
 
 export async function runUpdate(o: RunOpts): Promise<JobResult> {
+  if (usesVersions(o.repo, o.home)) return (await import("./runVersioned")).runVersioned(o);
   const id = o.jobId ?? `upd-${Date.now()}`;
   const host = o.host ?? process.env.AGENTNET_HOST ?? DEFAULT_HOST, port = o.port ?? Number(process.env.AGENTNET_PORT ?? DEFAULT_PORT);
   const exec = o.deps?.exec ?? defaultExec;

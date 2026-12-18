@@ -6,7 +6,7 @@ import { computed, onBeforeUnmount, ref } from "vue";
 import Icon from "../../ui/Icon.vue";
 import { copy } from "../../ui/copy";
 import AgentChip from "./AgentChip.vue";
-import Logo from "./Logos/Logo.vue";
+import ConnectorLogo from "./Logos/ConnectorLogo.vue";
 import { connectorName, connectorOf, diffCount, diffLines, duration, exitCode, filePath, outputOf, peer, shortPath, toolIcon, type ToolItem } from "./toolText";
 
 const props = defineProps<{ item: ToolItem }>();
@@ -60,7 +60,7 @@ const headCopy = computed(() => props.item.inp || head.value);
 <template>
   <div class="dt" :class="{ failed }">
     <div class="head">
-      <Logo v-if="connector" :server="connector" :size="16" />
+      <ConnectorLogo v-if="connector" :server="connector" :size="16" />
       <Icon v-else :name="toolIcon(item)" :size="12" class="muted" />
       <span v-if="other" class="what"><span class="muted">{{ other.sent ? "to" : "from" }}</span><AgentChip :name="other.agent" /></span>
       <code v-else class="what">{{ head }}</code>

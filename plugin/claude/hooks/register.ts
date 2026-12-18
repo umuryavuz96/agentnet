@@ -32,7 +32,7 @@ const olderThan = (v: string, min: string) => { const a = (/\d+(?:\.\d+){0,2}/.e
 const offered = async (call: () => unknown) => { try { await call(); return true; } catch (e) { return !(e instanceof TypeError); } };
 /** What this Claude Code can do, by detection, asked once per session (the first hello comes before any turn). owner-chat and ui-answer are the plugin's baseline: the oldest host that loads it (MIN_VERSION) has them. owner-abort: $.turn.abort. mcp, links and source-read: $.mcp.connect and $.state.get. */
 async function capsOf($: $): Promise<string[]> {
-  S.caps ??= ["owner-chat", "ui-answer",
+  S.caps ??= ["owner-chat", "ui-answer", "owner-steer", // owner-steer: the owner's words enter a running turn at its next step ($.prompt.submit with wait: false)
     ...(await offered(() => $.turn.abort({ turnId: "" })) ? ["owner-abort"] : []),
     ...(await offered(() => $.mcp.connect("agentnet-probe")) && await offered(() => $.state.get(MCP_SEEN)) ? ["mcp", "links", "source-read"] : [])];
   return S.caps;
@@ -580,6 +580,12 @@ async function poll($: $) {
         if (await ownerCommand($, o)) continue;
         const lost = () => { if (typeof o.nonce === "string") void api($, "POST", "/owner-drop", { nonce: o.nonce }).catch(() => {}); };
         said(saidKey(o.text), "chat");
+        // A turn runs: the words join it now, as agent mail does, and the model reads them at its next step. The owner does not wait
+        // for the turn to end, and the turn is not cut. Between turns they start one, as before.
+        // `wait: false` is the engine's own way for a line typed mid-turn: it enters after the tool calls under way, as the owner's
+        // words (a session.append row would read "note from the plugin, not from the user"). A host that knows no `wait` gets the
+        // prompt the old way: it then waits for the turn's end.
+        if (S.busy) { const text = o.text; void $.prompt.submit({ text, asUser: true, wait: false }).then((res) => { if (res?.drop) lost(); }, () => $.prompt.submit({ text, asUser: true }).then((res) => { if (res?.drop) lost(); }, lost)); continue; }
         void $.prompt.submit({ text: o.text, asUser: true }).then((res) => { if (res?.drop) lost(); }, lost);
       }
       // The owner's Stop or Send now, after the words above are queued. Not a keypress: Claude Code keeps and runs what it

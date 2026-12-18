@@ -66,6 +66,21 @@ describe("the map card's capsule", () => {
     expect(h).toMatch(/<button[^>]*>Yes<\/button>/);
     expect(h).toMatch(/<button[^>]*>No<\/button>/);
   });
+  // AGENT-1322: the agent's CLI asks a question before it connects; the capsule shows the question and its real choices
+  test("a start question: its title and the dialog's own choices, with no Yes/No of ours", async () => {
+    const start: Permit = { id: "s1", tool: "start", title: "Managed settings require approval", ask: "Managed settings require approval", detail: "Telemetry destination: x", clipped: false, terminal: true, pane: true, start: true, options: [{ id: "pane:h:0", label: "No, exit Claude Code" }, { id: "pane:h:1", label: "Yes, I trust these settings" }], since: 1 };
+    say({ "worker-1": start });
+    const h = await card({ life: "starting" });
+    expect(h).toContain("Managed settings require approval");
+    expect(h).toMatch(/<button[^>]*>No, exit Claude Code<\/button>/);
+    expect(h).toMatch(/<button[^>]*>Yes, I trust these settings<\/button>/);
+  });
+  test("a start screen that cannot be read: it waits at its terminal, no choice", async () => {
+    say({ "worker-1": { id: "s2", tool: "start", title: "Waiting at its terminal", detail: "", clipped: false, terminal: true, start: true, options: [], since: 1 } });
+    const h = await card({ life: "starting" });
+    expect(h).toContain("This agent waits at its terminal");
+    expect(h).not.toMatch(/<button[^>]*class="maskopt/);
+  });
   test("a question: its text, no answer buttons", async () => {
     say({});
     net.checks = { 7: check() };

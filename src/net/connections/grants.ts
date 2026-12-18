@@ -6,7 +6,7 @@ import { db } from "../../core/db";
 import { readDef, typeDir, agentsDir } from "../agentEnv";
 import { live } from "../store";
 import { builtinEntry } from "./builtin";
-import { getConnection } from "./store";
+import { getConnection, listConnections } from "./store";
 import type { Connection, Grant, Grants } from "./types";
 
 const defOf = (file: string) => { try { return readDef(file); } catch { return null; } }; // a broken setup grants nothing
@@ -43,3 +43,7 @@ export const setupGrants: Grants = {
     });
   },
 };
+
+/** The names of the ready connections agent `agentId` may use: the ones its setup names and the built-in ones that name it. Every kind of
+ *  agent reads its connectors from here; a runtime with no files to write (an API endpoint) asks this and calls them itself. */
+export const connectionsOf = (agentId: string): string[] => listConnections().filter((c) => c.state === "ready" && setupGrants.of(agentId, c.name) !== null).map((c) => c.name);
