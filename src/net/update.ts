@@ -18,6 +18,7 @@ import { preflightLater, type RefuseCode } from "../update/preflight";
 import type { JobResult } from "../update/run";
 import { detectMode, listenerPidLater, type Mode } from "../update/service";
 import { cmp, fromPackage, parseTag } from "../update/version";
+import { usesVersions } from "../update/versions";
 import { live } from "./store";
 
 export const REPO = join(import.meta.dir, "..", "..");
@@ -88,6 +89,7 @@ export function updateRoutes(api: Hono<Env>, d: UpdateDeps = {}): void {
     if (m === "unknown") return { code: "no-service", hint: "agentnet is not running as a service, so the page cannot restart it. Run agentnet update in a terminal." };
     // Foreground: the updater restarts it from the launch record this process wrote at start.
     if (m === "foreground" && !(d.launchOk ? d.launchOk() : readLaunch(home)?.pid === process.pid)) return { code: "no-launch-record", hint: "agentnet does not know how it was started, so the page cannot restart it. Run agentnet update in a terminal." };
+    if (usesVersions(repo, home)) return null; // a version folder is never edited: there is no checkout to check
     const pre = await preflightLater(repo, { home, allowLocalOrigin: d.allowLocalOrigin });
     if (!pre.ok && !SKIP_IN_STATUS.includes(pre.reason)) return { code: pre.reason, hint: pre.hint };
     return null;
@@ -109,7 +111,7 @@ export function updateRoutes(api: Hono<Env>, d: UpdateDeps = {}): void {
       current: VERSION, latest: latest?.version ?? null, available: !!(lv && cur && cmp(lv, cur) > 0),
       checkedAt: cache ? Math.floor(cache.checkedAt / 1000) : null, published: latest?.publishedAt ?? null, notes: latest?.notes ?? "", releaseUrl: latest?.url ?? "",
       checkEnabled: checkEnabled(), ...(cache?.error ? { error: cache.error } : {}),
-      web: { enabled: webEnabled(), blocked: await blocked() }, mode: await mode(), auto: { enabled: autoOn(), hour: autoHour() }, job: job(),
+      web: { enabled: webEnabled(), blocked: await blocked() }, mode: await mode(), auto: { enabled: autoOn(), hour: autoHour() }, job: job(), layout: usesVersions(repo, home) ? "versions" : "checkout",
     };
   };
 

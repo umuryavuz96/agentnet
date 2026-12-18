@@ -17,6 +17,7 @@ const line = computed(() => {
   const a = props.ask; if (!a) return "";
   if (a.kind === "question") return a.text;
   if (a.permit.ask) return a.permit.ask;
+  if (a.permit.start) return "This agent waits at its terminal";
   const call = permitCall(a.permit), n = rowName(call);
   return `Allow ${[n.verb, permitSummary(call) || n.object].filter(Boolean).join(": ")}?`;
 });

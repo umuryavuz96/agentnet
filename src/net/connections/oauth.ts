@@ -243,10 +243,12 @@ export async function signOut(name: string): Promise<void> {
 
 /** `text` is ours, never the service's. No script and nothing from outside: the address of this page holds a one-time code.
  *  `back`: agentnet's own origin, when the sign-in returned there: a phone (a touch screen) gets one button back to the Connections page. */
-const page = (title: string, text: string, back: string | null = null) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>${title} · agentnet</title>
+/** `back`: this agentnet's own address, for the way back to the Connections page. `go`: the tab goes there by itself after a moment
+ *  (a good sign-in). The page runs no script (its CSP), so the way back is a plain refresh line and a link. */
+const page = (title: string, text: string, back: string | null = null, go = false) => `<!doctype html><html lang="en"><head><meta charset="utf-8">${back && go ? `<meta http-equiv="refresh" content="2;url=${back}/#/connections">` : ""}<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>${title} · agentnet</title>
 <style>:root{--bg:#0b0d10;--card:#14181d;--line:#262c34;--ink:#e6e8eb;--muted:#9aa3ad}@media (prefers-color-scheme:light){:root{--bg:#f4f5f7;--card:#fff;--line:#dfe3e8;--ink:#14181d;--muted:#5b6570}}
 body{margin:0;min-height:100dvh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}main{max-width:26rem;margin:16px;padding:28px 24px;border:1px solid var(--line);border-radius:18px;background:var(--card)}h1{margin:0 0 8px;font-size:22px;line-height:1.25}p{margin:0;color:var(--muted);font-size:15px}
-a{display:none;margin-top:20px;min-height:44px;place-items:center;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600;text-decoration:none}@media (pointer:coarse){a{display:grid}}</style>
+a{display:grid;margin-top:20px;min-height:44px;place-items:center;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600;text-decoration:none}</style>
 </head><body><main><h1>${title}</h1><p>${text}</p>${back ? `<a href="${back}/#/connections">Back to agentnet</a>` : ""}</main></body></html>`;
 const HEADERS = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" };
 
@@ -258,7 +260,7 @@ export function callbackRoute(app: Hono<Env>) {
   app.get("/connections/callback", async (c) => {
     try {
       const { name, returnTo } = await finish(new URL(c.req.url).searchParams), warning = getConnection(name)?.reason, back = ownOrigin(returnTo);
-      return c.body(page("Signed in", `${name} is connected${warning ? `, but ${warning}` : ""}. ${back ? "Go back to agentnet, or close this page." : "You can close this page and go back to agentnet."}`, back), 200, HEADERS);
+      return c.body(page("Signed in", `${name} is connected${warning ? `, but ${warning}` : ""}. ${back ? "This tab goes back to agentnet by itself." : "You can close this page and go back to agentnet."}`, back, true), 200, HEADERS);
     }
     catch (e) {
       if (!(e instanceof ConnectionError)) logEvent("warn", "connection sign-in failed", { error: (e as Error).name });

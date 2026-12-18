@@ -69,8 +69,10 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           LAST: ${{ steps.version.outputs.last }}
         run: |
+          node scripts/desktop-contract.mjs --check
           node scripts/release-version.mjs set "$VERSION"
           node scripts/release-version.mjs
+          node scripts/desktop-contract.mjs --write
           node scripts/release-notes.mjs "$VERSION" "$LAST"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

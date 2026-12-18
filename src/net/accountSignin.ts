@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { Terminal } from "@xterm/headless";
 import { DEFAULT_PROVIDER, resolveRuntime } from "../runtime";
 import { catchOpen } from "../runtime";
-import { AccountError, addAccount, accountToken, checkAccountId } from "./accounts";
-import { isLoginAccount, loginArgv, loginDir, loginEnv, loginStatus, markLogin } from "../runtime/accountLogin";
+import { AccountError, addAccount, accountToken, checkAccountId, listAccounts } from "./accounts";
+import { isLoginAccount, loginArgv, loginDir, loginEnv, loginStatus, logout, markLogin } from "../runtime/accountLogin";
+import { alreadyAdded, sameAs } from "../runtime/accountWho";
 import { accountDir } from "../core/layout";
 import { accountStore } from "../runtime/accountStore";
 
@@ -28,6 +29,12 @@ function snapshot(t: Terminal): string {
   const b = t.buffer.active, lines: string[] = [];
   for (let i = 0; i < b.length; i++) { const line = b.getLine(i); if (!line) continue; const text = line.translateToString(true); if (line.isWrapped && lines.length) lines[lines.length - 1] += text; else lines.push(text); }
   return lines.join("\n");
+}
+/** The other normal sign-in of the same account, asked now; null: none. */
+async function twinOf(id: string, who: string | null | undefined, bin: string): Promise<string | null> {
+  if (!who) return null;
+  const others = listAccounts().filter((a) => a.login === "normal" && a.id !== id);
+  return sameAs(id, who, await Promise.all(others.map(async (a) => [a.id, (await loginStatus(a.id, { force: true, bin }).catch(() => null))?.who] as const)));
 }
 /** `type` "normal": the CLI's own sign-in (loginArgv) into the account's own folder (a new account, or the same one signed in again); the CLI
  *  keeps the login. "token": the CLI's token command in a throwaway home; agentnet stores the token it prints. */
@@ -73,7 +80,10 @@ export async function startAccountSignin(id: string, type: "normal" | "token" = 
       await Bun.sleep(350);
       if (normal && live(l.view)) { // the folder goes along: a renamed account signs in where its login always was
         const st = code === 0 ? await loginStatus(id, { force: true, bin: argv[0] }).catch(() => null) : null;
-        if (st?.signedIn) { markLogin(id, undefined, dir); end(l, "done"); } else end(l, "failed", code === 0 ? "The CLI did not report a sign-in for this account" : "the sign-in did not finish");
+        // a new account that another one already signs in to is not kept; Sign in again keeps its account, and the list then says which one is the same
+        const twin = st?.signedIn && fresh ? await twinOf(id, st.who, argv[0]!) : null;
+        if (twin && live(l.view)) { await logout(id, argv[0]); end(l, "failed", alreadyAdded(twin)); }
+        else if (st?.signedIn) { markLogin(id, undefined, dir); end(l, "done"); } else end(l, "failed", code === 0 ? "The CLI did not report a sign-in for this account" : "the sign-in did not finish");
       }
       if (live(l.view)) end(l, "failed", "the sign-in ended without a token");
       l.pid = null; cleanup();

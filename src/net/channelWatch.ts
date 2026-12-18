@@ -42,6 +42,8 @@ function mcpStatus(s: Snapshot, server: string, ask: boolean): string | null {
 
 export async function watchChannels(now = Date.now(), deps: Partial<AgentDeps> = {}): Promise<void> {
   const agents = live().flatMap((s) => { const a = byName(s.name), c = a?.id === s.id ? channelOf(a.channel) : null; return a && c ? [{ s, a, c }] : []; });
+  // an agent whose channel was taken away (its file names none now) still shows the last look: say once that it has none
+  for (const s of live()) if (s.channel && !agents.some((x) => x.s.id === s.id) && byName(s.name)?.id === s.id) { emit({ agent: s.id, type: "ChannelChecked", data: {}, source: "service", ts: now }); flush(); }
   for (const id of watches.keys()) if (!agents.some((x) => x.s.id === id && !x.s.asleepAt)) { watches.delete(id); reported.delete(id); }
   for (const { s, a, c } of agents) {
     if (s.asleepAt || s.life !== "live" || !s.pid || !alive(s.pid) || isHeld(s.id)) continue; // it starts, stops or is gone: not the poller's fault

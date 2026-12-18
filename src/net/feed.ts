@@ -278,6 +278,9 @@ export class FeedParser {
     if (type === "attachment") { // a prompt that arrived mid-turn
       const a = o.attachment ?? {};
       if (a.type === "queued_command" && typeof a.prompt === "string") this.userText(a.prompt, uuid, ts, o.origin, true);
+      // the owner's words that joined a running turn as a plugin's row (a session whose plugin predates prompt.submit wait:false): a
+      // channel message, or a text the chat page sent, which this line then claims
+      else if (a.type === "plugin_note" && a.plugin === "agentnet" && Array.isArray(a.content)) { for (const t of a.content as unknown[]) if (typeof t === "string") this.userText(t, uuid, ts, { kind: "plugin", name: "agentnet" }, true); }
       else this.hook(a, uuid, ts);
       return;
     }
@@ -376,7 +379,10 @@ export class FeedParser {
     const m = /^The agentnet plugin sent a message:\s*\n#(\d+)/.exec(s);
     const ownerViaPlugin = !m && origin?.kind === "plugin" && origin.name === "agentnet" && origin.asUser === true; // owner chat handed over by the plugin (ownerPlugin.ts)
     if (m || (origin?.kind === "plugin" && origin.name === "agentnet" && !ownerViaPlugin)) {
-      if (m) this.put({ id: uuid, kind: "delivery", ts, msg: Number(m[1]), ...(mid ? { mid: true } : {}) });
+      if (m) { this.put({ id: uuid, kind: "delivery", ts, msg: Number(m[1]), ...(mid ? { mid: true } : {}) }); return; }
+      // the owner's words that joined a running turn (ownerPlugin.ts steer): a channel message, or a text the chat page sent
+      const chMid = channelMessage(s); if (chMid) { this.put({ id: uuid, kind: "owner", ts, via: chMid.via, text: redactText(clip(chMid.text, TEXT_MAX)) }); return; }
+      const sentMid = this.claim(this.agent, s, ts, uuid); if (sentMid) { this.put({ id: uuid, kind: "owner", ts, text: redactText(clip(s, TEXT_MAX)), ...(sentMid.nonce ? { nonce: sentMid.nonce } : {}) }); return; }
       return; // the boot prompt of a plugin-started turn is not the owner either
     }
     const ch = channelMessage(s);

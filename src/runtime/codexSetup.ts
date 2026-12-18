@@ -8,6 +8,8 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { dirname, join, resolve } from "node:path";
 import { TABLES } from "../../plugin/bridge/hook";
 import { bridgeDir, providerDir } from "../core/layout";
+import { connectionHeaderHelper } from "../core/connectionMcp";
+import { HOST, PORT } from "../core/config";
 import { codexBinary, type ConfigDeps } from "./codexConfig";
 import { setInstructionBlock, trustPluginHooks } from "./bridgeInstall";
 import { setInstructions } from "./codexInstructions";
@@ -50,7 +52,13 @@ export function rulesOf(p: SetupBundle["permissions"]): { text: string; count: n
 
 /** One server as a plugin `.mcp.json` entry. Variable names go to `env_vars`; a value never does. Null: no form (the reason is the second field). */
 function mcpEntry(e: McpEntry, keys: Set<string>): { entry?: Record<string, unknown>; why?: string } {
-  if (e.headersHelper) return { why: "needs the token relay of the bridge (B5): the server is not written" };
+  if (e.headersHelper) {
+    const prefix = `http://${HOST}:${PORT}/connections/`, url = e.url ?? "";
+    const name = url.startsWith(prefix) && url.endsWith("/mcp") ? url.slice(prefix.length, -4) : "";
+    if (["127.0.0.1", "localhost"].includes(HOST) && /^[a-zA-Z0-9_-]+$/.test(name) && e.headersHelper === connectionHeaderHelper('"$AGENTNET_TOKEN_FILE"'))
+      return { entry: { url, bearer_token_env_var: "AGENTNET_MCP_TOKEN" } };
+    return { why: "unsupported header helper: the server is not written" };
+  }
   if (e.type === "http" || e.url) {
     const headers: Record<string, string> = {}, envHeaders: Record<string, string> = {}; let bearer: string | undefined;
     for (const [name, value] of Object.entries(e.headers ?? {})) {
@@ -64,7 +72,7 @@ function mcpEntry(e: McpEntry, keys: Set<string>): { entry?: Record<string, unkn
     }
     return { entry: { url: e.url, ...(Object.keys(headers).length ? { http_headers: headers } : {}), ...(Object.keys(envHeaders).length ? { env_http_headers: envHeaders } : {}), ...(bearer ? { bearer_token_env_var: bearer } : {}) } };
   }
-  const vars: string[] = [], env: Record<string, string> = {}, aliases: string[] = [];
+  const vars: string[] = e.args?.some((a) => a.includes("$AGENTNET_TOKEN_FILE")) ? ["AGENTNET_TOKEN_FILE"] : [], env: Record<string, string> = {}, aliases: string[] = [];
   for (const [n, v] of Object.entries(e.env ?? {})) {
     const ref = /^\$\{([A-Za-z_]\w*)\}$/.exec(v);
     if (ref) {

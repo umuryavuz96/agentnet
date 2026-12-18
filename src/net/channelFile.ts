@@ -9,6 +9,7 @@ import { envDefOf } from "./agentStart";
 import { channelEnv, channelProblem, NO_CHANNEL, parseChannel, type Channel } from "./channels";
 import { saveLaunch, getLaunch } from "./launchRecord";
 
+const CHANNEL_FLAGS = ["--channels", "--dangerously-load-development-channels"];
 export interface Wanted { /** The channel the file names now, when it is not the one the row has. */ next: Channel | null; /** Why it may not start with it. */ problem: string | null }
 const str = (x: unknown) => (typeof x === "string" && x ? x : undefined);
 const same = (a: Channel | null, b: Channel) => !!a && a.spec === b.spec && a.state === b.state && (a.env_file ?? "") === (b.env_file ?? "");
@@ -43,7 +44,9 @@ export function withChannelArgv(argv: string[], was: Channel | null, next: Chann
   if (next.spec !== NO_CHANNEL) Object.assign(env, channelEnv(next));
   if (Object.keys(env).length) s.env = env; else delete s.env;
   if (s.enabledPlugins && typeof s.enabledPlugins === "object") s.enabledPlugins = Object.fromEntries(Object.keys(s.enabledPlugins).map((id) => [id, next.spec === `plugin:${id}`]));
-  return argv.map((x, k) => (k === i + 1 ? JSON.stringify(s) : x));
+  // the switch that loaded the old channel goes when the agent has none now: its server is not in the setup any more
+  const gone = next.spec === NO_CHANNEL && was ? argv.findIndex((x, k) => CHANNEL_FLAGS.includes(x) && argv[k + 1] === was.spec) : -1;
+  return argv.map((x, k) => (k === i + 1 ? JSON.stringify(s) : x)).filter((_, k) => gone < 0 || (k !== gone && k !== gone + 1));
 }
 
 /** Keep the new channel: the row, and the saved command line a later start reads. Call it after the start was made, so a refusal leaves the old record. */

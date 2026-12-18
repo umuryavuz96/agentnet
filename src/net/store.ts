@@ -242,7 +242,7 @@ export function reduce(s: Snapshot | null, e: Event): Snapshot | null {
     n.reported = rep;
   }
   switch (e.type) {
-    case "ChannelChecked": n.channel = d as unknown as ChannelView; break;
+    case "ChannelChecked": if (typeof d.id === "string") n.channel = d as unknown as ChannelView; else delete n.channel; break; // no id: the agent has no channel any more
     case "AgentSlept": n.bg = endSession(n.bg, at); n.schedules = []; n.turn = null; n.action = null; n.pid = null; n.asleepAt = at; state("idle"); break;
     case "AgentWoke": n.asleepAt = null; if (s.life === "gone" || s.life === "failed") { life("live"); n.goneReason = null; n.goneDetail = null; } break; // a gone one is started again (sleep.ts startAgent)
     case "AgentConnected": {

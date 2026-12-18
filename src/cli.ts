@@ -781,6 +781,15 @@ async function main(): Promise<number> {
     case "migrate-from-server-os": return migrateCmd(rest);
     case "export-legacy": return exportCmd(rest);
     case "update": return (await import("./update/cli")).runUpdateCli(rest, { repo: REPO, home: ROOT });
+    case "versions": { // released versions beside each other, and which one is in use (src/update/versions.ts)
+      const slug = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(String((JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")) as { repository?: { url?: string } }).repository?.url ?? ""))?.[1] ?? "";
+      return (await import("./update/versions")).versionsCommand(rest, { home: ROOT, repo: REPO, github: slug, host: HOST, port: PORT, versionText: (await import("./core/config")).VERSION_TEXT });
+    }
+    case "dev": { // the checkout as a second service beside the stable one (src/dev/instance.ts)
+      let label: string; try { label = serviceLabel(); } catch (e) { console.error(`agentnet: dev: ${(e as Error).message}`); return 1; }
+      return (await import("./dev/instance")).devCommand(rest, { home: ROOT, port: PORT, host: HOST, label, userHome: HOME, repo: REPO, bun: process.execPath, path: process.env.PATH ?? "", uid: process.getuid?.() ?? 501,
+        sh: (cmd) => { const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: (r.stdout.toString() + r.stderr.toString()).trim() }; } });
+    }
     default: console.error(`agentnet: unknown command '${cmd}'\n${HELP}`); return 2;
   }
 }

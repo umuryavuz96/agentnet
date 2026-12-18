@@ -10,6 +10,7 @@ import { ownKeys } from "./store";
 import { ConnectionError } from "./types";
 import { AccountError, agentsOn, checkAccountId, listAccounts, removeAccount } from "../accounts";
 import { guardOf, windowLabel } from "../providerUsage";
+import { alreadyAdded, sameAs } from "../../runtime/accountWho";
 
 /** `starting`: the CLI runs, no code yet. `waiting`: the code is shown. `done`: signed in. `failed`, `cancelled`, `timeout`: ended. */
 export type LoginState = "starting" | "waiting" | "waiting-choice" | "done" | "failed" | "cancelled" | "timeout";
@@ -100,6 +101,34 @@ async function signInOf(c: Connect): Promise<ConnectStatus> {
   if (!c.program && !existsSync(d)) return { connected: false, account: null }; // nothing was ever connected: no need to start the program (a row with its own program keeps its login elsewhere)
   const r = await run(c.status.argv(process.env), env);
   return c.status.parse(r.out, r.exit, d, hasFile(c));
+}
+
+/** Who an account is signed in as (Connect.who), asked now; null: signed out, or the provider cannot tell. */
+async function whoOf(c: Connect): Promise<string | null> {
+  const d = dirOf(c);
+  if (!c.who || !existsSync(d)) return null;
+  const r = c.status.argv ? await run(c.status.argv(process.env), c.env(d)) : { out: "", exit: 0 };
+  return c.status.parse(r.out, r.exit, d, hasFile(c)).connected ? c.who(r.out, d) : null;
+}
+/** Every account of the provider with its mark, `main` too. */
+const marksOf = (c: Connect): Promise<(readonly [string, string | null])[]> =>
+  Promise.all([...new Set(["main", ...listAccounts(c.kind).map((a) => a.id)])].map(async (id) => [id, await whoOf(scoped(c.kind, id)).catch(() => null)] as const));
+const idOf = (c: Connect): string => (keyOf(c) === c.kind ? "main" : keyOf(c).slice(c.kind.length + 1));
+/** The folder says signed in: the login ends as done. A new account that another one already signs in to is taken away again and the login fails with
+ *  that name. The end of the CLI and a poll of the page may both come here: one run for each login. */
+const settling = new WeakMap<Login, Promise<void>>();
+function settle(l: Login, c: Connect): Promise<void> {
+  const had = settling.get(l); if (had) return had;
+  const p = (async () => {
+    const marks = c.multiAccount && c.who && l.made ? await marksOf(c) : [], id = idOf(c), twin = sameAs(id, marks.find(([x]) => x === id)?.[1], marks);
+    if (!live(l)) return;
+    if (!twin) return endLogin(l, "done", null);
+    killLogin(l); // the CLI first: it may still write its login
+    if (c.logout?.argv) await run(c.logout.argv(process.env), c.env(dirOf(c)));
+    for (const f of c.logout?.files ?? []) rmSync(join(dirOf(c), f), { force: true });
+    endLogin(l, "failed", alreadyAdded(twin));
+  })();
+  settling.set(l, p); return p;
 }
 
 // ---------- device-code logins: one per provider, in memory ----------
@@ -202,10 +231,11 @@ async function startDevice(c: Connect, method: "device-code" | "oauth-browser" |
     l.pid = null;
     if (!live(l)) return;
     const s = await statusOf(c);
+    if (settling.has(l)) return; // a poll saw the login first
     try { l.stdin?.end(); } catch { /* closed */ } // stdin stays open until the CLI exits: it may ask more after the code
     const why = method === "paste-code" ? l.refused ?? lastLine(screen, l.secret) : null; // the CLI's own last line, with the code removed
     l.secret = null;
-    endLogin(l, s.connected ? "done" : "failed", s.connected ? null : why ?? (code === 0 ? "the sign-in ended without a login" : `${c.label} ended the sign-in`));
+    if (s.connected) await settle(l, c); else endLogin(l, "failed", why ?? (code === 0 ? "the sign-in ended without a login" : `${c.label} ended the sign-in`));
   });
   const until = showClock.now() + SHOW_MS; // the first answer carries the code, or the sign-in link
   while (l.state === "starting" && showClock.now() < until) {
@@ -275,11 +305,13 @@ export async function providerAccounts(kind: string) {
   if (!accounts.some((a) => a.id === "main") && main.connected) accounts.unshift({ id: "main", provider: kind, kind: "oauth", added: 0, agents: agentsOn(kind, "main").length, login: "normal" });
   const rt = resolveRuntime({ provider: kind });
   await rt.refreshAccount?.(accounts.map((a) => a.id)).catch(() => {});
+  const marks = accounts.length > 1 ? await marksOf(c) : [];
   return Promise.all(accounts.map(async (a) => {
+    const twin = sameAs(a.id, marks.find(([x]) => x === a.id)?.[1], marks);
     const status = a.id === "main" ? main : await statusOf(scoped(kind, a.id));
     const now = Date.now(), reading = rt.account?.(now / 1000, a.id, true) ?? { plan: null, readAt: null, reason: null, windows: [] };
     const usage = { plan: reading.plan, readAt: reading.readAt === null ? null : reading.readAt * 1000, stopped: guardOf(rt, reading.windows, now).reason, ...(reading.reason ? { unread: reading.reason } : {}), windows: reading.windows.map((w) => ({ kind: windowLabel(w), hours: w.hours, pct: w.pct, resetsAt: w.resetsAt === null ? null : w.resetsAt * 1000 })) };
-    return { ...a, removable: !(a.id === "main" && pinned(c)), connected: status.connected, signedIn: status.connected, label: status.account, usage };
+    return { ...a, removable: !(a.id === "main" && pinned(c)), connected: status.connected, signedIn: status.connected, label: status.account, ...(twin ? { sameAs: twin } : {}), usage };
   }));
 }
 export async function removeProviderAccount(kind: string, id: string): Promise<void> {
@@ -369,7 +401,7 @@ export async function sendCode(kind: string, body: Record<string, unknown>): Pro
 /** Read the state again: a login that waits ends as `done` when the account folder says signed in. Safe to call every few seconds. */
 export async function finishProvider(kind: string, account?: unknown): Promise<ProviderView> {
   const c = scoped(kind, account), status = await statusOf(c), l = logins.get(keyOf(c));
-  if (l && live(l) && status.connected) endLogin(l, "done", null);
+  if (l && live(l) && status.connected) { await settle(l, c); if (l.state !== "done") return viewOfProvider(c, await statusOf(c)); }
   return viewOfProvider(c, status);
 }
 

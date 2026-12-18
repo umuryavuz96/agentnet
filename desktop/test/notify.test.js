@@ -247,6 +247,19 @@ describe("notices", () => {
     expect(f.opened).toEqual([]);
   });
 
+  test("AGENT-1322: a start question has no button here: a click opens the chat, and the notification leaves with the question", async () => {
+    const f = world();
+    f.w.notices = [note("permit", { id: "start-1", title: "builder asks a question at its start", body: "Managed settings require approval", options: [] })];
+    await f.poll();
+    expect(f.shown.map((n) => [n.o.title, n.o.actions])).toEqual([["builder asks a question at its start", undefined]]);
+    f.shown[0].emit("click");
+    expect(f.opened).toEqual(["builder"]);
+    expect(f.posts).toEqual([]);
+    f.w.notices = [];
+    await f.poll();
+    expect(f.shown[0].closed).toBe(true);
+  });
+
   test("a refused answer opens the chat", async () => {
     const f = world({ post: 409 });
     f.w.notices = [note("permit", { options: ["no"] })];

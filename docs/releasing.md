@@ -18,7 +18,10 @@ Two jobs. Nothing is pushed until the signed build exists, so a cancelled or fai
    line or the merged pull request has the label `release:minor` / `release:major`. A manual run (Actions, Run workflow)
    can give `patch`, `minor`, `major` or an exact `x.y.z`. `scripts/release-version.mjs next` refuses a version that is
    not after the current one.
-2. *Bump, notes, commit.* `scripts/release-version.mjs set` writes the version into `package.json`,
+2. *Bump, notes, commit.* First `scripts/desktop-contract.mjs --check` compares the desktop app and the server with the
+   last release, both ways (the bridge, pairing and sign-in, what the notifications read); a break stops the release
+   unless `minClientApi` went up, and an older app then shows "update needed". After the bump, `--write` keeps this
+   release's contract in `spec/desktop-contract.json` for the next one. `scripts/release-version.mjs set` writes the version into `package.json`,
    `desktop/package.json`, `desktop/package-lock.json` (both places), `plugin/claude/.claude-plugin/plugin.json` and
    `PLUGIN_VERSION` in `plugin/claude/hooks/register.ts` and the first line of `plugin/AGENTNET-MANUAL.md` (`test/release.test.ts` keeps them equal).
    `scripts/release-notes.mjs` turns a hand-written `## Unreleased` section of `CHANGELOG.md` into `## X.Y.Z`, or,

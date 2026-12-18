@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The owner's messages the service holds while the agent's turn runs: one sheet of the shelf, last before the box. A message
 // leaves it when the agent takes it (it is then a bubble in the chat), or at once by Send now (ends the turn, this one goes in)
-// or Cancel (gone for good: the agent never gets it). Its pictures (the `[image: ...]` lines the agent reads) stand as small
+// or Cancel (gone for good: the agent never gets it). A message already handed to the agent (`entering`) goes in at its next step:
+// Send now still cuts the turn so it is read at once, and there is no Cancel, since it cannot be taken back. Its pictures (the `[image: ...]` lines the agent reads) stand as small
 // thumbnails stacked on the row's left, at most STACK of them and a count past that; a tap opens one as the chat does.
 import { inject } from "vue";
 import Icon from "../../ui/Icon.vue";
@@ -18,7 +19,7 @@ const words = (t: string) => { const p = splitImages(t); return p.text.replace(/
 
 <template>
   <div class="queue" role="region" aria-label="Queued messages">
-    <p class="head"><span>Queued · {{ items.length }}</span><span class="why">goes in when the agent's turn ends</span></p>
+    <p class="head"><span>Queued · {{ items.length }}</span><span class="why">{{ items.every((i) => i.entering) ? "goes in at the agent's next step" : "goes in when the agent's turn ends" }}</span></p>
     <p v-if="error" class="bad" role="alert">{{ error }}</p>
     <ul>
       <li v-for="i in items" :key="i.nonce" :class="{ busy: busy.has(i.nonce!), pics: pics(i.text).length > 0 }">
@@ -28,7 +29,7 @@ const words = (t: string) => { const p = splitImages(t); return p.text.replace(/
         </span>
         <span class="t" :title="splitImages(i.text ?? '').text">{{ words(i.text ?? "") }}</span>
         <button type="button" aria-label="Send now: end the turn and send this message" title="Send now" :disabled="busy.has(i.nonce!)" @click="emit('now', i.nonce!)"><Icon name="arrow-up" :size="14" /></button>
-        <button type="button" aria-label="Cancel: remove this message, the agent never gets it" title="Cancel" :disabled="busy.has(i.nonce!)" @click="emit('cancel', i.nonce!)"><Icon name="x" :size="14" /></button>
+        <button v-if="!i.entering" type="button" aria-label="Cancel: remove this message, the agent never gets it" title="Cancel" :disabled="busy.has(i.nonce!)" @click="emit('cancel', i.nonce!)"><Icon name="x" :size="14" /></button>
       </li>
     </ul>
   </div>

@@ -55,14 +55,37 @@ export const ownFolder = (other: () => string, repo: string = REPO): string => (
 
 /** Does /reload-plugins load a new release? A checkout updates its folder in place. An app install gets a new folder per
  *  version, and a running session rereads its old one: only a restart or a wake moves it. */
-export const reloadSwitches = (repo: string = REPO): boolean => !IN_BUNDLE.test(repo);
+export const reloadSwitches = (repo: string = REPO, home: string = ROOT): boolean => !IN_BUNDLE.test(repo) && !inVersions(repo, home);
+
+/** `<home>/versions/<version>/...` (src/update/versions.ts): the version a path lies in, and the rest of the path. */
+const VERSIONED = (home: string) => new RegExp(`^${join(home, "versions").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/([^/]+)(/.*)?$`);
+const inVersions = (path: string, home: string): boolean => VERSIONED(home).test(path);
+/** A path inside another installed version becomes the same path inside this one: a session that restarts or wakes after
+ *  an update runs nothing of the version it was started from. A service outside `versions/` changes nothing. */
+export function rebased(path: string, home: string = ROOT, repo: string = REPO): string {
+  const mine = VERSIONED(home).exec(repo), m = VERSIONED(home).exec(path);
+  return mine && m && m[1] !== mine[1] && m[1] !== "current" ? join(home, "versions", mine[1]!, m[2] ?? "") : path;
+}
+
+/** `<home>/run/adopted-from.json`: the checkout this home's service ran from before it moved to version folders (update/adopt.ts). */
+export const adoptedFile = (home: string = ROOT): string => join(home, "run", "adopted-from.json");
+export function adoptedFrom(home: string = ROOT): string | null {
+  try { const c = (JSON.parse(readFileSync(adoptedFile(home), "utf8")) as { checkout?: unknown }).checkout; return typeof c === "string" && c.startsWith("/") ? c.replace(/\/+$/, "") : null; } catch { return null; }
+}
+/** agentnet's own files a session was started with (its plugin folder, the hook and status line scripts in its `--settings`): a path
+ *  into the checkout the service left becomes the same path in this version, so an edit in that checkout no longer reaches a
+ *  session. Only for those: a folder an agent works in may well be that checkout. `text` may hold the path anywhere (a JSON). */
+export function fromAdopted(text: string, home: string = ROOT, repo: string = REPO): string {
+  const was = adoptedFrom(home);
+  return was && VERSIONED(home).test(repo) && was !== repo ? text.split(`${was}/`).join(`${repo}/`) : text;
+}
 
 /** A plugin path from an older session or setting: one inside an app bundle becomes the copy, and the copy of any version
  *  becomes this version's folder, so a restart or a wake after an update loads the new plugin. */
 export function outOfBundle(path: string, home: string = ROOT, repo: string = REPO): string {
   const m = /^(.*\.app\/Contents\/.*)\/plugin(?:\/claude)?\/?$/.exec(path);
   if (m) return pluginDir(m[1]!, home);
-  return dirname(path) === join(home, "plugin") ? pluginDir(repo, home) : movedIn(path, repo);
+  return dirname(path) === join(home, "plugin") ? pluginDir(repo, home) : movedIn(rebased(fromAdopted(path.replace(/\/*$/, "/"), home, repo).replace(/\/$/, ""), home, repo), repo);
 }
 
 /** A checkout's `<repo>/plugin` from a session started before the plugin moved to plugin/claude: a restart or a wake gets the

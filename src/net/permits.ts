@@ -8,11 +8,15 @@
 import { redactText, stepTitle } from "./feed";
 import { switchesMode, type PaneAsk } from "../runtime/paneDialog";
 
+/** One field of a question a connector asks the owner in the middle of a tool call (MCP elicitation). `choices`: it takes one of these. */
+export interface FormField { key: string; label: string; type: "text" | "number" | "boolean" | "choice"; required: boolean; choices?: { value: string; label: string }[]; hint?: string; initial?: string | number | boolean }
+/** The question of a connector: who asks, the fields to fill, or the page to open (`url`). */
+export interface PermitForm { server: string; fields: FormField[]; url?: string }
 export interface PermitOption { id: "yes" | "always" | "no" | `pane:${string}`; label: string }
 /** What the chat shows. `detail` is what the call was given; `clipped` says the chat does not hold all of it. */
-export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: PermitOption[]; terminal?: true; /** the agent has no terminal to read: only the owner at the machine can answer */ nopane?: true; /** read from the session's pane */ pane?: true; /** the dialog's own question */ ask?: string; since: number }
-export type Decision = { behavior: "allow"; updatedPermissions?: unknown[] } | { behavior: "deny"; message: string };
-interface Held { pinned?: string; agent: string; shown: Permit; rules: unknown[]; decision: Decision | null; polled: number; waiting: Set<() => void>; /** a terminal notice before its pane was read */ plain: Permit; /** the pane has shown its dialog */ read?: true; /** since when the pane has shown no prompt */ unseen?: number }
+export interface Permit { id: string; tool: string; title: string; detail: string; clipped: boolean; reason?: string; options: PermitOption[]; terminal?: true; /** the agent has no terminal to read: only the owner at the machine can answer */ nopane?: true; /** read from the session's pane */ pane?: true; /** the agent has not connected: its CLI asks a question of its own at start (startAsk.ts) */ start?: true; /** the dialog's own question */ ask?: string; /** a connector's question: its fields, or the page to open */ form?: PermitForm; since: number }
+export type Decision = { behavior: "allow"; updatedPermissions?: unknown[]; /** the owner's values for a connector's question */ content?: Record<string, unknown> } | { behavior: "deny"; message: string };
+interface Held { /** the owner's values, checked, of a connector's question */ content?: Record<string, unknown>; pinned?: string; agent: string; shown: Permit; rules: unknown[]; decision: Decision | null; polled: number; waiting: Set<() => void>; /** a terminal notice before its pane was read */ plain: Permit; /** the pane has shown its dialog */ read?: true; /** since when the pane has shown no prompt */ unseen?: number }
 
 export const DETAIL_MAX = 4_000;
 /** A plugin asks again at once after each wait; one silent this long has ended or lost the call. */
@@ -65,18 +69,66 @@ export function alwaysOf(suggestions: unknown): { rules: unknown[]; label: strin
   return rules.length ? { rules, label: `Yes, and always allow ${what.join("; ")} ${[...where].join(", ")}` } : null;
 }
 
-export interface AskInput { tool: string; input?: unknown; suggestions?: unknown; reason?: unknown; terminal?: unknown }
+const one = (x: unknown): Record<string, unknown> => (x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : {});
+/** The fields of a question's schema (a flat object of text, number, yes or no and one-of-a-list). Null: it holds something this form cannot show. */
+export function fieldsOf(schema: unknown): FormField[] | null {
+  const s = one(schema), props = one(s.properties), need = new Set(Array.isArray(s.required) ? s.required.map(String) : []), out: FormField[] = [];
+  for (const [key, raw] of Object.entries(props)) {
+    const f = one(raw), label = safe(str(f.title) || key).slice(0, 200), hint = safe(str(f.description)).slice(0, 600);
+    const base = { key, label, required: need.has(key), ...(hint ? { hint } : {}), ...(["string", "number", "boolean"].includes(typeof f.default) ? { initial: f.default as string | number | boolean } : {}) };
+    const named = Array.isArray(f.oneOf) ? f.oneOf.map(one).filter((o) => typeof o.const === "string").map((o) => ({ value: o.const as string, label: safe(str(o.title) || (o.const as string)).slice(0, 200) })) : null;
+    const listed = Array.isArray(f.enum) && f.enum.every((v) => typeof v === "string") ? (f.enum as string[]).map((v, i) => ({ value: v, label: safe(str((Array.isArray(f.enumNames) ? f.enumNames : [])[i]) || v).slice(0, 200) })) : null;
+    if (named?.length || listed?.length) out.push({ ...base, type: "choice", choices: (named?.length ? named : listed)!.slice(0, 100) });
+    else if (f.type === "boolean") out.push({ ...base, type: "boolean" });
+    else if (f.type === "number" || f.type === "integer") out.push({ ...base, type: "number" });
+    else if (f.type === "string") out.push({ ...base, type: "text" });
+    else return null;
+  }
+  return out.length <= 40 ? out : null;
+}
+/** The owner's values of a form, checked against its fields: the content for the connector, or why they cannot go. */
+export function formContent(form: PermitForm, values: unknown): { content: Record<string, unknown> } | { problem: string } {
+  const v = one(values), content: Record<string, unknown> = {};
+  for (const f of form.fields) {
+    const x = v[f.key], empty = x === undefined || x === null || x === "";
+    if (empty) { if (f.required) return { problem: `${f.label} is not set.` }; continue; }
+    if (f.type === "boolean") { if (typeof x !== "boolean") return { problem: `${f.label} is yes or no.` }; content[f.key] = x; }
+    else if (f.type === "number") { const n = typeof x === "number" ? x : Number(x); if (!Number.isFinite(n)) return { problem: `${f.label} is a number.` }; content[f.key] = n; }
+    else if (f.type === "choice") { if (!f.choices!.some((c) => c.value === x)) return { problem: `${f.label} is one of its choices.` }; content[f.key] = x; }
+    else { if (typeof x !== "string" || x.length > 4000) return { problem: `${f.label} is a text of at most 4000 characters.` }; content[f.key] = x; }
+  }
+  return { content };
+}
+/** A connector's question to the owner (the Elicitation hook posts it). Null: its form holds something the chat cannot show, so the
+ *  terminal asks it. Accept sends the owner's values; Decline says no. The answer is used once. */
+export function addQuestion(agent: string, q: { server?: unknown; message?: unknown; mode?: unknown; schema?: unknown; url?: unknown }, now = Date.now()): Permit | null {
+  const server = str(q.server).slice(0, 120) || "connector", url = q.mode === "url" && /^https:\/\//.test(str(q.url)) ? str(q.url).slice(0, 2000) : undefined;
+  const fields = url ? [] : fieldsOf(q.schema);
+  if (!fields || (q.mode === "url" && !url)) return null;
+  const text = safe(str(q.message)).trim();
+  const shown: Permit = { id: crypto.randomUUID(), tool: `mcp__${server}__question`, title: `${server} asks`, ask: text.slice(0, 2000) || `${server} asks for your input`, detail: "", clipped: text.length > 2000,
+    form: { server, fields, ...(url ? { url } : {}) }, options: [{ id: "yes", label: url ? "Done" : "Accept" }, { id: "no", label: "Decline" }], since: now };
+  const mine = [...held].filter(([, h]) => h.agent === agent);
+  for (const [id] of mine.slice(0, Math.max(0, mine.length - PER_AGENT + 1))) drop(id);
+  held.set(shown.id, { agent, shown, plain: shown, rules: [], decision: null, polled: now, waiting: new Set() });
+  told(agent);
+  return shown;
+}
+
+/** `start` is set only by startAsk.ts: the plugin route never passes it, so an agent cannot raise or shape a start ask. */
+export interface AskInput { tool: string; input?: unknown; suggestions?: unknown; reason?: unknown; terminal?: unknown; start?: true }
 export function addPermit(agent: string, a: AskInput, now = Date.now(), dialog?: PaneAsk): Permit {
   const input = (a.input && typeof a.input === "object" ? a.input : {}) as Record<string, unknown>;
   const tool = a.tool.slice(0, 120), full = safe(detailOf(tool, input)).trim(), always = alwaysOf(a.suggestions);
-  const reason = str(a.reason).trim(), terminal = a.terminal === true;
+  const reason = str(a.reason).trim(), terminal = a.terminal === true, start = a.start === true && terminal;
   const shown: Permit = {
     id: crypto.randomUUID(), tool,
-    title: terminal ? "Waiting in the terminal" : tool.startsWith("mcp__") ? stepTitle(tool, {}) : tool,
+    title: start ? "Waiting at its terminal" : terminal ? "Waiting in the terminal" : tool.startsWith("mcp__") ? stepTitle(tool, {}) : tool,
     detail: full.slice(0, DETAIL_MAX), clipped: full.length > DETAIL_MAX,
     ...(reason ? { reason: safe(reason).slice(0, 600) } : {}),
-    options: [...(terminal ? [] : [{ id: "yes" as const, label: "Yes" }, ...(always ? [{ id: "always" as const, label: safe(always.label).slice(0, 300) }] : [])]), { id: "no", label: "No" }],
-    ...(terminal ? { terminal } : {}),
+    // a start ask that cannot be read has no choice: Escape at an unknown start screen could end the agent
+    options: [...(terminal ? [] : [{ id: "yes" as const, label: "Yes" }, ...(always ? [{ id: "always" as const, label: safe(always.label).slice(0, 300) }] : [])]), ...(start ? [] : [{ id: "no" as const, label: "No" }])],
+    ...(terminal ? { terminal } : {}), ...(start ? { start } : {}),
     since: now,
   };
   const mine = [...held].filter(([, h]) => h.agent === agent);
@@ -143,14 +195,20 @@ export function showPane(id: string, dialog: PaneAsk | "unread" | "nopane" | nul
   if (h.decision) for (const f of h.waiting) f();
   told(h.agent);
 }
+/** Why the owner's values of a waiting question cannot go, or null. */
+export function formProblem(agent: string, id: string, values: unknown): string | null {
+  const h = held.get(id); if (!h || h.agent !== agent || !h.shown.form) return null;
+  const c = formContent(h.shown.form, values); return "problem" in c ? c.problem : null;
+}
 /** A command question has no polling plugin. Its successful keypress settles the card immediately. */
 export function settleCommand(agent: string, id: string, option: string) {
   if (held.get(id)?.pinned) answerPermit(agent, id, option);
 }
 /** The owner's tap. False: the ask is gone or answered, or it has no such option. */
-export function answerPermit(agent: string, id: string, option: string): Permit | null {
+export function answerPermit(agent: string, id: string, option: string, values?: unknown): Permit | null {
   const h = held.get(id);
   if (!h || h.agent !== agent || h.decision || !permitsOf(agent).some((p) => p.id === id) || !h.shown.options.some((o) => o.id === option)) return null;
+  if (h.shown.form && option === "yes") { const c = formContent(h.shown.form, values); if ("problem" in c) return null; h.decision = { behavior: "allow", content: c.content }; for (const f of h.waiting) f(); told(agent); return h.shown; }
   h.decision = option === "no" || (h.pinned && option === h.shown.options[1]?.id) ? { behavior: "deny", message: NO_WORDS } : { behavior: "allow", ...(option === "always" ? { updatedPermissions: h.rules } : {}) };
   for (const f of h.waiting) f();
   told(agent);

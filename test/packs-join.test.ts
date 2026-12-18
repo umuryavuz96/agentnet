@@ -26,7 +26,7 @@ const accept = (hooks_ok: boolean) => {
   put(`${pack}.json`, { name: "web-feature", version: c.pack.version, source: EXAMPLE, commit: null, digest: c.pack.digest, hooks_ok, accepted_at: 1 });
 };
 const build = (def: string, name: string) => cfg.buildEnv(name, { def, project, vars: {} });
-const hookCommands = (dir: string) => Object.values(json(join(dir, "settings.json")).hooks as Record<string, { hooks: { command: string }[] }[]>).flat().flatMap((g) => g.hooks.map((h) => h.command));
+const hookCommands = (dir: string) => Object.values(json(join(dir, "settings.json")).hooks as Record<string, { hooks: { command: string }[] }[]>).flat().flatMap((g) => g.hooks.map((h) => h.command)).filter((c) => !c.includes("/hooks/elicitation.ts")); // agentnet's own hook for a connector's questions is in every setup (agentEnv.ts): not a hook of a pack or of the user
 
 beforeEach(() => {
   t = mkdtempSync(join(tmpdir(), "an-packs-join-m-")); project = join(t, "app"); mkdirSync(project);

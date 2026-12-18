@@ -7,6 +7,7 @@ const log = (s) => appendFileSync(`${process.env.DR_LOG}/claude-argv.log`, `${ne
 const a = process.argv.slice(2);
 if (["plugin", "auth", "mcp"].includes(a[0])) { if (a[0] === "plugin") console.log("[]"); process.exit(0); }
 if (a[0] === "--version" || a[0] === "-v") { console.log("2.9.9 (stand-in)"); process.exit(0); }
+if (a.includes("-p") || a.includes("--print")) process.exit(0); // a one-shot question (a title, the size of a brief): the stand-in has no answer, and must not hang the caller
 log(`start pid=${process.pid} ${a.map((x) => `[${x.slice(0, 120)}]`).join(" ")}`);
 console.log("Claude Code v2.9.9 (stand-in)\n");
 await new Promise((r) => setTimeout(r, Number(process.env.DR_HELLO_DELAY ?? 1) * 1000));

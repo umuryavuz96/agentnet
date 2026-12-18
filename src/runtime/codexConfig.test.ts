@@ -118,3 +118,10 @@ test("runtime prepare links the named account on repeated starts", async () => {
     expect(readlinkSync(join(dir, "auth.json"))).toBe(join(account, "auth.json"));
   } finally { rmSync(account, { recursive: true, force: true }); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("managed configuration includes the project instruction fallback", () => {
+  const config = withManagedBlock("", { project: "/p", isolate: { skills: [], docMaxBytes: 65536 } });
+  expect(config).toContain('project_doc_fallback_filenames = ["CLAUDE.md"]');
+  expect(config).toContain('project_doc_max_bytes = 65536');
+  expect(config).toContain('trust_level = "untrusted"');
+});

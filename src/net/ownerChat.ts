@@ -25,12 +25,13 @@ import { FEED_MAX, FeedParser, sent, type FeedItem } from "./feed";
 import { lastSites, linked } from "./linkCards";
 import { JobFeed, LOOK_WAIT_MS, type JobEvent } from "../runtime/jobtail";
 import { parsePermission, promptUp } from "../runtime/paneDialog";
-import { answerPermit, settleCommand, onAnyPermit, onPermits, permitsOf, showPane, waitingPermits } from "./permits";
+import { answerPermit, formProblem, settleCommand, onAnyPermit, onPermits, permitsOf, showPane, waitingPermits } from "./permits";
 import { addAnswer, answerCapable, answeredOf, answersOf, ANSWER_TEXT_MAX, onAnswers, QID_RE, QUESTION_MAX } from "./chatAnswers";
 import { ADMIN, agentByToken, byName, NAME_RE, wakeByName, releaseOwnerHold } from "./routes";
 import { all, live, onPatch, type Snapshot } from "./store";
 import { isMarked } from "../core/autoPrompts";
-import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerIsHeld, ownerItems, ownerPersist, ownerPush, ownerQueued, ownerRelease, ownerTook, setOwnerBusy, setOwnerOnTake, setOwnerTurns } from "./ownerPlugin";
+import { isInbox } from "./chatOrigin";
+import { cutLately, cutTurn, ownerCancel, ownerCapable, ownerEnters, ownerIsHeld, ownerItems, ownerPersist, ownerPush, ownerQueued, ownerRelease, ownerTook, setOwnerBusy, setOwnerOnTake, setOwnerTurns } from "./ownerPlugin";
 import { ownerQueueStore } from "./ownerQueueStore";
 import { activityOf, paneOf, transcriptOf, whoIs, type Who } from "./paneOf";
 import { isDirector } from "./roles";
@@ -67,19 +68,25 @@ setOwnerOnTake((name, items) => { for (const i of items) if (i.nonce) { sent.dro
 onPatch((patches) => {
   for (const { snapshot } of patches) if (snapshot.turn) turnStarted(snapshot.name, snapshot.turn.startedAt);
 });
-/** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). A prompt agentnet wrote itself is no send of the page. */
+/** The page's sends the service still has: its own list, plus queue items it lost (a restart) or dropped (a hold past its TTL). A prompt agentnet wrote itself
+ *  is no send of the page, and neither is a message of a connection's inbox: the transcript shows that one, once. */
 export function pendingOf(name: string): { text: string; nonce: string | null; at: number; failed?: boolean; why?: string }[] {
   const mine = sent.pending(name), known = new Set(mine.map((e) => e.nonce));
-  return [...mine, ...ownerItems(name).filter((i) => i.nonce && !known.has(i.nonce)).map((i) => ({ text: i.text, nonce: i.nonce, at: i.at }))].filter((e) => !isMarked(e.text)).sort((a, b) => a.at - b.at);
+  return [...mine, ...ownerItems(name).filter((i) => i.nonce && !known.has(i.nonce)).map((i) => ({ text: i.text, nonce: i.nonce, at: i.at }))].filter((e) => !isMarked(e.text) && !isInbox(e.text)).sort((a, b) => a.at - b.at);
 }
 export const UNKNOWN = "agentnet does not have this message (it restarted before keeping it). The page sends it again.";
 
 const paneText = (pane: string, t: Tmux): string | null => { const r = t.run(["capture-pane", "-p", "-S", "-2000", "-t", pane]); return r.code === 0 ? r.out : null; };
+/** What the agent's pane shows now (with its scrollback), or null when agentnet has no pane to read. */
+export function screenOf(name: string, d: Pick<ChatDeps, "tmux" | "ppid">): string | null {
+  const pane = terminalOf(name, d);
+  return pane ? paneText(pane, d.tmux) : null;
+}
 /** Bring an agent's terminal notices up to what its pane shows now. Without a tmux pane they stay as they are. */
 export function lookAtPane(name: string, d: Pick<ChatDeps, "tmux" | "ppid">, now = Date.now()) {
   const notices = permitsOf(name).filter((p) => p.terminal);
   if (!notices.length) return;
-  const pane = terminalOf(name, d), text = pane ? paneText(pane, d.tmux) : null;
+  const text = screenOf(name, d);
   if (text === null) { for (const p of notices) showPane(p.id, "nopane", now); return; }
   const dialog = parsePermission(text) ?? (promptUp(text) ? "unread" : null);
   for (const p of notices) showPane(p.id, dialog, now);
@@ -185,7 +192,8 @@ export function ownerChatRoutes(api: Hono<Env>, deps: Partial<ChatDeps> = {}) {
       if (!refused || (!refused.ok && refused.reason === "no-prompt")) return problem(c, 409, "Can't do that", "The terminal shows no prompt to refuse.");
       if (!refused.ok) return problem(c, 500, "Not refused", "tmux refused the key");
     }
-    const done = answerPermit(name, String(b.id ?? ""), String(b.option ?? ""));
+    if (b.option === "yes") { const why = formProblem(name, String(b.id ?? ""), b.values); if (why) return problem(c, 422, "Not answered", why); } // a connector's question: a field that is needed and not set blocks Accept
+    const done = answerPermit(name, String(b.id ?? ""), String(b.option ?? ""), b.values);
     if (!done) return problem(c, 409, "Already answered", "This prompt is not waiting any more.");
     audit(c.get("actor"), "agentnet.permission-answer", name, "ok", c.get("trace"), { tool: done.tool, option: String(b.option) });
     return c.json({ agent: name, id: done.id });
@@ -310,7 +318,7 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
     function done() { clearTimeout(t); wake = null; dirty = false; res(); }
     wake = done;
   });
-  const pend = () => pendingOf(name).filter((e) => e.nonce).map((e) => ({ id: `sending:${e.nonce}`, kind: "owner", ts: e.at, text: e.text, nonce: e.nonce!, ...(e.failed ? { failed: true, ...(e.why ? { error: e.why } : {}) } : ownerIsHeld(name, e.nonce!) ? { held: true } : { sending: true }) }) as FeedItem);
+  const pend = () => pendingOf(name).filter((e) => e.nonce).map((e) => ({ id: `sending:${e.nonce}`, kind: "owner", ts: e.at, text: e.text, nonce: e.nonce!, ...(e.failed ? { failed: true, ...(e.why ? { error: e.why } : {}) } : ownerIsHeld(name, e.nonce!) ? { held: true } : ownerEnters(name) ? { held: true, entering: true } : { sending: true }) }) as FeedItem);
   while (!sink.aborted()) {
     const w = whoIs(name), r = w?.row ?? null, before: string | null = path, was: string | null = chat;
     path = w ? transcriptOf(w.who) : null;
@@ -357,7 +365,7 @@ export async function runFeed(name: string, auth: Env["Variables"]["auth"], sink
       await sink.write("reset", { chat, items, pending: pn, jobsPending: look !== null });
     }
     // what runs for the agent now; `now` lets a page on another clock count from the same start
-    const act = waits[0] ? { text: waits[0].terminal ? "Waiting at a prompt in its terminal" : `Waiting for your OK: ${waits[0].title}`, since: waits[0].since } : w ? activityOf(w.who) : null, said = JSON.stringify(act);
+    const act = waits[0] ? { text: waits[0].start ? "Waiting at its start question" : waits[0].terminal ? "Waiting at a prompt in its terminal" : `Waiting for your OK: ${waits[0].title}`, since: waits[0].since } : w ? activityOf(w.who) : null, said = JSON.stringify(act);
     if (said !== line) { line = said; await sink.write("activity", act ? { ...act, now: Date.now() } : null); }
     if (Date.now() - beat > 15_000) { beat = Date.now(); await sink.write("ping", ""); }
     await nap();

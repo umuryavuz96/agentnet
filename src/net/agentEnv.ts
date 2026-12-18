@@ -1,3 +1,4 @@
+import { connectionHeaderHelper } from "../core/connectionMcp";
 // AGENT-1083: what an agent may use. Written by hand, in one folder (agentsDir()):
 //   library/servers.json   each MCP server once: how it starts, and in `keys` the names of the variables it reads. Never a value
 //   library/skills, hooks, plugins   each one once
@@ -18,6 +19,7 @@ import { browserService, CONNECTION_NAME, getConnection, linkedConnections } fro
 import { getBrowser } from "./browser/store";
 import { brainNames } from "./brains";
 import { EFFORTS } from "./routing";
+import { pluginSource } from "../runtime/pluginDir";
 import { isProof } from "./proofSetting";
 import { isProviderKind, providerWhy, runtimeProblem } from "./defRuntime";
 import type { Grant } from "./connections/types";
@@ -290,7 +292,7 @@ export const withLinks = (def: Def, agent: string): Def => ({ ...def, connection
 /** How an agent reaches connection `name`: an MCP server at agentnet's address, with the agent's own token. No secret. */
 export const connectionEntry = (name: string, tokenFile?: string | null) => ({
   type: "http", url: `http://${HOST}:${PORT}/connections/${name}/mcp`,
-  headersHelper: `printf '{"Authorization":"Bearer %s"}' "$(cat ${tokenPath(tokenFile)})"`,
+  headersHelper: connectionHeaderHelper(tokenPath(tokenFile)),
 });
 
 /** Find everything `def` names, plus what the base gives. Reads only. */
@@ -343,6 +345,9 @@ export function resolveDef(def: Def, o: Where): Resolved {
   for (const [event, groups] of Object.entries(ownHooks(def, pk))) hooks[event] = [...(hooks[event] ?? []), ...groups];
   const files = uniq(commands(hooks).flatMap((c) => filesOf(c, o.project)));
   need(files, "hook file", (f) => (existsSync(f) ? f : undefined));
+  // agentnet's own hook, for every setup: a connector's question to the owner goes to the chat, and the answer back (AGENT-1325)
+  const ask = join(pluginSource(), "hooks", "elicitation.ts");
+  if (existsSync(ask)) hooks.Elicitation = [...(hooks.Elicitation ?? []), { hooks: [{ type: "command", command: `"${process.execPath}" "${ask}"`, timeout: 1800 }] }];
 
   const base = obj(all.permissions), mine = def.permissions, both = (k: string) => uniq([...strings(base[k]), ...strings(mine[k])]);
   const permissions = { ...base, ...mine, allow: both("allow"), deny: both("deny") } as Permissions;

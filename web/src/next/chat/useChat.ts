@@ -269,7 +269,7 @@ export function useChat(name: string) {
   }
 
   /** The owner's tap on a permission prompt. "" when it went through; else why not. The stream takes the card away. */
-  const permit = (id: string, option: string) => answerPermit(name, id, option);
+  const permit = (id: string, option: string, values?: Record<string, unknown>) => answerPermit(name, id, option, values);
 
   // The queue above the composer: Send now ends the turn so this message goes in next; Cancel takes it out for good.
   const queueBusy = shallowRef(new Set<string>()), queueError = ref("");

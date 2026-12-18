@@ -45,13 +45,13 @@ describe("owner chat via the plugin", () => {
     for (const v of ["2.1.285", "2.1.325", "9.9.9"]) {
       const h = await host(() => ok({ root: false }), v);
       await h.fire("session.start"); await settle();
-      expect(h.hellos[0]!.caps).toEqual(["owner-chat", "ui-answer", "owner-abort"]); // fake has turn.abort, no mcp
+      expect(h.hellos[0]!.caps).toEqual(["owner-chat", "ui-answer", "owner-steer", "owner-abort"]); // fake has turn.abort, no mcp
     }
     for (const v of ["2.1.286", "2.1.331", "2.1.400"]) {
       const h = await host(() => ok({ root: false }), v);
       delete (h.$ as Record<string, unknown>).turn;
       await h.fire("session.start"); await settle();
-      expect(h.hellos[0]!.caps).toEqual(["owner-chat", "ui-answer"]); // no $.turn.abort: no owner-abort
+      expect(h.hellos[0]!.caps).toEqual(["owner-chat", "ui-answer", "owner-steer"]); // no $.turn.abort: no owner-abort
     }
   });
   test("a poll that works again after the service was down says hello again (a restart forgets the caps)", async () => {
@@ -62,7 +62,7 @@ describe("owner chat via the plugin", () => {
     h.afters.splice(0).forEach((f) => f()); await settle();
     expect(h.count("/poll")).toBe(3);
     expect(h.count("/hello")).toBe(2);
-    expect(h.hellos[1]!.caps).toEqual(["owner-chat", "ui-answer", "owner-abort"]);
+    expect(h.hellos[1]!.caps).toEqual(["owner-chat", "ui-answer", "owner-steer", "owner-abort"]);
   });
 });
 

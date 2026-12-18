@@ -6,11 +6,12 @@ import { toast } from "../ui/api";
 import BentoCard from "../ui/BentoCard.vue";
 import Icon from "../ui/Icon.vue";
 import type { IconName } from "../ui/icons";
-import { STEP_LABEL, type Model, type Step } from "../ui/update";
+import { stepLabel, type Model, type Step } from "../ui/update";
 import UpdateNotes from "./UpdateNotes.vue";
 import { vModal } from "../ui/modal";
 
-const props = defineProps<{ open: boolean; m: Model; now: number; canCheck: boolean; checking: boolean }>();
+const props = withDefaults(defineProps<{ open: boolean; m: Model; now: number; canCheck: boolean; checking: boolean; /** the server this sheet updates, as the buttons name it */ name?: string; /** the server is behind this app: the line with both versions */ late?: string }>(), { name: "agentnet", late: "" });
+const moved = computed(() => props.m.result?.agents ?? null);
 const emit = defineEmits<{ close: []; ask: []; cancel: []; start: []; check: []; dismiss: []; reload: [] }>();
 
 const CLI = "bin/agentnet update";
@@ -59,17 +60,18 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
   <Teleport to="body">
     <dialog v-if="open" v-modal class="us-wrap" @keydown="key">
       <div class="us-scrim" @click="emit('close')"></div>
-      <aside ref="sheet" class="us" role="dialog" aria-modal="true" aria-label="Update agentnet">
+      <aside ref="sheet" class="us" role="dialog" aria-modal="true" :aria-label="`Update ${name}`">
         <header class="us-h">
-          <h2>Update agentnet</h2>
+          <h2>Update {{ name }}</h2>
           <button type="button" class="us-x" aria-label="Close" @click="emit('close')"><Icon name="x" :size="18" /></button>
         </header>
         <div class="us-body" aria-live="polite">
           <p v-if="m.error" class="us-err" role="alert">{{ m.error }}</p>
+          <p v-if="late && (phase === 'none' || phase === 'available' || phase === 'blocked' || phase === 'confirm')" class="us-late" role="status">{{ late }}</p>
 
           <!-- nothing newer -->
-          <BentoCard v-if="phase === 'none'" size="F" flat title="You are up to date">
-            <p class="us-p">agentnet {{ from }} is the newest release this machine knows about.</p>
+          <BentoCard v-if="phase === 'none'" size="F" flat :title="late ? `${name} has not found a newer release yet` : 'You are up to date'">
+            <p class="us-p">{{ name }} runs {{ from }}, the newest release it knows about.<template v-if="late"> Let it look again, then update it.</template></p>
             <p v-if="st?.checkedAt" class="us-meta">Last checked {{ new Date(st.checkedAt * 1000).toLocaleString() }}.</p>
             <p v-if="st && !st.checkEnabled" class="us-meta">The release check is off (AGENTNET_UPDATE_CHECK=0).</p>
             <p v-if="st?.error" class="us-meta">Last check failed: {{ st.error }}</p>
@@ -94,28 +96,28 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
               <p class="us-p">{{ blockedHint }}</p>
               <p class="us-meta">Update from a terminal on the machine instead:</p>
               <div class="us-cmd"><code>{{ CLI }}</code><button type="button" class="us-cp" aria-label="Copy the command" @click="copy(CLI)"><Icon name="copy" :size="14" /></button></div>
-              <div class="us-act"><button type="button" class="us-btn pri" disabled>Update now</button><button v-if="canCheck && st?.checkEnabled" type="button" class="us-btn" :disabled="checking" @click="emit('check')">{{ checking ? "Checking…" : "Check now" }}</button></div>
+              <div class="us-act"><button type="button" class="us-btn pri" disabled>Update {{ name }}</button><button v-if="canCheck && st?.checkEnabled" type="button" class="us-btn" :disabled="checking" @click="emit('check')">{{ checking ? "Checking…" : "Check now" }}</button></div>
             </BentoCard>
 
             <BentoCard v-else-if="phase === 'confirm'" size="F" flat :title="`Update to ${to}?`">
               <p v-if="st?.mode === 'foreground'" class="us-meta">Runs in the foreground. Update restarts it in the background; to keep it on after reboots run agentnet install-service.</p>
-              <p class="us-p">agentnet restarts. Agents keep running; this page reconnects by itself. If the update fails, agentnet goes back to {{ from }} on its own.</p>
-              <div class="us-act"><button type="button" class="us-btn pri" @click="emit('start')">Update</button><button type="button" class="us-btn" @click="emit('cancel')">Cancel</button></div>
+              <p class="us-p">{{ name }} restarts. Agents keep their conversations; this page connects again by itself. If the update fails, {{ name }} goes back to {{ from }} on its own.</p>
+              <div class="us-act"><button type="button" class="us-btn pri" @click="emit('start')">Update {{ name }}</button><button type="button" class="us-btn" @click="emit('cancel')">Cancel</button></div>
             </BentoCard>
 
             <div v-else class="us-act">
               <p v-if="st?.mode === 'foreground'" class="us-meta us-fg">Runs in the foreground. Update restarts it in the background; to keep it on after reboots run agentnet install-service.</p>
-              <button type="button" class="us-btn pri" @click="emit('ask')">Update now</button>
+              <button type="button" class="us-btn pri" @click="emit('ask')">Update {{ name }}</button>
               <button v-if="canCheck && st?.checkEnabled" type="button" class="us-btn" :disabled="checking" @click="emit('check')">{{ checking ? "Checking…" : "Check now" }}</button>
             </div>
           </template>
 
           <!-- running / restarting / lost -->
-          <BentoCard v-if="phase === 'running'" size="F" flat :title="`Updating ${m.from || from} to ${m.to || to}`">
+          <BentoCard v-if="phase === 'running'" size="F" flat :title="`Updating ${name} from ${m.from || from} to ${m.to || to}`">
             <p class="us-p">Keep this page open or close it. The update goes on either way.</p>
           </BentoCard>
-          <BentoCard v-else-if="phase === 'restarting'" size="F" flat title="Restarting agentnet…">
-            <p class="us-p"><Icon name="loader" :size="14" class="us-spin" /> Waiting for the new version to answer ({{ waited }} s). This page reconnects by itself.</p>
+          <BentoCard v-else-if="phase === 'restarting'" size="F" flat :title="`Updating ${name}: it restarts…`">
+            <p class="us-p"><Icon name="loader" :size="14" class="us-spin" /> Waiting for the new version to answer ({{ waited }} s). This page connects again by itself.</p>
           </BentoCard>
           <BentoCard v-else-if="phase === 'lost'" size="F" flat title="agentnet did not come back" class="us-bad">
             <p class="us-p">agentnet did not come back. Check it on the machine:</p>
@@ -126,7 +128,11 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
           <!-- done -->
           <template v-if="phase === 'done'">
             <BentoCard size="F" flat :title="`Updated to ${m.to}`" class="us-ok">
-              <p class="us-p">agentnet is running {{ m.to }}. Reload the page to load the new web app.</p>
+              <p class="us-p">{{ name }} is running {{ m.to }}. Reload the page to load the new web app.</p>
+              <ul v-if="moved && (moved.waiting.length || moved.notMoved.length)" class="us-ag">
+                <li v-for="n in moved.waiting" :key="n"><b>{{ n }}</b> moves to the new version when its turn ends.</li>
+                <li v-for="n in moved.notMoved" :key="n.name" class="bad"><b>{{ n.name }}</b> did not move: {{ n.why }}</li>
+              </ul>
               <div class="us-act"><button type="button" class="us-btn pri" @click="emit('reload')">Reload page</button><button type="button" class="us-btn" @click="emit('dismiss'); emit('close')">Close</button></div>
             </BentoCard>
             <BentoCard v-if="m.result?.changelog" size="F" flat title="What's new" head-click @head="doneNewsOpen = !doneNewsOpen">
@@ -142,7 +148,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
             <p class="us-p"><Icon name="rotate-ccw" :size="14" /> {{ m.result?.reason || "The update did not finish." }}</p>
             <p class="us-meta">agentnet runs the version it had before. Automatic updates skip this release until a newer one comes out.</p>
             <button type="button" class="us-lg" :aria-expanded="logOpen" @click="logOpen = !logOpen">Show the step log <Icon name="chevron-down" :size="14" :class="{ up: logOpen }" /></button>
-            <div class="us-dw" :class="{ 'is-open': logOpen }" :inert="!logOpen || undefined"><div class="us-d"><pre class="us-pre">{{ m.steps.filter((s) => s.state !== 'pending').map((s) => `${STEP_LABEL[s.id]}: ${s.state}${s.detail ? ' - ' + s.detail : ''}`).join('\n') }}</pre></div></div>
+            <div class="us-dw" :class="{ 'is-open': logOpen }" :inert="!logOpen || undefined"><div class="us-d"><pre class="us-pre">{{ m.steps.filter((s) => s.state !== 'pending').map((s) => `${stepLabel(s.id, m.steps)}: ${s.state}${s.detail ? ' - ' + s.detail : ''}`).join('\n') }}</pre></div></div>
             <div class="us-act"><button type="button" class="us-btn" @click="emit('dismiss'); emit('close')">Close</button></div>
           </BentoCard>
 
@@ -166,7 +172,7 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
             <ol class="us-steps">
               <li v-for="s in m.steps" :key="s.id" :class="'s-' + s.state">
                 <Icon :name="ICON[s.state]" :size="16" :class="{ 'us-spin': s.state === 'running' }" />
-                <span class="us-sl">{{ STEP_LABEL[s.id] }}
+                <span class="us-sl">{{ stepLabel(s.id, m.steps) }}
                   <small v-if="s.state === 'running' && m.log" class="us-sd">{{ m.log }}</small>
                   <small v-else-if="s.state === 'failed' && s.detail" class="us-sd">{{ s.detail }}</small>
                 </span>
@@ -191,6 +197,8 @@ onBeforeUnmount(() => { document.documentElement.style.overflow = ""; });
 .us-body{flex:1;min-height:0;overflow-y:auto;padding:10px 16px 24px;display:flex;flex-direction:column;gap:12px}
 .us-err{margin:0;padding:8px 10px;border-radius:9px;background:var(--bad-bg);color:var(--bad);font:500 12.5px/1.4 var(--body)}
 .us-p{margin:0;font:400 13.5px/1.5 var(--body);overflow-wrap:anywhere}
+.us-late{margin:0;padding:8px 10px;border-radius:9px;background:var(--warn-bg);color:var(--warn);font:600 13px/1.4 var(--body)}
+.us-ag{margin:0;padding:0 0 0 18px;font:400 13px/1.5 var(--body);overflow-wrap:anywhere}.us-ag .bad{color:var(--bad)}
 .us-meta{margin:0;color:var(--muted);font:400 12.5px/1.5 var(--body)}.us-meta a{color:var(--ink)}
 .us-ver{display:flex;align-items:center;gap:10px;font:600 20px var(--body)}.us-new{color:var(--on)}
 .us-act{display:flex;flex-wrap:wrap;gap:8px}.us-fg{flex:1 0 100%}

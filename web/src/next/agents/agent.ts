@@ -7,6 +7,7 @@ import type { AgentRow, BgKind, BgRow, Job, Step } from "../../net";
 import { ctxView } from "../../ctx";
 import { restWord } from "../../cardline";
 import { rowOfId } from "./catalog";
+import { agentPhase } from "../../agentPhase";
 
 export const isGone = (a: Pick<AgentRow, "life">) => a.life === "gone" || a.life === "failed";
 /** Does its process run now? A live row that sleeps or that the owner stopped has none (src/net/sleep.ts), so nothing of it is cut off. */
@@ -35,9 +36,12 @@ export function finishLeft(a: Pick<AgentRow, "finishAt"> | null | undefined, now
 /** The state word of a card. */
 export function stateWord(a: Pick<AgentRow, "life" | "state" | "waitingOn" | "asleepAt" | "presence" | "fresh">): string {
   const f = freshView(a); if (f) return f.word;
-  if (a.life === "starting") return "Starting";
-  if (a.life === "stopping") return "Stopping";
-  if (isGone(a)) return a.life === "failed" ? "Failed" : "Closed"; // an ended session is not stopping
+  const phase = agentPhase(a);
+  if (phase === "starting") return "Starting";
+  if (phase === "stopping") return "Stopping";
+  if (phase === "lost") return "Lost"; // it died and is still wanted: not a job that ended
+  if (phase === "failed" || phase === "closed") return phase === "failed" ? "Failed" : "Closed"; // an ended session is not stopping
+  if (phase === "stopped" || phase === "asleep") return restWord(a);
   return a.state === "working" ? a.waitingOn ?? "Working" : a.state === "waiting" ? "Needs you" : a.state === "blocked" ? "Blocked" : restWord(a);
 }
 /** The token colour of that word. */

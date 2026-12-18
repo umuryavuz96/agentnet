@@ -67,6 +67,8 @@ describe("the channel the file names", () => {
     expect(JSON.parse(argv[2]!)).toEqual({ statusLine: { type: "command" }, env: { STUB_STATE_DIR: b } });
     expect(argv.slice(3)).toEqual(["-n", "x"]);
     expect(cf.withChannelArgv(["claude", "--settings", "/a/file.json"], null, { spec: "server:stub", state: b })).toEqual(["claude", "--settings", "/a/file.json"]);
+    // the agent has no channel now: the switch that loaded the old one goes with it, and no other switch does
+    expect(cf.withChannelArgv(["claude", "--settings", settings(a), "--dangerously-load-development-channels", "server:stub", "--plugin-dir", "/p", "-n", "x"], { spec: "server:stub", state: a }, { spec: "none", state: "" }).filter((x) => !x.startsWith("{"))).toEqual(["claude", "--settings", "--plugin-dir", "/p", "-n", "x"]);
   });
   test("channelTaken answers the refusal and waits for the new folder, not the old one", async () => {
     const old = folder(), d = { now: () => 0, sleep: async () => {} } as never;

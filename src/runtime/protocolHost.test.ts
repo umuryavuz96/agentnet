@@ -1,4 +1,4 @@
-import { VERSION } from "../core/config";
+import { VERSION, VERSION_TEXT } from "../core/config";
 // The protocol host against a fake ProtocolAgent and a fake agentnet: the queue release, Send now as a steer, Stop as an interrupt, the permission card.
 import { afterAll, expect, test } from "bun:test";
 import { runProtocolHost, type HostNet } from "./protocolHost";
@@ -30,7 +30,7 @@ const opts = (n: Net) => ({ call: n.call, session: "a#1", model: "m", client: "x
 test("hello says owner-chat and owner-abort: the server queue works for the host", async () => {
   const n = net(), f = fake(), h = await runProtocolHost(f.a, opts(n));
   expect(n.calls[0]).toMatchObject({ path: "/hello", body: { caps: ["owner-chat", "owner-abort", "owner-steer"], client: "x" } });
-  expect(n.calls[0]!.body.plugin).toBe(VERSION); // the version of this repo: the panel's old-plugin banner skips the host
+  expect(n.calls[0]!.body.plugin).toBe(VERSION_TEXT); // the version of this repo: the panel's old-plugin banner skips the host
   await h.stop();
 });
 

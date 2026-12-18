@@ -34,6 +34,8 @@ export interface ServiceApi {
   waitHealth(version: string, ms: number): Promise<boolean>;
   /** True when a foreground server can be stopped and started again from its launch record. */
   canRestartForeground?(): boolean;
+  /** Stop the service and keep it stopped; the answer starts it again (launchd and systemd only). */
+  stopped?(mode: Mode): Promise<() => void>;
 }
 export type ShResult = { code: number; out: string };
 export type Sh = (cmd: string[]) => ShResult;
@@ -149,6 +151,24 @@ export async function restartForeground(c: ServiceCtx, killMs = 10_000): Promise
   try { spawn(plan.cmd, plan.args, { cwd: plan.cwd, env: plan.env, detached: true, stdio: ["ignore", fd, fd] }).unref(); } finally { closeSync(fd); }
 }
 
+/** Stop the service and keep it stopped, so files it holds open can be replaced (a database put back after a failed update);
+ *  the answer starts it again. launchd: the job is unloaded and loaded again, since KeepAlive would start it at once. */
+export async function stopped(mode: Mode, port: number, run: Sh = sh, home = homedir()): Promise<() => void> {
+  if (mode === "launchd") {
+    const label = serviceLabel(), at = `gui/${uid()}`, file = /^\s*path = (.+)$/m.exec(run(["launchctl", "print", `${at}/${label}`]).out)?.[1]?.trim() ?? join(home, "Library", "LaunchAgents", `${label}.plist`);
+    const r = run(["launchctl", "bootout", `${at}/${label}`]);
+    if (r.code !== 0) throw new Error(`stop failed (launchd): ${r.out.split("\n")[0] ?? ""}`);
+    if (!(await gone(port, 15_000))) { run(["launchctl", "bootstrap", at, file]); throw new Error(`port ${port} is still in use after the stop`); }
+    return () => { const b = run(["launchctl", "bootstrap", at, file]); if (b.code !== 0) throw new Error(`start failed (launchd): ${b.out.split("\n")[0] ?? ""}`); };
+  }
+  if (mode === "systemd") {
+    const r = run(["systemctl", "--user", "stop", serviceUnit()]);
+    if (r.code !== 0) throw new Error(`stop failed (systemd): ${r.out.split("\n")[0] ?? ""}`);
+    return () => { const b = run(["systemctl", "--user", "start", serviceUnit()]); if (b.code !== 0) throw new Error(`start failed (systemd): ${b.out.split("\n")[0] ?? ""}`); };
+  }
+  throw new Error(`cannot stop in ${mode} mode`);
+}
+
 export function manualRestart(mode: Mode): string {
   return mode === "launchd" ? `launchctl kickstart -k gui/${uid()}/${serviceLabel()}`
     : mode === "systemd" ? `systemctl --user restart ${serviceUnit()}` : "restart agentnet yourself (stop it and run agentnet serve)";
@@ -160,5 +180,6 @@ export function makeService(c: ServiceCtx): ServiceApi {
     restart: (m) => (m === "foreground" ? restartForeground(c) : restart(m)),
     canRestartForeground: () => !!c.data && !!readLaunch(c.data),
     waitHealth: (v, ms) => waitHealth(c, v, ms),
+    stopped: (m) => stopped(m, c.port),
   };
 }

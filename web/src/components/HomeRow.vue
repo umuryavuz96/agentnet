@@ -13,11 +13,13 @@ import NeedSignIn from "./NeedSignIn.vue";
 import RollText from "./RollText.vue";
 import Logo from "../next/chat/Logos/Logo.vue";
 import { net, windows, humanDoing, ctxView, pendingChecks, type AgentRow } from "../net";
+import { useWaitingAsks } from "../mapHooks";
 import { curJob, endedText, planCount, planLine } from "../plan";
 import { short, trailView } from "../trailView";
 import { isBypass, modeText } from "../permissionMode";
 import { brk, crewState } from "../crewTree";
 import { restWord } from "../cardline";
+import { agentPhase } from "../agentPhase";
 import { costText, marksOf, runText } from "../cardParts";
 import { failedFor } from "../startFailed";
 import { needChip as needChipOf, needIcon, needKey } from "../needs";
@@ -48,21 +50,21 @@ const st0 = computed<St>(() => {
   if (!r) return props.hadRoot ? "notrunning" : "setup";
   const f = freshView(r); if (f) return f.st; // a fresh restart shows its phase, whatever the life of the row says
   if (props.dir && gone.value) return "notrunning";
-  if (r.life === "starting") return "starting";
-  if (r.life === "stopping") return "stopping";
-  if (gone.value) return r.life === "failed" ? "failed" : "closed";
+  const phase = agentPhase(r);
+  if (phase === "starting" || phase === "stopping" || phase === "failed" || phase === "closed") return phase;
+  if (phase === "lost") return "closed"; // the look of an ended one; the word says Lost
   const s = crewState(r);
   return s === "working" || s === "waiting" || s === "blocked" ? s : "idle";
 });
 const WORD: Record<St, string> = { setup: "Not set up", notrunning: "Not running", starting: "Starting", stopping: "Stopping", closed: "Closed", failed: "Failed", working: "Working", idle: "Idle", waiting: "Needs you", blocked: "Blocked" };
 const asleep = computed(() => st.value === "idle" && !!props.row?.asleepAt);
-const word = computed(() => (!props.dir && props.row?.startFailed ? "Start failed" : null) ?? freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : WORD[st.value])));
+const word = computed(() => (!props.dir && props.row?.startFailed ? "Start failed" : null) ?? freshView(props.row)?.word ?? ((st.value === "working" && props.row?.waitingOn) || (asleep.value ? restWord(props.row!) : props.row && agentPhase(props.row) === "lost" ? "Lost" : WORD[st.value])));
 const finish = computed(() => finishLeft(props.row, net.now));
 const globe = computed<MarkState>(() => (st.value === "working" || st.value === "starting" ? "running" : st.value === "idle" || st.value === "waiting" || st.value === "blocked" ? "idle" : "stopped"));
 const launch = useDirectorLaunch(); // one start state for every card: Resume and Start fresh turn off while the director boots
 const boot = computed(() => !!props.dir && launch.busy.value && props.row?.life !== "live");
 const offer = computed(() => !!props.dir && !!props.hadRoot && (!!props.stopped || gone.value || !props.row || boot.value));
-const attention = computed(() => !!props.row && needsOwner(props.row, pendingChecks.value));
+const attention = computed(() => !!props.row && (needsOwner(props.row, pendingChecks.value) || startAsk.value));
 
 // the line it works on: why it is blocked, else the plan step (with its number), else how the job ended, else what it does
 const blockedOn = computed(() => props.row?.reported?.blockedOn ?? null);
@@ -102,7 +104,10 @@ const sinceFail = computed(() => (props.row ? failedFor(props.row, net.now) : nu
 const since = computed(() => { const r = props.row, t0 = r?.spawnedAt; if (sinceFail.value != null) return sinceFail.value; return t0 ? (gone.value ? r.lifeSince : net.now) - t0 : null; });
 const needs = computed(() => (props.row && props.row.life !== "gone" ? props.row.needs ?? [] : []));
 const check = computed(() => (props.row ? pendingChecks.value.find((c) => c.agent === props.row!.name) ?? null : null));
-const needChip = computed(() => (needs.value.length ? needChipOf(needs.value) : check.value ? "Question" : st.value === "waiting" ? "Needs you" : ""));
+const asks = useWaitingAsks();
+/** AGENT-1322: the agent's CLI asks a question before it connects (permits.ts start): the chat card has its choices. */
+const startAsk = computed(() => (props.row ? asks.value[props.row.name]?.start ?? false : false));
+const needChip = computed(() => (needs.value.length ? needChipOf(needs.value) : check.value || startAsk.value ? "Question" : st.value === "waiting" ? "Needs you" : ""));
 
 const idleMark = computed(() => { const i = props.row && !gone.value ? props.row.idle_epic : null; return i ? idleEpicMark(i, short(net.now - i.since)) : null; });
 const folder = computed(() => props.last?.dir?.replace(/^\/Users\/[^/]+/, "~") ?? null);
@@ -126,7 +131,7 @@ const btnTip = computed(() => (gone.value ? "Agent is gone" : !windows.available
       <span class="hr-need"><span v-if="idleMark" v-fit="{ text: idleMark.text, on: true, room: 'max' }" class="hr-chip warn hr-idle" :title="idleMark.tip" /><span v-if="offer && !detailed" class="hr-offer" @click.stop @keydown.stop>
           <button v-if="can(row, 'resume')" type="button" class="hr-btn first sm" :disabled="boot" :title="launch.error.value ?? undefined" @click="emit('resume')">{{ boot ? launch.word.value : "Resume director" }}</button>
           <button type="button" class="hr-btn sm" :disabled="boot" @click="emit('fresh')">Start fresh</button>
-        </span><span v-else-if="needChip" class="hr-chip warn" :title="needs.map((n) => n.what).join(', ') || check?.question || word"><Icon :name="needIcon(needs)" v-if="needs.length" :size="11" />{{ needChip }}</span><span v-else-if="under" class="hr-chip warn" title="Fold open to see who">{{ under }} below need{{ under === 1 ? "s" : "" }} you</span></span>
+        </span><span v-else-if="needChip" class="hr-chip warn" :title="needs.map((n) => n.what).join(', ') || check?.question || (startAsk ? 'The agent waits at a question of its start. Open its chat.' : word)"><Icon :name="needIcon(needs)" v-if="needs.length" :size="11" />{{ needChip }}</span><span v-else-if="under" class="hr-chip warn" title="Fold open to see who">{{ under }} below need{{ under === 1 ? "s" : "" }} you</span></span>
       <span class="hr-md"><ProviderModel :row="row" /></span>
       <span class="hr-t num" :title="since != null ? `${sinceFail != null ? 'Failed' : 'Running for'} ${runText(since)}${sinceFail != null ? ' ago' : ''}` : undefined">{{ since != null ? short(since) : "" }}</span>
       <button v-if="row" type="button" class="hr-det" aria-label="Details" :title="`Details: ${name}`" @click.stop="emit('details')" @keydown.stop><Icon name="panel-right" :size="14" /></button>

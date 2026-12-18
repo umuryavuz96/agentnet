@@ -49,7 +49,7 @@ describe("resolveDef", () => {
     const m = machine(), r = resolveDef(m.def("skills: [tdd]\nservers: [house, keyed]\nplugins: [lsp]"), m.where);
     expect(r.missing).toEqual([]); expect(r.skills).toEqual({ tdd: join(m.lib, "skills", "tdd") }); expect(r.plugins).toEqual({ lsp: join(m.lib, "plugins", "lsp") });
     expect(r.mcpServers).toEqual({ house: { command: join(m.lib, "h") }, keyed: { command: "k", env: { K: "${SHOP_KEY}", L: "${LANG}" } } }); expect(r.env).toEqual(["SHOP_KEY"]); // the key of its server, by name
-    expect(r.rules).toEqual([m.rules]); expect(r.hooks).toEqual({ PreToolUse: [hook(`python3 ${m.guard}`)] }); expect(r.hookFiles).toEqual([m.guard]); expect(r.settings).toEqual({ autoMode: { on: 1 } });
+    expect(r.rules).toEqual([m.rules]); expect(r.hooks.PreToolUse).toEqual([hook(`python3 ${m.guard}`)]); expect(Object.keys(r.hooks)).toEqual(["PreToolUse", "Elicitation"]); expect(String(r.hooks.Elicitation![0]!.hooks[0]!.command)).toMatch(/hooks\/elicitation\.ts"$/); // agentnet's own hook: a connector's question goes to the chat (AGENT-1325) expect(r.hookFiles).toEqual([m.guard]); expect(r.settings).toEqual({ autoMode: { on: 1 } });
     expect(r.permissions).toEqual({ defaultMode: "auto", allow: ["Read"], deny: ["Bash(sudo rm:*)"] });
   });
   test("a server entry reaches Claude Code without the fields that are only for agentnet's pages", () => {

@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { HOME, ROOT, VERSION } from "../core/config";
+import { HOME, ROOT, VERSION_TEXT } from "../core/config";
 import type { Env } from "../core/http";
 import { heldLine } from "./homeMark";
 import { cassReady } from "./trailSearch";
@@ -20,7 +20,7 @@ export function health(): Health {
   if (Bun.which("tmux")) features.push("windows");
   if (cassReady()) features.push("cass");
   const held = heldLine();
-  return { name: "agentnet", version: VERSION, api: API_LEVEL, minClientApi: 1, features, home: shortHome(ROOT, HOME), houseFlags: houseFlags(), deprecations: deprecations(), loopbackRootHits: loopbackRootHits(), ...(held ? { held } : {}) };
+  return { name: "agentnet", version: VERSION_TEXT, api: API_LEVEL, minClientApi: 1, features, home: shortHome(ROOT, HOME), houseFlags: houseFlags(), deprecations: deprecations(), loopbackRootHits: loopbackRootHits(), ...(held ? { held } : {}) };
 }
 /** Boot: one warning line per deprecated setting in use (log file and stderr). Returns the lines. */
 export function logDeprecations(warn: (line: string) => void = (l) => console.warn(l)): string[] {

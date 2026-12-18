@@ -3,7 +3,7 @@ const { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativ
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { dataHome, originOf, probe, readConfig, shortHome } = require("./server");
+const { dataHome, defaults, originOf, probe, readConfig, shortHome } = require("./server");
 const { createService, quitHook, serveBridge } = require("./service");
 const { createMenu } = require("./menu");
 const notify = require("./notify");
@@ -16,6 +16,8 @@ const { createDeepLinks, fromArgv } = require("./deep-links");
 const { CHANGED, LOCAL, createServers, serveServers } = require("./servers");
 const { mend } = require("./seal");
 const updates = require("./updater");
+const { createSignInReturn } = require("./signin-return");
+const { needsUpdate } = require("./contract");
 const { createUpdateWindow, isUpdatePage } = require("./update-window");
 
 const OFFLINE = path.join(__dirname, "offline.html");
@@ -32,6 +34,7 @@ let status = "";         // what the status page shows
 let service = null; // made when the app is ready: it keeps its files in the user data folder
 let servers = null; // the same: which server is shown
 let menu = null;
+let signInReturn = null; // answers a sign-in that returns to 127.0.0.1 while a remote server is shown (signin-return.js)
 let notifier = null;
 let badge = () => {};
 let updater = null;
@@ -74,7 +77,10 @@ async function toLocal(current) {
   try {
     await renewed;
     if ((await probe(localOrigin)).state !== "agentnet" && current()) showStatus({ state: "starting" });
-    const url = await entryUrl(await service.ensure());
+    const health = await service.ensure();
+    // a server that needs a newer app says so, in place of a page this app cannot serve (contract.js)
+    if (needsUpdate(health)) { if (current()) showStatus({ state: "update" }); return; }
+    const url = await entryUrl(health);
     if (current()) await load(url);
   } catch (e) {
     if (current()) showStatus({ state: "down", title: e.detail ? e.message : "Could not open agentnet", detail: e.detail ?? e.message });
@@ -91,6 +97,8 @@ async function toRemote(current, { id, name, origin: at }) {
   if (found === "revoked") return showRevoked(name);
   if (found === "nokey") return showStatus({ state: "nokey", name });
   if (found === "ok") {
+    if (needsUpdate((await probe(at)).health)) { if (current()) showStatus({ state: "update", name }); return; }
+    if (!current()) return;
     try { return await load(`${at}/`); } catch { if (!current()) return; }
   }
   if (status !== "unreachable") showStatus({ state: "unreachable", name, detail: `No answer from ${at}.` });
@@ -344,11 +352,18 @@ function integrate() {
       decrypt: (kept) => safeStorage.decryptString(Buffer.from(kept, "base64")),
     },
     leaving: leave,
-    entered: (id) => { log(`server ${id === LOCAL ? "this Mac" : id}`); watchAsks(); menu?.build(); connect(); },
+    entered: (id) => { log(`server ${id === LOCAL ? "this Mac" : id}`); signInReturn?.sync(); watchAsks(); menu?.build(); connect(); },
     changed: onServers,
     removed: (gone) => { session.defaultSession.clearStorageData({ origin: gone }).catch(() => {}); },
   });
   signRequests();
+  // a connector sign-in that a service sends back to 127.0.0.1 (Google does): on a remote server this app answers it and hands it on
+  signInReturn = createSignInReturn({
+    port: Number(new URL(localOrigin).port) || defaults().port, log,
+    remoteOrigin: () => servers.active()?.origin ?? null,
+    done: (ok) => { if (!ok) return; showWindow(); win?.webContents.executeJavaScript('location.hash = "#/connections"').catch(() => {}); },
+  });
+  signInReturn.sync();
   serveServers({ ipcMain, servers, localOrigin });
   const quit = quitHook({ app, dialog, service, getWindow: () => win, log, last: () => updater.keepSeal() });
   const update = selfUpdate(quit);

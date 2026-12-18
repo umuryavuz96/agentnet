@@ -9,6 +9,7 @@ import { ROOT } from "../core/config";
 import { accountDir, DEFAULT_ACCOUNT } from "../core/layout";
 import { CLAUDE_KIND } from "./claude";
 import { CONFIG_DIR_ENV } from "./claudeEnv";
+import { whoMark } from "./accountWho";
 
 const ID = /^[a-z0-9-]{1,32}$/;
 export const LOGIN_MARKER = "claude-login"; // not "login": another provider's account folder may hold a file of that name
@@ -39,15 +40,15 @@ export function serviceEnv(root: string = ROOT): Record<string, string | undefin
   return isLoginAccount(id, root) ? { ...out, [CONFIG_DIR_ENV]: loginDir(id, root) } : out;
 }
 
-export interface LoginStatus { signedIn: boolean; /** when the sign-in ends (ms), as Claude Code says; null when it does not say */ until: number | null; at: number }
+export interface LoginStatus { signedIn: boolean; /** when the sign-in ends (ms), as Claude Code says; null when it does not say */ until: number | null; at: number; /** who signed in, as a mark to compare (accountWho.ts); null when it does not say */ who?: string | null }
 /** What `claude auth status` printed: signed in, and the end of the sign-in. Null when the output is not its JSON. */
 export function parseAuthStatus(out: string, now = Date.now()): LoginStatus | null {
   const at = out.indexOf("{"); if (at < 0) return null;
   try {
-    const j = JSON.parse(out.slice(at, out.lastIndexOf("}") + 1)) as { loggedIn?: unknown; loginExpiresAt?: unknown };
+    const j = JSON.parse(out.slice(at, out.lastIndexOf("}") + 1)) as { loggedIn?: unknown; loginExpiresAt?: unknown; email?: unknown; orgId?: unknown };
     if (typeof j.loggedIn !== "boolean") return null;
     const e = j.loginExpiresAt, until = typeof e === "number" ? (e > 1e11 ? e : e * 1000) : typeof e === "string" && !Number.isNaN(Date.parse(e)) ? Date.parse(e) : null;
-    return { signedIn: j.loggedIn, until, at: now };
+    return { signedIn: j.loggedIn, until, at: now, who: j.loggedIn ? whoMark(j.email, j.orgId) : null };
   } catch { return null; }
 }
 

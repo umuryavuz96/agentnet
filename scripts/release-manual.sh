@@ -53,8 +53,10 @@ git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null && die "v$VERSION is
 echo "$last -> v$VERSION ($BUMP) from $(git rev-parse --short HEAD)"
 
 step "bump, notes, release commit and tag (not pushed)"
+node scripts/desktop-contract.mjs --check # the last released app on this server, and this app on that server (AGENT-1321)
 node scripts/release-version.mjs set "$VERSION"
 node scripts/release-version.mjs
+node scripts/desktop-contract.mjs --write # this release is the one the next is checked against
 node scripts/release-notes.mjs "$VERSION" "$last"
 git add -A
 git commit -qm "chore(release): $VERSION"

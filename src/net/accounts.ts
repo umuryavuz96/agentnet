@@ -16,6 +16,7 @@ import { logEvent } from "../core/logger";
 import { assertInHome } from "../core/paths";
 import { DEFAULT_PROVIDER, resolveRuntime, runtimes, type Runtime } from "../runtime";
 import { accountStore, moveTokenFiles, type AccountStore, type MoveResult } from "../runtime/accountStore";
+import { alreadyAdded, sameAs } from "../runtime/accountWho";
 import { live } from "./store";
 import { startAccountSignin, accountSignin, accountSigninCode, cancelAccountSignin } from "./accountSignin";
 import { forgetLoginStatus, isLoginAccount, LOGIN_MARKER, loginDir, loginStatus, logout, markLogin } from "../runtime/accountLogin";
@@ -120,6 +121,8 @@ export function addAccount(id: unknown, v: { token?: unknown; apiKey?: unknown }
   if (!val) throw new AccountError("token is empty", 422);
   if (/\s/.test(val)) throw new AccountError("token has whitespace inside", 422);
   if (val.length > 4096) throw new AccountError("token is longer than 4096 characters", 422);
+  const twin = listAccounts().find((a) => a.id !== id && a.login === "token" && accountStore().read(a.id)?.trim() === val);
+  if (twin) throw new AccountError(alreadyAdded(twin.id), 409);
   const d = accountDir(DEFAULT_PROVIDER, id as string);
   assertInHome(d, "account folder");
   mkdirSync(accountsDir(), { recursive: true, mode: 0o700 }); chmodSync(accountsDir(), 0o700);
@@ -161,7 +164,7 @@ export function renameLoginAccount(from: unknown, to: unknown): { from: string; 
 /** What the Connections page shows of one account's room: its plan, its windows, and why it is stopped (null: it counts). */
 export interface AccountUsage { plan: string | null; readAt: number | null; stopped: string | null; unread?: string; windows: { kind: string; hours: number; pct: number; resetsAt: number | null }[] }
 /** The accounts with each one's own usage reading (the router's snapshot). A read that fails gives usage null, never a number made up. */
-export async function accountsWithUsage(now = Date.now(), rts: Runtime[] = runtimes()): Promise<(AccountInfo & { usage: AccountUsage | null })[]> {
+export async function accountsWithUsage(now = Date.now(), rts: Runtime[] = runtimes()): Promise<(AccountInfo & { usage: AccountUsage | null; sameAs?: string })[]> {
   const list = listAccounts(); let by = new Map<string, AccountUsage>();
   // read each account now (the reader keeps a reading 5 minutes, so a page load costs at most one call per account): a new account shows its numbers at once
   await Promise.all(rts.filter((r) => r.kind === DEFAULT_PROVIDER && r.refreshAccount).map((r) => r.refreshAccount!(list.map((a) => a.id)).catch(() => {})));
@@ -170,7 +173,8 @@ export async function accountsWithUsage(now = Date.now(), rts: Runtime[] = runti
     by = new Map(providerSnapshot(now, rt).providers.flatMap((p) => p.accounts).map(({ id, ...u }) => [id, u]));
   } catch { /* no snapshot: no usage */ }
   const st = new Map(await Promise.all(list.filter((a) => a.login === "normal" && a.provider === DEFAULT_PROVIDER).map(async (a) => [a.id, await loginStatus(a.id).catch(() => null)] as const)));
-  return list.map((a) => ({ ...a, ...(st.has(a.id) ? { signedIn: st.get(a.id)?.signedIn ?? null, until: st.get(a.id)?.until ?? null } : {}), usage: by.get(a.id) ?? null }));
+  const marks = [...st].map(([id, s]) => [id, s?.who] as const), twin = (id: string) => sameAs(id, st.get(id)?.who, marks);
+  return list.map((a) => ({ ...a, ...(twin(a.id) ? { sameAs: twin(a.id)! } : {}), ...(st.has(a.id) ? { signedIn: st.get(a.id)?.signedIn ?? null, until: st.get(a.id)?.until ?? null } : {}), usage: by.get(a.id) ?? null }));
 }
 
 export function accountRoutes(api: Hono<Env>) {

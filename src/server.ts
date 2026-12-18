@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { held, watchLoop } from "./core/slowLog";
 import { startOwnedGc } from "./net/owned";
-import { HOST, PORT, ROOT, VERSION } from "./core/config";
+import { HOST, PORT, ROOT, VERSION, VERSION_TEXT } from "./core/config";
 import { recordLaunch } from "./update/launch";
 import { problem, requireAuth, tracing, type Env } from "./core/http";
 import { logEvent } from "./core/logger";
@@ -43,6 +43,7 @@ import { agentnetUsageRoutes } from "./net/usage";
 import { providerUsageRoutes } from "./net/providerUsage";
 import { startLiveness } from "./net/liveness";
 import { startAgeOut } from "./net/ageout";
+import { startStartAsks } from "./net/startAsk";
 import { summaryRoute } from "./net/summary";
 import { bgjobRoutes } from "./net/bgjobs";
 import { arsenalRoutes } from "./net/arsenal";
@@ -95,9 +96,13 @@ import { workMetricsRoutes } from "./net/artifacts/metrics";
 import { planeCommentRoutes } from "./net/artifacts/plane";
 import { bootSweep, markOwnSessions } from "./net/sweep";
 import { startChannelWatch } from "./net/channelWatch";
+import { startInbound } from "./net/connections/inbound";
+import { ownerPush } from "./net/ownerPlugin";
+import { releaseOwnerHold } from "./net/routes";
 import { startNeedsWatch } from "./net/needs";
 import { startSleep } from "./net/sleep";
 import { startPluginMove } from "./net/pluginMove";
+import { startVersionMove } from "./net/pluginStale";
 import "./net/providerStart"; // registers the nudge for an idle agent whose adapter delivers mail by hooks
 import { backfillLaunch } from "./net/launchBackfill";
 
@@ -165,14 +170,14 @@ if (import.meta.main) {
   try { upgradeAccountTokens(); } catch (e) { logEvent("warn", "account token move failed", { error: (e as Error).name }); } // macOS: old token files into the keychain, before agents start (AGENT-1311)
   restartStanding().catch((e) => logEvent("warn", "standing restart failed", { error: String(e) })); // before liveness marks them gone
   watchLoop(); // names what holds the loop (core/slowLog.ts)
-  startLiveness(); startSleep(); startPluginMove(); startChannelWatch(); startNeedsWatch(); startSchedules(); startEvents(); startGithubPoller(currentRules, handle); startFlows(); startAgeOut(); startSessionReaper(); startReviewTimer(); startIdleEpicTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc(); startConnectionCheck();
+  startLiveness(); startStartAsks(); startSleep(); startPluginMove(); startVersionMove(); startChannelWatch(); startInbound((agent, text, nonce) => { ownerPush(agent, { nonce, text, at: Date.now() }); releaseOwnerHold(agent); }); startNeedsWatch(); startSchedules(); startEvents(); startGithubPoller(currentRules, handle); startFlows(); startAgeOut(); startSessionReaper(); startReviewTimer(); startIdleEpicTimer(); wireOwnerLearning(); startOwnerTimer(); void registerLineHandlers(); try { healRootSession(); sweepStaleSockets(); } catch { /* no tmux */ } startUpdateTimers(); startAuthWatch(); startOwnedGc(); startConnectionCheck();
   // Daily discipline snapshot (docs/task-discipline.md A3): now, then hourly; the line of today is replaced, earlier days are filled once.
   const snap = () => { try { held("tick discipline", () => snapshotDiscipline()); } catch (e) { logEvent("warn", "discipline snapshot failed", { error: String(e) }); } };
   setTimeout(snap, 15_000); setInterval(snap, 3600_000);
   // A terminal plugin the owner installed from Settings follows the app (new version, moved folder); it never installs one by itself.
   if (process.env.AGENTNET_PLUGIN_SYNC !== "0") setTimeout(() => { void import("./runtime/pluginInstall").then((m) => m.syncPluginInstall()).catch((e) => logEvent("warn", "terminal plugin sync failed", { error: String(e) })); }, 30_000).unref?.();
-  logEvent("info", "agentnet listening", { host: HOST, port: PORT, version: VERSION });
-  console.log(`agentnet ${VERSION} on http://${HOST}:${PORT}`);
+  logEvent("info", "agentnet listening", { host: HOST, port: PORT, version: VERSION_TEXT });
+  console.log(`agentnet ${VERSION_TEXT} on http://${HOST}:${PORT}`);
   const owned = ownerPaths(); // writes outside the home happen only where the owner pointed an env var
   if (owned.length) { const list = owned.map((o) => `${o.env}=${o.path}`).join(", "); logEvent("info", "owner-chosen paths outside the home", { paths: list }); console.log(`agentnet: owner-chosen paths outside its folder: ${list}`); }
   for (const f of houseFlags()) { logEvent("warn", `house flag ${f}: loopback trust is on`, { flag: f }); console.warn(`agentnet: house flag ${f} is on`); }

@@ -16,6 +16,7 @@ import SidekickButton from "../next/chat/SidekickButton.vue";
 import AccountMenu from "../next/shell/AccountMenu.vue";
 import AddServer from "../next/shell/AddServer.vue";
 import { bridge } from "../next/desktop";
+import { verParts } from "../verText";
 import { servers, shownServer } from "../next/shell/servers";
 import { accountView } from "../next/shell/account";
 
@@ -24,6 +25,7 @@ const props = defineProps<{
   nav: Record<Page, [string, IconName]>; groups: { title: string; pages: Page[] }[];
   counts: Partial<Record<Page, string | number>>; usagePct: number | null; health: { ok: boolean; title: string; ver?: string };
 }>();
+const ver = computed(() => verParts(props.health.ver));
 const emit = defineEmits<{ find: []; toggle: [] }>();
 
 /** Counts that wait for the owner are filled (and badged on the folded icon); figures are quiet. */
@@ -95,7 +97,7 @@ onBeforeUnmount(() => { ro.disconnect(); closeMenu(); stopProviders(); });
       </div>
       <a class="ni" :class="{ on: page === 'settings' }" href="#/settings" :aria-current="page === 'settings' ? 'page' : undefined"><Icon :name="nav.settings[1]" :size="16" /><span>{{ nav.settings[0] }}</span></a>
       <UpdatePill />
-      <div class="svc" role="status" :title="health.title"><i class="dot" :class="health.ok ? 'ok' : 'bad'" /><span>{{ status }}</span><small v-if="health.ok && health.ver">{{ health.ver }}</small></div>
+      <div class="svc" role="status" :title="health.title"><i class="dot" :class="health.ok ? 'ok' : 'bad'" /><span>{{ status }}</span><small v-if="health.ok && ver" :title="health.ver">{{ ver.num }}<b v-if="ver.dev" class="devmark">dev</b></small></div>
     </div>
   </aside>
 
@@ -126,7 +128,7 @@ onBeforeUnmount(() => { ro.disconnect(); closeMenu(); stopProviders(); });
     </a>
     <div class="cfoot" :style="{ '--i': 4 + rail.length }">
       <UpdatePill />
-      <span class="cdot" role="status" :title="`${status}${health.ok && health.ver ? ' ' + health.ver : ''}`" :aria-label="status"><i class="dot" :class="health.ok ? 'ok' : 'bad'" /><small v-if="health.ok && health.ver" class="cver">{{ health.ver }}</small></span>
+      <span class="cdot" role="status" :title="`${status}${health.ok && health.ver ? ' ' + health.ver : ''}`" :aria-label="status"><i class="dot" :class="health.ok ? 'ok' : 'bad'" /><small v-if="health.ok && ver" class="cver">{{ ver.num }}</small><b v-if="health.ok && ver?.dev" class="devmark">dev</b></span>
     </div>
   </nav>
 
@@ -233,6 +235,9 @@ h6{margin:0;padding:12px 10px 5px;font:600 12px/1.2 var(--body);color:var(--mute
 @media (max-width:760px){.side,.crail,.amenu{display:none}}
 @media (prefers-reduced-motion:reduce){.lbl,.lbl .mono,.ring .vl{transition:none}.am-enter-active,.am-leave-active{transition:opacity .12s}.am-enter-from,.am-leave-to{transform:none}}
 .cver{font:500 10px/1 var(--mono);color:var(--muted);white-space:nowrap}
+/* a dev build: one mark beside the number on every page, so it never passes for a release */
+.devmark{display:inline-block;margin-left:5px;padding:2px 5px;border-radius:5px;background:var(--pend, #b45309);color:#fff;font:700 9px/1 var(--mono);letter-spacing:.04em;text-transform:uppercase}
+.cdot .devmark{margin-left:0}
 </style>
 
 <style>

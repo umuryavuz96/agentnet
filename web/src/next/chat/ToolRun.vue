@@ -15,7 +15,7 @@ import { boxEntries, foldHooks } from "./hooks";
 import NetMark from "./NetMark.vue";
 import RowShell from "./RowShell.vue";
 import ToolRow from "./ToolRow.vue";
-import Logo from "./Logos/Logo.vue";
+import ConnectorLogo from "./Logos/ConnectorLogo.vue";
 import { counts, duration, filePath, jobName, latestCall, runConnectors, toolIcon, type ToolItem, type ToolName } from "./toolText";
 import { chatCtx } from "./ctx";
 import type { Pending, RunHook } from "./view";
@@ -62,7 +62,7 @@ const picture = (i: ToolItem) => { const p = i.img ?? (i.tool === "read" && /\.(
     <RowShell ref="card" class="runbox" grow :class="{ open, bare, capsule: !open && !bare, 'an-glass': !bare }">
       <div class="head" role="button" tabindex="0" :aria-expanded="open" :aria-label="`${spoken}, ${open ? 'open' : 'folded'}`" @click="toggle" @keydown.enter.self.prevent="toggle" @keydown.space.self.prevent="toggle">
         <span class="what" :class="{ shimmer: bare }">
-          <span v-if="marks.length" class="marks"><Logo v-for="s in marks" :key="s" :server="s" :size="marks.length === 1 ? 18 : 17" /></span>
+          <span v-if="marks.length" class="marks"><ConnectorLogo v-for="s in marks" :key="s" :server="s" :size="marks.length === 1 ? 18 : 17" /></span>
           <Icon v-else :name="latest ? toolIcon(latest) : pending ? pendingIcon : 'brain'" :size="15" class="ic" :class="{ bad: failed, live }" />
           <span class="verb" :class="{ mono: name.mono, bad: failed }" :title="name.verb">{{ name.verb }}</span>
           <span v-if="latest?.mcp && name.object" class="obj" :title="name.object">{{ name.object }}</span>

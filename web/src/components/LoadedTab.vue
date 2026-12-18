@@ -59,7 +59,7 @@ const WRONG = [
           <b>{{ g.label }}</b><span class="ap-num">{{ g.n }}</span><span class="by">{{ g.parts.map((p) => `${shortWord(p.from)} ${p.rows.length}`).join(" · ") }}</span><Icon name="chevron-down" :size="16" class="cv" />
         </button>
         <div :id="`ld-${g.kind}`" class="ld-x" :class="{ 'is-open': isOpen(g) }" :inert="!isOpen(g) || undefined"><div>
-          <p v-if="g.untold" class="none">Claude Code does not say which of these it loaded.</p>
+          <p v-if="g.untold" class="none">{{ data.provider ?? "Claude Code" }} does not say which of these it loaded.</p>
           <section v-for="p in g.parts" :key="p.from" class="ld-p" :aria-label="`${g.label} from ${p.word}`">
             <h4>{{ p.word }}<span class="ap-num">{{ p.rows.length }}</span></h4>
             <ul><li v-for="r in p.rows" :key="key(r)" :class="{ bad: faultOf(r) }"><span class="n"><span :class="{ mono: r.kind === 'permission' || r.kind === 'hook' }">{{ nameOf(r).name }}</span><small v-if="nameOf(r).folder">{{ nameOf(r).folder }}</small></span><span v-if="faultOf(r) || r.state" class="m" :data-state="r.state">{{ faultOf(r) === "missing" ? "not loaded" : faultOf(r) === "extra" ? "not in the setup" : stateWord(r.state) }}</span></li></ul>
